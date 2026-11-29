@@ -607,6 +607,20 @@ function AssessmentDecisionBar({
       />
     );
   }
+  if (reviewerFields === 'loading' || reviewerFields === 'error') {
+    return (
+      <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
+        <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
+          Decision Terminal
+        </h4>
+        <p className="text-xs text-slate-300">
+          {reviewerFields === 'error'
+            ? 'Unavailable — not a complete decision record'
+            : 'Loading — not a complete decision record'}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
       <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">

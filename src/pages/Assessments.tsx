@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, updateDoc } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
@@ -152,6 +152,8 @@ export function Assessments() {
   const [archiveReason, setArchiveReason] = useState('');
   const [recoveringEmpty, setRecoveringEmpty] = useState(false);
   const [archivingEmpty, setArchivingEmpty] = useState(false);
+  const reviewFieldsDirty = useRef(false);
+  const seededReviewFields = useRef('');
 
   useEffect(() => {
     if (!toast) return;
@@ -171,6 +173,26 @@ export function Assessments() {
   const reviewAssessment = listedReview
     ? withRecoveredQuestions(listedReview, recoveredAssessment)
     : null;
+  const reviewFieldsAuthoritative = mode === 'local' || reviewOverlay === 'ready';
+
+  useEffect(() => {
+    if (!isReviewing || !reviewAssessment || !reviewFieldsAuthoritative) return;
+    if (reviewFieldsDirty.current) return;
+    const signature = [
+      reviewAssessment.id,
+      reviewAssessment.remediationOwner || '',
+      reviewAssessment.remediationDueAt || '',
+      reviewAssessment.residualRiskLevel || '',
+    ].join('\n');
+    if (seededReviewFields.current === signature) return;
+    const vendor = vendors.find((v) => v.id === reviewAssessment.vendorId);
+    setRemediationOwner(reviewAssessment.remediationOwner || vendor?.ownerName || '');
+    setRemediationDueDate(reviewAssessment.remediationDueAt?.slice(0, 10) || '');
+    setResidualRiskLevel(
+      reviewAssessment.residualRiskLevel || (vendor ? effectiveRiskLevel(vendor) : 'Medium'),
+    );
+    seededReviewFields.current = signature;
+  }, [isReviewing, reviewAssessment, reviewFieldsAuthoritative, vendors]);
 
   const isLocalAssessment = (a: StoredAssessment) =>
     a.id.startsWith('local_asm_') || mode === 'local';
@@ -281,6 +303,8 @@ export function Assessments() {
   };
 
   const handleReviewAssessment = async (assessment: StoredAssessment) => {
+    reviewFieldsDirty.current = false;
+    seededReviewFields.current = '';
     setReviewId(assessment.id);
     setRecoveredAssessment(null);
     setReviewAnalysis(null);
@@ -289,12 +313,9 @@ export function Assessments() {
     setReviewFilter('exceptions');
     setDecisionNotes('');
     setDecisionOutcome('approved');
-    const vendor = vendors.find((v) => v.id === assessment.vendorId);
-    setRemediationOwner(assessment.remediationOwner || vendor?.ownerName || '');
-    setRemediationDueDate(assessment.remediationDueAt?.slice(0, 10) || '');
-    setResidualRiskLevel(
-      assessment.residualRiskLevel || (vendor ? effectiveRiskLevel(vendor) : 'Medium')
-    );
+    setRemediationOwner('');
+    setRemediationDueDate('');
+    setResidualRiskLevel('Medium');
     setArchiveReason('');
     setIsReviewing(true);
 
@@ -376,6 +397,16 @@ export function Assessments() {
 
   const handleDecideAssessment = async (outcome: DecisionOutcome) => {
     if (!reviewAssessment || !orgId) return;
+    if (mode !== 'local' && reviewOverlay !== 'ready') {
+      setToast({
+        tone: 'err',
+        text:
+          reviewOverlay === 'error'
+            ? 'Reviewer record unavailable. The decision was not recorded.'
+            : 'Reviewer record is still loading. The decision was not recorded.',
+      });
+      return;
+    }
     if (!canSignOffAssessment(reviewAssessment)) {
       setToast({
         tone: 'warn',
@@ -740,11 +771,20 @@ export function Assessments() {
             decisionOutcome={decisionOutcome}
             onDecisionOutcomeChange={setDecisionOutcome}
             remediationOwner={remediationOwner}
-            onRemediationOwnerChange={setRemediationOwner}
+            onRemediationOwnerChange={(owner) => {
+              reviewFieldsDirty.current = true;
+              setRemediationOwner(owner);
+            }}
             remediationDueDate={remediationDueDate}
-            onRemediationDueDateChange={setRemediationDueDate}
+            onRemediationDueDateChange={(date) => {
+              reviewFieldsDirty.current = true;
+              setRemediationDueDate(date);
+            }}
             residualRiskLevel={residualRiskLevel}
-            onResidualRiskLevelChange={setResidualRiskLevel}
+            onResidualRiskLevelChange={(level) => {
+              reviewFieldsDirty.current = true;
+              setResidualRiskLevel(level);
+            }}
             archiveReason={archiveReason}
             onArchiveReasonChange={setArchiveReason}
             approving={approving}

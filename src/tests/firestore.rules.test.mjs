@@ -1750,6 +1750,15 @@ async function main() {
   await check('org member CANNOT write decidedByName on an assessment via the browser', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { decidedByName: 'Forged Reviewer' })),
   );
+  await check('org member CANNOT reinsert residualRiskLevel on an assessment', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { residualRiskLevel: 'Low' })),
+  );
+  await check('org member CANNOT reinsert remediationOwner on an assessment', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { remediationOwner: 'Forged Owner' })),
+  );
+  await check('org member CAN still update a non-decision answer after reviewer fields are denied', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS_T), { answers: { q1: 'Yes' } })),
+  );
 
   // #210: a custom client must not convert its scoped portal token into an
   // organization identity; AuthContext's portal skip is not an authority check.

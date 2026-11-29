@@ -151,6 +151,73 @@ describe('Assessments review selection follows the latest same-org record', () =
     expect(screen.getByPlaceholderText('Optional notes for the audit trail…')).toHaveValue('draft note');
   });
 
+  it('does not edit reviewer fields until the overlay is ready', async () => {
+    state.reviewOverlay = 'loading';
+    state.assessments = [
+      row({
+        status: 'Under Review',
+        progressPct: 0,
+        decisionOutcome: 'remediate',
+        decidedAt: '2026-11-20T12:00:00.000Z',
+        residualRiskLevel: 'Low',
+        remediationOwner: 'Public Owner',
+        answers: {},
+      }),
+    ];
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByText('Loading — not a complete decision record')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Low')).toBeNull();
+    expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    state.reviewOverlay = 'ready';
+    state.assessments = [
+      row({
+        status: 'Under Review',
+        progressPct: 0,
+        decisionOutcome: 'remediate',
+        decidedAt: '2026-11-20T12:00:00.000Z',
+        residualRiskLevel: 'High',
+        remediationOwner: 'Security',
+        answers: {},
+      }),
+    ];
+    view.rerender(
+      <MemoryRouter>
+        <Assessments />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByDisplayValue('High')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remediate' }));
+    expect(screen.getByDisplayValue('Security')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not open the decision form when the reviewer listen failed', async () => {
+    state.reviewOverlay = 'error';
+    state.assessments = [
+      row({
+        status: 'Under Review',
+        progressPct: 0,
+        decisionOutcome: 'remediate',
+        decidedAt: '2026-11-20T12:00:00.000Z',
+        residualRiskLevel: 'Low',
+        remediationOwner: 'Public Owner',
+        answers: {},
+      }),
+    ];
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByText('Unavailable — not a complete decision record')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Low')).toBeNull();
+    expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
+  });
+
   it('does not export a recorded packet when the reviewer listen failed', async () => {
     state.reviewOverlay = 'error';
     renderPage();

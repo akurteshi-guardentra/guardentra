@@ -338,6 +338,56 @@ async function main() {
     );
   });
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'users/unclaimed-1'), {
+      organizationId: 'org1',
+      role: 'member',
+      seatCountApplied: false,
+    });
+    await setDoc(doc(ctx.firestore(), 'users/settled-1'), {
+      organizationId: 'org1',
+      role: 'member',
+      seatCountApplied: true,
+    });
+  });
+  const unclaimed = testEnv.authenticatedContext('unclaimed-1', {
+    email: 'unclaimed@example.com',
+  });
+  const settled = testEnv.authenticatedContext('settled-1', {
+    email: 'settled@example.com',
+  });
+
+  await check('unclaimed invitee CANNOT read org evidence', async () => {
+    await assertFails(getBytes(ref(unclaimed.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf')));
+  });
+  await check('unclaimed invitee CANNOT write org evidence', async () => {
+    await assertFails(
+      uploadBytes(
+        ref(unclaimed.storage(), 'orgs/org1/vendors/v1/evidence/unclaimed.pdf'),
+        pdfBytes,
+        pdfMeta,
+      ),
+    );
+  });
+  await check('unclaimed invitee CANNOT write vendor attachments', async () => {
+    await assertFails(
+      uploadBytes(
+        ref(unclaimed.storage(), 'orgs/org1/vendors/v1/attachments/unclaimed.pdf'),
+        pdfBytes,
+        pdfMeta,
+      ),
+    );
+  });
+  await check('settled seat claim CAN write org evidence', async () => {
+    await assertSucceeds(
+      uploadBytes(
+        ref(settled.storage(), 'orgs/org1/vendors/v1/evidence/settled.pdf'),
+        pdfBytes,
+        pdfMeta,
+      ),
+    );
+  });
+
   await check('org member CAN write vendor attachments', async () => {
     await assertSucceeds(
       uploadBytes(

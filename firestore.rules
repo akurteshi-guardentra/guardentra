@@ -574,7 +574,15 @@ service cloud.firestore {
 
     function orgDeniesClientDecisionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['decisionOutcome', 'decisionNotes', 'decidedAt', 'decidedBy', 'decidedByName']);
+        .hasAny([
+          'decisionOutcome',
+          'decisionNotes',
+          'decidedAt',
+          'decidedBy',
+          'decidedByName',
+          'residualRiskLevel',
+          'remediationOwner'
+        ]);
     }
 
     // Initial send and final submit are server-authoritative material transitions.
