@@ -27,6 +27,7 @@ import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { getBytes, getDownloadURL, getMetadata, ref, uploadBytes } from 'firebase/storage';
 import { initializeApp as initAdmin, deleteApp } from 'firebase-admin/app';
 import { getStorage as getAdminStorage } from 'firebase-admin/storage';
+import { clearDownloadTokenAtGeneration, DOWNLOAD_TOKEN_REMOVAL_FAILED } from '../../server/lib/downloadToken.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '../..');
@@ -192,7 +193,7 @@ async function main() {
   );
 
   await check(
-    'admin SDK can clear token metadata for the generation observed on the uploaded object',
+    'emulator readback retains the token and the clear wrapper refuses acceptance',
     async () => {
       const located = {};
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -210,26 +211,22 @@ async function main() {
           throw new Error('emulator generation was not a decimal string');
         }
         const beforeToken = meta.metadata && meta.metadata.firebaseStorageDownloadTokens;
-        const [patched] = await file.setMetadata(
-          { metadata: { firebaseStorageDownloadTokens: null } },
-          { ifGenerationMatch: generation },
-        );
-        const [after] = await file.getMetadata();
-        if (String(after.generation) !== generation) {
-          throw new Error('metadata clear changed the object generation');
+        let refused = false;
+        try {
+          await clearDownloadTokenAtGeneration(file, generation);
+        } catch (err) {
+          refused = err instanceof Error && err.message === DOWNLOAD_TOKEN_REMOVAL_FAILED;
         }
-        const patchToken = patched && patched.metadata && patched.metadata.firebaseStorageDownloadTokens;
+        if (!refused) throw new Error('wrapper accepted emulator readback');
+        const [after] = await file.getMetadata();
         const afterToken = after.metadata && after.metadata.firebaseStorageDownloadTokens;
         const present = (value) => value != null && String(value).length > 0;
-        // firebase-tools 15.35.0 metadata.js update() deletes a null custom key,
-        // then CloudStorageObjectMetadata writes downloadTokens back into this key.
-        // Do not print the value. Absence remains required; this readback does not meet it.
-        if (present(afterToken)) {
+        if (!present(beforeToken) || !present(afterToken) || beforeToken !== afterToken || afterToken === 'null') {
           throw new Error(
-            'download-token metadata key still present after clear'
+            'emulator divergence shape changed'
             + `; beforePresent=${present(beforeToken)}`
-            + `; patchResponsePresent=${present(patchToken)}`
-            + `; readbackSameAsBefore=${present(beforeToken) && beforeToken === afterToken}`
+            + `; readbackPresent=${present(afterToken)}`
+            + `; readbackSameAsBefore=${beforeToken === afterToken}`
             + `; readbackIsLiteralNull=${afterToken === 'null'}`,
           );
         }

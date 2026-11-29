@@ -15,6 +15,7 @@ import {
   toFirestoreAssessmentUpdate,
   type EvidenceDeps,
 } from '../../server/lib/evidenceAccess';
+import { clearDownloadTokenAtGeneration } from '../../server/lib/downloadToken';
 
 function mockRes() {
   const res: {
@@ -260,6 +261,28 @@ describe('POST evidence-validate authorization', () => {
     const d = deps({
       clearDownloadToken: vi.fn(async () => {
         throw new Error('metadata precondition failed');
+      }),
+    });
+    const res = mockRes();
+    await handlePortalValidate(
+      req({ token: 'portal-a', body: { assessmentId: 'asmA', storagePath: path } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBe(503);
+    expect(d.writeTrustRecord).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 and writes no trust when readback still has the token key', async () => {
+    const d = deps({
+      clearDownloadToken: vi.fn(async (_storagePath: string, generation: string) => {
+        await clearDownloadTokenAtGeneration({
+          setMetadata: async () => [{ generation, metadata: { note: 'keep' } }],
+          getMetadata: async () => [{
+            generation,
+            metadata: { note: 'keep', firebaseStorageDownloadTokens: 'synthetic-retained' },
+          }],
+        }, generation);
       }),
     });
     const res = mockRes();
