@@ -42,6 +42,7 @@ import {
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
 import type { AuditEmitEnvelope } from './audit/types.ts';
+import { clearDownloadTokenAtGeneration } from './downloadToken.ts';
 import { authoritativeGeneration, fileAtGeneration } from './storageGeneration.ts';
 
 const DECISION_OUTCOMES: readonly DecisionOutcome[] = [
@@ -62,6 +63,7 @@ export type EvidenceDeps = {
   getAssessment: (assessmentId: string) => Promise<Record<string, unknown> | null>;
   getUser: (uid: string) => Promise<Record<string, unknown> | null>;
   getStorageMetadata: (storagePath: string) => Promise<StorageObjectMeta | null>;
+  clearDownloadToken: (storagePath: string, generation: string) => Promise<void>;
   writeTrustRecord: (
     assessmentId: string,
     storagePath: string,
@@ -341,6 +343,17 @@ export function liveEvidenceDeps(): EvidenceDeps {
       const [metadata] = await file.getMetadata();
       return metadata as StorageObjectMeta;
     },
+    async clearDownloadToken(storagePath, generation) {
+      const bound = authoritativeGeneration(generation);
+      if (!bound) {
+        throw new HttpError(409, 'Storage object generation is unavailable.');
+      }
+      const { getStorage } = await import('firebase-admin/storage');
+      ensureAdmin();
+      const bucket = getConfiguredStorageBucket(getStorage());
+      const file = fileAtGeneration(bucket, storagePath, bound);
+      await clearDownloadTokenAtGeneration(file, bound);
+    },
     async writeTrustRecord(assessmentId, storagePath, record) {
       ensureAdmin();
       const ref = getAdminDb().collection('assessments').doc(assessmentId);
@@ -447,6 +460,23 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       return;
     }
 
+    const generation = authoritativeGeneration(meta.generation);
+    if (!generation) {
+      res.status(409).json({ error: 'Storage object generation is unavailable.' });
+      return;
+    }
+    try {
+      // Clears token metadata for this generation only. The upload-to-validate
+      // interval, and any bearer URL already issued, stay outside this call.
+      await deps.clearDownloadToken(storagePath, generation);
+    } catch {
+      console.error('[evidence] download token removal failed');
+      res.status(503).json({
+        error: 'Evidence could not be accepted until its download token is removed. Retry validation.',
+      });
+      return;
+    }
+
     const contentType = String(meta.contentType || '');
     const sizeBytes = Number(meta.size) || 0;
     const validation = classifyStorageMetadata({ contentType, sizeBytes });
@@ -456,7 +486,7 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       storagePath,
       contentType,
       sizeBytes,
-      generation: meta.generation != null ? String(meta.generation) : undefined,
+      generation,
       updatedAt: new Date().toISOString(),
       validation: validation === 'validated' ? 'validated' : 'rejected',
     };

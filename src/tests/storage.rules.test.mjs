@@ -24,7 +24,9 @@ import {
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
-import { getBytes, ref, uploadBytes } from 'firebase/storage';
+import { getBytes, getDownloadURL, getMetadata, ref, uploadBytes } from 'firebase/storage';
+import { initializeApp as initAdmin, deleteApp } from 'firebase-admin/app';
+import { getStorage as getAdminStorage } from 'firebase-admin/storage';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '../..');
@@ -153,11 +155,71 @@ async function main() {
   );
 
   await check(
-    'scoped portal session CAN read back its own evidence',
+    'scoped portal session CANNOT read its own object back through the client SDK',
     async () => {
-      await assertSucceeds(
+      await assertFails(
         getBytes(ref(portal('assessmentA').storage(), 'portal/assessmentA/evidence-a.pdf')),
       );
+    },
+  );
+
+  await check(
+    'scoped portal session CANNOT mint a client download URL',
+    async () => {
+      await assertFails(
+        getDownloadURL(ref(portal('assessmentA').storage(), 'portal/assessmentA/evidence-a.pdf')),
+      );
+    },
+  );
+
+  await check(
+    'a normal SDK upload still leaves a stored download token that rules cannot reject',
+    async () => {
+      let tokenVisibleToAdmin = false;
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const meta = await getMetadata(ref(ctx.storage(), 'portal/assessmentA/evidence-a.pdf'));
+        tokenVisibleToAdmin = typeof meta.customMetadata?.firebaseStorageDownloadTokens === 'string'
+          && meta.customMetadata.firebaseStorageDownloadTokens.length > 0;
+        if (!tokenVisibleToAdmin) {
+          const url = await getDownloadURL(ref(ctx.storage(), 'portal/assessmentA/evidence-a.pdf'));
+          tokenVisibleToAdmin = url.includes('token=');
+        }
+      });
+      if (!tokenVisibleToAdmin) {
+        throw new Error('expected the emulator to keep a download token after uploadBytes');
+      }
+    },
+  );
+
+  await check(
+    'admin SDK can clear token metadata for the generation observed on the uploaded object',
+    async () => {
+      const located = {};
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const meta = await getMetadata(ref(ctx.storage(), 'portal/assessmentA/evidence-a.pdf'));
+        located.bucket = meta.bucket;
+      });
+      if (!located.bucket) throw new Error('storage bucket missing');
+      process.env.FIREBASE_STORAGE_EMULATOR_HOST = '127.0.0.1:9199';
+      const adminApp = initAdmin({ projectId: PROJECT_ID, storageBucket: located.bucket }, 'token-boundary');
+      try {
+        const file = getAdminStorage(adminApp).bucket(located.bucket).file('portal/assessmentA/evidence-a.pdf');
+        const [meta] = await file.getMetadata();
+        const generation = String(meta.generation);
+        if (!/^[1-9][0-9]*$/.test(generation)) {
+          throw new Error('emulator generation was not a decimal string');
+        }
+        await file.setMetadata(
+          { metadata: { firebaseStorageDownloadTokens: null } },
+          { ifGenerationMatch: generation },
+        );
+        const [after] = await file.getMetadata();
+        if (String(after.generation) !== generation) {
+          throw new Error('metadata clear changed the object generation');
+        }
+      } finally {
+        await deleteApp(adminApp);
+      }
     },
   );
 
