@@ -20,6 +20,16 @@
 >
 > `PROJECT_TRANSITIONS.md` remains append-only historical evidence and is not quarantined.
 
+## 2026-11-29 — #124 cleanup CLI source safeguard
+
+Owner Control Center item3 is prepared on its own RC-based Codex branch.
+The fixture-specific staging cleanup now defaults to dry run; deletion requires
+explicit --apply. Unknown/conflicting flags fail before SDK initialization; an
+already initialized app must match the fixed staging project and bucket.
+Eleven synthetic-client/CLI tests PASS; no real cleanup was invoked. Exact
+published SHA, scope and CI belong to the task PR. No merge or deployment.
+No release/runtime score change claimed. See TASK_124_CLEANUP_APPLY.md.
+
 ## 2026-10-08 — Issue #74 preparation checkpoint (not deployed)
 
 2026-10-09 addendum: both workflows on the documentation head
