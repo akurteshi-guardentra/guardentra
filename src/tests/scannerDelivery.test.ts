@@ -91,6 +91,7 @@ function portalValidateDeps(overrides: Partial<EvidenceDeps> = {}): EvidenceDeps
       size: 1200,
       generation: '1001',
     })),
+    clearDownloadToken: vi.fn(async () => undefined),
     writeTrustRecord: vi.fn(async (_id, storagePath, record) => ({
       ...record,
       storagePath,

@@ -24,7 +24,10 @@ import {
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
-import { getBytes, ref, uploadBytes } from 'firebase/storage';
+import { getBytes, getDownloadURL, getMetadata, ref, uploadBytes } from 'firebase/storage';
+import { initializeApp as initAdmin, deleteApp } from 'firebase-admin/app';
+import { getStorage as getAdminStorage } from 'firebase-admin/storage';
+import { clearDownloadTokenAtGeneration, DOWNLOAD_TOKEN_REMOVAL_FAILED } from '../../server/lib/downloadToken.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '../..');
@@ -153,11 +156,83 @@ async function main() {
   );
 
   await check(
-    'scoped portal session CAN read back its own evidence',
+    'scoped portal session CANNOT read its own object back through the client SDK',
     async () => {
-      await assertSucceeds(
+      await assertFails(
         getBytes(ref(portal('assessmentA').storage(), 'portal/assessmentA/evidence-a.pdf')),
       );
+    },
+  );
+
+  await check(
+    'scoped portal session CANNOT mint a client download URL',
+    async () => {
+      await assertFails(
+        getDownloadURL(ref(portal('assessmentA').storage(), 'portal/assessmentA/evidence-a.pdf')),
+      );
+    },
+  );
+
+  await check(
+    'a normal SDK upload still leaves a stored download token that rules cannot reject',
+    async () => {
+      let tokenVisibleToAdmin = false;
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const meta = await getMetadata(ref(ctx.storage(), 'portal/assessmentA/evidence-a.pdf'));
+        tokenVisibleToAdmin = typeof meta.customMetadata?.firebaseStorageDownloadTokens === 'string'
+          && meta.customMetadata.firebaseStorageDownloadTokens.length > 0;
+        if (!tokenVisibleToAdmin) {
+          const url = await getDownloadURL(ref(ctx.storage(), 'portal/assessmentA/evidence-a.pdf'));
+          tokenVisibleToAdmin = url.includes('token=');
+        }
+      });
+      if (!tokenVisibleToAdmin) {
+        throw new Error('expected the emulator to keep a download token after uploadBytes');
+      }
+    },
+  );
+
+  await check(
+    'emulator readback retains the token and the clear wrapper refuses acceptance',
+    async () => {
+      const located = {};
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const meta = await getMetadata(ref(ctx.storage(), 'portal/assessmentA/evidence-a.pdf'));
+        located.bucket = meta.bucket;
+      });
+      if (!located.bucket) throw new Error('storage bucket missing');
+      process.env.FIREBASE_STORAGE_EMULATOR_HOST = '127.0.0.1:9199';
+      const adminApp = initAdmin({ projectId: PROJECT_ID, storageBucket: located.bucket }, 'token-boundary');
+      try {
+        const file = getAdminStorage(adminApp).bucket(located.bucket).file('portal/assessmentA/evidence-a.pdf');
+        const [meta] = await file.getMetadata();
+        const generation = String(meta.generation);
+        if (!/^[1-9][0-9]*$/.test(generation)) {
+          throw new Error('emulator generation was not a decimal string');
+        }
+        const beforeToken = meta.metadata && meta.metadata.firebaseStorageDownloadTokens;
+        let refused = false;
+        try {
+          await clearDownloadTokenAtGeneration(file, generation);
+        } catch (err) {
+          refused = err instanceof Error && err.message === DOWNLOAD_TOKEN_REMOVAL_FAILED;
+        }
+        if (!refused) throw new Error('wrapper accepted emulator readback');
+        const [after] = await file.getMetadata();
+        const afterToken = after.metadata && after.metadata.firebaseStorageDownloadTokens;
+        const present = (value) => value != null && String(value).length > 0;
+        if (!present(beforeToken) || !present(afterToken) || beforeToken !== afterToken || afterToken === 'null') {
+          throw new Error(
+            'emulator divergence shape changed'
+            + `; beforePresent=${present(beforeToken)}`
+            + `; readbackPresent=${present(afterToken)}`
+            + `; readbackSameAsBefore=${beforeToken === afterToken}`
+            + `; readbackIsLiteralNull=${afterToken === 'null'}`,
+          );
+        }
+      } finally {
+        await deleteApp(adminApp);
+      }
     },
   );
 
@@ -263,6 +338,56 @@ async function main() {
     );
   });
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'users/unclaimed-1'), {
+      organizationId: 'org1',
+      role: 'member',
+      seatCountApplied: false,
+    });
+    await setDoc(doc(ctx.firestore(), 'users/settled-1'), {
+      organizationId: 'org1',
+      role: 'member',
+      seatCountApplied: true,
+    });
+  });
+  const unclaimed = testEnv.authenticatedContext('unclaimed-1', {
+    email: 'unclaimed@example.com',
+  });
+  const settled = testEnv.authenticatedContext('settled-1', {
+    email: 'settled@example.com',
+  });
+
+  await check('unclaimed invitee CANNOT read org evidence', async () => {
+    await assertFails(getBytes(ref(unclaimed.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf')));
+  });
+  await check('unclaimed invitee CANNOT write org evidence', async () => {
+    await assertFails(
+      uploadBytes(
+        ref(unclaimed.storage(), 'orgs/org1/vendors/v1/evidence/unclaimed.pdf'),
+        pdfBytes,
+        pdfMeta,
+      ),
+    );
+  });
+  await check('unclaimed invitee CANNOT write vendor attachments', async () => {
+    await assertFails(
+      uploadBytes(
+        ref(unclaimed.storage(), 'orgs/org1/vendors/v1/attachments/unclaimed.pdf'),
+        pdfBytes,
+        pdfMeta,
+      ),
+    );
+  });
+  await check('settled seat claim CAN write org evidence', async () => {
+    await assertSucceeds(
+      uploadBytes(
+        ref(settled.storage(), 'orgs/org1/vendors/v1/evidence/settled.pdf'),
+        pdfBytes,
+        pdfMeta,
+      ),
+    );
+  });
+
   await check('org member CAN write vendor attachments', async () => {
     await assertSucceeds(
       uploadBytes(
@@ -276,6 +401,26 @@ async function main() {
   await check('org member CANNOT read attachments via the client SDK', async () => {
     await assertFails(getBytes(ref(member.storage(), 'orgs/org1/vendors/v1/attachments/pack.pdf')));
   });
+
+  // #210: an existing admin-shaped profile must not convert a portal token
+  // into an organization Storage principal either.
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'users/portal_assessmentA'), {
+      organizationId: 'org1', role: 'admin', seatCountApplied: true,
+    });
+  });
+  await check('portal token with legacy admin profile CANNOT read organization evidence', () =>
+    assertFails(getBytes(ref(portal('assessmentA').storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'))),
+  );
+  await check('portal token with legacy admin profile CANNOT write organization evidence', () =>
+    assertFails(uploadBytes(ref(portal('assessmentA').storage(), 'orgs/org1/vendors/v1/evidence/portal.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('portal token with legacy admin profile CANNOT write organization attachments', () =>
+    assertFails(uploadBytes(ref(portal('assessmentA').storage(), 'orgs/org1/vendors/v1/attachments/portal.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('portal token with legacy profile CAN still upload to its scoped open assessment', () =>
+    assertSucceeds(uploadBytes(ref(portal('assessmentA').storage(), 'portal/assessmentA/legacy-profile.pdf'), pdfBytes, pdfMeta)),
+  );
 
   await check('unauthenticated CANNOT write portal path', async () => {
     await assertFails(
