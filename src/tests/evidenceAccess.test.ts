@@ -108,6 +108,7 @@ function deps(overrides: Partial<EvidenceDeps> = {}): EvidenceDeps {
       }
       return { contentType: 'application/pdf', size: 1200, generation: '1' };
     }),
+    clearDownloadToken: vi.fn(async () => undefined),
     writeTrustRecord: vi.fn(async (_id, storagePath, record) => ({ ...record, storagePath })),
     signReadUrl: vi.fn(async () => 'https://signed.example/tmp'),
     runAssessmentTransaction: vi.fn(async (_id, updater) => updater({
@@ -234,6 +235,41 @@ describe('POST evidence-validate authorization', () => {
     expect(written.contentType).toBe('application/pdf');
     expect(written.sizeBytes).toBe(1200);
     expect(written.state).toBe('scan_pending');
+    expect(d.clearDownloadToken).toHaveBeenCalledWith(path, '1');
+    const clearOrder = (d.clearDownloadToken as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    const writeOrder = (d.writeTrustRecord as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    expect(clearOrder).toBeLessThan(writeOrder);
+  });
+
+  it('fails closed when the observed generation cannot be pinned', async () => {
+    const d = deps({
+      getStorageMetadata: vi.fn(async () => ({ contentType: 'application/pdf', size: 1200 })),
+    });
+    const res = mockRes();
+    await handlePortalValidate(
+      req({ token: 'portal-a', body: { assessmentId: 'asmA', storagePath: path } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBe(409);
+    expect(d.clearDownloadToken).not.toHaveBeenCalled();
+    expect(d.writeTrustRecord).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when download-token removal errors and does not record trust', async () => {
+    const d = deps({
+      clearDownloadToken: vi.fn(async () => {
+        throw new Error('metadata precondition failed');
+      }),
+    });
+    const res = mockRes();
+    await handlePortalValidate(
+      req({ token: 'portal-a', body: { assessmentId: 'asmA', storagePath: path } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBe(503);
+    expect(d.writeTrustRecord).not.toHaveBeenCalled();
   });
 
   it('rejects validation after the portal is closed', async () => {

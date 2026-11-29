@@ -53,15 +53,13 @@ service firebase.storage {
       return request.auth.token.portalAssessmentId == assessmentId;
     }
 
-    // Portal evidence uploads (vendor portal session, scoped to its own assessment)
+    // Portal evidence uploads (vendor portal session, scoped to its own assessment).
+    // Client reads are denied. Vendor and reviewer downloads stay on the
+    // scan-gated server routes, which sign one current generation.
+    // The download-token metadata key is removed from the rules resource
+    // before evaluation, so a write rule cannot reject it.
     match /portal/{assessmentId}/{fileName} {
-      // Org members must not read portal objects via the client SDK; reviewer
-      // access is short-lived signed URLs from /api/org/evidence-download after
-      // an authoritative `clean` record. Portal self-read is only the matching
-      // open session (not a reviewer bypass).
-      allow read: if isSignedIn()
-        && isPortalSessionFor(assessmentId)
-        && isOpenPortalAssessment(assessmentId);
+      allow read: if false;
       allow write: if isSignedIn()
         && isPortalSessionFor(assessmentId)
         && isOpenPortalAssessment(assessmentId)
