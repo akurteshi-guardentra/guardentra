@@ -851,3 +851,13 @@ No Cloud SQL execution occurred. Fresh real fixture CI required after publicatio
 - Base: `release/rc-2026-10-08` at `caf27094`.
 - Deployment: **NOT DEPLOYED**. No code, rules, configuration, IAM, secret, or cloud change.
 - Rollback: revert the docs PR.
+
+
+## 2026-11-29 — #124 cleanup explicit-apply source checkpoint
+
+Codex implements owner Control Center item3 from RCba8e09d on separate branch
+fix/124-cleanup-explicit-apply. Existing script used destructive mode by default.
+New default/--dry-run are read-only; only --apply enables existing mutation
+sinks. Eleven synthetic-client/CLI tests pass; initial test-only typing inference
+was corrected before publication. No live cleanup, migration, rules, IAM, merge
+or deploy. #289 and Cursor's #291 are not modified. Exact CI/head bound in PR.
