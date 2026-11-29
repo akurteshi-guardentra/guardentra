@@ -209,13 +209,29 @@ async function main() {
         if (!/^[1-9][0-9]*$/.test(generation)) {
           throw new Error('emulator generation was not a decimal string');
         }
-        await file.setMetadata(
+        const beforeToken = meta.metadata && meta.metadata.firebaseStorageDownloadTokens;
+        const [patched] = await file.setMetadata(
           { metadata: { firebaseStorageDownloadTokens: null } },
           { ifGenerationMatch: generation },
         );
         const [after] = await file.getMetadata();
         if (String(after.generation) !== generation) {
           throw new Error('metadata clear changed the object generation');
+        }
+        const patchToken = patched && patched.metadata && patched.metadata.firebaseStorageDownloadTokens;
+        const afterToken = after.metadata && after.metadata.firebaseStorageDownloadTokens;
+        const present = (value) => value != null && String(value).length > 0;
+        // firebase-tools 15.35.0 metadata.js update() deletes a null custom key,
+        // then CloudStorageObjectMetadata writes downloadTokens back into this key.
+        // Do not print the value. Absence remains required; this readback does not meet it.
+        if (present(afterToken)) {
+          throw new Error(
+            'download-token metadata key still present after clear'
+            + `; beforePresent=${present(beforeToken)}`
+            + `; patchResponsePresent=${present(patchToken)}`
+            + `; readbackSameAsBefore=${present(beforeToken) && beforeToken === afterToken}`
+            + `; readbackIsLiteralNull=${afterToken === 'null'}`,
+          );
         }
       } finally {
         await deleteApp(adminApp);
