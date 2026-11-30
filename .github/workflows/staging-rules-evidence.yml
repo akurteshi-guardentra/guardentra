@@ -39,7 +39,7 @@ jobs:
           TOKEN="$(gcloud auth print-access-token)"
           get() { curl --silent --show-error --output "$2" --write-out '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Accept: application/json" "$1"; }
           code="$(get "$API/projects/$TARGET_PROJECT/releases?pageSize=50" "$RUNNER_TEMP/releases.json")"
-          if [ "$code" != "200" ]; then echo "RULES_API_READ=REFUSED_HTTP_$code"; echo "### Staging rules evidence: REFUSED (HTTP $code)" >> "$GITHUB_STEP_SUMMARY"; exit 3; fi
+          if [ "$code" != "200" ]; then reason="$(jq -r '(.error.status // "") + ": " + (.error.message // "")' "$RUNNER_TEMP/releases.json" 2>/dev/null | head -c 300)"; echo "RULES_API_READ=REFUSED_HTTP_$code $reason"; echo "### Staging rules evidence: REFUSED (HTTP $code) $reason" >> "$GITHUB_STEP_SUMMARY"; exit 3; fi
           echo "RULES_API_READ=PASS"
           {
             echo "### Staging rules evidence"
