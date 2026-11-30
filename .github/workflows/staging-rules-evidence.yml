@@ -62,8 +62,9 @@ jobs:
             upd="$(jq -r --arg n "$rel" '.releases[] | select(.name==$n) | .updateTime' "$RUNNER_TEMP/releases.json")"
             code="$(get "$API/$rs" "$RUNNER_TEMP/ruleset.json")"
             if [ "$code" != "200" ]; then echo "RULESET_READ=REFUSED_HTTP_$code for $relid"; overall=UNKNOWN; echo "| $relid | ${rs##*/} | $upd | $file | REFUSED HTTP $code |" >> "$GITHUB_STEP_SUMMARY"; continue; fi
-            jq -r '.source.files[0].content' "$RUNNER_TEMP/ruleset.json" | tr -d '\r' > "$RUNNER_TEMP/active.rules"
-            tr -d '\r' < "$file" > "$RUNNER_TEMP/repo.rules"
+            # Normalize line endings and trailing newlines so only real content differences count.
+            printf '%s\n' "$(jq -j '.source.files[0].content' "$RUNNER_TEMP/ruleset.json" | tr -d '\r')" > "$RUNNER_TEMP/active.rules"
+            printf '%s\n' "$(tr -d '\r' < "$file")" > "$RUNNER_TEMP/repo.rules"
             a="$(sha256sum "$RUNNER_TEMP/active.rules" | cut -c1-12)"; b="$(sha256sum "$RUNNER_TEMP/repo.rules" | cut -c1-12)"
             if cmp -s "$RUNNER_TEMP/active.rules" "$RUNNER_TEMP/repo.rules"; then res=MATCH; else res=MISMATCH; overall=MISMATCH; fi
             echo "RULES_COMPARE $relid active=$a repo=$b updated=$upd result=$res"
