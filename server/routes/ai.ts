@@ -11,10 +11,15 @@ import {
   geminiGenerateRequest,
   isGeminiTimeoutError,
 } from '../lib/geminiDeadline';
+import { requireClaimedInviteSeat } from '../middleware/requireClaimedInviteSeat.ts';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth';
 
 const router = Router();
+
+// Before the rate limiter and every handler. requireFirebaseAuth has already
+// attached the verified token when this router is mounted from server.ts.
+router.use(requireClaimedInviteSeat);
 
 /**
  * Canned responses exist for local demos only. In staging/production a canned

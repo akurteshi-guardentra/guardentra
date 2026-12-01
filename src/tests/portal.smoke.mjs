@@ -147,7 +147,7 @@ const paths = [
   'orgs/smoke-org/vendors/smoke-vendor/evidence/' + stamp,
 ];
 await expectAllow('upload evidence to own portal path', () => uploadBytes(ref(storage, paths[0]), payload, metadata));
-await expectAllow('read back own uploaded evidence', () => getDownloadURL(ref(storage, paths[0])));
+await expectDeny('client download URL for own uploaded evidence', () => getDownloadURL(ref(storage, paths[0])));
 await expectDeny('upload to CLOSED/unknown assessment portal path', () => uploadBytes(ref(storage, paths[1]), payload, metadata));
 await expectDeny('upload to DIFFERENT also-OPEN assessment portal path', () => uploadBytes(ref(storage, paths[2]), payload, metadata));
 await expectDeny('write to legacy org evidence path', () => uploadBytes(ref(storage, paths[3]), payload, metadata));
