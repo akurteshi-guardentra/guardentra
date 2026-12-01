@@ -92,7 +92,8 @@ describe('#210 portal principals cannot use organization AI', () => {
     const result = await dispatch('/generate', { uid: 'synthetic-member' }, { prompt: 'synthetic prompt' });
     expect(result.status).toBe(200);
     expect(result.body.text).toBe('synthetic model result');
-    expect(boundary.profileRead).toHaveBeenCalledOnce();
+    // The claimed-invite check and the /generate organization cap each read users/{uid}.
+    expect(boundary.profileRead).toHaveBeenCalledTimes(2);
     expect(boundary.generate).toHaveBeenCalledOnce();
   });
 
