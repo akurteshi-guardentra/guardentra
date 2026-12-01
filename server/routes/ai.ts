@@ -1211,8 +1211,8 @@ router.post('/analyze-emails', async (req, res) => {
 });
 
 /**
- * Evidence-assisted answer proposals for Vendor Portal.
- * Returns suggested Yes/No/Partially/N/A with a citation; vendor must Accept/Edit/Reject.
+ * Evidence-assisted answer suggestions for the vendor portal.
+ * Uses the same model fallback chain as /generate. The vendor must Accept/Edit/Reject.
  */
 router.post('/propose-answers', async (req, res) => {
   const { questions, evidenceFileNames, vendorName, assessmentId: rawAssessmentId } = req.body || {};
@@ -1286,9 +1286,8 @@ Propose answers ONLY when evidence filenames make a Yes/compliant answer plausib
 Return JSON { "proposals": [ { "questionId", "proposedAnswer", "citation", "confidence" (0-1), "sourceFileName" } ] }.
 proposedAnswer must be one of each question's options. citation must mention a file name and brief reason.`;
 
-    const response = await ai!.models.generateContent({
-      model: 'gemini-2.0-flash',
-      contents: prompt,
+    const response = await generateWithModelFallback({
+      prompt,
       config: { responseMimeType: 'application/json' },
     });
     try {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import type { Request, Response } from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeTrustMapKey } from '../lib/vendor/evidenceTrust';
 
 const boundary = vi.hoisted(() => ({
   generate: vi.fn(),
@@ -115,5 +116,49 @@ describe('#210 portal principals cannot use organization AI', () => {
     expect(result.status).toBe(403);
     expect(boundary.assessmentRead).not.toHaveBeenCalled();
     expect(boundary.generate).not.toHaveBeenCalled();
+  });
+
+  it('suggests answers through the model fallback chain, not gemini-2.0-flash', async () => {
+    const storagePath = 'portal/synthetic-assessment/soc2.pdf';
+    boundary.assessmentRead.mockResolvedValue({
+      exists: true,
+      data: () => ({
+        evidenceByQuestion: {
+          q1: [{ fileName: 'soc2.pdf', storagePath }],
+        },
+        evidenceTrustByStoragePath: {
+          [encodeTrustMapKey(storagePath)]: { state: 'clean' },
+        },
+      }),
+    });
+    boundary.generate
+      .mockRejectedValueOnce(Object.assign(new Error('model is not found'), { status: 404 }))
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          proposals: [{
+            questionId: 'q1',
+            proposedAnswer: 'Yes',
+            citation: 'soc2.pdf supports the control',
+            confidence: 0.8,
+            sourceFileName: 'soc2.pdf',
+          }],
+        }),
+      });
+
+    const result = await dispatch('/propose-answers', portal, {
+      assessmentId: portal.portalAssessmentId,
+      vendorName: 'Synthetic Vendor',
+      evidenceFileNames: ['soc2.pdf'],
+      questions: [{ id: 'q1', question: 'Is MFA required?', options: ['Yes', 'No'] }],
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.body.proposals).toEqual([
+      expect.objectContaining({ questionId: 'q1', proposedAnswer: 'Yes' }),
+    ]);
+    expect(boundary.generate.mock.calls.map((call) => call[0].model)).toEqual([
+      'gemini-3.5-flash',
+      'gemini-3.6-flash',
+    ]);
   });
 });
