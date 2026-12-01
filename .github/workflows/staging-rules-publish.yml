@@ -1,0 +1,87 @@
+name: Staging Rules Publish
+
+# Owner-approved (board w16, 30 Nov / 1 Dec): publishes firestore.rules and storage.rules exactly as in
+# release candidate 36c80b5 to guardentra-staging ONLY, then reads them back and compares.
+# Production (guardentra-prod) and every other project are refused by the guard below.
+on:
+  push:
+    branches: [claude/staging-rules-publish]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: staging-rules-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-staging-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET_PROJECT: guardentra-staging
+      STORAGE_RELEASE: firebase.storage/guardentra-staging.firebasestorage.app
+      RC_SHA: 36c80b5210e64a8a04fc1f9e8be5abc9e6a3fa53
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 36c80b5210e64a8a04fc1f9e8be5abc9e6a3fa53
+
+      - name: Guard - staging only
+        run: |
+          test "$TARGET_PROJECT" = "guardentra-staging" || { echo "Refusing: only guardentra-staging is allowed"; exit 1; }
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/${{ vars.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: github-actions-ci@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Publish RC rules to guardentra-staging and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          API="https://firebaserules.googleapis.com/v1"
+          TOKEN="$(gcloud auth print-access-token)"
+          call() { curl --silent --show-error --output "$RUNNER_TEMP/resp.json" --write-out '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$2" ${3:+--data-binary "@$3"}; }
+          reason() { jq -r '(.error.status // "") + ": " + (.error.message // "")' "$RUNNER_TEMP/resp.json" 2>/dev/null | head -c 300; }
+          echo "### Staging rules publish (RC \`$RC_SHA\` → \`$TARGET_PROJECT\`)" >> "$GITHUB_STEP_SUMMARY"
+          publish() {
+            local release="$1" file="$2"
+            jq -n --arg n "$file" --rawfile c "$file" '{source:{files:[{name:$n, content:$c}]}}' > "$RUNNER_TEMP/ruleset.json"
+            code="$(call POST "$API/projects/$TARGET_PROJECT/rulesets" "$RUNNER_TEMP/ruleset.json")"
+            [ "$code" = "200" ] || { echo "RULESET_CREATE=REFUSED_HTTP_$code $(reason)"; exit 3; }
+            rs="$(jq -r '.name' "$RUNNER_TEMP/resp.json")"
+            jq -n --arg n "projects/$TARGET_PROJECT/releases/$release" --arg r "$rs" '{release:{name:$n, rulesetName:$r}}' > "$RUNNER_TEMP/release.json"
+            code="$(call PATCH "$API/projects/$TARGET_PROJECT/releases/$release" "$RUNNER_TEMP/release.json")"
+            [ "$code" = "200" ] || { echo "RELEASE_UPDATE=REFUSED_HTTP_$code $(reason) for $release"; exit 3; }
+            upd="$(jq -r '.updateTime' "$RUNNER_TEMP/resp.json")"
+            echo "RULES_PUBLISHED $release ruleset=${rs##*/} at=$upd"
+            echo "- Published \`$file\` → \`$release\` as ruleset \`${rs##*/}\` at $upd" >> "$GITHUB_STEP_SUMMARY"
+          }
+          publish cloud.firestore firestore.rules
+          publish "$STORAGE_RELEASE" storage.rules
+          # Read back and compare (same normalization as Staging Rules Evidence)
+          overall=MATCH
+          for pair in "cloud.firestore:firestore.rules" "$STORAGE_RELEASE:storage.rules"; do
+            rel="${pair%%:*}"; file="${pair##*:}"
+            code="$(call GET "$API/projects/$TARGET_PROJECT/releases/$rel")"; [ "$code" = "200" ] || { echo "READBACK=REFUSED_HTTP_$code"; exit 3; }
+            rs="$(jq -r '.rulesetName' "$RUNNER_TEMP/resp.json")"
+            code="$(call GET "$API/$rs")"; [ "$code" = "200" ] || { echo "READBACK=REFUSED_HTTP_$code"; exit 3; }
+            printf '%s\n' "$(jq -j '.source.files[0].content' "$RUNNER_TEMP/resp.json" | tr -d '\r')" > "$RUNNER_TEMP/active.rules"
+            printf '%s\n' "$(tr -d '\r' < "$file")" > "$RUNNER_TEMP/repo.rules"
+            if cmp -s "$RUNNER_TEMP/active.rules" "$RUNNER_TEMP/repo.rules"; then res=MATCH; else res=MISMATCH; overall=MISMATCH; fi
+            echo "RULES_COMPARE $rel result=$res"
+            echo "- Read back \`$rel\`: **$res**" >> "$GITHUB_STEP_SUMMARY"
+          done
+          unset TOKEN
+          echo "STAGING_RULES_OVERALL=$overall"
+          [ "$overall" = MATCH ]
+
+      - name: Remove temporary files
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP"/resp.json "$RUNNER_TEMP"/ruleset.json "$RUNNER_TEMP"/release.json "$RUNNER_TEMP"/active.rules "$RUNNER_TEMP"/repo.rules
