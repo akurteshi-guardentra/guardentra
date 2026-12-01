@@ -495,7 +495,7 @@ export function VendorPortal() {
     const files = trustedEvidenceFileNames(evidence[currentQuestion.id] || []);
     if (!files.length) {
       setUploadError(
-        'AI proposals require authoritative trusted evidence. No malware scanner is configured, so uploaded files stay untrusted.'
+        'AI suggestions require authoritative trusted evidence. No malware scanner is configured, so uploaded files stay untrusted.'
       );
       return;
     }
@@ -534,7 +534,7 @@ export function VendorPortal() {
         }>;
       };
       const raw = body.proposals?.[0];
-      if (!raw) throw new Error('No proposal returned');
+      if (!raw) throw new Error('No AI suggestion returned');
       const proposal: AnswerProposal = {
         questionId: currentQuestion.id,
         proposedAnswer: raw.proposedAnswer,
@@ -561,7 +561,7 @@ export function VendorPortal() {
         });
       }
     } catch (err: any) {
-      setUploadError(err?.message || 'Could not propose answers from evidence.');
+      setUploadError(err?.message || 'Could not suggest an answer from evidence.');
     } finally {
       setProposing(false);
     }
@@ -605,7 +605,7 @@ export function VendorPortal() {
     const missing = questions.filter((q) => q.required && !isAnswered(effective[q.id]));
     if (missing.length) {
       setUploadError(
-        `Answer all required questions (${missing.length} remaining). Unconfirmed AI proposals do not count.`
+        `Answer all required questions (${missing.length} remaining). Unconfirmed AI suggestions do not count.`
       );
       return;
     }
@@ -1141,11 +1141,11 @@ export function VendorPortal() {
                   onClick={() => void proposeFromEvidence()}
                   className="mt-3 text-xs font-medium text-primary hover:underline disabled:text-slate-600"
                 >
-                  {proposing ? 'Proposing from evidence…' : 'AI propose answer from uploaded evidence'}
+                  {proposing ? 'Suggesting from evidence…' : 'AI suggestion from uploaded evidence'}
                 </button>
                 {proposals[currentQuestion.id]?.status === 'proposed' && (
                   <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-100">
-                    <p className="font-medium">AI proposal (not counted until confirmed)</p>
+                    <p className="font-medium">AI suggestion (not counted until confirmed)</p>
                     <p className="mt-1">
                       Answer: <span className="text-white">{String(proposals[currentQuestion.id].proposedAnswer)}</span>
                     </p>
@@ -1283,7 +1283,7 @@ export function VendorPortal() {
             </div>
           )}
           <p className="text-center text-xs text-slate-400">
-            Progress saves automatically · Unconfirmed AI proposals do not count as complete
+            Progress saves automatically · Unconfirmed AI suggestions do not count as complete
           </p>
         </main>
       </div>

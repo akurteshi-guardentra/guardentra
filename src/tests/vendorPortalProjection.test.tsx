@@ -76,6 +76,25 @@ describe('#124 portal consumes safe projected data', () => {
     expect(screen.getByPlaceholderText('Explain controls, exceptions, or compensating measures…')).toHaveValue('Saved vendor context');
     expect(getDoc).not.toHaveBeenCalled();
   });
+  it('labels an unconfirmed answer as an AI suggestion', async () => {
+    boundary.assessment = {
+      ...editable(),
+      answerProposals: {
+        q1: {
+          questionId: 'q1',
+          proposedAnswer: 'Yes',
+          citation: 'policy.pdf supports MFA',
+          status: 'proposed',
+          proposedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    };
+    page();
+    expect(await screen.findByText('AI suggestion (not counted until confirmed)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'AI suggestion from uploaded evidence' })).toBeInTheDocument();
+    expect(screen.getByText('Progress saves automatically · Unconfirmed AI suggestions do not count as complete')).toBeInTheDocument();
+    expect(screen.queryByText(/AI proposal/)).toBeNull();
+  });
   it('downloads a receipt without inventing a missing historical submission time', async () => {
     delete boundary.assessment.completedAt;
     let receipt = '';
