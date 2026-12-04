@@ -851,3 +851,17 @@ No Cloud SQL execution occurred. Fresh real fixture CI required after publicatio
 - Base: `release/rc-2026-10-08` at `caf27094`.
 - Deployment: **NOT DEPLOYED**. No code, rules, configuration, IAM, secret, or cloud change.
 - Rollback: revert the docs PR.
+
+## 2026-12-04 — Owner-approved triage: 5 issues and 5 PRs closed (no code change)
+
+- Authorization: the owner instructed in chat on 4 Dec: "triage and close" for PRs; for issues, close those already done with evidence and fix the rest. Product confirmation was requested from ChatGPT in #all-guardentra the same day.
+- Issues closed as completed, verified on RC `36c80b5210e64a8a04fc1f9e8be5abc9e6a3fa53`, with evidence on each issue:
+  - #176: release identity on /api/health (`server/lib/releaseIdentity.ts` L41).
+  - #150: audit spine fails closed without its database (`server/lib/audit/pool.ts` L48).
+  - #191: staging email consumer active; mail acceptance run 46984408855 passed, and the owner confirmed inbox receipt (#72).
+  - #142: server fails closed on a missing or mismatched bucket or project (`server/lib/adminConfig.ts` L140, `server/lib/regionRouter.ts` L49).
+  - #130: remaining `guardentra-7f582` helpers quarantined with legacy headers (`scripts/phase2-auth-gcloud.ps1`, `scripts/bastion-prove2.sh`).
+- PRs closed, unmerged and reopenable: #294 (read-only rules evidence; job done, staging rules MATCH on 1 Dec); duplicates #267 and #283 (of #272), #284 (of #269), #286 (of #274).
+- Finding: none of the open rules and Stripe/AI gate PRs (#272, #269, #274, #273, #276–#281, #285) are in RC `36c80b5`. Pre-GO or post-release placement was handed to ChatGPT.
+- Deployment: **NOT DEPLOYED**. No code, rules, configuration, IAM, secret or cloud change.
+- Rollback: reopen the listed issues or PRs.
