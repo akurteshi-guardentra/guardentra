@@ -45,5 +45,12 @@ export default defineConfig({
       retries: 0,
       use: { ...devices['Desktop Chrome'], userAgent: UA },
     },
+    {
+      // #74 audit spine verify + export on staging. Manual dispatch only.
+      name: 'audit',
+      testDir: './tests/audit',
+      retries: 0,
+      use: { ...devices['Desktop Chrome'], userAgent: UA },
+    },
   ],
 });
