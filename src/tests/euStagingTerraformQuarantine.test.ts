@@ -6,6 +6,15 @@ const root = resolve(process.cwd(), 'infra/envs/eu-staging');
 const example = readFileSync(resolve(root, 'terraform.tfvars.example'), 'utf8');
 const main = readFileSync(resolve(root, 'main.tf'), 'utf8');
 
+function variableBlock(source: string, name: string): string {
+  const marker = `variable "${name}"`;
+  const start = source.indexOf(marker);
+  if (start < 0) throw new Error(`missing ${marker}`);
+  const rest = source.slice(start + marker.length);
+  const next = rest.search(/\n(?:variable|module|check|locals|resource|data|output|provider) /);
+  return next === -1 ? source.slice(start) : source.slice(start, start + marker.length + next);
+}
+
 describe('#134 historical EU-staging Terraform fail-closed', () => {
   it('does not publish a legacy project or service account as a copyable default', () => {
     expect(example).not.toMatch(/project_id\s*=\s*"guardentra-7f582"/);
@@ -25,9 +34,31 @@ describe('#134 historical EU-staging Terraform fail-closed', () => {
   });
 
   it('keeps VPC and Cloud SQL off unless a later packet turns them on', () => {
-    expect(main).toMatch(/variable "enable_vpc"[\s\S]*default\s*=\s*false/);
-    expect(main).toMatch(/variable "enable_cloud_sql"[\s\S]*default\s*=\s*false/);
+    for (const name of ['enable_vpc', 'enable_cloud_sql']) {
+      const block = variableBlock(main, name);
+      expect(block).toContain(`variable "${name}"`);
+      expect(block).toMatch(/default\s*=\s*false/);
+      expect(block).not.toMatch(/default\s*=\s*true/);
+    }
     expect(example).toMatch(/enable_vpc\s*=\s*false/);
     expect(example).toMatch(/enable_cloud_sql\s*=\s*false/);
+  });
+
+  it('does not treat a later false default as the vpc default', () => {
+    const fixture = `
+variable "enable_vpc" {
+  type    = bool
+  default = true
+}
+
+variable "enable_cloud_sql" {
+  type    = bool
+  default = false
+}
+`;
+    const vpc = variableBlock(fixture, 'enable_vpc');
+    expect(vpc).toMatch(/default\s*=\s*true/);
+    expect(vpc).not.toMatch(/default\s*=\s*false/);
+    expect(variableBlock(fixture, 'enable_cloud_sql')).toMatch(/default\s*=\s*false/);
   });
 });
