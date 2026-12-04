@@ -1,3 +1,8 @@
+# Historical EU root. Not current staging or production authority (#134, #116, #126).
+# Plan/apply is refused for legacy project guardentra-7f582 and without change_packet_id.
+# Do not treat a filled example as approval to apply, and do not point this root at
+# guardentra-staging or guardentra-prod by substitution.
+#
 # Phase 2 starter — EU staging environment root module.
 # Deliberately provisions ONLY Secret Manager for now (plan §13 Week 0 step 5).
 # Cloud SQL is added here in Week 2, not before — the point of this first PR
@@ -23,8 +28,13 @@ provider "google" {
 }
 
 variable "project_id" {
-  description = "The EU staging Firebase/GCP project id"
+  description = "Explicit GCP project for this historical EU root. Never the legacy project. Supply it only from a fresh issue-bound packet after #116 inventory. Do not default this to a named staging or production project."
   type        = string
+
+  validation {
+    condition     = length(trimspace(var.project_id)) > 0 && !can(regex("guardentra-7f582", var.project_id))
+    error_message = "project_id must be a non-empty project from a fresh execution packet and must not be legacy guardentra-7f582."
+  }
 }
 
 variable "region" {
@@ -32,8 +42,32 @@ variable "region" {
 }
 
 variable "backend_service_account_email" {
-  description = "EU staging App Hosting backend's service account email"
+  description = "App Hosting runtime service account for the explicit target project. Must not be a legacy-project service account."
   type        = string
+
+  validation {
+    condition     = length(trimspace(var.backend_service_account_email)) > 0 && !can(regex("guardentra-7f582", var.backend_service_account_email))
+    error_message = "backend_service_account_email must be non-empty and must not reference legacy guardentra-7f582."
+  }
+}
+
+variable "change_packet_id" {
+  description = "Issue or change-packet id that authorizes plan/apply of this historical root. Required, and not a substitute for a separate execution approval."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.change_packet_id)) > 0
+    error_message = "change_packet_id is required. Plan/apply needs a fresh issue-bound execution packet."
+  }
+}
+
+# Referenced execution gate. Variable validation already rejects an empty packet;
+# this check keeps the id in the plan graph so a blank packet cannot be ignored.
+check "issue_bound_packet" {
+  assert {
+    condition     = length(trimspace(var.change_packet_id)) > 0
+    error_message = "change_packet_id is required before this historical root can be planned."
+  }
 }
 
 module "secrets" {
