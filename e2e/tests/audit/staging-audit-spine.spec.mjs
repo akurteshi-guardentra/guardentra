@@ -6,6 +6,7 @@
  * Writes on staging: one "audit.chain_verified" event (emitted by the app itself).
  * Logs only counts, sequence numbers and event types, never payloads or user data.
  */
+import { readFileSync } from 'node:fs';
 import { test, expect } from '../../lib/fixtures.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
@@ -39,10 +40,18 @@ test('A1 Audit chain verifies and the trail exports', async ({ page }) => {
   expect(v.ok).toBe(true);
   expect(Number(v.checked || 0)).toBeGreaterThan(0);
 
+  // The app fetches the export and saves it as a file download; read that file.
   const exportRes = page.waitForResponse((r) => r.url().includes('/api/audit/export'), { timeout: 45_000 });
+  const download = page.waitForEvent('download', { timeout: 45_000 });
   await card.getByRole('button', { name: 'Export JSON' }).click();
   const er = await exportRes;
-  const body = await er.json().catch(() => ({}));
+  const file = await (await download).path();
+  let body = {};
+  try {
+    body = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    console.log(`AUDIT_EXPORT parse_error=${String(err?.message || err).slice(0, 120)}`);
+  }
   const events = Array.isArray(body.events) ? body.events : [];
   const types = {};
   for (const e of events) {
