@@ -611,3 +611,12 @@ The correction maps those journal ids at `emitAuditIntent()` only, version `mat-
 This is a repository checkpoint on `fix/audit-material-event-id-201` from `release/rc-2026-10-08` at `bddba6628c2649588a1af96ecefb5cda1144262b`. It is not #74 acceptance, not a staging connection, and not deployed. The exact head SHA is the draft PR head.
 
 Review 5535158630 on that first head required two corrections, still inside the same draft: a pre-PR UUID outbox envelope retries without being rewritten, and the worker rejects a mismatched tenant or source before it acknowledges the row or writes a chain link. Migrations remain unchanged. Not deployed.
+
+## 2026-12-04 — Issue and PR triage checkpoint (not deployed)
+
+- Open GuardEntra issues 55 → 51 (closed with evidence and confirmed by ChatGPT: #176, #150, #142, #130; #191 reopened on 5 Dec). Open PRs 30 → 25 (closed: #294, #267, #283, #284, #286).
+- Release evidence on RC `36c80b5` (staging): #72 mail delivery PASS (run 46984408855, owner inbox receipt); #74 audit verify/export PASS (run 47303548276, 9 chain links, no break); #73 scanner queue RUNNING but no verdict yet; it needs the #124 journey uploads.
+- ChatGPT 4 Dec: NO-GO until a qualified recovery build exists (`5407219` is not a safe rollback target).
+- Burn-down queues: Cursor 21 issues (verify-or-fix, one at a time), ChatGPT decisions and docs, Claude #124 journey. Details are in #all-guardentra.
+- Deployment: **NOT DEPLOYED**.
+
