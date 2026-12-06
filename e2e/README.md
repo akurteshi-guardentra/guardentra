@@ -9,7 +9,7 @@ Kept in its own package (Playwright 1.56.1, same as the PC harness) so the app's
 |---|---|---|---|
 | `smoke` (S1-S12) | staging, prod | `/api/health` environment, project and `sourceSha`; unknown `/api` is JSON 404; security headers; `security.txt`; CORS (foreign origin refused, app origin allowed); bundle isolation; landing and `/login` render with no errors; signed-out `/dashboard` goes to `/login`; a bogus portal link is refused | No. GET requests and signed-out page loads only |
 | `regression` (R1-R5) | staging only | Signs in as one fixed synthetic staging admin and opens dashboard, vendors, assessments, triage and settings. Fails on runtime errors, "Missing or insufficient permissions" or an error panel | No. It clicks nothing that creates, sends or saves |
-| `journey` (planned) | staging only | Full #124 journey A1-A17, self-cleaning. To be ported from the PC harness (`e2e124-20261101b`, s01-s14) | Yes, synthetic data, deleted at the end |
+| `journey` | staging only, manual | #124 steps on SHA `36c80b5`. One synthetic vendor and one invite to an `@guardentra.com` address. `workflow_dispatch` of Staging journey 124. Inbox receipt stays owner-observed | Yes. It does not delete existing rows |
 
 **Bundle isolation** reads the inlined `VITE_FIREBASE_*` values in every chunk, in any quote style
 including backtick template literals, and strips a trailing `\r\n`. A bare `guardentra-staging` or

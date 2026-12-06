@@ -45,5 +45,13 @@ export default defineConfig({
       retries: 0,
       use: { ...devices['Desktop Chrome'], userAgent: UA },
     },
+    {
+      // #124 journey. Writes one vendor and sends one invite. Manual dispatch only.
+      name: 'journey',
+      testDir: './tests/journey',
+      retries: 0,
+      timeout: 20 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA },
+    },
   ],
 });
