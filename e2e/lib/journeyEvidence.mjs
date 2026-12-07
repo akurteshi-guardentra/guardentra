@@ -15,7 +15,7 @@ export const JOURNEY_STEPS = Object.freeze({
   '10': 'Quarantine verdict for the uploaded scanner fixture',
   '11': 'Vendor submission accepted',
   '12': 'Bounded conditional decision recorded',
-  '13': 'Final decision PDF downloaded',
+  '13': 'Final decision packet printed to PDF in browser',
   '14': 'Current-run audit events and durable chain',
   '15': 'Exact recorded decision survives admin re-login',
   '16': 'Pinned staging health after the journey',

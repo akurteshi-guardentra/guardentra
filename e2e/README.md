@@ -18,7 +18,9 @@ and cleanup require separate private evidence. The test enters the matching port
 path in an isolated browser context; it does not read the inbox. Collect terminal
 mail/scan and audit evidence before cleanup. Never use public Actions output to
 transfer invite links or raw fixture IDs. A blocked or partial attempt is not a
-reason to resend or delete fixtures from another run.
+reason to resend or delete fixtures from another run. Step 13 checks the final
+decision in the actual Print / Save as PDF window and renders a PDF in memory.
+It does not save or publish the packet.
 
 **Bundle isolation** reads the inlined `VITE_FIREBASE_*` values in every chunk, in any quote style
 including backtick template literals, and strips a trailing `\r\n`. A bare `guardentra-staging` or

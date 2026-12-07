@@ -5,8 +5,9 @@
  * existing rows. Hosted mail, scanner and audit confirmations require private readback.
  * Public output is limited to fixed labels, states and commit SHAs.
  */
-import { closeSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { test, expect } from '../../lib/fixtures.mjs';
+import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun, PINNED_JOURNEY_SHA } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
 import { cleanPdfBytes, eicarPdfBytes } from '../../lib/journeyFixtures.mjs';
@@ -255,20 +256,9 @@ test('J1 #124 staging journey on the pinned release', async ({ page, browser, ta
     mark('12', 'PASS');
     phase = '13';
 
-    const [file] = await Promise.all([
-      page.waitForEvent('download', { timeout: 30_000 }),
-      page.getByRole('button', { name: 'Download decision PDF', exact: true }).click(),
-    ]);
-    if (await file.failure() || !file.suggestedFilename().endsWith('.pdf')) mark('13', 'FAIL');
-    const header = Buffer.alloc(5);
-    const fd = openSync(await file.path(), 'r');
-    try {
-      if (readSync(fd, header, 0, header.length, 0) !== header.length || header.toString() !== '%PDF-') {
-        mark('13', 'FAIL');
-      }
-    } finally {
-      closeSync(fd);
-    }
+    await expectFinalDecisionPacket(page, {
+      vendorName, notes: decisionNotes, owner: decisionOwner, dueDate,
+    });
     mark('13', 'PASS');
 
     mark('14', 'EXTERNAL');
