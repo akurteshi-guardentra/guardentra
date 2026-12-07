@@ -9,7 +9,16 @@ Kept in its own package (Playwright 1.56.1, same as the PC harness) so the app's
 |---|---|---|---|
 | `smoke` (S1-S12) | staging, prod | `/api/health` environment, project and `sourceSha`; unknown `/api` is JSON 404; security headers; `security.txt`; CORS (foreign origin refused, app origin allowed); bundle isolation; landing and `/login` render with no errors; signed-out `/dashboard` goes to `/login`; a bogus portal link is refused | No. GET requests and signed-out page loads only |
 | `regression` (R1-R5) | staging only | Signs in as one fixed synthetic staging admin and opens dashboard, vendors, assessments, triage and settings. Fails on runtime errors, "Missing or insufficient permissions" or an error panel | No. It clicks nothing that creates, sends or saves |
-| `journey` | staging only, manual | #124 steps on SHA `36c80b5`. One synthetic vendor and one invite to an `@guardentra.com` address. `workflow_dispatch` of Staging journey 124. Inbox receipt stays owner-observed | Yes. It does not delete existing rows |
+| `journey` | staging only, manual | #124 steps on SHA `36c80b5`. One synthetic vendor and one queued invite to a controlled `@guardentra.com` address. Post-release QA, suite `journey`, requires the approved staging execution route. | Yes. Cleanup is separately scoped to the run. |
+
+The #124 summary separates workflow and hosted app SHAs. Automated completion is
+not #124 acceptance: provider and inbox receipt, the received invitation link,
+stored verdicts for the two exact upload generations, current-run durable audit,
+and cleanup require separate private evidence. The test enters the matching portal
+path in an isolated browser context; it does not read the inbox. Collect terminal
+mail/scan and audit evidence before cleanup. Never use public Actions output to
+transfer invite links or raw fixture IDs. A blocked or partial attempt is not a
+reason to resend or delete fixtures from another run.
 
 **Bundle isolation** reads the inlined `VITE_FIREBASE_*` values in every chunk, in any quote style
 including backtick template literals, and strips a trailing `\r\n`. A bare `guardentra-staging` or

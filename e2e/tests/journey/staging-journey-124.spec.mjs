@@ -2,39 +2,65 @@
  * #124 staging journey, manual dispatch only.
  * One synthetic vendor, one assessment invite to E2E_MAIL_TO (@guardentra.com).
  * Writes on staging. Does not deploy, does not touch production, and does not delete
- * existing rows. Inbox receipt is recorded BLOCKED: this job cannot read a mailbox.
- * Logs statuses, ids, and counts only. No address, token, or file bytes.
+ * existing rows. Hosted mail, scanner and audit confirmations require private readback.
+ * Public output is limited to fixed labels, states and commit SHAs.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun, PINNED_JOURNEY_SHA } from '../../lib/journeyGuard.mjs';
+import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
 import { cleanPdfBytes, eicarPdfBytes } from '../../lib/journeyFixtures.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
-const steps = [];
+const decisionNotes = 'Synthetic journey residual risk. No customer data.';
+const decisionOwner = 'E2E Journey';
+const questionCounter = /Question [1-9]\d* of [1-9]\d*/;
 
-function record(id, name, status, detail) {
-  const safe = String(detail || '').replace(/[A-Z0-9._%+-]+@guardentra\.com/gi, '[mailbox]');
-  steps.push({ id, name, status, detail: safe });
-  console.log(`STEP ${id} ${status} ${name} ${safe}`);
-  if (status === 'FAIL') throw new Error(`${id} ${name}: ${safe}`);
+function record(steps, id, status) {
+  steps.push({ id, status });
+  console.log(`STEP ${id} ${status} ${JOURNEY_STEPS[id]}`);
+  if (status === 'FAIL') throw new Error('Journey assertion failed.');
 }
 
-function writeEvidence(observedSha) {
+function writeEvidence(evidence) {
   mkdirSync('test-results', { recursive: true });
-  writeFileSync(
-    'test-results/journey-evidence.json',
-    JSON.stringify(
-      {
-        issue: 124,
-        pinnedSha: PINNED_JOURNEY_SHA,
-        observedSha: observedSha || null,
-        steps,
-      },
-      null,
-      2,
-    ),
+  writeFileSync('test-results/journey-evidence.json', JSON.stringify(evidence, null, 2));
+}
+
+async function startQuestionnaire(page) {
+  const intro = page.getByRole('button', { name: 'Start Questionnaire', exact: true });
+  const question = page.getByText(questionCounter);
+  await expect(intro.or(question).first()).toBeVisible({ timeout: 45_000 });
+  if (await intro.isVisible()) await intro.click();
+  await expect(question).toBeVisible();
+}
+
+function questionPanel(page) {
+  return page.getByRole('main').locator('h2').locator('..');
+}
+
+async function openReview(page, vendorName) {
+  await page.goto('/assessments');
+  await page.getByPlaceholder('Search assessments...').fill(vendorName);
+  await page.getByRole('row').filter({ hasText: vendorName }).click();
+}
+
+async function expectRecordedDecision(page, dueDate) {
+  await expect(page.getByRole('heading', { name: 'Decision recorded', exact: true })).toBeVisible();
+  const review = page.getByRole('heading', { name: 'Decision recorded', exact: true }).locator('..');
+  await expect(review.getByText('Conditionally approved', { exact: true })).toBeVisible();
+  await expect(review.getByText(decisionNotes, { exact: true })).toBeVisible();
+  await expect(review.getByText(decisionOwner, { exact: true })).toBeVisible();
+  await expect(review.getByText('Medium', { exact: true })).toBeVisible();
+  await expect(review.getByText(dueDate, { exact: true })).toBeVisible();
+}
+
+function waitForPost(page, baseURL, path) {
+  const expected = new URL(path, baseURL).href;
+  return page.waitForResponse(
+    (response) => response.url() === expected && response.request().method() === 'POST',
+    { timeout: 45_000 },
   );
 }
 
@@ -53,7 +79,7 @@ async function health(page) {
 }
 
 async function answerCurrent(page) {
-  const panel = page.locator('main').locator('div').filter({ has: page.locator('h2') }).first();
+  const panel = questionPanel(page);
   const yes = panel.getByRole('button', { name: 'Yes', exact: true });
   if (await yes.count()) {
     await yes.first().click();
@@ -70,14 +96,19 @@ async function upload(page, name, bytes) {
     mimeType: 'application/pdf',
     buffer: bytes,
   });
-  const row = page.locator('div').filter({ hasText: name }).last();
+  const row = page.getByRole('button', { name, exact: true }).locator('..');
   await expect(row).toBeVisible({ timeout: 60_000 });
   return row;
 }
 
-test('J1 #124 staging journey on the pinned release', async ({ page }) => {
+test('J1 #124 staging journey on the pinned release', async ({ page, browser, target }) => {
   test.setTimeout(20 * 60 * 1000);
+  const steps = [];
+  const mark = (id, status) => record(steps, id, status);
+  let phase = '16a';
   let observedSha = null;
+  let vendorContext;
+  let aborted = false;
   try {
     assertJourneyRun({
       target: process.env.E2E_TARGET,
@@ -85,166 +116,191 @@ test('J1 #124 staging journey on the pinned release', async ({ page }) => {
       mailTo: process.env.E2E_MAIL_TO,
     });
     if (!email || !password) {
-      record('1', 'sign in as the staging admin', 'FAIL', 'E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD missing');
+      mark('1', 'FAIL');
     }
 
     const before = await health(page);
     observedSha = before.release.sourceSha || null;
     if (before.status === 200 && observedSha === PINNED_JOURNEY_SHA && before.release.projectId === 'guardentra-staging') {
-      record('16a', 'health before the journey', 'PASS', `revision ${before.release.revision || 'unknown'}`);
+      mark('16a', 'PASS');
     } else {
-      record('16a', 'health before the journey', 'FAIL', `status ${before.status} sha ${observedSha || 'missing'}`);
+      mark('16a', 'FAIL');
     }
 
+    phase = '1';
     await signIn(page);
-    record('1', 'sign in as the staging admin', 'PASS', 'dashboard');
+    mark('1', 'PASS');
 
+    phase = '2';
     await page.goto('/vendors');
     await expect(page.getByRole('heading', { name: 'Vendors' })).toBeVisible();
     const localStore = await page.getByText('Local store', { exact: true }).count();
     const noOrg = await page.getByText(/no organization/i).count();
     if (localStore === 0 && noOrg === 0) {
-      record('2', 'server-authoritative tenant', 'PASS', 'vendors list is the hosted org');
+      mark('2', 'PASS');
     } else {
-      record('2', 'server-authoritative tenant', 'FAIL', 'local store or missing organization');
+      mark('2', 'FAIL');
     }
 
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13);
+    phase = '3';
+    const actionsRun = [process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT];
+    const stamp = actionsRun.every((x) => /^[0-9]+$/.test(x || ''))
+      ? actionsRun.join('-')
+      : new Date().toISOString().replace(/[^0-9]/g, '');
     const vendorName = `E2E Journey ${stamp}`;
     await page.getByRole('button', { name: 'Add vendor' }).click();
     const form = page.locator('form').filter({ hasText: 'Add Vendor' });
     await form.locator('input[name="name"]').fill(vendorName);
     await form.locator('input[name="primaryContactName"]').fill('E2E Journey');
     await form.locator('input[name="primaryContactEmail"]').fill(process.env.E2E_MAIL_TO);
-    await form.getByRole('button', { name: 'Create', exact: true }).click();
+    const [vendorCreated] = await Promise.all([
+      waitForPost(page, target.baseURL, '/api/org/vendor-create'),
+      form.getByRole('button', { name: 'Create', exact: true }).click(),
+    ]);
+    const vendor = await vendorCreated.json().catch(() => ({}));
+    if (!vendorCreated.ok() || !vendor.vendorId) mark('3', 'FAIL');
     await expect(form).toBeHidden({ timeout: 30_000 });
-    record('3', 'add a controlled test vendor', 'PASS', vendorName);
+    mark('3', 'PASS');
 
+    phase = '4';
     await page.goto('/assessments/new');
     await page.getByPlaceholder('Search vendors...').fill(vendorName);
     await page.getByRole('button', { name: new RegExp(vendorName) }).click();
     await expect(page.getByText('Selected vendor')).toBeVisible();
-    const createWait = page.waitForResponse(
-      (r) => r.url().includes('/api/org/assessment-create') && r.request().method() === 'POST',
-      { timeout: 45_000 },
-    );
-    const notifyWait = page.waitForResponse(
-      (r) => r.url().includes('/api/notify/mail') && r.request().method() === 'POST',
-      { timeout: 45_000 },
-    );
     await page.getByRole('button', { name: 'Preview questionnaire' }).click();
     await page.getByRole('button', { name: 'Continue to Send' }).click();
     const locked = page.getByText(/questions locked on send/);
     await expect(locked).toBeVisible();
-    const lockedText = await locked.innerText();
-    record('4', 'assessment with stamped packs', 'PASS', lockedText.replace(/\s+/g, ' ').slice(0, 180));
+    mark('4', 'PASS');
 
-    await page.getByRole('button', { name: 'Send assessment' }).click();
-    const created = await createWait;
+    phase = '5';
+    const [created, notified] = await Promise.all([
+      waitForPost(page, target.baseURL, '/api/org/assessment-create'),
+      waitForPost(page, target.baseURL, '/api/notify/mail'),
+      page.getByRole('button', { name: 'Send assessment', exact: true }).click(),
+    ]);
     const createdBody = await created.json().catch(() => ({}));
     const assessmentId = String(createdBody.assessmentId || '');
     if (created.status() !== 200 || !assessmentId) {
-      record('5', 'send the invitation', 'FAIL', `create status ${created.status()}`);
+      mark('5', 'FAIL');
     }
-    const notified = await notifyWait;
     const notifiedBody = await notified.json().catch(() => ({}));
     if (notified.status() === 200 && notifiedBody.queued === true) {
-      record('5', 'send the invitation', 'PASS', `assessment ${assessmentId} mail ${notifiedBody.id || 'queued'}`);
-      record('6', 'QUEUED then provider then inbox', 'BLOCKED', 'queue accepted; provider acceptance is not in the notify response; inbox is owner-observed');
+      mark('5', 'PASS');
+      mark('6', 'EXTERNAL');
     } else {
-      record('5', 'send the invitation', 'FAIL', `notify status ${notified.status()}`);
+      mark('5', 'FAIL');
     }
 
-    await page.goto(`/portal/${assessmentId}`);
-    await expect(page.getByText(/Question 1 of/)).toBeVisible({ timeout: 45_000 });
-    record('7', 'open the vendor portal', 'PASS', `portal ${assessmentId}`);
+    phase = '7';
+    vendorContext = await browser.newContext({ baseURL: target.baseURL });
+    const vendorPage = await vendorContext.newPage();
+    // Same path as the mail template. Actual inbox/link proof is kept outside public Actions.
+    await vendorPage.goto(`/portal/${encodeURIComponent(assessmentId)}`);
+    await startQuestionnaire(vendorPage);
+    mark('7', 'EXTERNAL');
 
-    await answerCurrent(page);
-    const cleanRow = await upload(page, 'clean-evidence.pdf', cleanPdfBytes());
+    phase = '8';
+    await answerCurrent(vendorPage);
+    await vendorPage.getByRole('button', { name: 'Save Draft', exact: true }).click();
+    phase = '9';
+    const cleanRow = await upload(vendorPage, 'clean-evidence.pdf', cleanPdfBytes());
     await expect(cleanRow).toContainText('Authoritative clean', { timeout: 180_000 });
-    record('9', 'clean evidence reaches clean', 'PASS', 'Authoritative clean');
-    const eicarRow = await upload(page, 'eicar-evidence.pdf', eicarPdfBytes());
+    mark('9', 'EXTERNAL');
+    phase = '10';
+    const eicarRow = await upload(vendorPage, 'eicar-evidence.pdf', eicarPdfBytes());
     await expect(eicarRow).toContainText('Quarantined', { timeout: 180_000 });
-    record('10', 'EICAR evidence is quarantined', 'PASS', 'Quarantined');
+    mark('10', 'EXTERNAL');
+    phase = '8';
 
-    await page.reload();
-    await expect(page.getByText(/Question 1 of/)).toBeVisible({ timeout: 45_000 });
-    const panel = page.locator('main').locator('div').filter({ has: page.locator('h2') }).first();
-    await expect(panel.getByRole('button', { name: 'Yes', exact: true })).toHaveClass(/border-primary/);
-    await expect(page.getByText('clean-evidence.pdf')).toBeVisible();
-    record('8', 'answers persist after reload', 'PASS', 'Yes still selected and the clean file is listed');
+    await vendorPage.reload();
+    await startQuestionnaire(vendorPage);
+    const panel = questionPanel(vendorPage);
+    await expect(panel.locator('.grid button.border-primary')).toHaveCount(1);
+    await expect(vendorPage.getByText('clean-evidence.pdf')).toBeVisible();
+    mark('8', 'PASS');
 
+    phase = '11';
     for (let i = 0; i < 200; i++) {
-      const next = page.getByRole('button', { name: 'Next Question' });
+      const next = vendorPage.getByRole('button', { name: 'Next Question' });
       if (!(await next.isVisible())) break;
       await next.click();
-      await answerCurrent(page);
+      await answerCurrent(vendorPage);
     }
-    await page.getByRole('checkbox').nth(0).check();
-    await page.getByRole('checkbox').nth(1).check();
-    await page.getByPlaceholder('Your name').fill('E2E Journey');
-    const submitWait = page.waitForResponse(
-      (r) => r.url().includes('/api/portal/submit') && r.request().method() === 'POST',
-      { timeout: 45_000 },
-    );
-    await page.getByRole('button', { name: 'Submit', exact: true }).click();
-    const submitted = await submitWait;
-    if (submitted.status() === 200) record('11', 'submit the assessment', 'PASS', 'portal submit 200');
-    else record('11', 'submit the assessment', 'FAIL', `submit status ${submitted.status()}`);
+    await vendorPage.getByRole('checkbox', { name: /answers and evidence provided are accurate/i }).check();
+    await vendorPage.getByRole('checkbox', { name: /authorized to respond/i }).check();
+    await vendorPage.getByPlaceholder('Your name').fill('E2E Journey');
+    const [submitted] = await Promise.all([
+      waitForPost(vendorPage, target.baseURL, '/api/portal/submit'),
+      vendorPage.getByRole('button', { name: 'Submit', exact: true }).click(),
+    ]);
+    if (submitted.status() === 200) mark('11', 'PASS');
+    else mark('11', 'FAIL');
 
-    await page.goto('/assessments');
-    await page.getByPlaceholder('Search assessments...').fill(vendorName);
-    await page.getByRole('row', { name: new RegExp(vendorName) }).click();
+    phase = '12';
+    await openReview(page, vendorName);
     await expect(page.getByText('Decision Terminal')).toBeVisible({ timeout: 45_000 });
-    await page.getByRole('button', { name: 'Remediate', exact: true }).click();
-    await page.getByPlaceholder(/Required: conditions/).fill('Synthetic journey residual risk. No customer data.');
-    await page.getByPlaceholder('Accountable owner').fill('E2E Journey');
-    await page.locator('input[type="date"]').fill('2026-12-20');
-    const decisionWait = page.waitForResponse(
-      (r) => r.url().includes('/api/org/assessment-decision') && r.request().method() === 'POST',
-      { timeout: 45_000 },
-    );
-    await page.getByRole('button', { name: 'Record remediation' }).click();
-    const decided = await decisionWait;
-    if (decided.status() === 200) record('12', 'bounded remediation decision', 'PASS', 'decision 200');
-    else record('12', 'bounded remediation decision', 'FAIL', `decision status ${decided.status()}`);
+    await page.getByRole('button', { name: 'Conditional', exact: true }).click();
+    await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
+    await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
+    const dueDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
+    await page.getByLabel('Due date').fill(dueDate);
+    await page.getByLabel('Residual risk').selectOption('Medium');
+    const [decided] = await Promise.all([
+      waitForPost(page, target.baseURL, '/api/org/assessment-decision'),
+      page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
+    ]);
+    if (decided.status() !== 200) mark('12', 'FAIL');
+    await expectRecordedDecision(page, dueDate);
+    mark('12', 'PASS');
+    phase = '13';
 
-    const download = page.waitForEvent('download', { timeout: 30_000 });
-    await page.getByRole('button', { name: /Download decision PDF|Download draft summary/ }).click();
-    const file = await download;
-    record('13', 'decision packet export', 'PASS', `download ${file.suggestedFilename() || 'packet'}`);
-
-    await page.goto('/settings');
-    const card = page.locator('div').filter({ has: page.getByRole('button', { name: 'Verify chain' }) }).last();
-    const verifyWait = page.waitForResponse((r) => r.url().includes('/api/audit/verify'), { timeout: 45_000 });
-    await card.getByRole('button', { name: 'Verify chain' }).click();
-    const verified = await verifyWait;
-    const verifyBody = await verified.json().catch(() => ({}));
-    if (verified.status() === 200 && verifyBody.ok === true && Number(verifyBody.checked || 0) > 0) {
-      record('14', 'audit chain verifies', 'PASS', `checked ${verifyBody.checked}`);
-    } else {
-      record('14', 'audit chain verifies', 'FAIL', `verify status ${verified.status()}`);
+    const [file] = await Promise.all([
+      page.waitForEvent('download', { timeout: 30_000 }),
+      page.getByRole('button', { name: 'Download decision PDF', exact: true }).click(),
+    ]);
+    if (await file.failure() || !file.suggestedFilename().endsWith('.pdf')) mark('13', 'FAIL');
+    const header = Buffer.alloc(5);
+    const fd = openSync(await file.path(), 'r');
+    try {
+      if (readSync(fd, header, 0, header.length, 0) !== header.length || header.toString() !== '%PDF-') {
+        mark('13', 'FAIL');
+      }
+    } finally {
+      closeSync(fd);
     }
+    mark('13', 'PASS');
 
+    mark('14', 'EXTERNAL');
+    phase = '15';
     await page.getByTitle('Log out').click();
     await signIn(page);
-    await page.goto('/assessments');
-    await page.getByPlaceholder('Search assessments...').fill(vendorName);
-    await expect(page.getByRole('row', { name: new RegExp(vendorName) })).toBeVisible({ timeout: 30_000 });
-    record('15', 're-login keeps the assessment', 'PASS', vendorName);
+    await openReview(page, vendorName);
+    await expectRecordedDecision(page, dueDate);
+    mark('15', 'PASS');
 
+    phase = '16';
     const after = await health(page);
-    if (after.status === 200 && after.release?.sourceSha === PINNED_JOURNEY_SHA) {
-      record('16', 'health after the journey', 'PASS', `revision ${after.release.revision || 'unknown'}`);
+    if (after.status === 200 && after.release?.sourceSha === PINNED_JOURNEY_SHA && after.release.projectId === 'guardentra-staging') {
+      mark('16', 'PASS');
     } else {
-      record('16', 'health after the journey', 'FAIL', `status ${after.status}`);
+      mark('16', 'FAIL');
     }
+  } catch {
+    aborted = true;
+    if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
   } finally {
-    writeEvidence(observedSha);
+    try {
+      await vendorContext?.close();
+    } catch {
+      aborted = true;
+    }
   }
 
-  const open = steps.filter((s) => s.status !== 'PASS');
-  if (open.length) {
-    throw new Error(open.map((s) => `${s.id} ${s.status}`).join(', '));
+  const evidence = makeJourneyEvidence({ observedSha, workflowSha: process.env.GITHUB_SHA, steps, aborted });
+  writeEvidence(evidence);
+  // No raw Playwright error or URL should be printed from a signed-in journey.
+  if (evidence.automatedChecks !== 'COMPLETE') {
+    throw new Error(`Staging journey incomplete at step ${phase}. See the redacted summary.`);
   }
 });
