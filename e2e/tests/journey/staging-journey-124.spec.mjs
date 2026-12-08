@@ -251,7 +251,9 @@ test('J1 #124 staging journey on the pinned release', async ({ page, browser, ta
       waitForPost(page, target.baseURL, '/api/org/assessment-decision'),
       page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
     ]);
-    if (decided.status() !== 200) mark('12', 'FAIL');
+    if (decided.status() !== 200) throw new Error('Decision request did not succeed.');
+    await expect(page.getByText('Decision Terminal')).toBeHidden({ timeout: 15_000 });
+    await openReview(page, vendorName);
     await expectRecordedDecision(page, dueDate);
     mark('12', 'PASS');
     phase = '13';
