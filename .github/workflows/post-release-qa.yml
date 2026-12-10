@@ -28,12 +28,12 @@ on:
         type: string
         required: false
       suite:
-        description: 'qa = smoke + read-only regression. mail = #72 staging mail acceptance: sends ONE real email (owner-requested runs only)'
+        description: 'qa = smoke + read-only regression. mail = one staging welcome email. journey = #124 walkthrough, one assessment invite, pinned SHA only'
         type: choice
-        options: [qa, mail]
+        options: [qa, mail, journey]
         default: qa
       mail_to:
-        description: 'mail suite only: recipient, must be an @guardentra.com address (blank = the synthetic admin itself). Visible in the run inputs.'
+        description: 'mail or journey: one @guardentra.com recipient (mail blank = the synthetic admin). Visible in the run inputs.'
         type: string
         required: false
 
@@ -173,3 +173,45 @@ jobs:
         if: always()
         run: node scripts/summary.mjs test-results/results.json "Mail acceptance on staging" >> "$GITHUB_STEP_SUMMARY"
       # No artifact upload: signed-in session.
+
+  # #124 staging journey. Manual only, staging only, one pinned SHA.
+  # One synthetic vendor and one assessment invite. Never on push, never on prod.
+  journey:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.suite == 'journey' && github.event.inputs.target == 'staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging-e2e
+    defaults:
+      run:
+        working-directory: e2e
+    env:
+      E2E_TARGET: staging
+      E2E_EXPECT_SHA: 36c80b5210e64a8a04fc1f9e8be5abc9e6a3fa53
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npx playwright install --with-deps chromium
+
+      - name: Wait until staging serves the pinned commit
+        run: node scripts/wait-for-release.mjs --timeout-min 15
+
+      - name: '#124 journey'
+        env:
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+          E2E_MAIL_TO: ${{ inputs.mail_to }}
+        run: npx playwright test --project=journey --retries=0
+
+      - name: Evidence summary
+        if: always()
+        run: node scripts/journey-summary.mjs test-results/journey-evidence.json >> "$GITHUB_STEP_SUMMARY"

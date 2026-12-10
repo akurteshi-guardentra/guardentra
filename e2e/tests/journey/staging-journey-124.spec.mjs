@@ -1,0 +1,298 @@
+/**
+ * #124 staging journey, manual dispatch only.
+ * One synthetic vendor, one assessment invite to E2E_MAIL_TO (@guardentra.com).
+ * Writes on staging. Does not deploy, does not touch production, and does not delete
+ * existing rows. Hosted mail, scanner and audit confirmations require private readback.
+ * Public output is limited to fixed labels, states and commit SHAs.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { test, expect } from '../../lib/fixtures.mjs';
+import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
+import { assertJourneyRun, PINNED_JOURNEY_SHA } from '../../lib/journeyGuard.mjs';
+import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
+import { cleanPdfBytes, eicarPdfBytes } from '../../lib/journeyFixtures.mjs';
+
+const email = process.env.E2E_ADMIN_EMAIL;
+const password = process.env.E2E_ADMIN_PASSWORD;
+const decisionNotes = 'Synthetic journey residual risk. No customer data.';
+const decisionOwner = 'E2E Journey';
+const questionCounter = /Question [1-9]\d* of [1-9]\d*/;
+
+function record(steps, id, status) {
+  steps.push({ id, status });
+  console.log(`STEP ${id} ${status} ${JOURNEY_STEPS[id]}`);
+  if (status === 'FAIL') throw new Error('Journey assertion failed.');
+}
+
+function writeEvidence(evidence) {
+  mkdirSync('test-results', { recursive: true });
+  writeFileSync('test-results/journey-evidence.json', JSON.stringify(evidence, null, 2));
+}
+
+async function startQuestionnaire(page) {
+  const intro = page.getByRole('button', { name: 'Start Questionnaire', exact: true });
+  const question = page.getByText(questionCounter);
+  await expect(intro.or(question).first()).toBeVisible({ timeout: 45_000 });
+  if (await intro.isVisible()) await intro.click();
+  await expect(question).toBeVisible();
+}
+
+function questionPanel(page) {
+  return page.getByRole('main').locator('h2').locator('..');
+}
+
+async function openReview(page, vendorName) {
+  await page.goto('/assessments');
+  await page.getByPlaceholder('Search assessments...').fill(vendorName);
+  await page.getByRole('row').filter({ hasText: vendorName }).click();
+}
+
+async function expectRecordedDecision(page, dueDate) {
+  await expect(page.getByRole('heading', { name: 'Decision recorded', exact: true })).toBeVisible();
+  const review = page.getByRole('heading', { name: 'Decision recorded', exact: true }).locator('..');
+  await expect(review.getByText('Conditionally approved', { exact: true })).toBeVisible();
+  await expect(review.getByText(decisionNotes, { exact: true })).toBeVisible();
+  await expect(review.getByText(decisionOwner, { exact: true })).toBeVisible();
+  await expect(review.getByText('Medium', { exact: true })).toBeVisible();
+  await expect(review.getByText(dueDate, { exact: true })).toBeVisible();
+}
+
+function waitForPost(page, baseURL, path) {
+  const expected = new URL(path, baseURL).href;
+  return page.waitForResponse(
+    (response) => response.url() === expected && response.request().method() === 'POST',
+    { timeout: 45_000 },
+  );
+}
+
+async function signIn(page) {
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 90_000 });
+}
+
+async function health(page) {
+  const res = await page.request.get('/api/health');
+  const body = await res.json().catch(() => ({}));
+  return { status: res.status(), release: body.release || {} };
+}
+
+async function answerCurrent(page) {
+  const panel = questionPanel(page);
+  const yes = panel.getByRole('button', { name: 'Yes', exact: true });
+  if (await yes.count()) {
+    await yes.first().click();
+    return;
+  }
+  const choice = panel.locator('.grid button').first();
+  await expect(choice).toBeVisible();
+  await choice.click();
+}
+
+async function upload(page, name, bytes) {
+  await page.locator('input[type="file"]').setInputFiles({
+    name,
+    mimeType: 'application/pdf',
+    buffer: bytes,
+  });
+  const row = page.getByRole('button', { name, exact: true }).locator('..');
+  await expect(row).toBeVisible({ timeout: 60_000 });
+  return row;
+}
+
+test('J1 #124 staging journey on the pinned release', async ({ page, browser, target }) => {
+  test.setTimeout(20 * 60 * 1000);
+  const steps = [];
+  const mark = (id, status) => record(steps, id, status);
+  let phase = '16a';
+  let observedSha = null;
+  let vendorContext;
+  let aborted = false;
+  try {
+    assertJourneyRun({
+      target: process.env.E2E_TARGET,
+      sha: process.env.E2E_EXPECT_SHA,
+      mailTo: process.env.E2E_MAIL_TO,
+    });
+    if (!email || !password) {
+      mark('1', 'FAIL');
+    }
+
+    const before = await health(page);
+    observedSha = before.release.sourceSha || null;
+    if (before.status === 200 && observedSha === PINNED_JOURNEY_SHA && before.release.projectId === 'guardentra-staging') {
+      mark('16a', 'PASS');
+    } else {
+      mark('16a', 'FAIL');
+    }
+
+    phase = '1';
+    await signIn(page);
+    mark('1', 'PASS');
+
+    phase = '2';
+    await page.goto('/vendors');
+    await expect(page.getByRole('heading', { name: 'Vendors' })).toBeVisible();
+    const localStore = await page.getByText('Local store', { exact: true }).count();
+    const noOrg = await page.getByText(/no organization/i).count();
+    if (localStore === 0 && noOrg === 0) {
+      mark('2', 'PASS');
+    } else {
+      mark('2', 'FAIL');
+    }
+
+    phase = '3';
+    const actionsRun = [process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT];
+    const stamp = actionsRun.every((x) => /^[0-9]+$/.test(x || ''))
+      ? actionsRun.join('-')
+      : new Date().toISOString().replace(/[^0-9]/g, '');
+    const vendorName = `E2E Journey ${stamp}`;
+    await page.getByRole('button', { name: 'Add vendor' }).click();
+    const form = page.locator('form').filter({ hasText: 'Add Vendor' });
+    await form.locator('input[name="name"]').fill(vendorName);
+    await form.locator('input[name="primaryContactName"]').fill('E2E Journey');
+    await form.locator('input[name="primaryContactEmail"]').fill(process.env.E2E_MAIL_TO);
+    const [vendorCreated] = await Promise.all([
+      waitForPost(page, target.baseURL, '/api/org/vendor-create'),
+      form.getByRole('button', { name: 'Create', exact: true }).click(),
+    ]);
+    const vendor = await vendorCreated.json().catch(() => ({}));
+    if (!vendorCreated.ok() || !vendor.vendorId) mark('3', 'FAIL');
+    await expect(form).toBeHidden({ timeout: 30_000 });
+    mark('3', 'PASS');
+
+    phase = '4';
+    await page.goto('/assessments/new');
+    await page.getByPlaceholder('Search vendors...').fill(vendorName);
+    await page.getByRole('button', { name: new RegExp(vendorName) }).click();
+    await expect(page.getByText('Selected vendor')).toBeVisible();
+    await page.getByRole('button', { name: 'Preview questionnaire' }).click();
+    await page.getByRole('button', { name: 'Continue to Send' }).click();
+    const locked = page.getByText(/questions locked on send/);
+    await expect(locked).toBeVisible();
+    mark('4', 'PASS');
+
+    phase = '5';
+    const [created, notified] = await Promise.all([
+      waitForPost(page, target.baseURL, '/api/org/assessment-create'),
+      waitForPost(page, target.baseURL, '/api/notify/mail'),
+      page.getByRole('button', { name: 'Send assessment', exact: true }).click(),
+    ]);
+    const createdBody = await created.json().catch(() => ({}));
+    const assessmentId = String(createdBody.assessmentId || '');
+    if (created.status() !== 200 || !assessmentId) {
+      mark('5', 'FAIL');
+    }
+    const notifiedBody = await notified.json().catch(() => ({}));
+    if (notified.status() === 200 && notifiedBody.queued === true) {
+      mark('5', 'PASS');
+      mark('6', 'EXTERNAL');
+    } else {
+      mark('5', 'FAIL');
+    }
+
+    phase = '7';
+    vendorContext = await browser.newContext({ baseURL: target.baseURL });
+    const vendorPage = await vendorContext.newPage();
+    // Same path as the mail template. Actual inbox/link proof is kept outside public Actions.
+    await vendorPage.goto(`/portal/${encodeURIComponent(assessmentId)}`);
+    await startQuestionnaire(vendorPage);
+    mark('7', 'EXTERNAL');
+
+    phase = '8';
+    await answerCurrent(vendorPage);
+    await vendorPage.getByRole('button', { name: 'Save Draft', exact: true }).click();
+    phase = '9';
+    const cleanRow = await upload(vendorPage, 'clean-evidence.pdf', cleanPdfBytes());
+    await expect(cleanRow).toContainText('Authoritative clean', { timeout: 180_000 });
+    mark('9', 'EXTERNAL');
+    phase = '10';
+    const eicarRow = await upload(vendorPage, 'eicar-evidence.pdf', eicarPdfBytes());
+    await expect(eicarRow).toContainText('Quarantined', { timeout: 180_000 });
+    mark('10', 'EXTERNAL');
+    phase = '8';
+
+    await vendorPage.reload();
+    await startQuestionnaire(vendorPage);
+    const panel = questionPanel(vendorPage);
+    await expect(panel.locator('.grid button.border-primary')).toHaveCount(1);
+    await expect(vendorPage.getByText('clean-evidence.pdf')).toBeVisible();
+    mark('8', 'PASS');
+
+    phase = '11';
+    for (let i = 0; i < 200; i++) {
+      const next = vendorPage.getByRole('button', { name: 'Next Question' });
+      if (!(await next.isVisible())) break;
+      await next.click();
+      await answerCurrent(vendorPage);
+    }
+    await vendorPage.getByRole('checkbox', { name: /answers and evidence provided are accurate/i }).check();
+    await vendorPage.getByRole('checkbox', { name: /authorized to respond/i }).check();
+    await vendorPage.getByPlaceholder('Your name').fill('E2E Journey');
+    const [submitted] = await Promise.all([
+      waitForPost(vendorPage, target.baseURL, '/api/portal/submit'),
+      vendorPage.getByRole('button', { name: 'Submit', exact: true }).click(),
+    ]);
+    if (submitted.status() === 200) mark('11', 'PASS');
+    else mark('11', 'FAIL');
+
+    phase = '12';
+    await openReview(page, vendorName);
+    await expect(page.getByText('Decision Terminal')).toBeVisible({ timeout: 45_000 });
+    await page.getByRole('button', { name: 'Conditional', exact: true }).click();
+    await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
+    await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
+    const dueDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
+    await page.getByLabel('Due date').fill(dueDate);
+    await page.getByLabel('Residual risk').selectOption('Medium');
+    const [decided] = await Promise.all([
+      waitForPost(page, target.baseURL, '/api/org/assessment-decision'),
+      page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
+    ]);
+    if (decided.status() !== 200) throw new Error('Decision request did not succeed.');
+    await expect(page.getByText('Decision Terminal')).toBeHidden({ timeout: 15_000 });
+    await openReview(page, vendorName);
+    await expectRecordedDecision(page, dueDate);
+    mark('12', 'PASS');
+    phase = '13';
+
+    await expectFinalDecisionPacket(page, {
+      vendorName, notes: decisionNotes, owner: decisionOwner, dueDate,
+    });
+    mark('13', 'PASS');
+
+    mark('14', 'EXTERNAL');
+    phase = '15';
+    await page.getByTitle('Log out').click();
+    await signIn(page);
+    await openReview(page, vendorName);
+    await expectRecordedDecision(page, dueDate);
+    mark('15', 'PASS');
+
+    phase = '16';
+    const after = await health(page);
+    if (after.status === 200 && after.release?.sourceSha === PINNED_JOURNEY_SHA && after.release.projectId === 'guardentra-staging') {
+      mark('16', 'PASS');
+    } else {
+      mark('16', 'FAIL');
+    }
+  } catch {
+    aborted = true;
+    if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
+  } finally {
+    try {
+      await vendorContext?.close();
+    } catch {
+      aborted = true;
+    }
+  }
+
+  const evidence = makeJourneyEvidence({ observedSha, workflowSha: process.env.GITHUB_SHA, steps, aborted });
+  writeEvidence(evidence);
+  // No raw Playwright error or URL should be printed from a signed-in journey.
+  if (evidence.automatedChecks !== 'COMPLETE') {
+    throw new Error(`Staging journey incomplete at step ${phase}. See the redacted summary.`);
+  }
+});
