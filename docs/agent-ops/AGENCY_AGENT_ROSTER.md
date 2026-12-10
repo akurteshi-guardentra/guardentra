@@ -1,5 +1,8 @@
 # GuardEntra Agency Agent Roster
 
+> Reference for the current launch. Start with [AGENTS.md](../../AGENTS.md).
+> This file does not create assignments, require extra handoffs, or change existing workflow grants and checks.
+
 This document defines which concepts from `msitarzewski/agency-agents`
 may be used by GuardEntra and under what authority.
 

@@ -1,5 +1,8 @@
 # GuardEntra Agentic Management Model
 
+> Reference for the current launch. Start with [AGENTS.md](../../AGENTS.md).
+> This file does not create assignments, require extra handoffs, or change existing workflow grants and checks.
+
 Authority order remains `AGENTS.md`. This document defines the **management hierarchy** used to plan and dispatch work. It does **not** grant merge, deployment, secret, IAM, DNS, or production mutation authority to any AI role.
 
 Solo owner and final authority: `@akurteshi-guardentra`
