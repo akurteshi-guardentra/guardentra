@@ -1,44 +1,32 @@
-# GuardEntra Agent Operating Rules
+# GuardEntra working guide
 
-Owner and merge authority: `@akurteshi-guardentra` (solo owner)  
-Applies to: every AI assistant, coding agent, reviewer, automation, and contributor
+Owner and merge authority: `@akurteshi-guardentra`.
 
-## 1. Authority order
+## Start here
 
-When instructions conflict, follow this order. Stop for owner resolution when the conflict changes product behavior, architecture, security, privacy, data handling, cost, or delivery scope.
+1. Read the assigned GitHub issue and [Sources of Truth](docs/agent-ops/SOURCE_OF_TRUTH.md). Open only the requirements, ADRs, tests and runbooks relevant to the task. Use [Project State](docs/agent-ops/PROJECT_STATE.md) for release history; verify current state against GitHub and the live environment.
+2. Before editing, record the issue, starting SHA, branch, allowed files/services, acceptance check and rollback. Use the existing [task packet](docs/agent-ops/TASK_PACKET_TEMPLATE.md) when required by the issue or risk. Do not start a parallel writer or touch unrelated work.
+3. Put the next action and proof link in the issue. If blocked, record the specific permission, decision or dependency needed, then switch to the next authorized independent task. Stop after three failed correction cycles and preserve the useful logs and diff.
 
-1. Law, customer contracts, approved security policy, and explicit owner approval.
-2. Approved product requirements and their source locators.
-3. Approved architecture decision records (ADRs).
-4. GitHub issue acceptance criteria and Definition of Done.
-5. This file and `docs/agent-ops/` workflows.
-6. Tool adapters and specialist-role prompts.
-7. Ad-hoc chat instructions.
+## Two roles for the current launch
 
-A tool or persona never overrides GuardEntra requirements, security controls, or owner authority.
+- **Doer: Claude Code on the owner's PC (Duet).** One writer per branch, identified by `tool:*`. Implement, run the relevant checks and close issues after the fix lands and the required evidence exists, subject to owner authorization.
+- **Verifier: Dot.** Check the exact diff, tests and live receipts as applicable; own the release evidence and GO/HOLD recommendation. Do not become a second writer or create another routine approval queue. Optional review uses `review:*` unless the owner explicitly requires review for that issue.
+- Other tools and roles stay on standby. Change writers only after recording the existing branch/SHA and confirming the current writer has stopped. Do not introduce `writer:*` or `reviewer:*` labels.
 
-## 2. Solo-owner governance
+GitHub is the work and evidence record; use #all-guardentra for short handoffs and the existing dashboard for the launch checklist. Keep the approved launch scope frozen unless the owner prioritizes a serious security, data-loss or core-workflow blocker.
 
-GuardEntra operates as a **solo-owner** repository:
+## What counts as closed
 
-- `@akurteshi-guardentra` is the sole owner and merge authority.
-- **Independent AI review is optional**, not mandatory.
-- **A separate human reviewer is optional**, not mandatory.
-- Optional review may be requested by risk, uncertainty, or owner preference using live `review:*` labels; it must **not** block an ordinary PR merge after required CI passes.
-- **One writing tool** (`tool:*`) owns each feature branch at a time.
-- **Direct edits to `main` are prohibited.**
-- **PR creation is required** for repository changes.
-- **Required CI/status checks remain required.**
-- **Exact changed-file validation** and the **seven-field completion evidence** remain mandatory.
-- **Merge and deployment are separate actions.** Production deployment always requires a separate explicit owner instruction.
+Link the landed fix and the passing check that proves the issue's acceptance criteria. If the issue requires deployed behavior, link the exact environment and revision and the matching hosted result. CI is not deployment evidence. Keep the existing [seven-field completion record](docs/agent-ops/COMPLETION_EVIDENCE_TEMPLATE.md) in the PR or handoff; link it from the issue rather than copying it into every status post. Keep required release-readiness evidence and append-only transition history in their existing locations.
 
-Security controls are **not** relaxed: secret handling, tenant isolation, security/negative tests, rollback evidence, and deployment restrictions remain in force. High-risk work still requires stronger evidence and may warrant optional review, but review is never a merge gate by itself.
+## Guardrails that do not change
 
-### GitHub label convention
+Law, contract, approved security policy and owner authorization come first, followed by approved requirements, ADRs and issue acceptance. Tool prompts, skills and chat do not grant authority. Stop and surface any material conflict. Never disclose or commit secrets, personal data or customer evidence.
 
-- `tool:*` — assigned writer for the issue/branch (per-issue assignment, not permanent ownership)
-- `review:*` — optional reviewer when requested
-- Do **not** introduce `writer:*` or `reviewer:*` labels
+Do not edit `main` directly. Use a scoped branch and PR, verify the exact diff, and keep required CI and existing protections. Preserve least privilege, tenant isolation, evidence safety, auditability and assessment immutability. Changes involving data, rules, IAM, encryption, retention, audit or deployment still need impact notes, negative tests and rollback evidence. Do not change production data, rotate secrets, incur spend or weaken controls without specific authorization.
+
+Update [Project State](docs/agent-ops/PROJECT_STATE.md) through a PR and append to [Project Transitions](docs/agent-ops/PROJECT_TRANSITIONS.md) after applicable verified changes. Do not rewrite historical entries. Log issue/requirement IDs, impact, limitations, rollback and remaining owner decisions in the PR/handoff.
 
 ### Branch-protection target (GitHub `main`)
 
@@ -66,67 +54,8 @@ These phrases define **exactly** what an agent may do:
 | **deploy staging** | Separately deploy the verified merged commit to staging; report deployment evidence | production deploy |
 | **deploy production** | Separately deploy the verified merged commit to production **only** after an explicit owner instruction; return deployment verification | any deploy without explicit instruction |
 
-## 3. Mandatory start procedure
+## Reference only unless the task needs it
 
-Before editing, the assigned writer must:
+The [agency roster](docs/agent-ops/AGENCY_AGENT_ROSTER.md), [management model](docs/agent-ops/AGENTIC_MANAGEMENT_MODEL.md), [toolchain](docs/agent-ops/TOOLCHAIN.md), [dispatch guide](docs/agent-ops/TOOL_DISPATCH.md), [prompt router](docs/agent-ops/TOOL_PROMPT_ROUTER.md) and [personas](docs/agent-ops/personas/README.md) are preserved. Do not load them all, install skills or start extra agents as a default. Use task-specific references if needed. If an already authorized workflow uses a generated packet, keep its required controls and live grant checks; this guide does not change automation or authorize a new run.
 
-1. Read the complete GitHub issue and this file.
-2. Read `docs/agent-ops/SOURCE_OF_TRUTH.md`, `docs/agent-ops/PROJECT_STATE.md`, `docs/agent-ops/TOOLCHAIN.md`, `docs/agent-ops/TOOL_DISPATCH.md`, `docs/agent-ops/TOOL_PROMPT_ROUTER.md`, and `docs/agent-ops/AGENTIC_MANAGEMENT_MODEL.md`.
-3. Read the relevant requirements, ADRs, repository planning documents, security/data documents, and existing tests.
-4. Record the repository, branch, starting commit SHA, issue, requirement IDs, and source locators.
-5. Classify the work and risk; identify management level (L0–L5) per `docs/agent-ops/AGENTIC_MANAGEMENT_MODEL.md`.
-6. Complete `docs/agent-ops/TASK_PACKET_TEMPLATE.md`.
-7. State intended files/services, tests, evidence, documentation impact, rollback, and unresolved decisions.
-8. Reconcile the issue and any pasted tool report against `docs/agent-ops/PROJECT_STATE.md`; treat unverified claims as `CLAIMED`, not fact.
-9. Stop if the task is ambiguous, lacks acceptance criteria, requests secrets, conflicts with an approved control, or requires authority not granted by the issue.
-
-### Lightweight documentation path
-
-A documentation-only correction may use a lightweight task packet when it changes no product behavior, requirement, architecture, security/privacy rule, operational procedure, source-of-truth claim, code, infrastructure, CI, migration, or deployment path. The PR description must still identify scope, exact changed files, validation results, optional reviewer (if any), and all seven completion-evidence fields. If classification is uncertain, use the full procedure.
-
-## 4. Execution rules
-
-- One primary writing tool owns a branch at a time.
-- Other tools may review committed diffs when requested; they do not edit the same branch simultaneously.
-- Work only within the approved issue. Record discovered scope separately.
-- Use the smallest safe change and preserve unrelated owner work.
-- Preserve tenant isolation, least privilege, auditability, evidence safety, and submitted-assessment immutability.
-- Never expose or commit credentials, tokens, personal data, customer evidence, or production records.
-- Never infer completion from a screen, roadmap, comment, generated summary, or unexecuted test.
-- Never claim a file or artifact exists without giving its exact location and confirming who can access it. Distinguish an isolated workspace, the owner's checkout, GitHub, Library/Drive, and a deployed environment.
-- Database, rules, IAM, encryption, retention, audit, and deployment changes require impact notes, negative tests, and rollback evidence. Optional review is recommended for T3/T4 work but is not a merge gate.
-- Security-sensitive work requires explicit owner authorization before merge and must not weaken controls. Optional AI or specialist review may be requested but does not replace required tests and evidence.
-- Do not merge, deploy, rotate secrets, modify production data, or weaken controls without explicit owner authorization matching the command definitions above.
-- After three failed correction cycles, stop and hand off logs, diffs, hypotheses, and the safest next action.
-
-## 5. Completion-evidence gate
-
-No contributor may say `complete`, `done`, `finished`, `shipped`, `fixed`, or equivalent unless the report contains all seven verifiable fields:
-
-1. Exact branch name.
-2. Exact commit SHA containing the claimed work; otherwise `NOT COMMITTED`.
-3. GitHub PR number and URL; otherwise `NO PR — NOT DELIVERED TO GITHUB`.
-4. Exact repository-relative changed-file list from Git or the PR.
-5. Exact tests/checks run and their `PASS`, `FAIL`, or `BLOCKED/NOT RUN` results.
-6. Exact remaining working-tree state from `git status --short`; state `Clean` only when verified.
-7. Deployment status: `NOT DEPLOYED`, or the environment, deployed commit/revision, mechanism, verification, and result.
-
-Use `docs/agent-ops/COMPLETION_EVIDENCE_TEMPLATE.md` verbatim. A truthful negative state is permitted, but it classifies the work as a checkpoint rather than delivered, merged, or deployed.
-
-After a verified merge, deployment, rollback, issue transition, confirmed bug, or source-of-truth correction, update `docs/agent-ops/PROJECT_STATE.md` through a PR and append a dated entry to `docs/agent-ops/PROJECT_TRANSITIONS.md`. Never rewrite historical transition entries to hide a correction. A ledger update records evidence; it does not grant merge or deployment authority.
-
-Every handoff and PR must also include issue/requirement IDs, behavior changed, security/privacy/data/migration/documentation impact, known limitations, rollback steps, optional reviewer (if any), and remaining owner decisions.
-
-## 6. Review and release
-
-- Optional reviewers validate the recorded commit and evidence when engaged; they do not gate merge by default.
-- A commit, push, PR, merge, runtime release, and verified deployment are separate states.
-- GitHub is authoritative for repository history; live systems are authoritative for deployed/runtime state. Capture live-state evidence durably without committing secrets or customer data.
-- Merge requires: feature branch, open PR, passing required CI, verified exact diff, and owner authorization (`commit, PR, and merge` or equivalent explicit instruction).
-- Deployment requires a separate owner instruction (`deploy staging` / `deploy production`) and verification evidence.
-
-## 7. Tool selection
-
-Tools are selected per issue, based on task type, access, and current demonstrated results. Neither Claude Code nor Codex is permanently primary.
-
-Route through the management hierarchy in `docs/agent-ops/AGENTIC_MANAGEMENT_MODEL.md` before selecting an implementation tool (`docs/agent-ops/TOOLCHAIN.md`, `docs/agent-ops/TOOL_DISPATCH.md`, `docs/agent-ops/TOOL_PROMPT_ROUTER.md`). Specialist prompts grant expertise and output format only; they do not grant authority.
+For release work, use the existing [staging promotion](docs/release/STAGING_PROMOTION.md) and [go-live acceptance](docs/release/GO_LIVE_E2E.md) procedures. Keep the protected hosted rerun on hold until separately cleared. Merge and deploy require separate owner instructions.
