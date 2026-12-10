@@ -17,6 +17,5 @@ export function cleanPdfBytes() {
 }
 
 export function eicarPdfBytes() {
-  // Raw EICAR file declared as application/pdf: hosted ClamAV only flags EICAR at file start.
-  return Buffer.from(EICAR_SIGNATURE, 'ascii');
+  return pdf(`% ${EICAR_SIGNATURE}\n`);
 }

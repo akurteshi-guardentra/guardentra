@@ -29,6 +29,5 @@ test('the clean fixture does not contain the EICAR signature and the other fixtu
   assert.equal(cleanPdfBytes().includes(EICAR_SIGNATURE), false);
   assert.equal(eicarPdfBytes().includes(EICAR_SIGNATURE), true);
   assert.equal(cleanPdfBytes().subarray(0, 5).toString(), '%PDF-');
-  assert.equal(eicarPdfBytes().toString('ascii'), EICAR_SIGNATURE);
-  assert.equal(eicarPdfBytes().length, 68);
+  assert.equal(eicarPdfBytes().subarray(0, 5).toString(), '%PDF-');
 });
