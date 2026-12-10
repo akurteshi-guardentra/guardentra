@@ -654,6 +654,10 @@ service cloud.firestore {
             'answers',
             'comments',
             'evidenceByQuestion',
+            'vendorName',
+            'frameworkName',
+            'dueAt',
+            'dueDate',
             'correctionReopenedAt',
             'correctionReopenedBy',
             'correctionReason'

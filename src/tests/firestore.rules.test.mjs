@@ -868,6 +868,16 @@ async function main() {
         }),
       ),
     );
+    for (const [field, value] of [
+      ['vendorName', 'Renamed Co'],
+      ['frameworkName', 'Other Framework'],
+      ['dueAt', '2027-01-01T00:00:00.000Z'],
+      ['dueDate', '2027-01-01'],
+    ]) {
+      await check(`org member CANNOT change ${field} after ${outcome}`, () =>
+        assertFails(updateDoc(doc(db, 'assessments', id), { [field]: value })),
+      );
+    }
     await check(`org member CANNOT correction-reopen a ${outcome} assessment`, () =>
       assertFails(
         updateDoc(doc(db, 'assessments', id), {
@@ -919,6 +929,13 @@ async function main() {
         correctionReopenedAt: '2026-08-21T09:00:00.000Z',
         correctionReopenedBy: 'admin@example.com',
         correctionReason: 'Follow-up evidence',
+      }),
+    ),
+  );
+  await check('org member CAN change dueAt after a nonterminal remediate decision', () =>
+    assertSucceeds(
+      updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
+        dueAt: '2027-01-01T00:00:00.000Z',
       }),
     ),
   );
