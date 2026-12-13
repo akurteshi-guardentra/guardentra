@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, query, where, onSnapshot, addDoc, updateDoc, doc, deleteDoc, orderBy } from 'firebase/firestore';
 import { db } from '../firebase';
+import { useUploadsEnabled, UPLOADS_OFF_STAFF_NOTICE } from '../lib/uploadsSwitch';
 import { useAuth } from '../lib/AuthContext';
 import { 
   Plus, 
@@ -347,6 +348,8 @@ AUDIT EXCEPTIONS:
 
 export function VendorRisk() {
   const { profile, loading } = useAuth();
+  // No-upload launch: off until system/uploads says otherwise.
+  const uploadsOn = useUploadsEnabled(profile?.organizationId ? db : null);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [assessments, setAssessments] = useState<Record<string, Assessment[]>>({});
   const [isLoading, setIsLoading] = useState(true);
@@ -1233,6 +1236,9 @@ export function VendorRisk() {
                                 </div>
 
                                 {/* Drag and drop upload helper */}
+                                {/* No-upload launch: the file picker is hidden while uploads are off.
+                                    Templates and pasted text still work; nothing is stored as a file. */}
+                                {uploadsOn ? (
                                 <div className="space-y-2">
                                   <label className="text-[10px] text-slate-400 font-mono font-bold uppercase block">
                                     File Attestation Source
@@ -1311,6 +1317,11 @@ export function VendorRisk() {
                                     </label>
                                   </div>
                                 </div>
+                                ) : (
+                                  <p className="rounded-xl border border-white/10 bg-white/[0.01] p-4 text-xs text-slate-400">
+                                    {UPLOADS_OFF_STAFF_NOTICE} Paste the document text below to review it.
+                                  </p>
+                                )}
 
                                 {/* Text content preview box */}
                                 <div className="space-y-2">

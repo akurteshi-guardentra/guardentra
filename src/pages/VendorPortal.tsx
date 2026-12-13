@@ -31,6 +31,7 @@ import {
   type PortalQuestion,
 } from '../lib/vendor/questionBank';
 import { uploadPortalEvidence, requestPortalEvidenceValidate, fetchPortalEvidenceDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
+import { UPLOADS_OFF_NOTICE } from '../lib/uploadsSwitch';
 import {
   evidenceStateLabel,
   hasPendingEvidenceScan,
@@ -89,6 +90,10 @@ export function VendorPortal() {
   const { assessmentId } = useParams();
   const [assessment, setAssessment] = useState<any>(null);
   const [assessmentReadMode, setAssessmentReadMode] = useState<'direct' | 'projected'>('projected');
+  // No-upload launch: off unless /api/portal/session reports uploadsEnabled === true.
+  // Comes from the server (no extra Firestore listener in the #124 projected portal).
+  // The rules and evidence routes enforce the switch; this only drives the UI.
+  const [uploadsOn, setUploadsOn] = useState(false);
   const [questions, setQuestions] = useState<PortalQuestion[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [portalAccess, setPortalAccess] = useState<PortalSessionFailure | 'ready'>('ready');
@@ -193,6 +198,7 @@ export function VendorPortal() {
         token?: string;
         assessment?: Record<string, unknown>;
         assessmentReadMode?: 'direct' | 'projected';
+        uploadsEnabled?: boolean;
         branding?: {
           requesterOrgName?: string;
           requesterLogoUrl?: string | null;
@@ -204,6 +210,7 @@ export function VendorPortal() {
         if (!disposed) setPortalAccess('unreachable');
         return null;
       }
+      setUploadsOn(body.uploadsEnabled === true);
       if (body.branding?.requesterOrgName) {
         setBranding({
           requesterOrgName: body.branding.requesterOrgName,
@@ -435,6 +442,10 @@ export function VendorPortal() {
 
   const handleUpload = async (file: File) => {
     if (!currentQuestion || !assessmentId) return;
+    if (!uploadsOn) {
+      setUploadError(UPLOADS_OFF_NOTICE);
+      return;
+    }
     setUploadError('');
     setUploading(true);
     try {
@@ -813,7 +824,9 @@ export function VendorPortal() {
         `Due: ${dueLabel}`,
         '',
         '1. Click Start Questionnaire and answer Yes / No / Partially / N/A.',
-        '2. Add optional context and upload evidence (PDF, DOCX, XLSX, PNG, JPG).',
+        uploadsOn
+          ? '2. Add optional context and upload evidence (PDF, DOCX, XLSX, PNG, JPG).'
+          : '2. Add context in the comment box. File uploads are not available yet, so describe your evidence there.',
         '3. Progress autosaves — you can leave and return with this link.',
         '4. Submit when all required questions are complete.',
       ].join('\n');
@@ -872,7 +885,7 @@ export function VendorPortal() {
                 </Button>
               </div>
               <p className="mt-3 text-xs text-slate-500">
-                Save and return anytime · Upload supporting evidence · This is FastTrack step 4
+                Save and return anytime · {uploadsOn ? 'Upload supporting evidence' : 'Describe your evidence in the comments'} · This is FastTrack step 4
                 (vendor completion)
               </p>
             </div>
@@ -1067,6 +1080,8 @@ export function VendorPortal() {
 
               <div className="mt-6">
                 <p className="text-xs font-medium text-slate-400">Supporting evidence (optional)</p>
+                {uploadsOn ? (
+                  <>
                 <p className="text-xs text-slate-500">PDF, DOCX, XLSX, PNG, JPG · max 25MB</p>
                 <input
                   ref={fileInputRef}
@@ -1088,6 +1103,15 @@ export function VendorPortal() {
                   {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5 text-primary" />}
                   {uploading ? 'Uploading…' : 'Click to upload or drag and drop'}
                 </button>
+                  </>
+                ) : (
+                  <p
+                    className="mt-2 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-xs text-slate-400"
+                    data-testid="portal-uploads-off"
+                  >
+                    {UPLOADS_OFF_NOTICE}
+                  </p>
+                )}
                 {(evidence[currentQuestion.id] || []).map((f) => (
                   <div
                     key={f.storagePath}
@@ -1118,6 +1142,7 @@ export function VendorPortal() {
                         )}
                       </span>
                     </span>
+                    {uploadsOn && (
                     <button
                       type="button"
                       className="text-slate-400 hover:text-rose-400"
@@ -1132,6 +1157,7 @@ export function VendorPortal() {
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
+                    )}
                   </div>
                 ))}
                 {uploadError && <p className="mt-2 text-sm text-rose-400">{uploadError}</p>}

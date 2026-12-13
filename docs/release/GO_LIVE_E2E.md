@@ -4,38 +4,52 @@ Issue: #124
 
 This runbook is the final runtime release gate. It does not grant deployment or cloud mutation authority by itself.
 
+## Launch mode: no uploads (Dec 13 launch checklist)
+
+Atdhe chose a no-upload launch. There is no production scanner and no dedicated audit database at launch, and no spend on either before the first paying client signs. See `docs/release/NO_UPLOAD_LAUNCH.md`.
+
+- File uploads are off. The switch is Firestore `system/uploads` (`enabled: true` turns uploads on). If the document is missing, uploads are off. Storage rules, Firestore rules, the server and the UI all read it.
+- Steps 10, 11 and 15 below (clean scan, EICAR quarantine, audit chain) are **DEFERRED, not passed**. They stay open for the first-paying-client gate. A DEFERRED step never counts as PASS and never supports GO for uploads or durable audit.
+- Step 9 (uploads blocked) is new and required.
+- Do not market this release as supporting evidence uploads or durable audit trails.
+- Demos use synthetic data and test files only, in staging or a separate demo environment, never by reopening production uploads.
+
 ## Preconditions
 
 - protected `main` SHA is recorded exactly;
 - required CI is green on that SHA;
 - #72 invitation email delivery is live accepted in staging;
-- #73 production scanner parity/proof is ready for promotion;
-- #74 staging audit spine is live accepted;
+- #73 production scanner parity/proof: **DEFERRED** (no-upload launch; first-paying-client gate);
+- #74 staging audit spine: **DEFERRED** (no-upload launch; first-paying-client gate);
+- uploads are off in the target environment: `system/uploads` is missing or `enabled` is not `true`, and the deployed Storage/Firestore rules contain the `uploadsEnabled()` guard;
 - current staging build/revision/source SHA is recorded;
 - current production rollback baseline is recorded;
 - controlled test identities/data are used;
 - no secret values, tokens, raw auth output, provider prompts, or real customer data are captured.
 
-## Staging journey
+## Staging journey (hosted, no file)
 
-Every required step must be recorded in `GO_LIVE_E2E_EVIDENCE_TEMPLATE.json`.
+Every required step must be recorded in `GO_LIVE_E2E_EVIDENCE_TEMPLATE.json`. The run needs its own clearance. Do not rerun the old held suite (#299) just to get a green result.
 
-1. Authenticate as a controlled pilot organization admin.
-2. Verify server-authoritative tenant/profile bootstrap.
-3. Add a controlled test vendor.
-4. Create an assessment and record stamped framework pack IDs/question-bank version.
-5. Send the invitation.
-6. Prove `QUEUED -> PROVIDER_ACCEPTED -> INBOX_RECEIVED`.
-7. Open the vendor portal through the real invitation path.
-8. Answer questions; refresh/reload and prove durable persistence.
-9. Upload a clean evidence fixture; prove `scan_pending -> clean`.
-10. Upload the EICAR fixture; prove quarantine/fail closed.
-11. Submit the assessment.
-12. Review exceptions and finalize a bounded decision with residual-risk/remediation evidence.
-13. Generate the decision packet/export.
-14. Prove audit event/outbox/worker/hash-chain persistence and verification.
-15. Re-login/refresh and verify no false-success or lost state.
-16. Capture health/readback and cleanup evidence.
+Record for the run: the served app SHA, the harness SHA, the required CI for both, a scoped cleanup plan (dry run first; any deletion needs its own approval), and which steps actually passed.
+
+1. Authenticate as a controlled pilot organization admin. (`tenant_bootstrap`)
+2. Verify server-authoritative tenant/profile bootstrap. (`tenant_bootstrap`)
+3. Add a controlled test vendor (vendor intake). (`vendor_create`)
+4. Create an assessment and record stamped framework pack IDs/question-bank version. (`assessment_create`)
+5. Send the invitation. (`invitation_queue`)
+6. Prove `QUEUED -> PROVIDER_ACCEPTED -> INBOX_RECEIVED` for this run. (`provider_acceptance`, `inbox_receipt`)
+7. Open the vendor portal through the link in the received email. (`portal_open`)
+8. Answer questions; refresh/reload and prove durable persistence. (`answers_persist_reload`)
+9. **Uploads blocked.** (`uploads_blocked`) The portal shows the "File uploads are not available yet" notice and no file picker. Staff attachment upload and the AI review file picker are hidden. With the switch off, a direct Storage write is denied for a vendor portal session and for a signed-in org admin and member outside the UI, and `POST /api/portal/evidence-validate` returns 403 `UPLOADS_DISABLED`. Use a generated one-line test file for the denied write in staging only.
+10. Clean evidence `scan_pending -> clean`: **DEFERRED, not passed.** (`clean_evidence_scan`)
+11. EICAR quarantine/fail closed: **DEFERRED, not passed.** (`eicar_quarantine`)
+12. Submit the assessment without an attachment. (`assessment_submit`)
+13. Review exceptions and finalize a bounded decision with residual-risk/remediation evidence. (`decision_residual_risk_remediation`) With uploads off, required questions have no trusted evidence, so **Approve is blocked by the current rule**; record Conditional or Remediate. Whether an attestation-only Approve should exist is an open owner decision, not part of this run.
+14. Generate the decision packet/PDF. (`decision_packet_export`)
+15. Audit event/outbox/worker/hash chain: **DEFERRED, not passed.** (`audit_chain_verify`)
+16. Re-login/refresh and verify no false-success or lost state. (`relogin_persistence`)
+17. Capture health/readback and cleanup evidence. (`health_cleanup`)
 
 ## Production promotion
 
@@ -46,6 +60,7 @@ Production may be promoted only after all required staging steps PASS on the exa
 3. Record exact production rollback baseline.
 4. Deploy only through the existing approved production path.
 5. Verify health/readback.
+5a. Read back that uploads are off: `system/uploads` is missing or `enabled` is not `true`, and the deployed Storage and Firestore rules contain `uploadsEnabled()`. Read-only; no test-file upload in production unless Atdhe authorizes it separately. (`uploads_blocked_readback`)
 6. Run a bounded production smoke/E2E using controlled test data.
 7. Verify tenant/environment isolation and no staging/prod leakage.
 8. Record production build/revision/source SHA.
@@ -58,6 +73,7 @@ Production may be promoted only after all required staging steps PASS on the exa
 - `FAIL`: observed behavior contradicts the requirement.
 - `BLOCKED`: evidence cannot be collected with the available authority/tool.
 - `SKIPPED`: allowed only for explicitly optional steps. Required steps may not be skipped.
+- `DEFERRED`: not run and not passed, by owner decision. Allowed only for the steps listed in `deferred_until_first_paying_client` in the JSON template. Never counts as PASS.
 
 ## Hard release rule
 

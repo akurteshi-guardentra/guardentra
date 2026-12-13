@@ -138,12 +138,12 @@ Record the uid/org/vendor/assessment ids as you go (needed for cleanup).
 | A6 | inbox_receipt | none | **DEFERRED** |
 | A7 | portal_open | Open the portal link copied from the mail doc in a private window | `/api/portal/session` 200, portal loads |
 | A8 | answers_persist_reload | Answer, hard reload | answers + notes persist |
-| A9 | evidence upload (scanner off) | Upload a generated one-line PDF | stays `scan_pending` (fail closed); vendor download not allowed. **Scanner DEFERRED**. Do not upload EICAR on prod |
-| A10 | eicar_quarantine | none | **DEFERRED** (scanner planning-only) |
+| A9 | uploads_blocked_readback | Open a question in the portal; read `system/uploads` in the console | portal shows "File uploads are not available yet" and no file picker; `system/uploads` missing or not `enabled: true`. **No test-file upload on prod** (no-upload launch, Dec 13) |
+| A10 | eicar_quarantine | none | **DEFERRED, not passed** (no-upload launch; first-paying-client gate) |
 | A11 | assessment_submit | Submit | `POST /api/portal/submit` 200, status Under Review |
-| A12 | decision | Try Approve (expect blocked: untrusted evidence), then Remediate with residual risk, owner, due date | blocked, then `POST /api/org/assessment-decision` 200, stored once, decided view read-only |
+| A12 | decision | Try Approve (expect blocked: no trusted evidence while uploads are off; the message names Conditional/Remediate), then Remediate with residual risk, owner, due date | blocked, then `POST /api/org/assessment-decision` 200, stored once, decided view read-only |
 | A13 | decision_packet_export | Download decision PDF before and after the decision | before: DRAFT, "no decision recorded"; after: recorded outcome; no "Popup blocked" |
-| A14 | audit_chain_verify | Settings > Audit spine | shows spine disabled (prod `AUDIT_SPINE_ENABLED=false`): **DEFERRED** (prod audit DB not provisioned/verified) |
+| A14 | audit_chain_verify | Settings > Audit spine | shows spine disabled (prod `AUDIT_SPINE_ENABLED=false`): **DEFERRED, not passed** (no-upload launch; prod audit DB not provisioned until the first-paying-client gate) |
 | A15 | relogin_persistence | Sign out, sign in, reload /assessments + dashboard | same state, no false success, no localStorage-only data |
 | A16 | health | `/api/health` | 200, sourceSha == SHA |
 | A17 | isolation (prod only) | Sign in to prod with a **staging** test account | fails (account does not exist in guardentra-prod) |
@@ -194,7 +194,7 @@ Prerequisites not in this folder: #239 yaml merged into the RC (E3), staging re-
 ## 8. Not covered (stay planning-only or separate)
 
 - Prod email (#72): no Trigger Email/SendGrid on prod; invites queue only. Separate mail-queue DB and reconcile script are prerequisites (ops/72-prod-email/plan.md).
-- Prod scanner (#73): infra only after cost/IAM/network/rollback review (ops/73-prod-scanner/plan.md). Until then uploads stay `scan_pending` and decisions cannot approve with untrusted evidence.
+- Prod scanner (#73): DEFERRED to the first-paying-client gate (no-upload launch, Dec 13). Until then uploads are off (`system/uploads`, docs/release/NO_UPLOAD_LAUNCH.md). Infra only after cost/IAM/network/rollback review (ops/73-prod-scanner/plan.md) and Atdhe's approval.
 - Prod audit spine (#74): `AUDIT_SPINE_ENABLED=false` on prod; the secret's value and a prod audit DB are unverified.
 - Legacy (`guardentra-7f582`): untouched. Stale guardentra.com attachment (D1) is a separate decision.
 - Self sign-up open and MFA off on prod: product decision, not a promotion blocker.

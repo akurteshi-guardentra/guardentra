@@ -24,6 +24,7 @@ import {
   type StoredAssessment,
 } from '../lib/vendor/localAssessmentStore';
 import { approvalBlockedByUntrustedEvidence } from '../lib/vendor/evidenceTrust';
+import { useUploadsEnabled, UPLOADS_OFF_APPROVAL_HINT } from '../lib/uploadsSwitch';
 import { FRAMEWORK_CATALOG } from '../lib/vendor/constants';
 import { effectiveRiskLevel } from '../lib/vendor/risk';
 import type { RiskLevel } from '../lib/vendor/types';
@@ -112,6 +113,8 @@ function withRecoveredQuestions(
 
 export function Assessments() {
   const { user, profile, loading: authLoading } = useAuth();
+  // No-upload launch: explains why Approve is unavailable (the approval rule is unchanged).
+  const uploadsOn = useUploadsEnabled(profile?.organizationId ? db : null);
   const orgId = profile?.organizationId;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -417,7 +420,9 @@ export function Assessments() {
     if (outcome === 'approved' && approvalBlockedByUntrustedEvidence(reviewExceptions)) {
       setToast({
         tone: 'warn',
-        text: 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
+        text: uploadsOn
+          ? 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.'
+          : UPLOADS_OFF_APPROVAL_HINT,
       });
       return;
     }

@@ -11,6 +11,7 @@ import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getConfiguredStorageBucket } from './adminConfig.ts';
 import { getAdminDb } from './adminDb.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
+import { readUploadsEnabled, UPLOADS_DISABLED_CODE, UPLOADS_DISABLED_MESSAGE } from './uploadsSwitch.ts';
 import {
   classifyStorageMetadata,
   encodeTrustMapKey,
@@ -78,6 +79,8 @@ export type EvidenceDeps = {
     record: EvidenceTrustRecord
   ) => Promise<EvidenceTrustRecord>;
   signReadUrl: (storagePath: string, generation: string) => Promise<string>;
+  /** No-upload launch switch (system/uploads). Must fail closed: false on any doubt. */
+  uploadsEnabled: () => Promise<boolean>;
   runAssessmentTransaction: (
     assessmentId: string,
     updater: (current: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>,
@@ -431,6 +434,10 @@ export function liveEvidenceDeps(): EvidenceDeps {
       });
       return url;
     },
+    async uploadsEnabled() {
+      ensureAdmin();
+      return readUploadsEnabled(getAdminDb());
+    },
     async runAssessmentTransaction(
       assessmentId,
       updater,
@@ -470,6 +477,12 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       return;
     }
     await requirePortalAssessment(decoded, assessmentId);
+    // No-upload launch: an object that reached Storage before the switch went
+    // off (or by any other route) is never accepted, trusted or scanned.
+    if (!(await deps.uploadsEnabled())) {
+      res.status(403).json({ error: UPLOADS_DISABLED_MESSAGE, code: UPLOADS_DISABLED_CODE });
+      return;
+    }
     if (!isPortalEvidencePath(assessmentId, storagePath)) {
       res.status(400).json({ error: 'storagePath must belong to this assessment.' });
       return;
@@ -601,6 +614,9 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
     }
 
     const nowIso = new Date().toISOString();
+    // No-upload launch: the client's evidence list is ignored and the stored
+    // one is kept, so submit cannot attach file references while uploads are off.
+    const uploadsOn = await deps.uploadsEnabled();
 
     const patch = await deps.runAssessmentTransaction(
       assessmentId,
@@ -647,7 +663,11 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
         return buildPortalSubmitPatch({
           answers: effectiveAnswers,
           comments: rawComments,
-          evidenceByQuestion: rawEvidence,
+          evidenceByQuestion: uploadsOn
+            ? rawEvidence
+            : ((current.evidenceByQuestion && typeof current.evidenceByQuestion === 'object'
+              ? current.evidenceByQuestion
+              : {}) as Record<string, unknown[]>),
           nowIso,
           attestations: serverAttestations,
           answerProposals: rawProposals,
