@@ -21,12 +21,24 @@ export function uploadsSwitchOn(data: Record<string, unknown> | null | undefined
   return data?.enabled === true;
 }
 
-export async function readUploadsEnabled(db: Firestore): Promise<boolean> {
+export type UploadsSwitchState = 'on' | 'off' | 'unknown';
+
+/**
+ * Three states, for callers where "off" is the more permissive answer (the
+ * answers-only Approve rule): 'unknown' means the read failed, and those
+ * callers must then keep their strict behaviour.
+ */
+export async function readUploadsSwitchState(db: Firestore): Promise<UploadsSwitchState> {
   try {
     const snap = await db.collection(UPLOADS_SWITCH_COLLECTION).doc(UPLOADS_SWITCH_DOC).get();
-    return snap.exists && uploadsSwitchOn(snap.data());
+    return snap.exists && uploadsSwitchOn(snap.data()) ? 'on' : 'off';
   } catch (err) {
-    console.error('[uploads] switch read failed; treating uploads as off', err);
-    return false;
+    console.error('[uploads] switch read failed', err);
+    return 'unknown';
   }
+}
+
+/** For upload paths: only 'on' allows uploads, so a failed read means off. */
+export async function readUploadsEnabled(db: Firestore): Promise<boolean> {
+  return (await readUploadsSwitchState(db)) === 'on';
 }

@@ -17,30 +17,63 @@ export const UPLOADS_OFF_NOTICE =
 export const UPLOADS_OFF_STAFF_NOTICE =
   'File uploads are turned off for this release. Existing files can still be opened.';
 
-export const UPLOADS_OFF_APPROVAL_HINT =
-  'File uploads are off for this release, so required questions have no trusted evidence and Approve is unavailable. Choose Conditional (with the conditions in the notes) or Remediate instead.';
+export const ANSWERS_ONLY_APPROVAL_NOTICE =
+  "File uploads are off, so this approval will be recorded as based on the vendor's written answers only.";
+
+export const UPLOADS_OFF_APPROVAL_BLOCKED =
+  'A file on a required question is quarantined, failed its malware scan, or is still waiting for one. Approval is blocked.';
+
+export const ANSWERS_ONLY_LABEL = 'Written answers only (file uploads off)';
+
+/**
+ * Portal draft save while uploads are off: leave evidenceByQuestion out of the
+ * write. The portal loads evidence from the projected view, which keeps only six
+ * fields per row, so echoing it back would rewrite (and, under the no-upload
+ * rules, be denied for) a stored row with any other field. Leaving it out keeps
+ * the stored evidence exactly as it is (Dot's Dec 13 legacy-row check).
+ */
+export function portalDraftWrite<T extends { evidenceByQuestion?: unknown }>(
+  patch: T,
+  uploadsOn: boolean,
+): Omit<T, 'evidenceByQuestion'> | T {
+  if (uploadsOn) return patch;
+  const { evidenceByQuestion: _omitted, ...rest } = patch;
+  return rest;
+}
 
 export function uploadsSwitchOn(data: Record<string, unknown> | undefined | null): boolean {
   return data?.enabled === true;
 }
 
-export function useUploadsEnabled(firestore: Firestore | null | undefined): boolean {
-  const [enabled, setEnabled] = useState(false);
+export type UploadsSwitchState = 'on' | 'off' | 'unknown';
+
+/**
+ * Three states: 'unknown' while loading or after a read error. Use this where
+ * "off" is the more permissive answer (the answers-only Approve rule), so the
+ * strict rule stays in force until the switch is actually read.
+ */
+export function useUploadsSwitchState(firestore: Firestore | null | undefined): UploadsSwitchState {
+  const [state, setState] = useState<UploadsSwitchState>('unknown');
   useEffect(() => {
     if (!firestore) {
-      setEnabled(false);
+      setState('unknown');
       return undefined;
     }
     try {
       return onSnapshot(
         doc(firestore, 'system', 'uploads'),
-        (snap) => setEnabled(snap.exists() && uploadsSwitchOn(snap.data())),
-        () => setEnabled(false),
+        (snap) => setState(snap.exists() && uploadsSwitchOn(snap.data()) ? 'on' : 'off'),
+        () => setState('unknown'),
       );
     } catch {
-      setEnabled(false);
+      setState('unknown');
       return undefined;
     }
   }, [firestore]);
-  return enabled;
+  return state;
+}
+
+/** For upload controls: only 'on' shows them, so loading or errors mean off. */
+export function useUploadsEnabled(firestore: Firestore | null | undefined): boolean {
+  return useUploadsSwitchState(firestore) === 'on';
 }

@@ -1,0 +1,238 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  approvalBlockedByUntrustedEvidence,
+  approvalReliesOnAnswersOnly,
+  buildScannerTrustRecord,
+  mergeTrustMapEntry,
+  type EvidenceTrustMap,
+} from '../lib/vendor/evidenceTrust';
+import { listAssessmentExceptions } from '../lib/vendor/assessmentExceptions';
+import { buildOrgDecisionPatch } from '../lib/vendor/assessmentLifecycle';
+import { buildDecisionPacketHtml, ANSWERS_ONLY_PACKET_LABEL } from '../lib/vendor/reportExport';
+import { handleOrgDecision, type EvidenceDeps } from '../../server/lib/evidenceAccess';
+import { readUploadsSwitchState } from '../../server/lib/uploadsSwitch';
+
+/**
+ * Answers-only Approve (Atdhe, Dec 14): while uploads are off, a reviewer may
+ * Approve on the vendor's written answers alone. A file that is quarantined,
+ * failed its scan, or is still waiting for one still blocks Approve, and the
+ * approval is stamped approvalBasis: 'answers_only'.
+ */
+
+const question = { id: 'q1', required: true, question: 'Do you encrypt data at rest?' };
+const noFiles = {
+  organizationId: 'org1',
+  vendorId: 'vendor-1',
+  status: 'Under Review',
+  questions: [question],
+  answers: { q1: 'Yes' },
+  evidenceByQuestion: {},
+};
+
+function withFile(state: 'scan_pending' | 'quarantined' | 'scan_failed' | 'uploaded') {
+  const path = `portal/asmA/${state}.pdf`;
+  const evidenceByQuestion = { q1: [{ storagePath: path, fileName: `${state}.pdf` }] };
+  if (state === 'uploaded') return { ...noFiles, evidenceByQuestion };
+  const record =
+    state === 'scan_pending'
+      ? { state, storagePath: path, generation: '1', updatedAt: '2026-12-01T00:00:00.000Z', validation: 'validated' as const }
+      : buildScannerTrustRecord({
+          storagePath: path,
+          generation: '1',
+          verdict: state === 'quarantined' ? 'infected' : 'error',
+          engine: 'clamav',
+        });
+  return {
+    ...noFiles,
+    evidenceByQuestion,
+    evidenceTrustByStoragePath: mergeTrustMapEntry({}, path, record as any) as EvidenceTrustMap,
+  };
+}
+
+function exceptionsFor(a: Record<string, any>) {
+  return listAssessmentExceptions({
+    questions: a.questions,
+    answers: a.answers,
+    evidenceByQuestion: a.evidenceByQuestion,
+    evidenceTrustByStoragePath: a.evidenceTrustByStoragePath,
+  });
+}
+
+function mockRes() {
+  return {
+    statusCode: 200,
+    body: null as any,
+    status(n: number) {
+      this.statusCode = n;
+      return this;
+    },
+    json(b: unknown) {
+      this.body = b;
+      return this;
+    },
+  };
+}
+
+function deps(
+  assessment: Record<string, unknown>,
+  switchState?: 'on' | 'off' | 'unknown',
+): { d: EvidenceDeps; audits: Record<string, any>[] } {
+  const audits: Record<string, any>[] = [];
+  const d: EvidenceDeps = {
+    verifyIdToken: vi.fn(async () => ({ uid: 'admin1' }) as any),
+    getAssessment: vi.fn(async () => assessment),
+    getUser: vi.fn(async () => ({ organizationId: 'org1', role: 'admin' })),
+    getStorageMetadata: vi.fn(async () => ({ contentType: 'application/pdf', size: 100, generation: '1' })),
+    clearDownloadToken: vi.fn(async () => undefined),
+    writeTrustRecord: vi.fn(),
+    signReadUrl: vi.fn(),
+    uploadsEnabled: vi.fn(async () => switchState === 'on'),
+    ...(switchState ? { uploadsSwitchState: vi.fn(async () => switchState) } : {}),
+    runAssessmentTransaction: vi.fn(async (_id, updater, auditFactory) => {
+      const patch = await updater(assessment);
+      const audit = auditFactory?.(assessment, patch);
+      if (audit) audits.push(audit as Record<string, any>);
+      return patch;
+    }),
+  };
+  return { d, audits };
+}
+
+async function decide(
+  assessment: Record<string, unknown>,
+  switchState: 'on' | 'off' | 'unknown' | undefined,
+  outcome = 'approved',
+) {
+  const { d, audits } = deps(assessment, switchState);
+  const res = mockRes();
+  const body: Record<string, unknown> = { assessmentId: 'asmA', outcome, residualRiskLevel: 'Low' };
+  if (outcome === 'conditional' || outcome === 'remediate') {
+    Object.assign(body, {
+      decisionNotes: 'Provide the SOC 2 report at renewal.',
+      remediationOwner: 'Security',
+      remediationDueAt: '2027-03-31',
+    });
+  }
+  await handleOrgDecision({ headers: { authorization: 'Bearer t' }, body } as any, res as any, d);
+  return { res, d, audits };
+}
+
+describe('answers-only approval rule (pure)', () => {
+  it('keeps the strict rule unless uploads are explicitly off', () => {
+    const ex = exceptionsFor(noFiles);
+    expect(ex.some((e) => e.reason === 'missing_evidence')).toBe(true);
+    expect(approvalBlockedByUntrustedEvidence(ex)).toBe(true);
+    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: true })).toBe(true);
+    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false })).toBe(false);
+    expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: false })).toBe(true);
+    expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: true })).toBe(false);
+    expect(approvalReliesOnAnswersOnly(ex)).toBe(false);
+  });
+
+  it('still blocks when a file is quarantined, failed its scan, or is waiting for one', () => {
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const ex = exceptionsFor(withFile(state));
+      expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false }), state).toBe(true);
+    }
+  });
+
+  it('stamps approvalBasis only on an approved outcome', () => {
+    const base = { decidedBy: 'admin1', residualRiskLevel: 'Low' as const, approvalBasis: 'answers_only' as const };
+    expect(buildOrgDecisionPatch({ ...base, outcome: 'approved' }).approvalBasis).toBe('answers_only');
+    expect(
+      buildOrgDecisionPatch({
+        ...base,
+        outcome: 'conditional',
+        decisionNotes: 'n',
+        remediationOwner: 'o',
+        remediationDueAt: '2027-03-31',
+      }).approvalBasis,
+    ).toBeUndefined();
+    expect(buildOrgDecisionPatch({ ...base, outcome: 'rejected' }).approvalBasis).toBeUndefined();
+    expect(
+      buildOrgDecisionPatch({ decidedBy: 'admin1', residualRiskLevel: 'Low', outcome: 'approved' }).approvalBasis,
+    ).toBeUndefined();
+  });
+});
+
+describe('answers-only approval on the decision API', () => {
+  it('uploads off: Approve without files succeeds and is stamped answers_only (patch and audit)', async () => {
+    const { res, audits } = await decide(noFiles, 'off');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.decisionOutcome).toBe('approved');
+    expect(res.body.patch.approvalBasis).toBe('answers_only');
+    expect(audits[0].payload.approvalBasis).toBe('answers_only');
+  });
+
+  it('uploads on: Approve without files is still blocked', async () => {
+    const { res } = await decide(noFiles, 'on');
+    expect(res.statusCode).toBe(409);
+  });
+
+  it('switch read failed (unknown): the strict rule applies', async () => {
+    const { res } = await decide(noFiles, 'unknown');
+    expect(res.statusCode).toBe(409);
+  });
+
+  it('no switch reader wired in: the strict rule applies', async () => {
+    const { res } = await decide(noFiles, undefined);
+    expect(res.statusCode).toBe(409);
+  });
+
+  it('uploads off: a quarantined, failed, pending or unscanned file still blocks Approve', async () => {
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const { res } = await decide(withFile(state), 'off');
+      expect(res.statusCode, state).toBe(409);
+      expect(String(res.body.error), state).toMatch(/quarantined|malware scan|waiting/i);
+    }
+  });
+
+  it('uploads off: other outcomes are unchanged, carry no basis, and do not read the switch', async () => {
+    const { res, d, audits } = await decide(noFiles, 'off', 'conditional');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBeUndefined();
+    expect(audits[0].payload.approvalBasis).toBeNull();
+    expect(d.uploadsSwitchState).not.toHaveBeenCalled();
+  });
+
+  it('an approval with no evidence gap is not stamped even with uploads off', async () => {
+    const optional = { ...noFiles, questions: [{ ...question, required: false }] };
+    const { res } = await decide(optional, 'off');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBeUndefined();
+  });
+});
+
+describe('answers-only approval in the decision PDF', () => {
+  const packet = (approvalBasis?: string, outcome = 'approved') =>
+    buildDecisionPacketHtml({
+      assessmentId: 'asmA',
+      vendorName: 'Vendor Co',
+      frameworksLabel: 'SOC 2',
+      outcome,
+      approvalBasis,
+      exceptions: [],
+    } as any);
+
+  it('names the basis on an answers-only approval', () => {
+    expect(packet('answers_only')).toContain(ANSWERS_ONLY_PACKET_LABEL);
+  });
+
+  it('omits it otherwise', () => {
+    expect(packet(undefined)).not.toContain(ANSWERS_ONLY_PACKET_LABEL);
+    expect(packet('answers_only', 'conditional')).not.toContain(ANSWERS_ONLY_PACKET_LABEL);
+  });
+});
+
+describe('three-state switch reader', () => {
+  const db = (get: () => Promise<unknown>) =>
+    ({ collection: vi.fn(() => ({ doc: vi.fn(() => ({ get })) })) }) as any;
+
+  it('distinguishes off from a failed read', async () => {
+    await expect(readUploadsSwitchState(db(async () => ({ exists: false, data: () => undefined })))).resolves.toBe('off');
+    await expect(readUploadsSwitchState(db(async () => ({ exists: true, data: () => ({ enabled: true }) })))).resolves.toBe('on');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(readUploadsSwitchState(db(async () => { throw new Error('unavailable'); }))).resolves.toBe('unknown');
+    err.mockRestore();
+  });
+});

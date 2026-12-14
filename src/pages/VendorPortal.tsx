@@ -31,7 +31,7 @@ import {
   type PortalQuestion,
 } from '../lib/vendor/questionBank';
 import { uploadPortalEvidence, requestPortalEvidenceValidate, fetchPortalEvidenceDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
-import { UPLOADS_OFF_NOTICE } from '../lib/uploadsSwitch';
+import { UPLOADS_OFF_NOTICE, portalDraftWrite } from '../lib/uploadsSwitch';
 import {
   evidenceStateLabel,
   hasPendingEvidenceScan,
@@ -379,7 +379,8 @@ export function VendorPortal() {
           currentStatus: assessment?.status,
         });
         await updateDoc(doc(getPortalDb(), 'assessments', assessmentId), {
-          ...patch,
+          // No-upload launch: evidence is left out so stored rows stay untouched.
+          ...portalDraftWrite(patch, uploadsOn),
           answers: nextAnswers,
           answerProposals: props,
         });
@@ -402,7 +403,7 @@ export function VendorPortal() {
         setSaveState('error');
       }
     },
-    [assessmentId, assessment, questions, proposals]
+    [assessmentId, assessment, questions, proposals, uploadsOn]
   );
 
   const scheduleSave = useCallback(

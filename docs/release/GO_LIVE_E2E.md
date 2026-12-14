@@ -45,7 +45,7 @@ Record for the run: the served app SHA, the harness SHA, the required CI for bot
 10. Clean evidence `scan_pending -> clean`: **DEFERRED, not passed.** (`clean_evidence_scan`)
 11. EICAR quarantine/fail closed: **DEFERRED, not passed.** (`eicar_quarantine`)
 12. Submit the assessment without an attachment. (`assessment_submit`)
-13. Review exceptions and finalize a bounded decision with residual-risk/remediation evidence. (`decision_residual_risk_remediation`) With uploads off, required questions have no trusted evidence, so **Approve is blocked by the current rule**; record Conditional or Remediate. Whether an attestation-only Approve should exist is an open owner decision, not part of this run.
+13. Review exceptions and finalize a bounded decision with residual-risk/remediation evidence. (`decision_residual_risk_remediation`) With uploads off, **Approve is allowed on written answers only** (Atdhe, Dec 14): the review screen says so, and the stored decision, audit event and PDF carry `approvalBasis: answers_only` / "Written answers from the vendor only". Record which basis the run produced.
 14. Generate the decision packet/PDF. (`decision_packet_export`)
 15. Audit event/outbox/worker/hash chain: **DEFERRED, not passed.** (`audit_chain_verify`)
 16. Re-login/refresh and verify no false-success or lost state. (`relogin_persistence`)

@@ -61,7 +61,7 @@ Use controlled test data only. Record one evidence row per step.
 | 10 | Clean evidence transitions `scan_pending -> clean` | DEFERRED (not passed) | first-paying-client gate |
 | 11 | EICAR fixture is quarantined/fails closed | DEFERRED (not passed) | first-paying-client gate |
 | 12 | Assessment submit without an attachment succeeds without false success | BLOCKED | |
-| 13 | Review/decision persists residual-risk + remediation evidence (Approve is blocked while uploads are off; record Conditional or Remediate) | BLOCKED | |
+| 13 | Review/decision persists residual-risk + remediation evidence (with uploads off, an Approve is recorded as answers-only: `approvalBasis: answers_only`, shown in the PDF) | BLOCKED | |
 | 14 | Decision packet/export is generated and readable | BLOCKED | |
 | 15 | Audit event -> outbox -> worker -> hash chain -> verify/export is evidenced | DEFERRED (not passed) | first-paying-client gate |
 | 16 | Refresh/re-login proves durable state | BLOCKED | |

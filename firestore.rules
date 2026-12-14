@@ -607,7 +607,8 @@ service cloud.firestore {
           'decidedBy',
           'decidedByName',
           'residualRiskLevel',
-          'remediationOwner'
+          'remediationOwner',
+          'approvalBasis'
         ]);
     }
 
@@ -668,7 +669,7 @@ service cloud.firestore {
     function orgPreservesFinalDecision() {
       return !('decidedAt' in resource.data)
         || !request.resource.data.diff(resource.data).affectedKeys()
-          .hasAny(['decisionOutcome', 'decisionNotes', 'decidedAt', 'decidedBy', 'decidedByName']);
+          .hasAny(['decisionOutcome', 'decisionNotes', 'decidedAt', 'decidedBy', 'decidedByName', 'approvalBasis']);
     }
 
     // After a terminal outcome, the live answer, comment, and evidence maps stay

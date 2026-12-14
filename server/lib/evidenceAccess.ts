@@ -11,7 +11,13 @@ import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getConfiguredStorageBucket } from './adminConfig.ts';
 import { getAdminDb } from './adminDb.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
-import { readUploadsEnabled, UPLOADS_DISABLED_CODE, UPLOADS_DISABLED_MESSAGE } from './uploadsSwitch.ts';
+import {
+  readUploadsEnabled,
+  readUploadsSwitchState,
+  UPLOADS_DISABLED_CODE,
+  UPLOADS_DISABLED_MESSAGE,
+  type UploadsSwitchState,
+} from './uploadsSwitch.ts';
 import {
   classifyStorageMetadata,
   encodeTrustMapKey,
@@ -81,6 +87,11 @@ export type EvidenceDeps = {
   signReadUrl: (storagePath: string, generation: string) => Promise<string>;
   /** No-upload launch switch (system/uploads). Must fail closed: false on any doubt. */
   uploadsEnabled: () => Promise<boolean>;
+  /**
+   * Three-state switch read for the answers-only Approve rule. Optional: when it
+   * is absent or returns 'unknown', the strict evidence rule applies.
+   */
+  uploadsSwitchState?: () => Promise<UploadsSwitchState>;
   runAssessmentTransaction: (
     assessmentId: string,
     updater: (current: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>,
@@ -437,6 +448,10 @@ export function liveEvidenceDeps(): EvidenceDeps {
     async uploadsEnabled() {
       ensureAdmin();
       return readUploadsEnabled(getAdminDb());
+    },
+    async uploadsSwitchState() {
+      ensureAdmin();
+      return readUploadsSwitchState(getAdminDb());
     },
     async runAssessmentTransaction(
       assessmentId,
@@ -934,7 +949,15 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
     const { listAssessmentExceptions } = await import(
       '../../src/lib/vendor/assessmentExceptions.ts'
     );
-    const { approvalBlockedByUntrustedEvidence } = await import(
+    // No-upload launch: only an approval can use the answers-only rule, so the
+    // switch is read only for Approve. Only a successful read of "off" allows
+    // answers-only; a failed read or a missing reader keeps the strict rule.
+    // Files that exist but are untrusted block either way.
+    const switchState: UploadsSwitchState =
+      outcome === 'approved' && deps.uploadsSwitchState ? await deps.uploadsSwitchState() : 'unknown';
+    const uploadsOn = switchState !== 'off';
+    let approvalBasis: 'answers_only' | undefined;
+    const { approvalBlockedByUntrustedEvidence, approvalReliesOnAnswersOnly } = await import(
       '../../src/lib/vendor/evidenceTrust.ts'
     );
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
@@ -971,12 +994,21 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         evidenceByQuestion: current.evidenceByQuestion as Record<string, unknown[]>,
         evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
       });
-      if (outcome === 'approved' && approvalBlockedByUntrustedEvidence(exceptions)) {
+      if (
+        outcome === 'approved' &&
+        approvalBlockedByUntrustedEvidence(exceptions, { uploadsEnabled: uploadsOn })
+      ) {
         throw new HttpError(
           409,
-          'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.'
+          uploadsOn
+            ? 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.'
+            : 'A file on a required question is quarantined, failed its malware scan, or is still waiting for one. Approval is blocked.'
         );
       }
+      approvalBasis =
+        outcome === 'approved' && approvalReliesOnAnswersOnly(exceptions, { uploadsEnabled: uploadsOn })
+          ? 'answers_only'
+          : undefined;
       if (outcome === 'approved') {
         const satisfying = requiredSatisfyingEvidenceItems({
           questions,
@@ -1021,6 +1053,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         remediationOwner,
         remediationDueAt: remediationDueAt || undefined,
         residualRiskLevel,
+        approvalBasis,
       }) as unknown as Record<string, unknown>;
       },
       (current, decisionPatch) => {
@@ -1063,6 +1096,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             remediationOwnerPresent: Boolean(remediationOwner),
             remediationDueAt: remediationDueAt || null,
             hasNotes: Boolean(decisionNotes.trim()),
+            approvalBasis: decisionPatch.approvalBasis === 'answers_only' ? 'answers_only' : null,
           },
         };
       },

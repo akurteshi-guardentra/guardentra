@@ -23,15 +23,18 @@ Every layer reads the same document and fails closed:
 | Storage rules | `storage.rules` `uploadsEnabled()` | every client write is denied: `portal/{assessmentId}/…`, `orgs/{org}/vendors/{v}/evidence/…`, `orgs/{org}/vendors/{v}/attachments/…`. Reads are unchanged. |
 | Firestore rules | `firestore.rules` `evidenceReferencesAllowed()`, `vendorAttachmentsAllowed()` | assessments: `evidenceByQuestion` may stay unchanged or be cleared, but no reference can be added (org members, admins and portal sessions). Vendors: `attachments` may only shrink. |
 | Server | `server/lib/uploadsSwitch.ts`, `server/lib/evidenceAccess.ts` | `POST /api/portal/evidence-validate` returns 403 `UPLOADS_DISABLED` before touching Storage, the trust map or the scanner queue. `POST /api/portal/submit` ignores client evidence and keeps the stored list. |
+| Approve | `approvalBlockedByUntrustedEvidence()` in `src/lib/vendor/evidenceTrust.ts`, `handleOrgDecision` | a required question with no file does not block Approve (Atdhe, Dec 14). The approval is stamped `approvalBasis: 'answers_only'` (decision, audit event, review screen, decision PDF). A quarantined, failed, pending or unscanned file still blocks. A failed switch read keeps the strict rule. |
 | UI | portal: `uploadsEnabled` in the `POST /api/portal/session` response (no extra Firestore listener, #124 projected portal); staff pages: `useUploadsEnabled()` in `src/lib/uploadsSwitch.ts` | the vendor portal shows a notice instead of the file picker and explains how to describe evidence in comments. Staff attachment upload and the AI review file picker are hidden. The evidence-gap email no longer asks vendors to upload. The review screen explains why Approve is unavailable. |
 
-Unchanged: existing files stay readable through the scan-gated download routes; the scanner routes, trust records and approval rules are as before.
+Unchanged: existing files stay readable through the scan-gated download routes; the scanner routes and trust records are as before. With uploads on, the approval rule is exactly as before.
+
+Portal draft saves leave `evidenceByQuestion` out while uploads are off. The portal loads evidence from the projected view, which keeps six fields per row, so echoing it back would rewrite a stored row with any other field and be denied by the no-upload rules (Dot's Dec 13 legacy-row check).
 
 Storage rules can read at most two Firestore documents per request. Each upload path reads exactly two (`users/{uid}` or `assessments/{id}`, plus `system/uploads`). Do not add a third document read to an upload rule.
 
 ## Known gaps and decisions for the owner
 
-- **Approve without evidence.** The decision rule blocks Approve while a required question has no trusted evidence. With uploads off that is every required question, so reviewers can record Conditional, Remediate or Rejected, but not Approved. Whether an attestation-only Approve should exist is Atdhe's call. The code does not change the rule.
+- **Approve on written answers (decided Dec 14).** While uploads are off, Approve may rely on the vendor's written answers alone and is recorded as such. Turning uploads on restores the strict evidence rule for new decisions; earlier answers-only approvals keep their stamp.
 - **Simulated upload panels** (`AICopilotPanel` evidence locker, `GovIntelSuite` behind a feature flag) send no files, but their copy talks about uploading. Copy cleanup is separate.
 - **AI evidence review** (`POST /api/ai/evidence-review`) takes text, not files. The file picker that filled the text box is hidden; pasting text still works and nothing is stored as a file.
 - **Bulk vendor CSV import** reads the CSV in the browser to create vendor records. No file is stored, so it stays on.
