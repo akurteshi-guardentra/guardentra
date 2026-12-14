@@ -92,6 +92,7 @@ describe.skipIf(!host)('portal submit vendor projection on the local Firestore e
       clearDownloadToken: async () => undefined,
       writeTrustRecord: async (_id, _path, record) => record,
       signReadUrl: async () => 'http://127.0.0.1/unused',
+      uploadsEnabled: async () => true,
       runAssessmentTransaction: (id, updater, audit, skip, related) =>
         executeAssessmentTransaction(db, id, updater, audit, skip, related, hooks),
     };

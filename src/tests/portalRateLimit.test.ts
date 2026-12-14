@@ -13,7 +13,11 @@ vi.mock('../../server/lib/adminDb', () => ({ getAdminDb: () => ({
 vi.mock('../../server/lib/evidenceAccess', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../server/lib/evidenceAccess')>(),
   // Keep the actual handlers and authorization. Replace only external persistence/auth.
-  liveEvidenceDeps: () => ({ verifyIdToken: boundary.verify, runAssessmentTransaction: boundary.transaction }),
+  liveEvidenceDeps: () => ({
+    verifyIdToken: boundary.verify,
+    runAssessmentTransaction: boundary.transaction,
+    uploadsEnabled: async () => true,
+  }),
 }));
 
 let server: Server;
@@ -83,6 +87,22 @@ describe('#124 mounted portal rate-limit isolation', () => {
     expect((await call('/evidence-download', undefined, 'GET')).status).toBe(429);
     expect(boundary.transaction).not.toHaveBeenCalled();
     expect((await call('/assessment-view')).status).toBe(200);
+  });
+
+  it('no-upload launch: session reports uploadsEnabled false unless system/uploads is enabled === true', async () => {
+    // Reads in order: the assessment, then system/uploads (branding is stamped, so no org read).
+    boundary.read
+      .mockResolvedValueOnce({ exists: true, data: () => current })
+      .mockResolvedValueOnce({ exists: false, data: () => undefined });
+    const off = await call('/session');
+    expect(off.status).toBe(200);
+    expect((await off.json()).uploadsEnabled).toBe(false);
+
+    boundary.read
+      .mockResolvedValueOnce({ exists: true, data: () => current })
+      .mockResolvedValueOnce({ exists: true, data: () => ({ enabled: true }) });
+    const on = await call('/session');
+    expect((await on.json()).uploadsEnabled).toBe(true);
   });
 
   it('preserves the independent session allowance of 20/minute', async () => {

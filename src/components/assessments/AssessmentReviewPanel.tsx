@@ -1,4 +1,5 @@
 import React from 'react';
+import { ANSWERS_ONLY_LABEL } from '../../lib/uploadsSwitch';
 import {
   CheckCircle2,
   Loader2,
@@ -107,10 +108,13 @@ export type AssessmentReviewPanelProps = {
   decidedByLabel?: string;
   /** Private reviewer fields are incomplete until the overlay listen is ready. */
   reviewerFields?: 'loading' | 'ready' | 'error';
+  /** No-upload launch: shown under the decision buttons when Approve is selected. */
+  approvalNotice?: string;
 };
 
 export function AssessmentReviewPanel({
   assessment: reviewAssessment,
+  approvalNotice,
   reviewAnalysis,
   reviewAiError,
   reviewManual = false,
@@ -474,6 +478,7 @@ export function AssessmentReviewPanel({
                   onDownloadDecisionPacket={onDownloadDecisionPacket}
                   decidedByLabel={decidedByLabel}
                   reviewerFields={reviewerFields}
+                  approvalNotice={approvalNotice}
                 />
               )}
             </div>
@@ -527,6 +532,7 @@ function RecordedDecision({
     ]);
   }
   if (assessment.remediationDueAt) rows.push(['Remediation due', assessment.remediationDueAt.slice(0, 10)]);
+  if (assessment.approvalBasis === 'answers_only') rows.push(['Approval basis', ANSWERS_ONLY_LABEL]);
 
   return (
     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
@@ -579,6 +585,7 @@ function AssessmentDecisionBar({
   onDownloadDecisionPacket,
   decidedByLabel,
   reviewerFields,
+  approvalNotice,
 }: {
   decisionOutcome: DecisionOutcome;
   onDecisionOutcomeChange: (outcome: DecisionOutcome) => void;
@@ -596,6 +603,7 @@ function AssessmentDecisionBar({
   onDownloadDecisionPacket?: () => void;
   decidedByLabel?: string;
   reviewerFields?: 'loading' | 'ready' | 'error';
+  approvalNotice?: string;
 }) {
   if (hasTerminalOrgDecision(assessment)) {
     return (
@@ -725,6 +733,11 @@ function AssessmentDecisionBar({
           {decisionOutcome === 'remediate' && 'Record remediation'}
           {decisionOutcome === 'rejected' && 'Reject & close'}
         </Button>
+        {decisionOutcome === 'approved' && approvalNotice && (
+          <p className="text-[11px] text-amber-300" data-testid="answers-only-approval-notice">
+            {approvalNotice}
+          </p>
+        )}
         {onDownloadDecisionPacket && (
           <Button
             type="button"

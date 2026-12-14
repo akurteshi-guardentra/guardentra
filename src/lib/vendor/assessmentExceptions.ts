@@ -13,7 +13,7 @@ export type ExceptionReason = 'unanswered' | 'negative' | 'missing_evidence';
  * that the vendor did upload something and the scanner blocked it. Display
  * only: the reason code and the approval guard are unchanged.
  */
-export type EvidenceGapStatus = 'none' | 'pending' | 'quarantined' | 'scan_failed';
+export type EvidenceGapStatus = 'none' | 'pending' | 'quarantined' | 'scan_failed' | 'unreadable';
 
 export interface ExceptionQuestion {
   id: string;
@@ -46,17 +46,27 @@ function hasEvidence(
   return hasTrustedEvidence(questionId, evidenceByQuestion, trustMap);
 }
 
-/** Worst-first: quarantined beats scan_failed beats any untrusted upload. */
+/**
+ * Worst-first: quarantined beats scan_failed beats any untrusted upload.
+ *
+ * 'none' means the question truly has no files: the list is absent or empty.
+ * A list that is present but holds only missing or malformed entries, or a
+ * value that is not a list at all, is 'unreadable', never 'none' (Dot's #304
+ * review, Dec 14): the no-upload answers-only Approve applies only to 'none',
+ * so broken entries keep blocking Approve.
+ */
 export function evidenceGapStatus(
-  items: unknown[] | undefined,
+  items: unknown,
   trustMap?: EvidenceTrustMap | null
 ): EvidenceGapStatus {
-  if (!Array.isArray(items) || items.length === 0) return 'none';
+  if (items === undefined || items === null) return 'none';
+  if (!Array.isArray(items)) return 'unreadable';
+  if (items.length === 0) return 'none';
   const states = items.map((item) => effectiveEvidenceState(item, trustMap));
   if (states.includes('quarantined')) return 'quarantined';
   if (states.includes('scan_failed')) return 'scan_failed';
   if (states.some((st) => st !== 'missing' && st !== 'malformed')) return 'pending';
-  return 'none';
+  return 'unreadable';
 }
 
 /**
@@ -196,6 +206,8 @@ export function exceptionReasonLabel(
           return 'Evidence scan failed';
         case 'pending':
           return 'Evidence not yet verified clean';
+        case 'unreadable':
+          return 'Evidence entry unreadable';
         default:
           return 'Missing evidence';
       }
