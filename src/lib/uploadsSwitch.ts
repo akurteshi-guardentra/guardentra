@@ -18,12 +18,13 @@ export const UPLOADS_OFF_STAFF_NOTICE =
   'File uploads are turned off for this release. Existing files can still be opened.';
 
 export const ANSWERS_ONLY_APPROVAL_NOTICE =
-  "File uploads are off, so this approval will be recorded as based on the vendor's written answers only.";
+  "File uploads are off. For required questions without files, this approval will be recorded as relying on the vendor's written answers.";
 
 export const UPLOADS_OFF_APPROVAL_BLOCKED =
-  'A file on a required question is quarantined, failed its malware scan, or is still waiting for one. Approval is blocked.';
+  'A file on a required question is quarantined, failed its malware scan, is still waiting for one, or has an unreadable entry. Approval is blocked.';
 
-export const ANSWERS_ONLY_LABEL = 'Written answers only (file uploads off)';
+export const ANSWERS_ONLY_LABEL =
+  'Written answers accepted for questions without evidence (file uploads off)';
 
 /**
  * Portal draft save while uploads are off: leave evidenceByQuestion out of the

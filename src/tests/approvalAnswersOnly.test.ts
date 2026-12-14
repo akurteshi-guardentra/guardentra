@@ -6,9 +6,10 @@ import {
   mergeTrustMapEntry,
   type EvidenceTrustMap,
 } from '../lib/vendor/evidenceTrust';
-import { listAssessmentExceptions } from '../lib/vendor/assessmentExceptions';
+import { evidenceGapStatus, listAssessmentExceptions } from '../lib/vendor/assessmentExceptions';
 import { buildOrgDecisionPatch } from '../lib/vendor/assessmentLifecycle';
 import { buildDecisionPacketHtml, ANSWERS_ONLY_PACKET_LABEL } from '../lib/vendor/reportExport';
+import { ANSWERS_ONLY_APPROVAL_NOTICE, ANSWERS_ONLY_LABEL } from '../lib/uploadsSwitch';
 import { handleOrgDecision, type EvidenceDeps } from '../../server/lib/evidenceAccess';
 import { readUploadsSwitchState } from '../../server/lib/uploadsSwitch';
 
@@ -45,6 +46,39 @@ function withFile(state: 'scan_pending' | 'quarantined' | 'scan_failed' | 'uploa
   return {
     ...noFiles,
     evidenceByQuestion,
+    evidenceTrustByStoragePath: mergeTrustMapEntry({}, path, record as any) as EvidenceTrustMap,
+  };
+}
+
+
+/** Entries that are present but unusable: never "no files" (Dot's #304 review, Dec 14). */
+const BROKEN_EVIDENCE: Array<[string, unknown]> = [
+  ['null entry', [null]],
+  ['undefined entry', [undefined]],
+  ['string entry', ['policy.pdf']],
+  ['number entry', [42]],
+  ['empty object entry', [{}]],
+  ['mixed broken entries', [null, 'x', {}]],
+  ['list is a string', 'policy.pdf'],
+  ['list is an object', { storagePath: 'portal/asmA/p.pdf' }],
+  ['list is a number', 7],
+];
+
+function withBrokenEvidence(value: unknown) {
+  return { ...noFiles, evidenceByQuestion: { q1: value } };
+}
+
+/** q1 has no files; q2 has a scanner-clean file bound to generation 1. */
+function mixedRecord() {
+  const path = 'portal/asmA/soc2.pdf';
+  const record = buildScannerTrustRecord({ storagePath: path, generation: '1', verdict: 'clean', engine: 'clamav' });
+  return {
+    ...noFiles,
+    questions: [question, { id: 'q2', required: true, question: 'Do you have a SOC 2 report?' }],
+    answers: { q1: 'Yes', q2: 'Yes' },
+    evidenceByQuestion: {
+      q2: [{ storagePath: path, fileName: 'soc2.pdf', contentType: 'application/pdf', sizeBytes: 100 }],
+    },
     evidenceTrustByStoragePath: mergeTrustMapEntry({}, path, record as any) as EvidenceTrustMap,
   };
 }
@@ -155,6 +189,50 @@ describe('answers-only approval rule (pure)', () => {
   });
 });
 
+
+describe('written-answers exception applies only when a question truly has no files', () => {
+  it('classifies an absent or empty file list as none', () => {
+    expect(evidenceGapStatus(undefined)).toBe('none');
+    expect(evidenceGapStatus(null)).toBe('none');
+    expect(evidenceGapStatus([])).toBe('none');
+    expect(exceptionsFor(noFiles).find((e) => e.reason === 'missing_evidence')?.evidenceStatus).toBe('none');
+    const absent = { ...noFiles, evidenceByQuestion: { other: [] } };
+    expect(exceptionsFor(absent).find((e) => e.reason === 'missing_evidence')?.evidenceStatus).toBe('none');
+  });
+
+  it.each(BROKEN_EVIDENCE)('classifies %s as unreadable, not none', (_label, value) => {
+    expect(evidenceGapStatus(value)).toBe('unreadable');
+    const gap = exceptionsFor(withBrokenEvidence(value)).find((e) => e.reason === 'missing_evidence');
+    expect(gap?.evidenceStatus).toBe('unreadable');
+  });
+
+  it.each(BROKEN_EVIDENCE)('uploads off: %s blocks Approve and is never answers-only', (_label, value) => {
+    const ex = exceptionsFor(withBrokenEvidence(value));
+    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false })).toBe(true);
+    expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: false })).toBe(false);
+  });
+
+  it('a gap with a missing or unrecognised status blocks (defensive)', () => {
+    for (const evidenceStatus of [undefined, '', 'NONE', 'unknown', 'clean']) {
+      const ex = [{ reason: 'missing_evidence', evidenceStatus }];
+      expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false }), String(evidenceStatus)).toBe(true);
+      expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: false }), String(evidenceStatus)).toBe(false);
+    }
+  });
+
+  it('one truly empty question does not unblock a broken entry on another', () => {
+    const two = {
+      ...noFiles,
+      questions: [question, { id: 'q2', required: true, question: 'Backups?' }],
+      answers: { q1: 'Yes', q2: 'Yes' },
+      evidenceByQuestion: { q2: [null] },
+    };
+    const ex = exceptionsFor(two);
+    expect(ex.map((e) => e.evidenceStatus)).toEqual(['none', 'unreadable']);
+    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false })).toBe(true);
+  });
+});
+
 describe('answers-only approval on the decision API', () => {
   it('uploads off: Approve without files succeeds and is stamped answers_only (patch and audit)', async () => {
     const { res, audits } = await decide(noFiles, 'off');
@@ -195,6 +273,26 @@ describe('answers-only approval on the decision API', () => {
     expect(d.uploadsSwitchState).not.toHaveBeenCalled();
   });
 
+  it.each(BROKEN_EVIDENCE)('uploads off: %s is rejected 409 and nothing is stamped', async (_label, value) => {
+    const { res, audits } = await decide(withBrokenEvidence(value), 'off');
+    expect(res.statusCode).toBe(409);
+    expect(String(res.body.error)).toMatch(/unreadable/i);
+    expect(audits).toHaveLength(0);
+  });
+
+  it('uploads off: the no-file approval still works next to the new rule (regression)', async () => {
+    const { res } = await decide({ ...noFiles, evidenceByQuestion: { q1: [] } }, 'off');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBe('answers_only');
+  });
+
+  it('uploads off: a mixed record (written answers on q1, clean file on q2) approves as answers_only', async () => {
+    const { res, audits } = await decide(mixedRecord(), 'off');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBe('answers_only');
+    expect(audits[0].payload.approvalBasis).toBe('answers_only');
+  });
+
   it('an approval with no evidence gap is not stamped even with uploads off', async () => {
     const optional = { ...noFiles, questions: [{ ...question, required: false }] };
     const { res } = await decide(optional, 'off');
@@ -216,6 +314,22 @@ describe('answers-only approval in the decision PDF', () => {
 
   it('names the basis on an answers-only approval', () => {
     expect(packet('answers_only')).toContain(ANSWERS_ONLY_PACKET_LABEL);
+  });
+
+  it('does not claim that no files were collected (mixed record)', () => {
+    const html = buildDecisionPacketHtml({
+      assessmentId: 'asmA',
+      vendorName: 'Vendor Co',
+      frameworksLabel: 'SOC 2',
+      outcome: 'approved',
+      approvalBasis: 'answers_only',
+      exceptions: [{ question: 'Do you encrypt data at rest?', reason: 'Missing evidence', answer: 'Yes' }],
+    } as any);
+    expect(html).toContain('Written answers accepted for questions without evidence while uploads were off.');
+    for (const text of [html, ANSWERS_ONLY_PACKET_LABEL, ANSWERS_ONLY_LABEL, ANSWERS_ONLY_APPROVAL_NOTICE]) {
+      expect(text).not.toMatch(/no files were collected/i);
+      expect(text).not.toMatch(/written answers only|answers from the vendor only/i);
+    }
   });
 
   it('omits it otherwise', () => {

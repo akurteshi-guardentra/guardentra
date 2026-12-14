@@ -34,7 +34,7 @@ Storage rules can read at most two Firestore documents per request. Each upload 
 
 ## Known gaps and decisions for the owner
 
-- **Approve on written answers (decided Dec 14).** While uploads are off, Approve may rely on the vendor's written answers alone and is recorded as such. Turning uploads on restores the strict evidence rule for new decisions; earlier answers-only approvals keep their stamp.
+- **Approve on written answers (decided Dec 14).** While uploads are off, Approve may rely on the vendor's written answers for required questions that truly have no files (the file list is absent or empty), and is recorded as such. Other questions may still carry trusted files. A quarantined, failed, pending, unscanned or unreadable (missing or malformed) file entry still blocks Approve. Turning uploads on restores the strict evidence rule for new decisions; earlier answers-only approvals keep their stamp.
 - **Simulated upload panels** (`AICopilotPanel` evidence locker, `GovIntelSuite` behind a feature flag) send no files, but their copy talks about uploading. Copy cleanup is separate.
 - **AI evidence review** (`POST /api/ai/evidence-review`) takes text, not files. The file picker that filled the text box is hidden; pasting text still works and nothing is stored as a file.
 - **Bulk vendor CSV import** reads the CSV in the browser to create vendor records. No file is stored, so it stays on.

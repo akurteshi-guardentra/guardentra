@@ -1002,7 +1002,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           409,
           uploadsOn
             ? 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.'
-            : 'A file on a required question is quarantined, failed its malware scan, or is still waiting for one. Approval is blocked.'
+            : 'A file on a required question is quarantined, failed its malware scan, is still waiting for one, or has an unreadable entry. Approval is blocked.'
         );
       }
       approvalBasis =

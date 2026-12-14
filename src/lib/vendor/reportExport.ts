@@ -203,8 +203,13 @@ export type DecisionPacketInput = {
 };
 
 export const NO_DECISION_RECORDED_LABEL = 'No decision recorded';
+/**
+ * Dot's #304 review (Dec 14): an answers-only approval can still rest on
+ * trusted files for other questions, so the label must not claim that no files
+ * were collected. It describes only the questions that had none.
+ */
 export const ANSWERS_ONLY_PACKET_LABEL =
-  'Written answers from the vendor only. No files were collected (file uploads were off).';
+  'Written answers accepted for questions without evidence while uploads were off.';
 
 /**
  * Packet date formatting (#124 acceptance finding 2: raw ISO timestamps were

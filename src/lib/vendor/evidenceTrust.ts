@@ -510,9 +510,11 @@ export function mergeTrustMapEntry(
  * Approve is blocked while a required, answered question lacks trusted evidence.
  *
  * No-upload launch (Atdhe, Dec 14): while uploads are off, a question with no
- * file at all (evidenceStatus 'none') does not block Approve; the approval is
- * then recorded as based on the vendor's written answers only. A file that is
- * quarantined, failed its scan, or is still waiting for one always blocks.
+ * file at all (evidenceStatus exactly 'none': the file list is absent or empty)
+ * does not block Approve; the approval is then recorded as relying on written
+ * answers for those questions. Anything else blocks: a file that is
+ * quarantined, failed its scan, or is still waiting for one; an unreadable
+ * (missing or malformed) entry; a missing or unrecognised status.
  * Callers that do not pass `uploadsEnabled: false` keep the strict rule.
  */
 export function approvalBlockedByUntrustedEvidence(
@@ -521,7 +523,7 @@ export function approvalBlockedByUntrustedEvidence(
 ): boolean {
   const missing = exceptions.filter((e) => e.reason === 'missing_evidence');
   if (options.uploadsEnabled !== false) return missing.length > 0;
-  return missing.some((e) => (e.evidenceStatus ?? 'none') !== 'none');
+  return missing.some((e) => e.evidenceStatus !== 'none');
 }
 
 /** Stamped on an approval that relied on the no-upload answers-only rule. */
@@ -534,8 +536,11 @@ export type ApprovalBasis = typeof APPROVAL_BASIS_ANSWERS_ONLY;
  * Only meaningful once approvalBlockedByUntrustedEvidence() is false.
  */
 export function approvalReliesOnAnswersOnly(
-  exceptions: Array<{ reason: string }>,
+  exceptions: Array<{ reason: string; evidenceStatus?: string }>,
   options: { uploadsEnabled?: boolean } = {}
 ): boolean {
-  return options.uploadsEnabled === false && exceptions.some((e) => e.reason === 'missing_evidence');
+  return (
+    options.uploadsEnabled === false &&
+    exceptions.some((e) => e.reason === 'missing_evidence' && e.evidenceStatus === 'none')
+  );
 }
