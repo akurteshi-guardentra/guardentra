@@ -1,9 +1,9 @@
-# Staging alerts (prepared, NOT APPLIED)
+# Staging alerts
 
 December launch checklist, item 3. Staging only (`guardentra-staging`, App Hosting backend `guardentra`).
-Applying it needs Atdhe's separate yes. Production needs Dot's GO and Atdhe's explicit yes, and is not covered here.
+Applied on staging on 2026-12-15 with Atdhe's yes. Applying it again needs a new yes. Production needs Dot's GO and Atdhe's explicit yes, and is not covered here.
 
-## What it would create
+## What it creates
 
 | Alert | Fires when | Threshold comes from |
 |---|---|---|

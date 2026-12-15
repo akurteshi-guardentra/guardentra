@@ -1,5 +1,5 @@
 # Staging alerts for guardentra-staging (Dec 13 launch checklist, item 3).
-# Prepared by Duet. NOT APPLIED. The default mode only prints the plan and makes no network call.
+# Prepared by Duet. First applied 2026-12-15. The default mode only prints the plan and makes no network call.
 #   .\staging-alerts.ps1                  Plan: print every resource that Apply would create
 #   .\staging-alerts.ps1 -Mode Status     read-only: list what exists
 #   .\staging-alerts.ps1 -Mode Apply      CREATES resources. Needs Atdhe's separate yes.
@@ -56,12 +56,14 @@ function New-Policy($name, $condition, $doc) {
     alertStrategy = [ordered]@{ autoClose = '1800s' } }
 }
 function New-CountCondition($metric, $align, $over, $duration) {
-  [ordered]@{
+  $c = [ordered]@{
     filter = "metric.type=`"logging.googleapis.com/user/$metric`" AND resource.type=`"cloud_run_revision`""
     aggregations = @([ordered]@{ alignmentPeriod = $align; perSeriesAligner = 'ALIGN_DELTA'; crossSeriesReducer = 'REDUCE_SUM' })
     comparison = 'COMPARISON_GT'; thresholdValue = $over; duration = $duration
-    evaluationMissingData = 'EVALUATION_MISSING_DATA_INACTIVE'
   }
+  # Google refuses this setting (400) when the duration is under 60 seconds.
+  if ($duration -ne '0s') { $c.evaluationMissingData = 'EVALUATION_MISSING_DATA_INACTIVE' }
+  $c
 }
 function Get-Policies($uptimeId) {
   $up = [ordered]@{
@@ -90,6 +92,10 @@ function Invoke-Api($method, $uri, $body) {
   $a = @{ Method = $method; Uri = $uri; Headers = $hdr }
   if ($body) { $a.Body = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 12)); $a.ContentType = 'application/json; charset=utf-8' }
   Invoke-RestMethod @a
+}
+function Get-ErrorText($err) {
+  if ($err.ErrorDetails.Message) { return $err.ErrorDetails.Message }
+  try { $s = $err.Exception.Response.GetResponseStream(); $s.Position = 0; (New-Object IO.StreamReader $s).ReadToEnd() } catch { $err.Exception.Message }
 }
 function Get-All($uri, $field) {
   $out = @(); $page = ''
@@ -137,7 +143,7 @@ if ($Mode -eq 'Apply') {
       try { $null = Invoke-Api 'POST' "$Mon/alertPolicies" $p; break }
       catch {
         $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
-        if ($code -ne 404 -or $try -ge 20) { Write-Host 'Stopped part-way. Run -Mode Remove to clean up.'; throw }
+        if ($code -ne 404 -or $try -ge 20) { Write-Host "Stopped at '$($p.displayName)'. Run -Mode Remove to clean up. Google said: $(Get-ErrorText $_)"; throw }
         Write-Host "  waiting for the metric behind '$($p.displayName)' ($try)"; Start-Sleep -Seconds 30
       }
     }
