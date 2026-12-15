@@ -25,6 +25,7 @@ import {
 } from '../lib/vendor/localAssessmentStore';
 import { approvalBlockedByUntrustedEvidence, approvalReliesOnAnswersOnly } from '../lib/vendor/evidenceTrust';
 import {
+  recoveryWrite,
   useUploadsSwitchState,
   ANSWERS_ONLY_APPROVAL_NOTICE,
   UPLOADS_OFF_APPROVAL_BLOCKED,
@@ -565,8 +566,13 @@ export function Assessments() {
     setRecoveringEmpty(true);
     try {
       const patch = buildRecoverEmptyAssessmentPatch(reviewAssessment, orgPackDefaults);
-      await persistAssessmentPatch(reviewAssessment, patch);
-      const next = { ...reviewAssessment, ...patch } as StoredAssessment;
+      const write = recoveryWrite(
+        patch,
+        reviewAssessment.evidenceByQuestion,
+        mode === 'local' || reviewAssessment.id.startsWith('local_') || uploadsState === 'on',
+      );
+      await persistAssessmentPatch(reviewAssessment, write);
+      const next = { ...reviewAssessment, ...write } as StoredAssessment;
       setRecoveredAssessment(next);
       setArchiveReason('');
       setToast({

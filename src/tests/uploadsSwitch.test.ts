@@ -9,7 +9,7 @@ import {
   uploadsSwitchOn,
   UPLOADS_DISABLED_CODE,
 } from '../../server/lib/uploadsSwitch';
-import { uploadsSwitchOn as clientUploadsSwitchOn } from '../lib/uploadsSwitch';
+import { recoveryWrite, uploadsSwitchOn as clientUploadsSwitchOn } from '../lib/uploadsSwitch';
 
 /**
  * No-upload launch (Dec 13 launch checklist): uploads are off unless Firestore
@@ -176,5 +176,18 @@ describe('uploads switch reader (fail closed)', () => {
     for (const data of [{ enabled: true }, { enabled: 'true' }, { enabled: 1 }, {}, null, undefined]) {
       expect(clientUploadsSwitchOn(data as any)).toBe(uploadsSwitchOn(data as any));
     }
+  });
+});
+
+describe('recoveryWrite (#304: stored evidence is never cleared while uploads are off)', () => {
+  const patch = { progress: 0, evidenceByQuestion: {} };
+  const stored = { q1: [{ storagePath: 'portal/a/bad.pdf' }] };
+  it('uploads off with stored evidence: leaves the evidence map out', () => {
+    expect(recoveryWrite(patch, stored, false)).toEqual({ progress: 0 });
+  });
+  it('uploads off with nothing stored, or uploads on: keeps the patch as it was', () => {
+    expect(recoveryWrite(patch, undefined, false)).toEqual(patch);
+    expect(recoveryWrite(patch, {}, false)).toEqual(patch);
+    expect(recoveryWrite(patch, stored, true)).toEqual(patch);
   });
 });

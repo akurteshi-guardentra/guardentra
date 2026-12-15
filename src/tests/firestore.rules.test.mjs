@@ -2011,6 +2011,68 @@ async function main() {
     }
   });
 
+  // #304 finding: clearing the evidence map must not lift the approval block that
+  // a quarantined, failed, pending or unreadable stored entry causes.
+  const CLEAR = 'asm-uploads-off-clear';
+  const clearPortal = testEnv.authenticatedContext('portal-clear', { portalAssessmentId: CLEAR }).firestore();
+  const seedClear = (fields) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `assessments/${CLEAR}`), { ...uplBase, ...fields });
+  });
+  const twoRows = { q1: existingEvidence.q1, q2: newEvidence(CLEAR).q1 };
+  for (const [who, fs] of [['portal session', clearPortal], ['org member', memberDb], ['org admin', db]]) {
+    const write = (patch) => updateDoc(doc(fs, 'assessments', CLEAR), patch);
+    await seedClear({ evidenceByQuestion: twoRows });
+    await check(`uploads off: ${who} CANNOT clear stored evidence to an empty map`, () =>
+      assertFails(write({ evidenceByQuestion: {} })),
+    );
+    await seedClear({ evidenceByQuestion: twoRows });
+    await check(`uploads off: ${who} CANNOT delete the stored evidence field`, () =>
+      assertFails(write({ evidenceByQuestion: deleteField() })),
+    );
+    await seedClear({ evidenceByQuestion: twoRows });
+    await check(`uploads off: ${who} CANNOT drop one question's stored evidence`, () =>
+      assertFails(write({ evidenceByQuestion: { q2: twoRows.q2 } })),
+    );
+    await seedClear({ evidenceByQuestion: { q1: [null] } });
+    await check(`uploads off: ${who} CANNOT clear an unreadable stored entry`, () =>
+      assertFails(write({ evidenceByQuestion: {} })),
+    );
+    await seedClear({ evidenceByQuestion: {} });
+    await check(`uploads off: ${who} CAN resend an already empty map`, () =>
+      assertSucceeds(write({ evidenceByQuestion: {}, answers: { q1: 'No' } })),
+    );
+    await seedClear({});
+    await check(`uploads off: ${who} CAN send an empty map when none is stored`, () =>
+      assertSucceeds(write({ evidenceByQuestion: {}, answers: { q1: 'No' } })),
+    );
+  }
+
+  // #304 finding: the impact page must save notes and remove a file for a vendor
+  // whose stored rows carry fields the page does not keep.
+  const IMPACT = 'v-upl-impact';
+  const fullRow = (name) => ({
+    fileName: name, contentType: 'application/pdf', sizeBytes: 8,
+    storagePath: `orgs/org1/vendors/${IMPACT}/attachments/${name}`,
+    uploadedAt: '2026-08-02T00:00:00.000Z', uploadedBy: 'Original Uploader',
+  });
+  const impactRows = [fullRow('a.pdf'), fullRow('b.pdf')];
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `vendors/${IMPACT}`), {
+      organizationId: ORG, name: 'Impact Co', attachments: impactRows,
+    });
+  });
+  await check('uploads off: org member CAN save impact notes when attachments are left out', () =>
+    assertSucceeds(updateDoc(doc(memberDb, 'vendors', IMPACT), { impactNotes: 'Core workflow', impactLevel: 'High' })),
+  );
+  await check('uploads off: org member CANNOT rewrite who uploaded a stored attachment', () =>
+    assertFails(updateDoc(doc(memberDb, 'vendors', IMPACT), {
+      attachments: impactRows.map((row) => ({ ...row, uploadedBy: 'Someone Else' })),
+    })),
+  );
+  await check('uploads off: org member CAN remove an attachment by keeping the other stored row', () =>
+    assertSucceeds(updateDoc(doc(memberDb, 'vendors', IMPACT), { attachments: [impactRows[1]] })),
+  );
+
   await setUploadsSwitch({ enabled: 'true' });
   await check('switch set to the string "true": portal session still CANNOT attach a reference', () =>
     assertFails(portalSave(uplPortal, UPL, newEvidence(UPL))),

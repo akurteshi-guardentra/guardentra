@@ -42,6 +42,18 @@ export function portalDraftWrite<T extends { evidenceByQuestion?: unknown }>(
   return rest;
 }
 
+/**
+ * Rebuilding an empty questionnaire clears the evidence map. While uploads are
+ * off, the rules refuse to clear stored entries, so leave them in place then.
+ */
+export function recoveryWrite<T extends { evidenceByQuestion?: unknown }>(
+  patch: T,
+  storedEvidence: Record<string, unknown[]> | undefined,
+  uploadsOn: boolean,
+): Omit<T, 'evidenceByQuestion'> | T {
+  return Object.keys(storedEvidence || {}).length ? portalDraftWrite(patch, uploadsOn) : patch;
+}
+
 export function uploadsSwitchOn(data: Record<string, unknown> | undefined | null): boolean {
   return data?.enabled === true;
 }
