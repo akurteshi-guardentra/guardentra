@@ -3,7 +3,14 @@
  * Pure: no Firestore / React.
  */
 import { isAnswered } from './questionBank';
-import { effectiveEvidenceState, hasTrustedEvidence, type EvidenceTrustMap } from './evidenceTrust';
+import {
+  approvalBlockedByUntrustedEvidence,
+  approvalReliesOnAnswersOnly,
+  effectiveEvidenceState,
+  hasTrustedEvidence,
+  type ApprovalBasis,
+  type EvidenceTrustMap,
+} from './evidenceTrust';
 
 export type ExceptionReason = 'unanswered' | 'negative' | 'missing_evidence';
 
@@ -139,6 +146,52 @@ export function listAssessmentExceptions(input: {
     if (byCat !== 0) return byCat;
     return a.id.localeCompare(b.id);
   });
+}
+
+/** Why Approve is refused. Other outcomes never go through this check. */
+export type ApprovalBlock = 'untrusted_evidence' | 'unanswered' | 'unlinked_evidence';
+
+export const APPROVAL_NEEDS_ANSWERS =
+  'A required question has no answer. Approval is blocked until every required question is answered.';
+
+export const APPROVAL_UNLINKED_EVIDENCE =
+  'A stored file that no current question uses is not verified clean. Approval is blocked.';
+
+/**
+ * The one Approve rule, shared by the decision API and the review page (#304
+ * third finding). Pass exceptions built with `evidenceByQuestion ?? {}`, so an
+ * absent evidence map counts as "no files" and not as "evidence not tracked".
+ *
+ * Unless uploads are confirmed on, Approve may rest on written answers, so:
+ * - every required question must be answered. Blanking an answer also turns its
+ *   evidence gap into `unanswered`, which would otherwise hide a bad file;
+ * - stored evidence that no current question points to (a rebuilt questionnaire
+ *   keeps the old entries) still blocks while it is not trusted.
+ */
+export function checkApproval(input: {
+  exceptions: AssessmentException[];
+  questions: Array<{ id?: string }>;
+  evidenceByQuestion?: Record<string, unknown> | null;
+  evidenceTrustByStoragePath?: EvidenceTrustMap | null;
+  uploads: 'on' | 'off' | 'unknown';
+}): { block: ApprovalBlock } | { block: null; basis?: ApprovalBasis } {
+  const { exceptions, evidenceTrustByStoragePath: trust } = input;
+  const options = { uploadsEnabled: input.uploads !== 'off' };
+  if (approvalBlockedByUntrustedEvidence(exceptions, options)) return { block: 'untrusted_evidence' };
+  if (input.uploads !== 'on') {
+    if (exceptions.some((e) => e.reason === 'unanswered')) return { block: 'unanswered' };
+    const current = new Set(input.questions.map((q) => q.id));
+    const unresolved = Object.entries(input.evidenceByQuestion ?? {}).some(
+      ([id, items]) =>
+        !current.has(id) &&
+        evidenceGapStatus(items, trust) !== 'none' &&
+        !hasTrustedEvidence(id, { [id]: items as unknown[] }, trust)
+    );
+    if (unresolved) return { block: 'unlinked_evidence' };
+  }
+  return approvalReliesOnAnswersOnly(exceptions, options)
+    ? { block: null, basis: 'answers_only' }
+    : { block: null };
 }
 
 /** One reviewer-facing row per question, carrying every reason it was flagged. */

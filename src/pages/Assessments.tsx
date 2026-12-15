@@ -23,7 +23,6 @@ import {
   upsertLocalAssessment,
   type StoredAssessment,
 } from '../lib/vendor/localAssessmentStore';
-import { approvalBlockedByUntrustedEvidence, approvalReliesOnAnswersOnly } from '../lib/vendor/evidenceTrust';
 import {
   recoveryWrite,
   useUploadsSwitchState,
@@ -40,6 +39,9 @@ import {
 } from '../lib/vendor/orgFrameworkPacks';
 import { syncVendorAfterLocalDecision } from '../lib/vendor/syncVendorAssessment';
 import {
+  APPROVAL_NEEDS_ANSWERS,
+  APPROVAL_UNLINKED_EVIDENCE,
+  checkApproval,
   exceptionReasonsLabel,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
@@ -101,6 +103,16 @@ export function sameOrgReviewRecord(
 ): StoredAssessment | null {
   if (!reviewId || !orgId) return null;
   return assessments.find((row) => row.id === reviewId && row.organizationId === orgId) ?? null;
+}
+
+/**
+ * Same reading as the decision API: an absent evidence map means "no files"
+ * (#304 third finding). Browser-only records never had a map, and a record
+ * decided before this rule keeps showing what its reviewer saw.
+ */
+function reviewEvidence(a: StoredAssessment, local: boolean): Record<string, unknown[]> | undefined {
+  const decidedEarlier = hasTerminalOrgDecision(a) && a.approvalBasis !== 'answers_only';
+  return a.evidenceByQuestion ?? (local || decidedEarlier ? undefined : {});
 }
 
 function withRecoveredQuestions(
@@ -400,10 +412,21 @@ export function Assessments() {
     return listAssessmentExceptions({
       questions,
       answers: reviewAssessment.answers,
-      evidenceByQuestion: reviewAssessment.evidenceByQuestion,
+      evidenceByQuestion: reviewEvidence(
+        reviewAssessment,
+        mode === 'local' || reviewAssessment.id.startsWith('local_'),
+      ),
       evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
     });
-  }, [reviewAssessment]);
+  }, [reviewAssessment, mode]);
+
+  const approval = checkApproval({
+    exceptions: reviewExceptions,
+    questions: (reviewAssessment?.questions || []) as { id?: string }[],
+    evidenceByQuestion: reviewAssessment?.evidenceByQuestion,
+    evidenceTrustByStoragePath: reviewAssessment?.evidenceTrustByStoragePath,
+    uploads: uploadsState,
+  });
 
   const handleDecideAssessment = async (outcome: DecisionOutcome) => {
     if (!reviewAssessment || !orgId) return;
@@ -424,15 +447,17 @@ export function Assessments() {
       });
       return;
     }
-    if (
-      outcome === 'approved' &&
-      approvalBlockedByUntrustedEvidence(reviewExceptions, { uploadsEnabled: !uploadsOffForApproval })
-    ) {
+    if (outcome === 'approved' && approval.block) {
       setToast({
         tone: 'warn',
-        text: uploadsOffForApproval
-          ? UPLOADS_OFF_APPROVAL_BLOCKED
-          : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
+        text:
+          approval.block === 'unanswered'
+            ? APPROVAL_NEEDS_ANSWERS
+            : approval.block === 'unlinked_evidence'
+              ? APPROVAL_UNLINKED_EVIDENCE
+              : uploadsOffForApproval
+                ? UPLOADS_OFF_APPROVAL_BLOCKED
+                : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
       });
       return;
     }
@@ -504,12 +529,7 @@ export function Assessments() {
         );
       }
 
-      const exceptions = listAssessmentExceptions({
-        questions: (reviewAssessment.questions || []) as any,
-        answers: reviewAssessment.answers,
-        evidenceByQuestion: reviewAssessment.evidenceByQuestion as any,
-        evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
-      });
+      const exceptions = reviewExceptions;
       if (exceptions.length) {
         void emitAuditBestEffort({
           tenantId: orgId,
@@ -787,10 +807,7 @@ export function Assessments() {
             onReviewFilterChange={setReviewFilter}
             reviewExceptions={reviewExceptions}
             approvalNotice={
-              approvalReliesOnAnswersOnly(reviewExceptions, { uploadsEnabled: !uploadsOffForApproval }) &&
-              !approvalBlockedByUntrustedEvidence(reviewExceptions, { uploadsEnabled: !uploadsOffForApproval })
-                ? ANSWERS_ONLY_APPROVAL_NOTICE
-                : undefined
+              !approval.block && approval.basis ? ANSWERS_ONLY_APPROVAL_NOTICE : undefined
             }
             decisionNotes={decisionNotes}
             onDecisionNotesChange={setDecisionNotes}

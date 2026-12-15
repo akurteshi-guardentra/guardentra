@@ -946,9 +946,12 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       return;
     }
 
-    const { listAssessmentExceptions } = await import(
-      '../../src/lib/vendor/assessmentExceptions.ts'
-    );
+    const {
+      APPROVAL_NEEDS_ANSWERS,
+      APPROVAL_UNLINKED_EVIDENCE,
+      checkApproval,
+      listAssessmentExceptions,
+    } = await import('../../src/lib/vendor/assessmentExceptions.ts');
     // No-upload launch: only an approval can use the answers-only rule, so the
     // switch is read only for Approve. Only a successful read of "off" allows
     // answers-only; a failed read or a missing reader keeps the strict rule.
@@ -957,9 +960,6 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       outcome === 'approved' && deps.uploadsSwitchState ? await deps.uploadsSwitchState() : 'unknown';
     const uploadsOn = switchState !== 'off';
     let approvalBasis: 'answers_only' | undefined;
-    const { approvalBlockedByUntrustedEvidence, approvalReliesOnAnswersOnly } = await import(
-      '../../src/lib/vendor/evidenceTrust.ts'
-    );
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
@@ -983,6 +983,9 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         throw new HttpError(409, 'Assessment has not been started and cannot be decided yet.');
       }
       const questions = Array.isArray(current.questions) ? current.questions : [];
+      // Drafts saved while uploads are off carry no evidence map. Here that means
+      // "no files", never "evidence not tracked" (#304 third finding).
+      const evidenceByQuestion = (current.evidenceByQuestion ?? {}) as Record<string, unknown[]>;
       const exceptions = listAssessmentExceptions({
         questions: questions as {
           id: string;
@@ -991,13 +994,22 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           required?: boolean;
         }[],
         answers: current.answers as Record<string, string | string[]>,
-        evidenceByQuestion: current.evidenceByQuestion as Record<string, unknown[]>,
+        evidenceByQuestion,
         evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
       });
-      if (
-        outcome === 'approved' &&
-        approvalBlockedByUntrustedEvidence(exceptions, { uploadsEnabled: uploadsOn })
-      ) {
+      const approval =
+        outcome === 'approved'
+          ? checkApproval({
+              exceptions,
+              questions: questions as { id?: string }[],
+              evidenceByQuestion,
+              evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
+              uploads: switchState,
+            })
+          : undefined;
+      if (approval?.block === 'unanswered') throw new HttpError(409, APPROVAL_NEEDS_ANSWERS);
+      if (approval?.block === 'unlinked_evidence') throw new HttpError(409, APPROVAL_UNLINKED_EVIDENCE);
+      if (approval?.block) {
         throw new HttpError(
           409,
           uploadsOn
@@ -1005,10 +1017,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             : 'A file on a required question is quarantined, failed its malware scan, is still waiting for one, or has an unreadable entry. Approval is blocked.'
         );
       }
-      approvalBasis =
-        outcome === 'approved' && approvalReliesOnAnswersOnly(exceptions, { uploadsEnabled: uploadsOn })
-          ? 'answers_only'
-          : undefined;
+      approvalBasis = approval?.basis;
       if (outcome === 'approved') {
         const satisfying = requiredSatisfyingEvidenceItems({
           questions,
