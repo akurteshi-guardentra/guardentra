@@ -194,6 +194,8 @@ export type DecisionPacketInput = {
   remediationOwner?: string;
   remediationDueAt?: string;
   residualRiskLevel?: string;
+  /** No-upload launch: 'answers_only' when the approval relied on written answers alone. */
+  approvalBasis?: string;
   nextReviewAt?: string;
   exceptions: { question: string; reason: string; answer?: string }[];
   triageTier?: string;
@@ -201,6 +203,13 @@ export type DecisionPacketInput = {
 };
 
 export const NO_DECISION_RECORDED_LABEL = 'No decision recorded';
+/**
+ * Dot's #304 review (Dec 14): an answers-only approval can still rest on
+ * trusted files for other questions, so the label must not claim that no files
+ * were collected. It describes only the questions that had none.
+ */
+export const ANSWERS_ONLY_PACKET_LABEL =
+  'Written answers accepted for questions without evidence while uploads were off.';
 
 /**
  * Packet date formatting (#124 acceptance finding 2: raw ISO timestamps were
@@ -273,7 +282,11 @@ This summary is not an approval, rejection or remediation decision. A decision e
 <p class="meta">Generated ${escapeHtml(formatPacketTimestamp(new Date().toISOString()))}</p>
 <div class="banner">
   <strong>${escapeHtml(input.vendorName)}</strong> · ${escapeHtml(input.frameworksLabel)}<br/>
-  Outcome: <strong>${escapeHtml(recorded ? outcome : NO_DECISION_RECORDED_LABEL)}</strong>
+  Outcome: <strong>${escapeHtml(recorded ? outcome : NO_DECISION_RECORDED_LABEL)}</strong>${
+    recorded && outcome === 'approved' && input.approvalBasis === 'answers_only'
+      ? `<br/>Approval basis: <strong>${escapeHtml(ANSWERS_ONLY_PACKET_LABEL)}</strong>`
+      : ''
+  }
   ${input.triageTier ? ` · Triage: ${escapeHtml(input.triageTier)}` : ''}
 </div>
 <p class="meta">Assessment ${escapeHtml(input.assessmentId)}</p>

@@ -31,7 +31,10 @@ describe('#124 actual portal projected routes', () => {
     expect(res.body.assessment).toMatchObject({ vendorName: 'Vendor', status: 'Completed', decisionOutcome: 'approved' });
     expect(JSON.stringify(res.body)).not.toContain('internal note');
     expect(JSON.stringify(res.body)).not.toContain('reviewer@example.com');
-    expect(boundary.read).toHaveBeenCalledTimes(1);
+    // One assessment read; the only other read is the no-upload launch switch.
+    expect(boundary.read.mock.calls.filter(([name]) => name === 'assessments')).toEqual([['assessments', 'a']]);
+    expect(boundary.read.mock.calls.filter(([name]) => name !== 'assessments')).toEqual([['system', 'uploads']]);
+    expect(res.body.uploadsEnabled).toBe(false);
   });
   it('keeps direct scan reads available for documents without private fields', async () => {
     boundary.read.mockResolvedValue({ exists: true, data: () => ({ status: 'In Progress', portalOpen: true, requesterOrgName: 'Org' }) });
