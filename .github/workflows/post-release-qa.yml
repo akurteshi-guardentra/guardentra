@@ -28,9 +28,9 @@ on:
         type: string
         required: false
       suite:
-        description: 'qa = smoke + read-only regression. mail = #72 staging mail acceptance: sends ONE real email (owner-requested runs only)'
+        description: 'qa = smoke + read-only regression. mail = #72 staging mail acceptance: sends ONE real email (owner-requested runs only). audit = #74 audit spine verify + export on staging'
         type: choice
-        options: [qa, mail]
+        options: [qa, mail, audit]
         default: qa
       mail_to:
         description: 'mail suite only: recipient, must be an @guardentra.com address (blank = the synthetic admin itself). Visible in the run inputs.'
@@ -52,7 +52,7 @@ jobs:
   # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 cannot install browsers on
   # (first run 41689800988). Move both together when Playwright is upgraded.
   smoke:
-    if: github.event.inputs.suite != 'mail'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -172,4 +172,44 @@ jobs:
       - name: Summary
         if: always()
         run: node scripts/summary.mjs test-results/results.json "Mail acceptance on staging" >> "$GITHUB_STEP_SUMMARY"
+      # No artifact upload: signed-in session.
+
+  # #74 staging audit-spine acceptance. Manual only, staging only, never on push.
+  # Presses "Verify chain" and "Export JSON" in Settings as the synthetic admin.
+  # Logs counts and event types only.
+  audit:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.suite == 'audit' && github.event.inputs.target == 'staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging-e2e
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Check the target serves the expected commit
+        if: env.E2E_EXPECT_SHA != ''
+        run: node scripts/wait-for-release.mjs --timeout-min 5
+
+      - name: Staging audit spine acceptance
+        env:
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+        run: npx playwright test --project=audit --retries=0
+
+      - name: Summary
+        if: always()
+        run: node scripts/summary.mjs test-results/results.json "Audit spine on staging" >> "$GITHUB_STEP_SUMMARY"
       # No artifact upload: signed-in session.

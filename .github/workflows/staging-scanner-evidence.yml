@@ -1,0 +1,98 @@
+name: Staging Scanner Evidence
+
+# #73, read-only: reads the state of the staging evidence-scanner queue and the last
+# 7 days of scanner log entries on guardentra-staging. Changes nothing.
+# Needs the CI account to hold roles/cloudtasks.viewer and roles/logging.viewer on
+# guardentra-staging (granted by the owner on 4 Dec 2026). Prints counts, states and
+# verdicts only, never file names, tenant data or request bodies.
+on:
+  push:
+    branches: [claude/staging-evidence-73-74]
+    paths: ['.github/workflows/staging-scanner-evidence.yml']
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'How many days of logs to read (1-30)'
+        type: string
+        default: '7'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  read-only-staging-scanner-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET_PROJECT: guardentra-staging
+      QUEUE: evidence-malware-scan
+      QUEUE_REGION: us-central1
+      DAYS: ${{ github.event.inputs.days || '7' }}
+    steps:
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/${{ vars.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: github-actions-ci@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Read queue state and scanner logs (read-only)
+        shell: bash
+        run: |
+          set -uo pipefail
+          case "$DAYS" in ''|*[!0-9]*) DAYS=7 ;; esac
+          [ "$DAYS" -gt 30 ] && DAYS=30
+          SINCE="$(date -u -d "-$DAYS days" +%Y-%m-%dT%H:%M:%SZ)"
+          S="$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Staging scanner evidence (#73)"
+            echo "- Project: \`$TARGET_PROJECT\`, queue \`$QUEUE\` ($QUEUE_REGION)"
+            echo "- Window: since $SINCE"
+            echo "- Read at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$S"
+
+          # 1. Queue state
+          if gcloud tasks queues describe "$QUEUE" --location "$QUEUE_REGION" --project "$TARGET_PROJECT" --format=json > q.json 2> q.err; then
+            state="$(jq -r '.state // "UNKNOWN"' q.json)"
+            echo "QUEUE_STATE=$state"
+            echo "- Queue state: **$state** (max attempts $(jq -r '.retryConfig.maxAttempts // "?"' q.json), logging sample ratio $(jq -r '.stackdriverLoggingConfig.samplingRatio // 0' q.json))" >> "$S"
+          else
+            echo "QUEUE_READ=REFUSED $(head -c 300 q.err)"; echo "- Queue read: REFUSED ($(head -c 200 q.err | tr '\n' ' '))" >> "$S"
+          fi
+          if gcloud tasks list --queue "$QUEUE" --location "$QUEUE_REGION" --project "$TARGET_PROJECT" --format=json > t.json 2> t.err; then
+            echo "QUEUE_PENDING_TASKS=$(jq length t.json)"
+            echo "- Tasks waiting in queue now: $(jq length t.json)" >> "$S"
+          else
+            echo "TASKS_READ=REFUSED $(head -c 300 t.err)"
+          fi
+
+          # 2. Cloud Tasks delivery attempts (only if queue logging is on)
+          F1="resource.type=\"cloud_tasks_queue\" AND resource.labels.queue_id=\"$QUEUE\" AND timestamp>=\"$SINCE\""
+          if gcloud logging read "$F1" --project "$TARGET_PROJECT" --limit 200 --format=json > d.json 2> d.err; then
+            echo "TASK_ATTEMPT_LOGS=$(jq length d.json)"
+            echo "- Task delivery log entries: $(jq length d.json); by status: $(jq -c '[.[] | (.jsonPayload.status // .jsonPayload.attemptResponseLog.status // "n/a")] | group_by(.) | map({(.[0]|tostring): length}) | add // {}' d.json)" >> "$S"
+          else
+            echo "LOGS_READ=REFUSED $(head -c 300 d.err)"; echo "- Log read: REFUSED ($(head -c 200 d.err | tr '\n' ' '))" >> "$S"
+          fi
+
+          # 3. App log lines from the scanner and the scan worker endpoint
+          F2="timestamp>=\"$SINCE\" AND (textPayload:\"evidence-scanner\" OR jsonPayload.message:\"evidence-scanner\" OR httpRequest.requestUrl:\"scan\")"
+          if gcloud logging read "$F2" --project "$TARGET_PROJECT" --limit 300 --format=json > a.json 2> a.err; then
+            echo "SCANNER_APP_LOGS=$(jq length a.json)"
+            {
+              echo "- Scanner-related app log entries: $(jq length a.json)"
+              echo "- HTTP status of scan worker calls: $(jq -c '[.[] | select(.httpRequest) | (.httpRequest.status|tostring)] | group_by(.) | map({(.[0]): length}) | add // {}' a.json)"
+              echo "- Severity: $(jq -c '[.[] | (.severity // "DEFAULT")] | group_by(.) | map({(.[0]): length}) | add // {}' a.json)"
+              echo "- Newest entry: $(jq -r '[.[].timestamp] | max // "none"' a.json)"
+            } >> "$S"
+            # Verdict words only, no payloads
+            for w in clean infected quarantined scan_pending error; do
+              n="$(jq --arg w "$w" '[.[] | ((.textPayload // "") + ((.jsonPayload // {}) | tostring)) | select(test($w))] | length' a.json)"
+              echo "VERDICT_MENTIONS_$w=$n"
+            done
+          else
+            echo "APP_LOGS_READ=REFUSED $(head -c 300 a.err)"
+          fi
+          rm -f q.json t.json d.json a.json
