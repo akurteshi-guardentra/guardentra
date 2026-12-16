@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, doc, getDoc, getDocs, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '../..');
@@ -1876,6 +1876,198 @@ async function main() {
   }).firestore();
   await check('legacy projected portal CAN still save its allowed answer fields', () =>
     assertSucceeds(updateDoc(doc(legacyEditable, 'assessments/legacy-editable'), { answers: { q1: 'Yes' } })),
+  );
+
+  console.log('\nNo-upload launch switch (system/uploads, Dec 13 launch checklist):');
+
+  const UPL = 'asm-uploads-off';
+  const UPL_EV = 'asm-uploads-off-existing';
+  const existingEvidence = {
+    q1: [{
+      fileName: 'existing.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 8,
+      storagePath: `portal/${UPL_EV}/existing.pdf`,
+      uploadedAt: '2026-08-02T00:00:00.000Z',
+      questionId: 'q1',
+    }],
+  };
+  const newEvidence = (id) => ({
+    q1: [{
+      fileName: 'new.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 8,
+      storagePath: `portal/${id}/new.pdf`,
+      uploadedAt: '2026-12-13T00:00:00.000Z',
+      questionId: 'q1',
+    }],
+  });
+  const attachA = { fileName: 'a.pdf', storagePath: 'orgs/org1/vendors/v-upl/attachments/a.pdf' };
+  const attachB = { fileName: 'b.pdf', storagePath: 'orgs/org1/vendors/v-upl/attachments/b.pdf' };
+  const attachC = { fileName: 'c.pdf', storagePath: 'orgs/org1/vendors/v-upl/attachments/c.pdf' };
+  const uplBase = {
+    organizationId: ORG,
+    vendorId: 'v1',
+    vendorName: 'Uploads Co',
+    status: 'In Progress',
+    portalOpen: true,
+    answers: { q1: 'Yes' },
+    comments: {},
+    versionLocked: true,
+    sentAt: '2026-08-01T00:00:00.000Z',
+  };
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const fs = ctx.firestore();
+    await deleteDoc(doc(fs, 'system/uploads'));
+    // Server-created assessments carry no evidenceByQuestion field.
+    await setDoc(doc(fs, `assessments/${UPL}`), uplBase);
+    await setDoc(doc(fs, `assessments/${UPL_EV}`), { ...uplBase, evidenceByQuestion: existingEvidence });
+    await setDoc(doc(fs, 'vendors/v-upl'), {
+      organizationId: ORG, name: 'Uploads Co', attachments: [attachA, attachB],
+    });
+  });
+  const setUploadsSwitch = (data) =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref0 = doc(ctx.firestore(), 'system/uploads');
+      if (data === null) await deleteDoc(ref0);
+      else await setDoc(ref0, data);
+    });
+  const uplPortal = testEnv.authenticatedContext('portal-uploads', { portalAssessmentId: UPL }).firestore();
+  const uplPortalEv = testEnv.authenticatedContext('portal-uploads-ev', { portalAssessmentId: UPL_EV }).firestore();
+  const portalSave = (fs, id, evidence) =>
+    updateDoc(doc(fs, 'assessments', id), {
+      answers: { q1: 'Yes' },
+      evidenceByQuestion: evidence,
+      status: 'In Progress',
+      updatedAt: '2026-12-13T12:00:00.000Z',
+    });
+
+  await check('org member CAN read the uploads switch', () =>
+    assertSucceeds(getDoc(doc(memberDb, 'system', 'uploads'))),
+  );
+  await check('portal session CAN read the uploads switch', () =>
+    assertSucceeds(getDoc(doc(uplPortal, 'system', 'uploads'))),
+  );
+  await check('signed-out caller CANNOT read the uploads switch', () =>
+    assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(), 'system', 'uploads'))),
+  );
+  await check('org admin CANNOT turn uploads on from the client', () =>
+    assertFails(setDoc(doc(db, 'system', 'uploads'), { enabled: true })),
+  );
+  await check('org member CANNOT turn uploads on from the client', () =>
+    assertFails(setDoc(doc(memberDb, 'system', 'uploads'), { enabled: true })),
+  );
+  await check('portal session CANNOT turn uploads on from the client', () =>
+    assertFails(setDoc(doc(uplPortal, 'system', 'uploads'), { enabled: true })),
+  );
+
+  await check('uploads off: first portal autosave (empty evidence map) still works', () =>
+    assertSucceeds(portalSave(uplPortal, UPL, {})),
+  );
+  await check('uploads off: portal autosave with stored evidence unchanged still works', () =>
+    assertSucceeds(portalSave(uplPortalEv, UPL_EV, existingEvidence)),
+  );
+  await check('uploads off: portal session CANNOT attach a file reference', () =>
+    assertFails(portalSave(uplPortal, UPL, newEvidence(UPL))),
+  );
+  await check('uploads off: portal session CANNOT add a reference next to existing evidence', () =>
+    assertFails(portalSave(uplPortalEv, UPL_EV, {
+      q1: [...existingEvidence.q1, ...newEvidence(UPL_EV).q1],
+    })),
+  );
+  await check('uploads off: org member CANNOT attach a file reference to an assessment', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', UPL), { evidenceByQuestion: newEvidence(UPL) })),
+  );
+  await check('uploads off: org admin CANNOT attach a file reference to an assessment', () =>
+    assertFails(updateDoc(doc(db, 'assessments', UPL), { evidenceByQuestion: newEvidence(UPL) })),
+  );
+  await check('uploads off: org member CANNOT add a vendor attachment reference', () =>
+    assertFails(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { attachments: [attachA, attachB, attachC] })),
+  );
+  await check('uploads off: org member CANNOT swap a vendor attachment for a new one', () =>
+    assertFails(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { attachments: [attachA, attachC] })),
+  );
+  await check('uploads off: org member CAN still remove a vendor attachment', () =>
+    assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { attachments: [attachA] })),
+  );
+  await check('uploads off: org member CAN still edit other vendor fields', () =>
+    assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { name: 'Uploads Co Renamed' })),
+  );
+
+  // Dot's Dec 13 check: an open legacy assessment whose stored evidence row has a
+  // field the projected portal view omits (server/lib/portalAssessmentView.ts keeps
+  // only six). The portal loads evidence from that view, so a save that echoes the
+  // evidence map sends shortened rows.
+  const LEGACY_ROW = 'asm-uploads-off-legacy-row';
+  const legacyRow = { ...existingEvidence.q1[0], storagePath: `portal/${LEGACY_ROW}/existing.pdf`, downloadUrl: 'https://legacy.example/token' };
+  const { downloadUrl: _omitted, ...projectedRow } = legacyRow;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `assessments/${LEGACY_ROW}`), { ...uplBase, evidenceByQuestion: { q1: [legacyRow] } });
+  });
+  const legacyRowPortal = testEnv.authenticatedContext('portal-legacy-row', { portalAssessmentId: LEGACY_ROW }).firestore();
+  await check('uploads off, legacy row: a save that echoes the projected (shortened) evidence is denied', () =>
+    assertFails(portalSave(legacyRowPortal, LEGACY_ROW, { q1: [projectedRow] })),
+  );
+  await check('uploads off, legacy row: a save that leaves evidence out persists the changed answer', () =>
+    assertSucceeds(updateDoc(doc(legacyRowPortal, 'assessments', LEGACY_ROW), {
+      answers: { q1: 'Partially' },
+      comments: { q1: 'MFA is enforced for admins only.' },
+      status: 'In Progress',
+      updatedAt: '2026-12-14T09:00:00.000Z',
+    })),
+  );
+  await check('uploads off, legacy row: after reload the answer persisted and the stored row is intact', async () => {
+    let stored;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      stored = (await getDoc(doc(ctx.firestore(), `assessments/${LEGACY_ROW}`))).data();
+    });
+    if (stored.answers.q1 !== 'Partially') throw new Error(`answer not persisted: ${stored.answers.q1}`);
+    if (stored.comments.q1 !== 'MFA is enforced for admins only.') throw new Error('comment not persisted');
+    if (JSON.stringify(stored.evidenceByQuestion) !== JSON.stringify({ q1: [legacyRow] })) {
+      throw new Error(`evidence changed: ${JSON.stringify(stored.evidenceByQuestion)}`);
+    }
+  });
+
+  await setUploadsSwitch({ enabled: 'true' });
+  await check('switch set to the string "true": portal session still CANNOT attach a reference', () =>
+    assertFails(portalSave(uplPortal, UPL, newEvidence(UPL))),
+  );
+
+  await setUploadsSwitch({ enabled: true });
+  await check('uploads on: portal session CAN attach a file reference (the denials came from the switch)', () =>
+    assertSucceeds(portalSave(uplPortal, UPL, newEvidence(UPL))),
+  );
+  await check('uploads on: org member CAN add a vendor attachment reference', () =>
+    assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { attachments: [attachA, attachC] })),
+  );
+  await setUploadsSwitch(null);
+
+  console.log('\nAnswers-only approval basis is server-only (Dec 14):');
+  const BASIS_OPEN = 'asm-basis-under-review';
+  const BASIS_DONE = 'asm-basis-approved';
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const fs = ctx.firestore();
+    await setDoc(doc(fs, `assessments/${BASIS_OPEN}`), { ...uplBase, status: 'Under Review', portalOpen: false });
+    await setDoc(doc(fs, `assessments/${BASIS_DONE}`), {
+      ...uplBase,
+      status: 'Completed',
+      portalOpen: false,
+      decisionOutcome: 'approved',
+      decidedAt: '2026-12-14T09:00:00.000Z',
+      decidedBy: 'member-1',
+      approvalBasis: 'answers_only',
+    });
+  });
+  for (const [role, fs] of [['member', memberDb], ['admin', db]]) {
+    await check(`${role} CANNOT stamp approvalBasis on an undecided assessment`, () =>
+      assertFails(updateDoc(doc(fs, 'assessments', BASIS_OPEN), { approvalBasis: 'answers_only' })),
+    );
+    await check(`${role} CANNOT remove approvalBasis from an approved assessment`, () =>
+      assertFails(updateDoc(doc(fs, 'assessments', BASIS_DONE), { approvalBasis: deleteField() })),
+    );
+  }
+  await check('portal session CANNOT stamp approvalBasis', () =>
+    assertFails(updateDoc(doc(uplPortal, 'assessments', UPL), { approvalBasis: 'answers_only' })),
   );
 
   await testEnv.cleanup();

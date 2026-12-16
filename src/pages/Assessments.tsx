@@ -23,7 +23,12 @@ import {
   upsertLocalAssessment,
   type StoredAssessment,
 } from '../lib/vendor/localAssessmentStore';
-import { approvalBlockedByUntrustedEvidence } from '../lib/vendor/evidenceTrust';
+import { approvalBlockedByUntrustedEvidence, approvalReliesOnAnswersOnly } from '../lib/vendor/evidenceTrust';
+import {
+  useUploadsSwitchState,
+  ANSWERS_ONLY_APPROVAL_NOTICE,
+  UPLOADS_OFF_APPROVAL_BLOCKED,
+} from '../lib/uploadsSwitch';
 import { FRAMEWORK_CATALOG } from '../lib/vendor/constants';
 import { effectiveRiskLevel } from '../lib/vendor/risk';
 import type { RiskLevel } from '../lib/vendor/types';
@@ -112,6 +117,10 @@ function withRecoveredQuestions(
 
 export function Assessments() {
   const { user, profile, loading: authLoading } = useAuth();
+  // No-upload launch: with uploads off, Approve may rely on written answers alone.
+  // 'unknown' (loading/error) keeps the strict rule; the server decides either way.
+  const uploadsState = useUploadsSwitchState(profile?.organizationId ? db : null);
+  const uploadsOffForApproval = uploadsState === 'off';
   const orgId = profile?.organizationId;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -414,10 +423,15 @@ export function Assessments() {
       });
       return;
     }
-    if (outcome === 'approved' && approvalBlockedByUntrustedEvidence(reviewExceptions)) {
+    if (
+      outcome === 'approved' &&
+      approvalBlockedByUntrustedEvidence(reviewExceptions, { uploadsEnabled: !uploadsOffForApproval })
+    ) {
       setToast({
         tone: 'warn',
-        text: 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
+        text: uploadsOffForApproval
+          ? UPLOADS_OFF_APPROVAL_BLOCKED
+          : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
       });
       return;
     }
@@ -766,6 +780,12 @@ export function Assessments() {
             reviewFilter={reviewFilter}
             onReviewFilterChange={setReviewFilter}
             reviewExceptions={reviewExceptions}
+            approvalNotice={
+              approvalReliesOnAnswersOnly(reviewExceptions, { uploadsEnabled: !uploadsOffForApproval }) &&
+              !approvalBlockedByUntrustedEvidence(reviewExceptions, { uploadsEnabled: !uploadsOffForApproval })
+                ? ANSWERS_ONLY_APPROVAL_NOTICE
+                : undefined
+            }
             decisionNotes={decisionNotes}
             onDecisionNotesChange={setDecisionNotes}
             decisionOutcome={decisionOutcome}
@@ -837,6 +857,7 @@ export function Assessments() {
                         remediationOwner: current.remediationOwner || undefined,
                         remediationDueAt: current.remediationDueAt || undefined,
                         residualRiskLevel: current.residualRiskLevel || undefined,
+                        approvalBasis: current.approvalBasis,
                         nextReviewAt: decisionNextReviewAt({
                           outcome: recorded,
                           decidedAt: current.decidedAt,

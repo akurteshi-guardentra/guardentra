@@ -13,6 +13,7 @@ import { riskBandClasses } from '../lib/vendor/risk';
 import { combineImpactAndSecurity, securityLevelFromScore, vendorRatingLabel } from '../lib/vendor/vendorRating';
 import { uploadVendorAttachment, fetchOrgAttachmentDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
 import { openVendorReportForPrint } from '../lib/vendor/reportExport';
+import { useUploadsEnabled, UPLOADS_OFF_STAFF_NOTICE } from '../lib/uploadsSwitch';
 import { authHeaders } from '../lib/authHeaders';
 
 /** Deterministic 3-sentence draft when Gemini is unavailable. */
@@ -69,6 +70,8 @@ export function ImpactAssessment() {
   const [loading, setLoading] = useState(true);
   const [attachments, setAttachments] = useState<UploadedEvidence[]>([]);
   const [uploading, setUploading] = useState(false);
+  // No-upload launch: off until system/uploads says otherwise.
+  const uploadsOn = useUploadsEnabled(profile?.organizationId ? db : null);
   const [narrative, setNarrative] = useState('');
   const [narrativeLoading, setNarrativeLoading] = useState(false);
   const [narrativeError, setNarrativeError] = useState('');
@@ -246,6 +249,10 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
 
   const onUpload = async (fileList: FileList | null) => {
     if (!fileList?.length || !vendor || !profile?.organizationId) return;
+    if (!uploadsOn) {
+      setError(UPLOADS_OFF_STAFF_NOTICE);
+      return;
+    }
     setUploading(true);
     setError('');
     try {
@@ -440,8 +447,13 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
               <Paperclip className="h-4 w-4 text-slate-400" />
               General attachments
             </h2>
-            <p className="text-xs text-slate-500">Vendor-level files (SOC reports, contracts). Max 20MB each.</p>
+            <p className="text-xs text-slate-500">
+              {uploadsOn
+                ? 'Vendor-level files (SOC reports, contracts). Max 20MB each.'
+                : UPLOADS_OFF_STAFF_NOTICE}
+            </p>
           </div>
+          {uploadsOn && (
           <div>
             <input
               ref={fileRef}
@@ -461,6 +473,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
               {uploading ? 'Uploading…' : 'Upload'}
             </Button>
           </div>
+          )}
         </div>
         {attachments.length === 0 ? (
           <p className="text-sm text-slate-500">No attachments yet.</p>

@@ -481,6 +481,14 @@ service cloud.firestore {
       return (field in org) ? org[field] : fallback;
     }
 
+    // While uploads are off, vendor attachment lists may only shrink: every
+    // remaining entry must already be stored. Removing an attachment still works.
+    function vendorAttachmentsAllowed() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['attachments'])
+        || resource.data.get('attachments', []).hasAll(request.resource.data.get('attachments', []))
+        || uploadsEnabled();
+    }
+
     match /vendors/{vendorId} {
       allow read: if isDocOrgMember();
       // Material vendor creation/archive is server-authoritative so its vendorCount
@@ -489,7 +497,8 @@ service cloud.firestore {
       allow update: if isDocOrgMember()
         && orgIdUnchanged()
         && vendorFieldsValid()
-        && vendorArchiveFieldsUnchanged();
+        && vendorArchiveFieldsUnchanged()
+        && vendorAttachmentsAllowed();
       // Hard delete is forbidden; use POST /api/org/vendor-archive (#226).
       allow delete: if false;
     }
@@ -567,6 +576,23 @@ service cloud.firestore {
       );
     }
 
+    // No-upload launch switch (Dec 13 launch checklist). Same document as
+    // storage.rules: uploads are OFF unless system/uploads has enabled == true.
+    function uploadsEnabled() {
+      return exists(/databases/$(database)/documents/system/uploads)
+        && get(/databases/$(database)/documents/system/uploads).data.get('enabled', false) == true;
+    }
+
+    // While uploads are off, a client cannot attach file references to an
+    // assessment. It may leave evidenceByQuestion unchanged or clear it to an
+    // empty map. The cheap checks run first, so the switch is only read when
+    // the evidence map actually changes to something non-empty.
+    function evidenceReferencesAllowed() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['evidenceByQuestion'])
+        || request.resource.data.get('evidenceByQuestion', {}).size() == 0
+        || uploadsEnabled();
+    }
+
     function orgPreservesEvidenceTrust() {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['evidenceTrustByStoragePath']);
@@ -581,7 +607,8 @@ service cloud.firestore {
           'decidedBy',
           'decidedByName',
           'residualRiskLevel',
-          'remediationOwner'
+          'remediationOwner',
+          'approvalBasis'
         ]);
     }
 
@@ -642,7 +669,7 @@ service cloud.firestore {
     function orgPreservesFinalDecision() {
       return !('decidedAt' in resource.data)
         || !request.resource.data.diff(resource.data).affectedKeys()
-          .hasAny(['decisionOutcome', 'decisionNotes', 'decidedAt', 'decidedBy', 'decidedByName']);
+          .hasAny(['decisionOutcome', 'decisionNotes', 'decidedAt', 'decidedBy', 'decidedByName', 'approvalBasis']);
     }
 
     // After a terminal outcome, the live answer, comment, and evidence maps stay
@@ -692,13 +719,15 @@ service cloud.firestore {
           && orgPreservesFinalDecision()
           && orgPreservesTerminalSubmission()
           && orgPreservesEvidenceTrust()
+          && evidenceReferencesAllowed()
           && orgDeniesClientDecisionWrites()
           && orgDeniesClientMaterialTransitionWrites()
           && orgCannotMintSentStatus()
           && orgLifecycleTransitionAllowed()) ||
         (portalMayWriteAssessment(assessmentId)
           && onlyPortalAssessmentFieldsChanged()
-          && portalAutosaveStateValid());
+          && portalAutosaveStateValid()
+          && evidenceReferencesAllowed());
       allow delete: if isDocOrgMember() && isAdmin();
     }
 
@@ -799,8 +828,12 @@ service cloud.firestore {
     }
 
     // System Collection (for connectivity tests)
+    // system/uploads is the no-upload launch switch (see uploadsEnabled()).
+    // Clients, including vendor portal sessions, may read it to show or hide
+    // upload controls. Only the Admin SDK / console writes system/*.
     match /system/{docId} {
       allow read: if isAuthenticated();
+      allow write: if false;
     }
 
     // Durable material-audit journal is server/Admin-only. Client access would

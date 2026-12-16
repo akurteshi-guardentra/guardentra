@@ -11,8 +11,9 @@
 Before the staging journey starts, record all of the following as PASS with exact evidence:
 
 - #72 invitation email delivery is live accepted.
-- #73 production scanner parity/proof is ready for promotion.
-- #74 staging audit spine is live accepted.
+- #73 production scanner parity/proof: **DEFERRED** (no-upload launch, Dec 13).
+- #74 staging audit spine: **DEFERRED** (no-upload launch, Dec 13).
+- Uploads are off in the target environment (`system/uploads` missing or not `enabled: true`) and the deployed rules contain `uploadsEnabled()`.
 - protected `main` / release SHA is exact and required CI is green.
 - release/config drift check is PASS.
 - rollback baseline is recorded.
@@ -28,6 +29,8 @@ Use only:
 - `PARTIAL` - some required evidence exists but acceptance is incomplete.
 - `BLOCKED` - required authority/dependency is unavailable; absence is unproven.
 - `FAIL` - the required behavior was directly observed to fail.
+- `DEFERRED` - not run and not passed, by owner decision (no-upload launch). Only for
+  `clean_evidence_scan`, `eicar_quarantine` and `audit_chain_verify`. Never counts as PASS.
 
 ## Canonical machine-readable evidence
 
@@ -54,21 +57,22 @@ Use controlled test data only. Record one evidence row per step.
 | 6 | `QUEUED -> PROVIDER_ACCEPTED -> INBOX_RECEIVED` is independently evidenced | BLOCKED | |
 | 7 | Vendor portal opens through the real invitation path | BLOCKED | |
 | 8 | Questionnaire answer persists across reload | BLOCKED | |
-| 9 | Clean evidence transitions `scan_pending -> clean` | BLOCKED | |
-| 10 | EICAR fixture is quarantined/fails closed | BLOCKED | |
-| 11 | Assessment submit succeeds without false success | BLOCKED | |
-| 12 | Review/decision persists residual-risk + remediation evidence | BLOCKED | |
-| 13 | Decision packet/export is generated and readable | BLOCKED | |
-| 14 | Audit event -> outbox -> worker -> hash chain -> verify/export is evidenced | BLOCKED | |
-| 15 | Refresh/re-login proves durable state | BLOCKED | |
-| 16 | Health/log evidence is collected without customer data or secrets | BLOCKED | |
+| 9 | Uploads blocked: no picker in portal/staff UI; denied Storage write for portal session, org admin and member; `evidence-validate` 403 `UPLOADS_DISABLED` | BLOCKED | |
+| 10 | Clean evidence transitions `scan_pending -> clean` | DEFERRED (not passed) | first-paying-client gate |
+| 11 | EICAR fixture is quarantined/fails closed | DEFERRED (not passed) | first-paying-client gate |
+| 12 | Assessment submit without an attachment succeeds without false success | BLOCKED | |
+| 13 | Review/decision persists residual-risk + remediation evidence (with uploads off, an Approve is recorded as answers-only: `approvalBasis: answers_only`, shown in the PDF) | BLOCKED | |
+| 14 | Decision packet/export is generated and readable | BLOCKED | |
+| 15 | Audit event -> outbox -> worker -> hash chain -> verify/export is evidenced | DEFERRED (not passed) | first-paying-client gate |
+| 16 | Refresh/re-login proves durable state | BLOCKED | |
+| 17 | Health/log evidence is collected without customer data or secrets | BLOCKED | |
 
 ### Staging integrity checks
 
 - Email acceptance keeps `QUEUED`, `PROVIDER_ACCEPTED`, and `INBOX_RECEIVED`
   as distinct states.
 - Exact-one-consumer proof is required for invitation delivery.
-- Malware acceptance uses controlled clean/EICAR fixtures, never customer files.
+- Malware acceptance uses controlled clean/EICAR fixtures, never customer files. It is DEFERRED for the no-upload launch.
 - Tenant/org/assessment identifiers in evidence must be synthetic or redacted.
 - Audit acceptance includes tamper detection and stale-lease/crash-retry
   exactly-once behavior required by #74.
@@ -99,9 +103,9 @@ logging, authority widening, or test weakening is permitted.
 | P2 | Health/readback PASS after deployment | BLOCKED | |
 | P3 | Controlled org/vendor/assessment flow reaches a durable decision | BLOCKED | |
 | P4 | Invitation delivery proves provider acceptance and inbox receipt | BLOCKED | |
-| P5 | Clean evidence is accepted by the production scanner | BLOCKED | |
-| P6 | EICAR fixture fails closed/quarantines | BLOCKED | |
-| P7 | Required production audit behavior is evidenced if enabled by release scope | BLOCKED | |
+| P5 | Uploads are off: `system/uploads` absent/not `enabled: true`; deployed rules contain `uploadsEnabled()` (read-only; no production test upload) | BLOCKED | |
+| P6 | Clean/EICAR scanner behaviour | DEFERRED (not passed) | first-paying-client gate |
+| P7 | Durable production audit behaviour | DEFERRED (not passed) | first-paying-client gate |
 | P8 | Refresh/re-login proves durable state | BLOCKED | |
 | P9 | No staging/prod cross-environment data/config leakage is observed | BLOCKED | |
 | P10 | Controlled test data cleanup PASS | BLOCKED | |
