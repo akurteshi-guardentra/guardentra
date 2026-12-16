@@ -50,6 +50,13 @@ describe('#163 server-authoritative material transition contract', () => {
     expect(assessments).toContain('local assessment has material state; leaving it local');
   });
 
+  it('vendor register derives active totals and duplicate checks without archived records', () => {
+    const vendors = read('src/pages/VendorsDirectory.tsx');
+    expect(vendors).toContain("vendor.status !== 'Archived'");
+    expect(vendors).toContain('activeVendors.length');
+    expect(vendors).toContain('activeVendors.map((v) => v.name)');
+  });
+
   it('portal final submit is server-only while autosave stays client-scoped', () => {
     const portal = read('src/pages/VendorPortal.tsx');
     const lifecycle = read('src/lib/vendor/assessmentLifecycle.ts');

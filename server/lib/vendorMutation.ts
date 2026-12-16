@@ -120,11 +120,91 @@ export async function createVendorWithDurableAudit(input: {
       if (String(existing.organizationId || '') !== organizationId) {
         throw new VendorMutationError(409, 'vendor_identity_conflict', 'Vendor identity conflict.');
       }
+      if (String(existing.status || '') === 'Archived') {
+        const org = orgSnap.data() || {};
+        const rawCount = org.vendorCount;
+        const countValid =
+          typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0;
+        if (!countValid) {
+          throw new VendorMutationError(
+            409,
+            'vendor_count_inconsistent',
+            'Organization vendorCount is missing or inconsistent. Repair the counter before restoring a vendor.',
+          );
+        }
+        const plan = getPlan(org.planId);
+        const cap = typeof org.vendorCap === 'number' ? org.vendorCap : plan.vendorCap;
+        if (rawCount >= cap) {
+          throw new VendorMutationError(
+            409,
+            'vendor_cap_reached',
+            `Vendor limit reached (${cap} on ${plan.name}). Upgrade your plan to add more vendors.`,
+          );
+        }
+
+        const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
+          eventId: materialAuditEventId([
+            organizationId,
+            'vendor.material-reactivate',
+            vendorId,
+          ]),
+          tenantId: organizationId,
+          eventType: 'vendor.created',
+          actorId,
+          actorType: 'user',
+          objectType: 'vendor',
+          objectId: vendorId,
+          createdAt: nowIso,
+          payload: {
+            source: vendor.source,
+            restoredFromArchive: true,
+            previousVendorCount: rawCount,
+            nextVendorCount: rawCount + 1,
+          },
+        });
+
+        tx.set(
+          vendorRef,
+          {
+            name: vendor.name,
+            category: vendor.category,
+            criticality: vendor.criticality,
+            status: 'Active',
+            riskScore: typeof existing.riskScore === 'number' ? existing.riskScore : 0,
+            organizationId,
+            updatedAt: nowIso,
+            archivedAt: null,
+            archivedBy: null,
+            archiveReason: null,
+            ownerName: ownerName || 'Unassigned',
+            ...(vendor.primaryContactName
+              ? { primaryContactName: vendor.primaryContactName }
+              : { primaryContactName: null }),
+            ...(vendor.primaryContactEmail
+              ? { primaryContactEmail: vendor.primaryContactEmail }
+              : { primaryContactEmail: null }),
+          },
+          { merge: true },
+        );
+        tx.set(orgRef, { vendorCount: rawCount + 1 }, { merge: true });
+        commitPreparedMaterialAuditIntent(tx, preparedAudit);
+        return { vendorId, deduplicated: false };
+      }
       return { vendorId, deduplicated: true };
     }
 
     const org = orgSnap.data() || {};
-    const count = typeof org.vendorCount === 'number' ? org.vendorCount : 0;
+    const rawCount = org.vendorCount;
+    const countValid =
+      typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0;
+    if (!countValid) {
+      throw new VendorMutationError(
+        409,
+        'vendor_count_inconsistent',
+        'Organization vendorCount is missing or inconsistent. Repair the counter before creating a vendor.',
+      );
+    }
+    const count = rawCount;
     const plan = getPlan(org.planId);
     const cap = typeof org.vendorCap === 'number' ? org.vendorCap : plan.vendorCap;
     if (count >= cap) {
