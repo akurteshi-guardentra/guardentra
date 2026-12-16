@@ -17,6 +17,9 @@ import {
 } from '../../server/lib/evidenceAccess';
 import { clearDownloadTokenAtGeneration } from '../../server/lib/downloadToken';
 
+/** Approve needs at least one question; an optional one adds no exception. */
+const APPROVABLE_QUESTION = { id: 'q_optional', question: 'Anything to add?', required: false };
+
 function mockRes() {
   const res: {
     statusCode: number;
@@ -1283,7 +1286,7 @@ describe('org decisions', () => {
   function transactionalStore(initial: Record<string, unknown> = {}) {
     const store: Record<string, unknown> = {
       organizationId: 'org1',
-      questions: [],
+      questions: [APPROVABLE_QUESTION],
       answers: {},
       // Existing decision tests assume an assessment the UI would already allow.
       status: 'Under Review',
@@ -1309,7 +1312,7 @@ describe('org decisions', () => {
       runAssessmentTransaction: vi.fn(async (_id, updater, auditFactory) => {
         const current = {
           organizationId: 'org1',
-          questions: [],
+          questions: [APPROVABLE_QUESTION],
           answers: {},
           status: 'Under Review',
           submittedSnapshot: { submittedAt: '2026-10-07T12:00:00.000Z' },
@@ -1545,7 +1548,7 @@ describe('org decisions', () => {
   it('concurrent terminal decisions keep only one final result', async () => {
     const start: Record<string, unknown> = {
       organizationId: 'org1',
-      questions: [],
+      questions: [APPROVABLE_QUESTION],
       answers: {},
       status: 'Under Review',
     };
@@ -1651,7 +1654,7 @@ describe('org decisions', () => {
       runAssessmentTransaction: vi.fn(async (_id, updater) => {
         patch = await updater({
           organizationId: 'org1',
-          questions: [],
+          questions: [APPROVABLE_QUESTION],
           answers: {},
           status: 'Under Review',
         });
@@ -1677,7 +1680,7 @@ describe('org decision readiness parity (#124)', () => {
       runAssessmentTransaction: vi.fn(async (_id, updater) => {
         const patch = await updater({
           organizationId: 'org1',
-          questions: [],
+          questions: [APPROVABLE_QUESTION],
           answers: {},
           ...current,
         });
@@ -1795,7 +1798,7 @@ describe('decision vendor projection (#124 findings 7–8)', () => {
         const current = {
           organizationId: 'org1',
           vendorId: 'vendor-1',
-          questions: [],
+          questions: [APPROVABLE_QUESTION],
           answers: {},
           status: 'Under Review',
           submittedSnapshot: { submittedAt: '2026-10-30T12:00:00.000Z' },

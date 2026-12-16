@@ -8,6 +8,7 @@ import {
   approvalReliesOnAnswersOnly,
   effectiveEvidenceState,
   hasTrustedEvidence,
+  isTrustedEvidence,
   type ApprovalBasis,
   type EvidenceTrustMap,
 } from './evidenceTrust';
@@ -149,7 +150,10 @@ export function listAssessmentExceptions(input: {
 }
 
 /** Why Approve is refused. Other outcomes never go through this check. */
-export type ApprovalBlock = 'untrusted_evidence' | 'unanswered' | 'unlinked_evidence';
+export type ApprovalBlock = 'no_questions' | 'untrusted_evidence' | 'unanswered' | 'unlinked_evidence';
+
+export const APPROVAL_NEEDS_QUESTIONS =
+  'This assessment has no questions, so there is nothing to approve. Rebuild the questionnaire or archive the assessment.';
 
 export const APPROVAL_NEEDS_ANSWERS =
   'A required question has no answer. Approval is blocked until every required question is answered.';
@@ -162,11 +166,15 @@ export const APPROVAL_UNLINKED_EVIDENCE =
  * third finding). Pass exceptions built with `evidenceByQuestion ?? {}`, so an
  * absent evidence map counts as "no files" and not as "evidence not tracked".
  *
+ * A missing or empty question snapshot (or one without a usable question id) is
+ * never approvable, whatever the upload switch says.
+ *
  * Unless uploads are confirmed on, Approve may rest on written answers, so:
  * - every required question must be answered. Blanking an answer also turns its
  *   evidence gap into `unanswered`, which would otherwise hide a bad file;
  * - stored evidence that no current question points to (a rebuilt questionnaire
- *   keeps the old entries) still blocks while it is not trusted.
+ *   keeps the old entries) still blocks until every entry in it is trusted: a
+ *   clean file does not vouch for another one next to it.
  */
 export function checkApproval(input: {
   exceptions: AssessmentException[];
@@ -177,6 +185,7 @@ export function checkApproval(input: {
 }): { block: ApprovalBlock } | { block: null; basis?: ApprovalBasis } {
   const { exceptions, evidenceTrustByStoragePath: trust } = input;
   const options = { uploadsEnabled: input.uploads !== 'off' };
+  if (!input.questions.some((q) => q?.id)) return { block: 'no_questions' };
   if (approvalBlockedByUntrustedEvidence(exceptions, options)) return { block: 'untrusted_evidence' };
   if (input.uploads !== 'on') {
     if (exceptions.some((e) => e.reason === 'unanswered')) return { block: 'unanswered' };
@@ -185,7 +194,7 @@ export function checkApproval(input: {
       ([id, items]) =>
         !current.has(id) &&
         evidenceGapStatus(items, trust) !== 'none' &&
-        !hasTrustedEvidence(id, { [id]: items as unknown[] }, trust)
+        !(Array.isArray(items) && items.every((item) => isTrustedEvidence(item, trust)))
     );
     if (unresolved) return { block: 'unlinked_evidence' };
   }

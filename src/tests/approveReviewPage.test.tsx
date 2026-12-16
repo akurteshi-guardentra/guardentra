@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { StoredAssessment } from '../lib/vendor/localAssessmentStore';
 import {
   APPROVAL_NEEDS_ANSWERS,
+  APPROVAL_NEEDS_QUESTIONS,
   APPROVAL_UNLINKED_EVIDENCE,
 } from '../lib/vendor/assessmentExceptions';
 
@@ -106,6 +107,42 @@ describe('Approve on the review page', () => {
     fireEvent.click(approve);
     expect(await screen.findByText(APPROVAL_NEEDS_ANSWERS)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
+  });
+
+  it('uploads off: a question snapshot without usable questions blocks', async () => {
+    const approve = await openReview({ questions: [{ question: 'MFA?', required: true }] as any });
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    fireEvent.click(approve);
+    expect(await screen.findByText(APPROVAL_NEEDS_QUESTIONS)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
+  });
+
+  it('uploads off: a clean file does not hide an unverified one kept from before a rebuild', async () => {
+    const approve = await openReview({
+      evidenceByQuestion: {
+        old_q: [
+          { storagePath: 'portal/asm-1/ok.pdf', fileName: 'ok.pdf' },
+          { storagePath: 'portal/asm-1/bad.pdf', fileName: 'bad.pdf' },
+        ],
+      },
+      evidenceTrustByStoragePath: { 'portal/asm-1/ok.pdf': 'clean', 'portal/asm-1/bad.pdf': 'quarantined' },
+    });
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    fireEvent.click(approve);
+    expect(await screen.findByText(APPROVAL_UNLINKED_EVIDENCE)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
+  });
+
+  it('uploads off: a reopened correction can be approved before resubmit while its answers are complete', async () => {
+    const approve = await openReview({
+      completedAt: '2026-12-01T00:00:00.000Z',
+      correctionReopenedAt: '2026-12-02T00:00:00.000Z',
+    } as Partial<StoredAssessment>);
+    expect(screen.getByTestId(NOTICE)).toBeInTheDocument();
+    fireEvent.click(approve);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything()),
+    );
   });
 
   it('uploads off: an unverified file kept from before a rebuild blocks', async () => {

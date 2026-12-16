@@ -40,6 +40,7 @@ import {
 import { syncVendorAfterLocalDecision } from '../lib/vendor/syncVendorAssessment';
 import {
   APPROVAL_NEEDS_ANSWERS,
+  APPROVAL_NEEDS_QUESTIONS,
   APPROVAL_UNLINKED_EVIDENCE,
   checkApproval,
   exceptionReasonsLabel,
@@ -451,13 +452,15 @@ export function Assessments() {
       setToast({
         tone: 'warn',
         text:
-          approval.block === 'unanswered'
-            ? APPROVAL_NEEDS_ANSWERS
-            : approval.block === 'unlinked_evidence'
-              ? APPROVAL_UNLINKED_EVIDENCE
-              : uploadsOffForApproval
-                ? UPLOADS_OFF_APPROVAL_BLOCKED
-                : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
+          approval.block === 'no_questions'
+            ? APPROVAL_NEEDS_QUESTIONS
+            : approval.block === 'unanswered'
+              ? APPROVAL_NEEDS_ANSWERS
+              : approval.block === 'unlinked_evidence'
+                ? APPROVAL_UNLINKED_EVIDENCE
+                : uploadsOffForApproval
+                  ? UPLOADS_OFF_APPROVAL_BLOCKED
+                  : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
       });
       return;
     }

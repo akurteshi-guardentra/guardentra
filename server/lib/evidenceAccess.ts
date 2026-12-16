@@ -948,6 +948,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
 
     const {
       APPROVAL_NEEDS_ANSWERS,
+      APPROVAL_NEEDS_QUESTIONS,
       APPROVAL_UNLINKED_EVIDENCE,
       checkApproval,
       listAssessmentExceptions,
@@ -1007,6 +1008,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
               uploads: switchState,
             })
           : undefined;
+      if (approval?.block === 'no_questions') throw new HttpError(409, APPROVAL_NEEDS_QUESTIONS);
       if (approval?.block === 'unanswered') throw new HttpError(409, APPROVAL_NEEDS_ANSWERS);
       if (approval?.block === 'unlinked_evidence') throw new HttpError(409, APPROVAL_UNLINKED_EVIDENCE);
       if (approval?.block) {

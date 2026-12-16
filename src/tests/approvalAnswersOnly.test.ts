@@ -437,6 +437,45 @@ describe('Approve after an empty questionnaire was rebuilt with uploads off', ()
     }
   });
 
+  it('a clean file in the same unlinked group does not lift the block from an unresolved one', async () => {
+    const clean = mixedRecord();
+    const [cleanItem] = clean.evidenceByQuestion.q2;
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const bad = withFile(state) as any;
+      const [badItem] = bad.evidenceByQuestion.q1;
+      for (const items of [[cleanItem, badItem], [badItem, cleanItem]]) {
+        const stored = {
+          ...noFiles,
+          evidenceByQuestion: { old: items },
+          evidenceTrustByStoragePath: { ...clean.evidenceTrustByStoragePath, ...bad.evidenceTrustByStoragePath },
+        };
+        for (const uploads of ['off', 'unknown'] as const) {
+          const { res, audits } = await decide(rebuilt(stored), uploads);
+          expect(res.statusCode, `${state} ${uploads}`).toBe(409);
+          if (uploads === 'off') expect(String(res.body.error), state).toMatch(/no current question uses/i);
+          expect(audits, state).toHaveLength(0);
+        }
+      }
+    }
+  });
+
+  it.each([null, 'policy.pdf', 42, {}])('a clean file does not hide a broken entry (%j) in the same unlinked group', async (entry) => {
+    const clean = mixedRecord();
+    const stored = { ...clean, evidenceByQuestion: { old: [...clean.evidenceByQuestion.q2, entry] } };
+    const { res } = await decide(rebuilt(stored), 'off');
+    expect(res.statusCode).toBe(409);
+    expect(String(res.body.error)).toMatch(/no current question uses/i);
+  });
+
+  it('an unlinked group where every file is clean does not block', async () => {
+    const clean = mixedRecord();
+    const [item] = clean.evidenceByQuestion.q2;
+    const stored = { ...clean, evidenceByQuestion: { old: [item, { ...item }] } };
+    const { res } = await decide(rebuilt(stored), 'off');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBe('answers_only');
+  });
+
   it('the other outcomes stay available with an untrusted unlinked file', async () => {
     for (const outcome of ['conditional', 'remediate', 'rejected']) {
       const { res } = await decide(rebuilt(withFile('quarantined')), 'off', outcome);
@@ -445,7 +484,104 @@ describe('Approve after an empty questionnaire was rebuilt with uploads off', ()
   });
 });
 
+describe('Approve needs a question snapshot', () => {
+  const { questions: _questions, ...noQuestions } = noFiles;
+  const EMPTY_SNAPSHOT: Array<[string, Record<string, unknown>]> = [
+    ['missing', noQuestions],
+    ['null', { ...noQuestions, questions: null }],
+    ['empty', { ...noQuestions, questions: [] }],
+    ['not a list', { ...noQuestions, questions: { q1: question } }],
+    ['without any question id', { ...noQuestions, questions: [{ question: 'MFA?', required: true }] }],
+  ];
+
+  it.each(EMPTY_SNAPSHOT)('%s: Approve is refused in every upload state, nothing recorded', async (_l, a) => {
+    for (const state of ['off', 'on', 'unknown', undefined] as const) {
+      for (const status of ['Under Review', 'In Progress']) {
+        const { res, audits } = await decide({ ...a, status, progressPct: 50 }, state);
+        expect(res.statusCode, `${state} ${status}`).toBe(409);
+        expect(String(res.body.error), `${state} ${status}`).toMatch(/has no questions/i);
+        expect(audits, `${state} ${status}`).toHaveLength(0);
+      }
+    }
+  });
+
+  it.each(EMPTY_SNAPSHOT)('%s: the other outcomes are unchanged', async (_l, a) => {
+    for (const outcome of ['conditional', 'remediate', 'rejected']) {
+      const { res } = await decide(a, 'off', outcome);
+      expect(res.statusCode, outcome).toBe(200);
+      expect(res.body.patch.decisionOutcome, outcome).toBe(outcome);
+    }
+  });
+});
+
 describe('Approve after a correction was reopened with uploads off', () => {
+  /** The real state after a reopen: In Progress, portal open, first submission kept. */
+  function reopenedRecord(extra: Record<string, unknown> = {}) {
+    const first = { ...noFiles, ...extra } as any;
+    return {
+      ...first,
+      ...buildPortalSubmitPatch({
+        answers: first.answers,
+        comments: {},
+        evidenceByQuestion: first.evidenceByQuestion,
+      } as any),
+      ...buildOrgCorrectionReopenPatch({ reopenedBy: 'admin1', reason: 'Clarify encryption' }),
+    } as any;
+  }
+
+  it('is In Progress with the portal open and the first submission kept', () => {
+    const a = reopenedRecord();
+    expect(a.status).toBe('In Progress');
+    expect(a.portalOpen).toBe(true);
+    expect(a.submittedSnapshot.answers).toEqual({ q1: 'Yes' });
+  });
+
+  it('before resubmit, a complete record can still be approved: stamped, and the portal closes', async () => {
+    const { res, audits } = await decide(reopenedRecord(), 'off');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch).toMatchObject({
+      decisionOutcome: 'approved',
+      status: 'Completed',
+      portalOpen: false,
+      approvalBasis: 'answers_only',
+    });
+    expect(audits[0].payload).toMatchObject({ closesPortal: true, approvalBasis: 'answers_only' });
+  });
+
+  it('before resubmit, an answer blanked in the open portal blocks, whatever the first submission said', async () => {
+    const a = { ...reopenedRecord(), answers: { q1: '' } };
+    expect(a.submittedSnapshot.answers).toEqual({ q1: 'Yes' });
+    const { res, audits } = await decide(a, 'off');
+    expect(res.statusCode).toBe(409);
+    expect(String(res.body.error)).toMatch(/required question has no answer/i);
+    expect(audits).toHaveLength(0);
+  });
+
+  it('before resubmit, an untrusted file still blocks', async () => {
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const { res } = await decide(reopenedRecord(withFile(state)), 'off');
+      expect(res.statusCode, state).toBe(409);
+    }
+  });
+
+  it('before resubmit, uploads on or a failed switch read keep the strict rule', async () => {
+    for (const state of ['on', 'unknown'] as const) {
+      const { res } = await decide(reopenedRecord(), state);
+      expect(res.statusCode, state).toBe(409);
+    }
+  });
+
+  it.each([
+    ['conditional', false],
+    ['remediate', true],
+    ['rejected', false],
+  ])('before resubmit, %s stays available even with a blank answer', async (outcome, portalOpen) => {
+    const { res } = await decide({ ...reopenedRecord(), answers: {} }, 'off', outcome as string);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch).toMatchObject({ decisionOutcome: outcome, portalOpen });
+    expect(res.body.patch.approvalBasis).toBeUndefined();
+  });
+
   it('reopen, blank an answer, answer again, resubmit: only the complete record is approved', async () => {
     const submitted = { ...noFiles, portalOpen: false } as any;
     const reopened = {
