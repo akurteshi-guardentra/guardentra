@@ -162,6 +162,61 @@ describe('#160 vendor create durable audit coupling', () => {
     ).toHaveLength(1);
   });
 
+  it('reactivates an archived vendor and increments the plan counter once', async () => {
+    const vendorId = deterministicVendorId('org1', vendor);
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': {
+        vendorCount: 0,
+        vendorCap: 2,
+        planId: 'starter',
+      },
+      [`vendors/${vendorId}`]: {
+        organizationId: 'org1',
+        name: 'Acme Cloud',
+        category: 'SaaS',
+        criticality: 'High',
+        status: 'Archived',
+        archivedAt: '2026-11-03T00:00:00.000Z',
+        archivedBy: 'user1',
+        archiveReason: 'cleanup',
+        assessmentStatus: 'Completed',
+      },
+    });
+
+    const result = await createVendorWithDurableAudit({
+      db,
+      organizationId: 'org1',
+      actorId: 'user1',
+      ownerName: 'Owner One',
+      vendor,
+      nowIso: '2026-11-04T00:00:00.000Z',
+    });
+
+    expect(result).toEqual({ vendorId, deduplicated: false });
+    expect(rows.get(`vendors/${vendorId}`)).toMatchObject({
+      status: 'Active',
+      archivedAt: null,
+      archivedBy: null,
+      archiveReason: null,
+      assessmentStatus: 'Completed',
+    });
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
+    expect(
+      [...rows.keys()].filter((k) => k.startsWith(`${MATERIAL_AUDIT_COLLECTION}/`)),
+    ).toHaveLength(1);
+
+    const retry = await createVendorWithDurableAudit({
+      db,
+      organizationId: 'org1',
+      actorId: 'user1',
+      ownerName: 'Owner One',
+      vendor,
+      nowIso: '2026-11-04T00:00:00.000Z',
+    });
+    expect(retry).toEqual({ vendorId, deduplicated: true });
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
+  });
+
   it('fails the whole transaction at the vendor cap before vendor or audit creation', async () => {
     const { db, rows } = fakeFirestore({
       'organizations/org1': {
