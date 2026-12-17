@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/AuthContext';
 import { isProfileBootstrapped } from './lib/bootstrapGate';
 import { BootstrapRecoveryPanel } from './components/BootstrapRecoveryPanel';
@@ -91,6 +91,9 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// Removes only the legacy flag from older bundles. It must NOT clear
+// guardentra_chunk_reload_at (src/lib/chunkReload.ts): clearing that on mount would
+// re-arm the auto reload and loop when a later lazy route keeps failing.
 function ClearChunkReloadFlag() {
   useEffect(() => {
     try {
@@ -100,6 +103,16 @@ function ClearChunkReloadFlag() {
     }
   }, []);
   return null;
+}
+
+/** Per-view boundary; clears a shown error when the user goes to another page. */
+function ViewBoundary({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return (
+    <RouteErrorBoundary label="This view" resetKey={pathname}>
+      {children}
+    </RouteErrorBoundary>
+  );
 }
 
 /** Authenticated (and login/portal) shell — Firebase loads only when this chunk loads. */
@@ -126,7 +139,7 @@ export default function AppAuthenticated() {
             element={
               <ProtectedRoute>
                 <Layout>
-                  <RouteErrorBoundary label="This view">
+                  <ViewBoundary>
                   <Suspense fallback={<RouteFallback />}>
                     <Routes>
                       <Route path="/dashboard" element={<FeatureGate flag="dashboard"><Dashboard /></FeatureGate>} />
@@ -258,7 +271,7 @@ export default function AppAuthenticated() {
                       <Route path="*" element={<Navigate to="/dashboard" replace />} />
                     </Routes>
                   </Suspense>
-                  </RouteErrorBoundary>
+                  </ViewBoundary>
                 </Layout>
               </ProtectedRoute>
             }
