@@ -230,14 +230,18 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
         impactCompletedBy: profile.displayName || profile.email || user?.uid,
         finalRating: finalRating || null,
         criticality: impactLevel,
-        attachments: attachments.map((a) => ({
-          fileName: a.fileName,
-          contentType: a.contentType,
-          sizeBytes: a.sizeBytes,
-          storagePath: a.storagePath,
-          uploadedAt: a.uploadedAt,
-          uploadedBy: profile.displayName || profile.email || user?.uid,
-        })),
+        // While uploads are off the rules refuse a rewritten list, and the list
+        // cannot have grown: removals are saved straight away.
+        ...(uploadsOn && {
+          attachments: attachments.map((a) => ({
+            fileName: a.fileName,
+            contentType: a.contentType,
+            sizeBytes: a.sizeBytes,
+            storagePath: a.storagePath,
+            uploadedAt: a.uploadedAt,
+            uploadedBy: profile.displayName || profile.email || user?.uid,
+          })),
+        }),
       });
       navigate('/vendors');
     } catch (e) {
@@ -288,9 +292,17 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
 
   const removeAttachment = async (storagePath: string) => {
     if (!vendor || !profile) return;
-    const next = attachments.filter((a) => a.storagePath !== storagePath);
-    setAttachments(next);
-    await updateDoc(doc(db, 'vendors', vendor.id), { attachments: next });
+    setError('');
+    try {
+      // Keep the other rows exactly as stored. While uploads are off the rules
+      // only accept entries that are already there, field for field.
+      const ref = doc(db, 'vendors', vendor.id);
+      const stored = ((await getDoc(ref)).data() as Vendor | undefined)?.attachments || [];
+      await updateDoc(ref, { attachments: stored.filter((a) => a.storagePath !== storagePath) });
+      setAttachments((current) => current.filter((a) => a.storagePath !== storagePath));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove the attachment.');
+    }
   };
 
   if (loading) {

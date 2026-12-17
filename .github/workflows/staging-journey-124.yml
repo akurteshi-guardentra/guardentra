@@ -1,0 +1,63 @@
+name: Staging journey 124
+
+# #124 walkthrough on staging, pinned to one release SHA.
+# Manual only. One synthetic vendor and one assessment invite.
+# Does not run on push, does not deploy, and does not touch production.
+# Credentials come from the staging-e2e environment. Reports stay off the artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mail_to:
+        description: 'One @guardentra.com address for the single assessment invite'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-journey-124
+  cancel-in-progress: false
+
+jobs:
+  journey:
+    if: github.ref == 'refs/heads/deploy/staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging-e2e
+    defaults:
+      run:
+        working-directory: e2e
+    env:
+      E2E_TARGET: staging
+      # The journey runs only from deploy/staging and only against the commit it runs from.
+      E2E_EXPECT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npx playwright install --with-deps chromium
+
+      - name: Wait until staging serves the pinned commit
+        run: node scripts/wait-for-release.mjs --timeout-min 15
+
+      - name: '#124 journey'
+        env:
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+          E2E_MAIL_TO: ${{ inputs.mail_to || secrets.E2E_ADMIN_EMAIL }}
+        run: npx playwright test --project=journey --retries=0
+
+      - name: Evidence summary
+        if: always()
+        run: node scripts/journey-summary.mjs test-results/journey-evidence.json >> "$GITHUB_STEP_SUMMARY"
