@@ -131,7 +131,7 @@ describe('Audit Lab scan uses vendor assessments (Dec 2026)', () => {
 describe('Audit Lab compliance sync guard (review of #315)', () => {
   it('does not offer non-pack names and does not overwrite a compliance row when nothing was measured', async () => {
     const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
-    const original = onSnapshot.getMockImplementation();
+    const original = onSnapshot.getMockImplementation() as (...args: unknown[]) => unknown;
     const rows = [
       { id: 'c1', data: () => ({ name: 'SOC 2 Type II', organizationId: 'org' }) },
       { id: 'c2', data: () => ({ name: currentPackDisplayNames()[0], organizationId: 'org' }) },
@@ -153,7 +153,7 @@ describe('Audit Lab compliance sync guard (review of #315)', () => {
         cb({ docs: rows, size: 2, forEach: (fn: (d: unknown) => void) => rows.forEach(fn) });
         return vi.fn();
       }
-      return original!(ref, a, b);
+      return original(ref, a, b);
     });
     (firestore.updateDoc as ReturnType<typeof vi.fn>).mockClear();
     (firestore.addDoc as ReturnType<typeof vi.fn>).mockClear();
@@ -165,7 +165,7 @@ describe('Audit Lab compliance sync guard (review of #315)', () => {
     await waitFor(() => expect(firestore.addDoc).toHaveBeenCalled());
     expect(firestore.updateDoc).not.toHaveBeenCalled(); // no vendors -> nothing measured
 
-    onSnapshot.mockImplementation(original!);
+    onSnapshot.mockImplementation(original);
     (firestore.getDocs as ReturnType<typeof vi.fn>).mockImplementation(() =>
       Promise.resolve({ docs: [], size: 0, empty: true })
     );
