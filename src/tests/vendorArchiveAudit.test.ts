@@ -4,6 +4,7 @@ import {
   VendorMutationError,
   archiveVendorWithDurableAudit,
   assessmentBlocksVendorArchive,
+  createVendorWithDurableAudit,
   handleOrgVendorArchive,
   type VendorMutationDeps,
 } from '../../server/lib/vendorMutation';
@@ -165,6 +166,51 @@ describe('#226 vendor archive durable audit coupling', () => {
         objectId: 'v1',
       },
     });
+  });
+
+  it('writes a separate audit intent for every archive and restore of the same vendor', async () => {
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': { vendorCount: 0, vendorCap: 5, planId: 'starter' },
+    });
+    const create = (nowIso: string) =>
+      createVendorWithDurableAudit({
+        db,
+        organizationId: 'org1',
+        actorId: 'admin1',
+        ownerName: 'Owner One',
+        vendor: { name: 'Acme Cloud', category: 'SaaS', criticality: 'High', source: 'create' },
+        nowIso,
+      });
+
+    const { vendorId } = await create('2026-11-01T00:00:00.000Z');
+    const archive = (nowIso: string) =>
+      archiveVendorWithDurableAudit({
+        db,
+        organizationId: 'org1',
+        actorId: 'admin1',
+        vendorId,
+        nowIso,
+      });
+
+    const restores = ['2026-11-03T00:00:00.000Z', '2026-11-05T00:00:00.000Z'];
+    const archives = ['2026-11-02T00:00:00.000Z', '2026-11-04T00:00:00.000Z'];
+    for (const i of [0, 1]) {
+      expect((await archive(archives[i])).alreadyArchived).toBe(false);
+      // A repeated request after the change is a no-op, even at a later time.
+      expect((await archive(`${archives[i].slice(0, 11)}12:00:00.000Z`)).alreadyArchived).toBe(true);
+      expect((await create(restores[i])).deduplicated).toBe(false);
+      expect((await create(`${restores[i].slice(0, 11)}12:00:00.000Z`)).deduplicated).toBe(true);
+    }
+
+    const envelopes = [...rows.entries()]
+      .filter(([k]) => k.startsWith(`${MATERIAL_AUDIT_COLLECTION}/`))
+      .map(([, row]) => row.envelope);
+    const times = (match: (e: Row) => boolean) =>
+      envelopes.filter(match).map((e) => e.createdAt).sort();
+    expect(times((e) => e.eventType === 'vendor.archived')).toEqual(archives);
+    expect(times((e) => e.payload.restoredFromArchive === true)).toEqual(restores);
+    expect(envelopes).toHaveLength(5);
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
   });
 
   it('is idempotent when the vendor is already archived', async () => {

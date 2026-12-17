@@ -147,6 +147,9 @@ export async function createVendorWithDurableAudit(input: {
             organizationId,
             'vendor.material-reactivate',
             vendorId,
+            // A vendor can be restored more than once; each restore needs its own
+            // record. The Archived check above already makes retries a no-op.
+            nowIso,
           ]),
           tenantId: organizationId,
           eventType: 'vendor.created',
@@ -349,7 +352,9 @@ export async function archiveVendorWithDurableAudit(input: {
     const nextCount = count - 1;
 
     const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
-      eventId: materialAuditEventId([organizationId, 'vendor.archived', vendorId]),
+      // A restored vendor can be archived again; each archive needs its own record.
+      // The Archived check above already makes retries a no-op.
+      eventId: materialAuditEventId([organizationId, 'vendor.archived', vendorId, nowIso]),
       tenantId: organizationId,
       eventType: 'vendor.archived',
       actorId,
