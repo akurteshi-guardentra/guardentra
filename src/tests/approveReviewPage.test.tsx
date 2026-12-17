@@ -6,6 +6,7 @@ import {
   APPROVAL_NEEDS_ANSWERS,
   APPROVAL_NEEDS_QUESTIONS,
   APPROVAL_UNLINKED_EVIDENCE,
+  APPROVAL_UNVERIFIED_EVIDENCE,
 } from '../lib/vendor/assessmentExceptions';
 
 /** #304 third finding: the review page must apply the same Approve rule as the decision API. */
@@ -131,6 +132,30 @@ describe('Approve on the review page', () => {
     fireEvent.click(approve);
     expect(await screen.findByText(APPROVAL_UNLINKED_EVIDENCE)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
+  });
+
+  it.each([
+    ['quarantined', false],
+    ['clean', true],
+  ])('uploads off: a clean file plus a %s one on a current question, sent: %s', async (second, sent) => {
+    const approve = await openReview({
+      evidenceByQuestion: {
+        q1: [
+          { storagePath: 'portal/asm-1/ok.pdf', fileName: 'ok.pdf' },
+          { storagePath: 'portal/asm-1/second.pdf', fileName: 'second.pdf' },
+        ],
+      },
+      evidenceTrustByStoragePath: { 'portal/asm-1/ok.pdf': 'clean', 'portal/asm-1/second.pdf': second },
+    } as Partial<StoredAssessment>);
+    fireEvent.click(approve);
+    if (sent) {
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything()),
+      );
+    } else {
+      expect(await screen.findByText(APPROVAL_UNVERIFIED_EVIDENCE)).toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
+    }
   });
 
   it('uploads off: a reopened correction can be approved before resubmit while its answers are complete', async () => {

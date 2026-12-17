@@ -150,13 +150,21 @@ export function listAssessmentExceptions(input: {
 }
 
 /** Why Approve is refused. Other outcomes never go through this check. */
-export type ApprovalBlock = 'no_questions' | 'untrusted_evidence' | 'unanswered' | 'unlinked_evidence';
+export type ApprovalBlock =
+  | 'no_questions'
+  | 'untrusted_evidence'
+  | 'unanswered'
+  | 'unverified_evidence'
+  | 'unlinked_evidence';
 
 export const APPROVAL_NEEDS_QUESTIONS =
   'This assessment has no questions, so there is nothing to approve. Rebuild the questionnaire or archive the assessment.';
 
 export const APPROVAL_NEEDS_ANSWERS =
   'A required question has no answer. Approval is blocked until every required question is answered.';
+
+export const APPROVAL_UNVERIFIED_EVIDENCE =
+  'A stored file on a question is not verified clean. Approval is blocked until every stored file is verified clean.';
 
 export const APPROVAL_UNLINKED_EVIDENCE =
   'A stored file that no current question uses is not verified clean. Approval is blocked.';
@@ -172,9 +180,9 @@ export const APPROVAL_UNLINKED_EVIDENCE =
  * Unless uploads are confirmed on, Approve may rest on written answers, so:
  * - every required question must be answered. Blanking an answer also turns its
  *   evidence gap into `unanswered`, which would otherwise hide a bad file;
- * - stored evidence that no current question points to (a rebuilt questionnaire
- *   keeps the old entries) still blocks until every entry in it is trusted: a
- *   clean file does not vouch for another one next to it.
+ * - every stored file must be trusted, on a required or optional question, or
+ *   kept from before a rebuild with no current question (Dot, Dec 17). A clean
+ *   file does not vouch for another one next to it.
  */
 export function checkApproval(input: {
   exceptions: AssessmentException[];
@@ -190,13 +198,13 @@ export function checkApproval(input: {
   if (input.uploads !== 'on') {
     if (exceptions.some((e) => e.reason === 'unanswered')) return { block: 'unanswered' };
     const current = new Set(input.questions.map((q) => q.id));
-    const unresolved = Object.entries(input.evidenceByQuestion ?? {}).some(
-      ([id, items]) =>
-        !current.has(id) &&
+    const unresolved = Object.entries(input.evidenceByQuestion ?? {}).filter(
+      ([, items]) =>
         evidenceGapStatus(items, trust) !== 'none' &&
         !(Array.isArray(items) && items.every((item) => isTrustedEvidence(item, trust)))
     );
-    if (unresolved) return { block: 'unlinked_evidence' };
+    if (unresolved.some(([id]) => current.has(id))) return { block: 'unverified_evidence' };
+    if (unresolved.length) return { block: 'unlinked_evidence' };
   }
   return approvalReliesOnAnswersOnly(exceptions, options)
     ? { block: null, basis: 'answers_only' }

@@ -950,6 +950,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       APPROVAL_NEEDS_ANSWERS,
       APPROVAL_NEEDS_QUESTIONS,
       APPROVAL_UNLINKED_EVIDENCE,
+      APPROVAL_UNVERIFIED_EVIDENCE,
       checkApproval,
       listAssessmentExceptions,
     } = await import('../../src/lib/vendor/assessmentExceptions.ts');
@@ -1010,6 +1011,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           : undefined;
       if (approval?.block === 'no_questions') throw new HttpError(409, APPROVAL_NEEDS_QUESTIONS);
       if (approval?.block === 'unanswered') throw new HttpError(409, APPROVAL_NEEDS_ANSWERS);
+      if (approval?.block === 'unverified_evidence') throw new HttpError(409, APPROVAL_UNVERIFIED_EVIDENCE);
       if (approval?.block === 'unlinked_evidence') throw new HttpError(409, APPROVAL_UNLINKED_EVIDENCE);
       if (approval?.block) {
         throw new HttpError(

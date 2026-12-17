@@ -484,6 +484,66 @@ describe('Approve after an empty questionnaire was rebuilt with uploads off', ()
   });
 });
 
+/** Dot's 17 Dec review of #306: any retained file must be clean, also under a current question. */
+describe('a clean file on a current question does not vouch for another one next to it', () => {
+  const BAD_STATES = ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const;
+
+  /** q1 (current) has a clean file and, when given, a second file in `state`. */
+  function currentQuestion(state?: (typeof BAD_STATES)[number], required = true) {
+    const clean = mixedRecord();
+    const [cleanItem] = clean.evidenceByQuestion.q2;
+    const bad = (state ? withFile(state) : undefined) as any;
+    return {
+      ...noFiles,
+      questions: required ? [question] : [question, { id: 'q2', required: false, question: 'Other reports?' }],
+      evidenceByQuestion: { [required ? 'q1' : 'q2']: [cleanItem, ...(bad?.evidenceByQuestion.q1 ?? [])] },
+      evidenceTrustByStoragePath: { ...clean.evidenceTrustByStoragePath, ...bad?.evidenceTrustByStoragePath },
+    };
+  }
+
+  it.each(BAD_STATES)('uploads off or unconfirmed: clean next to %s blocks, nothing recorded', async (state) => {
+    for (const uploads of ['off', 'unknown', undefined] as const) {
+      const { res, audits } = await decide(currentQuestion(state), uploads);
+      expect(res.statusCode, String(uploads)).toBe(409);
+      expect(String(res.body.error), String(uploads)).toMatch(/not verified clean/i);
+      expect(audits, String(uploads)).toHaveLength(0);
+    }
+  });
+
+  it.each(BAD_STATES)('uploads off: %s on an optional question blocks too', async (state) => {
+    const { res, audits } = await decide(currentQuestion(state, false), 'off');
+    expect(res.statusCode).toBe(409);
+    expect(String(res.body.error)).toMatch(/not verified clean/i);
+    expect(audits).toHaveLength(0);
+  });
+
+  it('control: when every file on the question is clean, Approve works in every upload state', async () => {
+    const a = currentQuestion();
+    const [item] = a.evidenceByQuestion.q1;
+    a.evidenceByQuestion.q1 = [item, { ...item }];
+    for (const uploads of ['off', 'unknown', 'on'] as const) {
+      const { res } = await decide(a, uploads);
+      expect(res.statusCode, uploads).toBe(200);
+      expect(res.body.patch.approvalBasis, uploads).toBeUndefined();
+    }
+  });
+
+  it('uploads on: one clean file still satisfies the question, as before', async () => {
+    for (const state of BAD_STATES) {
+      const { res } = await decide(currentQuestion(state), 'on');
+      expect(res.statusCode, state).toBe(200);
+    }
+  });
+
+  it('the other outcomes stay available', async () => {
+    for (const outcome of ['conditional', 'remediate', 'rejected']) {
+      const { res } = await decide(currentQuestion('quarantined'), 'off', outcome);
+      expect(res.statusCode, outcome).toBe(200);
+      expect(res.body.patch.decisionOutcome, outcome).toBe(outcome);
+    }
+  });
+});
+
 describe('Approve needs a question snapshot', () => {
   const { questions: _questions, ...noQuestions } = noFiles;
   const EMPTY_SNAPSHOT: Array<[string, Record<string, unknown>]> = [
