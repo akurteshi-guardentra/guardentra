@@ -3,7 +3,15 @@
  * Pure: no Firestore / React.
  */
 import { isAnswered } from './questionBank';
-import { effectiveEvidenceState, hasTrustedEvidence, type EvidenceTrustMap } from './evidenceTrust';
+import {
+  approvalBlockedByUntrustedEvidence,
+  approvalReliesOnAnswersOnly,
+  effectiveEvidenceState,
+  hasTrustedEvidence,
+  isTrustedEvidence,
+  type ApprovalBasis,
+  type EvidenceTrustMap,
+} from './evidenceTrust';
 
 export type ExceptionReason = 'unanswered' | 'negative' | 'missing_evidence';
 
@@ -13,7 +21,7 @@ export type ExceptionReason = 'unanswered' | 'negative' | 'missing_evidence';
  * that the vendor did upload something and the scanner blocked it. Display
  * only: the reason code and the approval guard are unchanged.
  */
-export type EvidenceGapStatus = 'none' | 'pending' | 'quarantined' | 'scan_failed';
+export type EvidenceGapStatus = 'none' | 'pending' | 'quarantined' | 'scan_failed' | 'unreadable';
 
 export interface ExceptionQuestion {
   id: string;
@@ -46,17 +54,27 @@ function hasEvidence(
   return hasTrustedEvidence(questionId, evidenceByQuestion, trustMap);
 }
 
-/** Worst-first: quarantined beats scan_failed beats any untrusted upload. */
+/**
+ * Worst-first: quarantined beats scan_failed beats any untrusted upload.
+ *
+ * 'none' means the question truly has no files: the list is absent or empty.
+ * A list that is present but holds only missing or malformed entries, or a
+ * value that is not a list at all, is 'unreadable', never 'none' (Dot's #304
+ * review, Dec 14): the no-upload answers-only Approve applies only to 'none',
+ * so broken entries keep blocking Approve.
+ */
 export function evidenceGapStatus(
-  items: unknown[] | undefined,
+  items: unknown,
   trustMap?: EvidenceTrustMap | null
 ): EvidenceGapStatus {
-  if (!Array.isArray(items) || items.length === 0) return 'none';
+  if (items === undefined || items === null) return 'none';
+  if (!Array.isArray(items)) return 'unreadable';
+  if (items.length === 0) return 'none';
   const states = items.map((item) => effectiveEvidenceState(item, trustMap));
   if (states.includes('quarantined')) return 'quarantined';
   if (states.includes('scan_failed')) return 'scan_failed';
   if (states.some((st) => st !== 'missing' && st !== 'malformed')) return 'pending';
-  return 'none';
+  return 'unreadable';
 }
 
 /**
@@ -131,6 +149,68 @@ export function listAssessmentExceptions(input: {
   });
 }
 
+/** Why Approve is refused. Other outcomes never go through this check. */
+export type ApprovalBlock =
+  | 'no_questions'
+  | 'untrusted_evidence'
+  | 'unanswered'
+  | 'unverified_evidence'
+  | 'unlinked_evidence';
+
+export const APPROVAL_NEEDS_QUESTIONS =
+  'This assessment has no questions, so there is nothing to approve. Rebuild the questionnaire or archive the assessment.';
+
+export const APPROVAL_NEEDS_ANSWERS =
+  'A required question has no answer. Approval is blocked until every required question is answered.';
+
+export const APPROVAL_UNVERIFIED_EVIDENCE =
+  'A stored file on a question is not verified clean. Approval is blocked until every stored file is verified clean.';
+
+export const APPROVAL_UNLINKED_EVIDENCE =
+  'A stored file that no current question uses is not verified clean. Approval is blocked.';
+
+/**
+ * The one Approve rule, shared by the decision API and the review page (#304
+ * third finding). Pass exceptions built with `evidenceByQuestion ?? {}`, so an
+ * absent evidence map counts as "no files" and not as "evidence not tracked".
+ *
+ * A missing or empty question snapshot (or one without a usable question id) is
+ * never approvable, whatever the upload switch says.
+ *
+ * Unless uploads are confirmed on, Approve may rest on written answers, so:
+ * - every required question must be answered. Blanking an answer also turns its
+ *   evidence gap into `unanswered`, which would otherwise hide a bad file;
+ * - every stored file must be trusted, on a required or optional question, or
+ *   kept from before a rebuild with no current question (Dot, Dec 17). A clean
+ *   file does not vouch for another one next to it.
+ */
+export function checkApproval(input: {
+  exceptions: AssessmentException[];
+  questions: Array<{ id?: string }>;
+  evidenceByQuestion?: Record<string, unknown> | null;
+  evidenceTrustByStoragePath?: EvidenceTrustMap | null;
+  uploads: 'on' | 'off' | 'unknown';
+}): { block: ApprovalBlock } | { block: null; basis?: ApprovalBasis } {
+  const { exceptions, evidenceTrustByStoragePath: trust } = input;
+  const options = { uploadsEnabled: input.uploads !== 'off' };
+  if (!input.questions.some((q) => q?.id)) return { block: 'no_questions' };
+  if (approvalBlockedByUntrustedEvidence(exceptions, options)) return { block: 'untrusted_evidence' };
+  if (input.uploads !== 'on') {
+    if (exceptions.some((e) => e.reason === 'unanswered')) return { block: 'unanswered' };
+    const current = new Set(input.questions.map((q) => q.id));
+    const unresolved = Object.entries(input.evidenceByQuestion ?? {}).filter(
+      ([, items]) =>
+        evidenceGapStatus(items, trust) !== 'none' &&
+        !(Array.isArray(items) && items.every((item) => isTrustedEvidence(item, trust)))
+    );
+    if (unresolved.some(([id]) => current.has(id))) return { block: 'unverified_evidence' };
+    if (unresolved.length) return { block: 'unlinked_evidence' };
+  }
+  return approvalReliesOnAnswersOnly(exceptions, options)
+    ? { block: null, basis: 'answers_only' }
+    : { block: null };
+}
+
 /** One reviewer-facing row per question, carrying every reason it was flagged. */
 export interface GroupedAssessmentException {
   id: string;
@@ -196,6 +276,8 @@ export function exceptionReasonLabel(
           return 'Evidence scan failed';
         case 'pending':
           return 'Evidence not yet verified clean';
+        case 'unreadable':
+          return 'Evidence entry unreadable';
         default:
           return 'Missing evidence';
       }

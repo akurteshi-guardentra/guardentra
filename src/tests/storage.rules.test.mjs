@@ -95,6 +95,9 @@ async function main() {
       organizationId: 'org2',
       role: 'admin',
     });
+    // No-upload launch switch: the matrix below tests the upload rules with
+    // uploads ON. The "No-upload launch" section at the end turns it off.
+    await setDoc(doc(db, 'system/uploads'), { enabled: true });
   });
 
   const anon = testEnv.authenticatedContext('anon-vendor-1', {
@@ -468,6 +471,80 @@ async function main() {
         uploadBytes(ref(member.storage(), 'portal/assessmentA/member-write.pdf'), pdfBytes, pdfMeta),
       );
     },
+  );
+
+  console.log('\nNo-upload launch (system/uploads switch, Dec 13 launch checklist):');
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'assessments/assessmentU'), {
+      portalOpen: true,
+      organizationId: 'org1',
+    });
+  });
+  const setSwitch = (data) =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref0 = doc(ctx.firestore(), 'system/uploads');
+      if (data === null) {
+        const { deleteDoc } = await import('firebase/firestore');
+        await deleteDoc(ref0);
+      } else {
+        await setDoc(ref0, data);
+      }
+    });
+  const portalUpload = (name) =>
+    uploadBytes(ref(portal('assessmentU').storage(), `portal/assessmentU/${name}`), pdfBytes, pdfMeta);
+
+  await check('switch on: portal session CAN upload to its own open assessment (control)', () =>
+    assertSucceeds(portalUpload('switch-on.pdf')),
+  );
+
+  await setSwitch({ enabled: false });
+  await check('uploads off: portal session CANNOT upload to its own open assessment', () =>
+    assertFails(portalUpload('off.pdf')),
+  );
+  await check('uploads off: org admin CANNOT write the org evidence path', () =>
+    assertFails(uploadBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/off.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('uploads off: settled org member CANNOT write the org evidence path', () =>
+    assertFails(uploadBytes(ref(settled.storage(), 'orgs/org1/vendors/v1/evidence/off-member.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('uploads off: org admin CANNOT write vendor attachments', () =>
+    assertFails(uploadBytes(ref(member.storage(), 'orgs/org1/vendors/v1/attachments/off.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('uploads off: settled org member CANNOT write vendor attachments', () =>
+    assertFails(uploadBytes(ref(settled.storage(), 'orgs/org1/vendors/v1/attachments/off-member.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('uploads off: org admin CANNOT overwrite an existing org evidence file', () =>
+    assertFails(uploadBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('uploads off: existing org evidence is still readable by its org (access unchanged)', () =>
+    assertSucceeds(getBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'))),
+  );
+  await check('uploads off: portal evidence stays unreadable from the client (access unchanged)', () =>
+    assertFails(getBytes(ref(portal('assessmentU').storage(), 'portal/assessmentU/switch-on.pdf'))),
+  );
+
+  await setSwitch(null);
+  await check('switch document missing: portal session CANNOT upload (off by default)', () =>
+    assertFails(portalUpload('missing.pdf')),
+  );
+  await check('switch document missing: org admin CANNOT write vendor attachments', () =>
+    assertFails(uploadBytes(ref(member.storage(), 'orgs/org1/vendors/v1/attachments/missing.pdf'), pdfBytes, pdfMeta)),
+  );
+
+  await setSwitch({ enabled: 'true' });
+  await check('switch set to the string "true": uploads stay off', () =>
+    assertFails(portalUpload('string-true.pdf')),
+  );
+
+  await setSwitch({});
+  await check('switch document without enabled: uploads stay off', () =>
+    assertFails(portalUpload('no-field.pdf')),
+  );
+
+  await setSwitch({ enabled: true });
+  await check('switch back on: portal session CAN upload again (the denials came from the switch)', () =>
+    assertSucceeds(portalUpload('switch-on-again.pdf')),
   );
 
   await testEnv.cleanup();
