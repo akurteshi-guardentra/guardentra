@@ -109,6 +109,10 @@
                       radial-gradient(circle at 100% 100%, rgba(16, 185, 129, 0.05) 0%, rgba(0, 0, 0, 0) 50%);
     background-attachment: fixed;
   }
+  /* Keep focused items clear of the sticky 64px app header (WCAG 2.4.11). */
+  html {
+    scroll-padding-top: 4rem;
+  }
   /* Visible keyboard focus for every native control that has no own style. */
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
     outline: 2px solid hsl(var(--ring));

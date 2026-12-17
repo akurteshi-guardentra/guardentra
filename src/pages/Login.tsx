@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
 import { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } from '../lib/firebase-utils';
@@ -316,9 +316,9 @@ export function Login() {
           </button>
         </p>
       </div>
-      <a href="/" className="relative z-10 mt-6 text-sm text-slate-400 hover:text-white">
+      <Link to="/" className="relative z-10 mt-6 text-sm text-slate-400 hover:text-white">
         ← Back to home
-      </a>
+      </Link>
     </div>
   );
 }

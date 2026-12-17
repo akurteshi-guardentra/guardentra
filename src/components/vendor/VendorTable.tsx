@@ -176,15 +176,28 @@ export function VendorTable({
                   <Link
                     to={`/assessments/triage?vendorId=${v.id}`}
                     className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                    aria-label={`Assess ${v.name}`}
                   >
                     Assess
                   </Link>
                   <Link
                     to={`/vendors/${v.id}/impact`}
                     className="inline-flex h-9 items-center rounded-md border border-white/15 px-3 text-xs font-medium text-slate-200 hover:bg-white/5"
+                    aria-label={`Impact assessment for ${v.name}`}
                   >
                     Impact
                   </Link>
+                  {canArchiveVendor && onArchiveVendor && (
+                    <button
+                      type="button"
+                      className="inline-flex h-9 items-center rounded-md border border-white/15 px-3 text-xs font-medium text-rose-300 hover:bg-white/5 disabled:opacity-50"
+                      disabled={archivingVendorId === v.id}
+                      onClick={() => onArchiveVendor(v)}
+                      aria-label={`Archive ${v.name}`}
+                    >
+                      {archivingVendorId === v.id ? 'Archiving…' : 'Archive'}
+                    </button>
+                  )}
                 </div>
               </li>
             );
@@ -224,7 +237,7 @@ export function VendorTable({
                 </td>
               </tr>
             )}
-            {!loading && pageRows.map((v) => {
+            {pageRows.map((v) => {
               const linked = assessmentsByVendor.get(v.id) || [];
               const aStatus = deriveAssessmentStatus(v, linked);
               return (
