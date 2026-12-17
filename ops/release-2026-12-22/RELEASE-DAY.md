@@ -1,6 +1,6 @@
 # GuardEntra production release, 22 or 23 Dec 2026
 
-Candidate: `5306ea57d83232e13f979d62d7a367e5185ba983` (17 Dec, adds the #319 invited-teammate fix; replaces a38be38; evidence #124 comment 7820449482). Run everything in Windows PowerShell from
+Candidate: `a6035a91cd6cac4c203839aa1610a4817d77cf2d` (17 Dec: #319 invite fix + #321/#322 blank-page-after-deploy fix + #323 test diagnostics; replaces 5306ea5). Run everything in Windows PowerShell from
 `C:\Users\Admin\repos\guardentra-release-ops\release-2026-12-22`, signed in to gcloud as admin@guardentra.com.
 
 | # | When | Step | Changes prod? |
