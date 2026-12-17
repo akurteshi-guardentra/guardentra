@@ -1861,6 +1861,99 @@ async function main() {
     assertSucceeds(updateDoc(doc(legacyEditable, 'assessments/legacy-editable'), { answers: { q1: 'Yes' } })),
   );
 
+  console.log('\nRequester branding is frozen after create (Dec 9 scan finding):');
+
+  const BRANDING = {
+    requesterOrgName: 'Acme Cybersec',
+    requesterLogoUrl: 'https://cdn.example.com/acme-logo.png',
+  };
+  const brandingBase = {
+    organizationId: ORG,
+    vendorId: 'v1',
+    vendorName: 'Branding Co',
+    answers: { q1: 'Yes' },
+    comments: {},
+    evidenceByQuestion: {},
+  };
+  const brandingStates = {
+    'Draft (Not Started, pre-send)': { status: 'Not Started', portalOpen: false },
+    Sent: {
+      status: 'Sent',
+      portalOpen: true,
+      versionLocked: true,
+      questions: [{ id: 'q1', question: 'Do you encrypt data at rest?' }],
+      sentAt: '2026-08-01T00:00:00.000Z',
+    },
+    'approved Completed': {
+      status: 'Completed',
+      portalOpen: false,
+      versionLocked: true,
+      questions: [{ id: 'q1', question: 'Do you encrypt data at rest?' }],
+      sentAt: '2026-08-01T00:00:00.000Z',
+      decisionOutcome: 'approved',
+      decidedAt: '2026-08-20T12:00:00.000Z',
+      decidedBy: 'member-1',
+    },
+  };
+  const roles = { member: memberDb, admin: db };
+
+  for (const [label, state] of Object.entries(brandingStates)) {
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const brandedId = `asm-branding-${slug}`;
+    const unbrandedId = `asm-branding-none-${slug}`;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `assessments/${brandedId}`), { ...brandingBase, ...state, ...BRANDING });
+      await setDoc(doc(ctx.firestore(), `assessments/${unbrandedId}`), { ...brandingBase, ...state });
+    });
+
+    for (const [role, roleDb] of Object.entries(roles)) {
+      await check(`${role} CANNOT change requesterOrgName on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), { requesterOrgName: 'Forged Bank' })),
+      );
+      await check(`${role} CANNOT change requesterLogoUrl on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), {
+          requesterLogoUrl: 'https://attacker.example/logo.png',
+        })),
+      );
+      await check(`${role} CANNOT delete requesterOrgName on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), { requesterOrgName: deleteField() })),
+      );
+      await check(`${role} CANNOT delete requesterLogoUrl on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), { requesterLogoUrl: deleteField() })),
+      );
+    }
+
+    await check(`member CANNOT add requester branding where none exists on ${label}`, () =>
+      assertFails(updateDoc(doc(memberDb, 'assessments', unbrandedId), { ...BRANDING })),
+    );
+    await check(`member CAN still edit vendorName on ${label}`, () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
+    );
+    await check(`member CAN save with requester branding unchanged on ${label}`, () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), {
+        vendorName: `Saved ${label}`,
+        ...BRANDING,
+      })),
+    );
+  }
+
+  const brandingPortalId = 'asm-branding-sent';
+  const brandingPortal = testEnv
+    .authenticatedContext('portal-branding', { portalAssessmentId: brandingPortalId })
+    .firestore();
+  await check('portal session CANNOT change requester branding', () =>
+    assertFails(updateDoc(doc(brandingPortal, 'assessments', brandingPortalId), {
+      requesterOrgName: 'Forged Bank',
+      requesterLogoUrl: 'https://attacker.example/logo.png',
+    })),
+  );
+  await check('member still CANNOT change organizations name', () =>
+    assertFails(updateDoc(doc(memberDb, 'organizations', ORG), { name: 'Forged Bank' })),
+  );
+  await check('member still CANNOT change organizations logoUrl', () =>
+    assertFails(updateDoc(doc(memberDb, 'organizations', ORG), { logoUrl: 'https://attacker.example/logo.png' })),
+  );
+
   console.log('\nNo-upload launch switch (system/uploads, Dec 13 launch checklist):');
 
   const UPL = 'asm-uploads-off';
