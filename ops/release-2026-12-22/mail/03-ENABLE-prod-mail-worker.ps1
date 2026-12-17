@@ -18,7 +18,16 @@ param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$
   if (-not $work) { throw 'No package folder from 02-DEPLOY found in %TEMP%. Nothing changed.' }
   $out = Join-Path $work.FullName 'pkg\guardentra-mail'
   $receipt = Get-Content (Join-Path $work.FullName 'receipt\mail-worker.receipt.json') -Raw | ConvertFrom-Json
-  if ($receipt.sourceSha -ne $ReleaseSha -or $receipt.projectId -ne $p -or $receipt.target -ne 'production') { throw "Package is $($receipt.target)/$($receipt.projectId)@$($receipt.sourceSha). Nothing changed." }
+  if ($receipt.projectId -ne $p -or $receipt.target -ne 'production') { throw "Package is $($receipt.target)/$($receipt.projectId). Nothing changed." }
+  if ($receipt.sourceSha -ne $ReleaseSha) {
+    # A package built from an earlier candidate is accepted only if nothing the worker is built from
+    # changed between that commit and the release SHA (GitHub compare, public repo).
+    $cmp = Invoke-RestMethod -Uri "https://api.github.com/repos/akurteshi-guardentra/guardentra/compare/$($receipt.sourceSha)...$ReleaseSha" -TimeoutSec 60
+    if ($cmp.status -ne 'ahead') { throw "Package commit $($receipt.sourceSha) is not an ancestor of the release (compare=$($cmp.status)). Re-run 02 with the release SHA. Nothing changed." }
+    $workerFiles = @($cmp.files | Where-Object { $_.filename -match '^(server/mailWorker|server/lib/mailWorker/|server/lib/mailQueue\.ts|scripts/prepare-mail-worker-package\.mjs|package(-lock)?\.json$)' } | ForEach-Object { $_.filename })
+    if ($workerFiles.Count -gt 0 -or @($cmp.files).Count -ge 300) { throw "Worker inputs changed since the package commit ($($workerFiles -join ', ')). Re-run 02 with the release SHA. Nothing changed." }
+    "   Package built from $($receipt.sourceSha.Substring(0,7)); no worker input changed up to $($ReleaseSha.Substring(0,7))."
+  }
 
   "== 1. Worker must be deployed and disabled"
   $enabled = gcloud functions describe deliverMail --region us-central1 --project $p --format='value(serviceConfig.environmentVariables.MAIL_WORKER_ENABLED)'
