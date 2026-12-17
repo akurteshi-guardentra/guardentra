@@ -36,8 +36,10 @@ Write-Host "Service account exists: $exists"
 Step "Enable missing APIs ($($missing.Count))" { if ($missing.Count) { gcloud services enable @missing --project $p } }
 Step "Create $sa (no key)" { if (-not $exists) { gcloud iam service-accounts create $id --project $p --display-name 'GuardEntra mail worker (Gmail, keyless)' } else { '   already exists' } }
 Step 'tokenCreator on ITSELF only' { gcloud iam service-accounts add-iam-policy-binding $sa --project $p --member "serviceAccount:$sa" --role roles/iam.serviceAccountTokenCreator --format=none }
-Step 'datastore.user + eventarc.eventReceiver on the project' {
+Step 'datastore.user on the project' {
   gcloud projects add-iam-policy-binding $p --member "serviceAccount:$sa" --role roles/datastore.user --condition=None --format=none
+}
+Step 'eventarc.eventReceiver on the project' {
   gcloud projects add-iam-policy-binding $p --member "serviceAccount:$sa" --role roles/eventarc.eventReceiver --condition=None --format=none
 }
 
