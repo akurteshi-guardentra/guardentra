@@ -30,6 +30,29 @@ describe('isChunkLoadError', () => {
       expect(isChunkLoadError(new TypeError(msg)), msg).toBe(true);
     }
     expect(isChunkLoadError({ name: 'ChunkLoadError', message: '' })).toBe(true);
+    // Module link errors from version skew (Chrome, Firefox, Safari wording).
+    for (const msg of [
+      "The requested module '/assets/firebase-abc.js' does not provide an export named 't'",
+      'ambiguous indirect export: t',
+      "Importing binding name 't' is not found.",
+      'import not found: t',
+    ]) {
+      expect(isChunkLoadError(new SyntaxError(msg)), msg).toBe(true);
+    }
+    expect(isChunkLoadError(new SyntaxError("Unexpected token '<'"))).toBe(true);
+  });
+
+  it('does not treat JSON or regex syntax errors as stale chunks', () => {
+    expect(isChunkLoadError(new SyntaxError('Unexpected token \'<\', "<!doctype "... is not valid JSON'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('Unexpected end of JSON input'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('Invalid regular expression: /(/: Unterminated group'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('Unexpected token < in JSON at position 0'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError("JSON Parse error: Unrecognized token '<'"))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('JSON.parse: unexpected character at line 1 column 1 of the JSON data'))).toBe(false);
+    // Only HTML-looking module bodies, not any parse error (e.g. eval of bad code).
+    expect(isChunkLoadError(new SyntaxError("Unexpected token '}'"))).toBe(false);
+    // Generic sentences are not module link errors.
+    expect(isChunkLoadError(new Error('Vendor import not found'))).toBe(false);
   });
 
   it('does not match ordinary errors (no reload for app bugs or API failures)', () => {
@@ -185,6 +208,14 @@ describe('public/boot-recovery.js', () => {
     expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
   });
 
+  it('reloads for an uncaught module export mismatch', () => {
+    const { reload, fire } = load();
+    fire('unhandledrejection', {
+      reason: new SyntaxError("The requested module '/assets/firebase-abc.js' does not provide an export named 't'"),
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores /assets files from another origin', () => {
     const { reload, fire } = load();
     const cdn = document.createElement('script');
@@ -222,12 +253,16 @@ describe('public/boot-recovery.js', () => {
       'Importing a module script failed.',
       'Unable to preload CSS for /assets/a.css',
       'Loading chunk 3 failed.',
+      "The requested module '/assets/a.js' does not provide an export named 'x'",
       'Failed to fetch',
       'permission-denied',
       'Missing Firebase Web API key',
+      "Unexpected token '<'",
+      'Unexpected end of JSON input',
     ]) {
-      const e = new TypeError(msg);
-      expect(api.isChunkLoadError(e), msg).toBe(isChunkLoadError(e));
+      for (const e of [new TypeError(msg), new SyntaxError(msg)]) {
+        expect(api.isChunkLoadError(e), `${e.name}: ${msg}`).toBe(isChunkLoadError(e));
+      }
     }
   });
 
