@@ -283,6 +283,8 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     phase = '15';
     // Log out through the UI (bounded), then sign in again in a fresh browser session:
     // no cookies, storage or cached state from the run.
+    // The review panel is a full-screen overlay over the header; leave it first.
+    await page.goto('/dashboard');
     await page.getByTitle('Log out').click();
     await page.waitForURL((url) => !/^\/(dashboard|assessments)/.test(url.pathname), { timeout: 30_000 });
     reloginContext = await browser.newContext({ baseURL: target.baseURL });
@@ -305,6 +307,10 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   } finally {
     try {
       await vendorContext?.close();
+    } catch {
+      aborted = true;
+    }
+    try {
       await reloginContext?.close();
     } catch {
       aborted = true;
