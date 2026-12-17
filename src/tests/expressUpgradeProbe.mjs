@@ -23,6 +23,7 @@ const dist = path.join(work, 'dist');
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><div id="root"></div>');
 fs.writeFileSync(path.join(dist, 'assets', 'app-abc123.js'), 'console.log("asset")');
+fs.writeFileSync(path.join(dist, 'boot-recovery.js'), '/* boot */');
 fs.writeFileSync(path.join(work, 'secret.txt'), 'outside-dist-must-not-be-served');
 
 const { createApp } = await import(pathToFileURL(path.join(root, 'server.ts')).href);
@@ -126,6 +127,8 @@ try {
   results.push(await hit(base, 'spa root', '/'));
   results.push(await hit(base, 'spa deep link', '/vendors/abc/assessments/xyz'));
   results.push(await hit(base, 'hashed asset', '/assets/app-abc123.js'));
+  results.push(await hit(base, 'boot script', '/boot-recovery.js'));
+  results.push(await hit(base, 'assets-prefixed spa route', '/assessments/xyz'));
   results.push(await hit(base, 'missing asset', '/assets/missing.js'));
   results.push(await hit(base, 'encoded traversal', '/assets/..%2f..%2fsecret.txt'));
   results.push(await hit(base, 'double-encoded traversal', '/%2e%2e/secret.txt'));

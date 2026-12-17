@@ -1,0 +1,282 @@
+import fs from 'fs';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CHUNK_RELOAD_KEY,
+  RELOAD_WINDOW_MS,
+  claimChunkReload,
+  isChunkLoadError,
+  reloadOnceForChunkError,
+  __resetChunkReloadForTests,
+} from '../lib/chunkReload';
+
+function memoryStore() {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => (m.has(k) ? (m.get(k) as string) : null),
+    setItem: (k: string, v: string) => void m.set(k, v),
+  };
+}
+
+describe('isChunkLoadError', () => {
+  it('matches stale-chunk failures from Chrome, Firefox, Safari and Vite', () => {
+    for (const msg of [
+      'Failed to fetch dynamically imported module: https://x/assets/VendorRisk-abc.js',
+      'error loading dynamically imported module',
+      'Importing a module script failed.',
+      'Unable to preload CSS for /assets/index-abc.css',
+      'Loading chunk 12 failed.',
+    ]) {
+      expect(isChunkLoadError(new TypeError(msg)), msg).toBe(true);
+    }
+    expect(isChunkLoadError({ name: 'ChunkLoadError', message: '' })).toBe(true);
+  });
+
+  it('does not match ordinary errors (no reload for app bugs or API failures)', () => {
+    expect(isChunkLoadError(new TypeError('Failed to fetch'))).toBe(false);
+    expect(isChunkLoadError(new Error('permission-denied'))).toBe(false);
+    expect(isChunkLoadError(null)).toBe(false);
+  });
+});
+
+describe('claimChunkReload loop guard', () => {
+  it('allows one reload, then refuses inside the window, then allows again after it', () => {
+    const s = memoryStore();
+    const t0 = 1_000_000;
+    expect(claimChunkReload(s, t0)).toBe(true);
+    expect(s.getItem(CHUNK_RELOAD_KEY)).toBe(String(t0));
+    expect(claimChunkReload(s, t0 + 1_000)).toBe(false);
+    expect(claimChunkReload(s, t0 + RELOAD_WINDOW_MS - 1)).toBe(false);
+    expect(claimChunkReload(s, t0 + RELOAD_WINDOW_MS)).toBe(true);
+  });
+
+  it('never reloads without working storage (no guard means no auto reload)', () => {
+    expect(claimChunkReload(null)).toBe(false);
+    const broken = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceeded');
+      },
+    };
+    expect(claimChunkReload(broken)).toBe(false);
+  });
+
+  it('treats a garbage or future timestamp safely', () => {
+    const s = memoryStore();
+    s.setItem(CHUNK_RELOAD_KEY, 'not-a-number');
+    expect(claimChunkReload(s, 5_000)).toBe(true);
+    s.setItem(CHUNK_RELOAD_KEY, String(10_000_000));
+    // Clock moved backwards: do not get stuck forever.
+    expect(claimChunkReload(s, 5_000)).toBe(true);
+  });
+});
+
+describe('reloadOnceForChunkError', () => {
+  const reload = vi.fn();
+  beforeEach(() => {
+    sessionStorage.clear();
+    __resetChunkReloadForTests();
+    reload.mockReset();
+    vi.stubGlobal('location', { ...window.location, reload, href: 'http://localhost/vendors' });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reloads once for a chunk error; later failures in the same page do not reload again', () => {
+    const err = new TypeError('Failed to fetch dynamically imported module: /assets/x.js');
+    expect(reloadOnceForChunkError(err)).toBe(true);
+    // Same page, reload still in flight: reports "reloading", no second reload.
+    expect(reloadOnceForChunkError(err)).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Next page load inside the window: guard refuses.
+    __resetChunkReloadForTests();
+    expect(reloadOnceForChunkError(err)).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload for other errors', () => {
+    expect(reloadOnceForChunkError(new Error('boom'))).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('public/boot-recovery.js', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../../public/boot-recovery.js'), 'utf8');
+  const html = fs.readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8');
+
+  type Listener = (e: unknown) => void;
+  // Each load() is a fresh page; pass the previous store to model a reload in the same tab.
+  function load(prev?: { store: ReturnType<typeof memoryStore>; reload: ReturnType<typeof vi.fn> }) {
+    const listeners: Record<string, Listener[]> = {};
+    const reload = prev?.reload ?? vi.fn();
+    const store = prev?.store ?? memoryStore();
+    const fakeWindow = {
+      sessionStorage: store,
+      location: { href: 'https://app.example/vendors', reload },
+      document,
+      addEventListener: (type: string, fn: Listener) => {
+        (listeners[type] ||= []).push(fn);
+      },
+    } as Record<string, unknown>;
+    // The file is a classic IIFE over `window`.
+    new Function('window', src)(fakeWindow);
+    const fire = (type: string, event: unknown) => (listeners[type] || []).forEach((fn) => fn(event));
+    return { fakeWindow, reload, store, fire, listeners };
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('is loaded as a same-origin classic script before the app bundle (CSP script-src self)', () => {
+    const boot = html.indexOf('<script src="/boot-recovery.js"></script>');
+    const app = html.indexOf('<script type="module"');
+    expect(boot).toBeGreaterThan(-1);
+    expect(boot).toBeLessThan(app);
+    expect(src).not.toMatch(/\bon(click|error|load)\s*=/);
+    expect(src).not.toMatch(/\beval\(/);
+  });
+
+  it('reloads once when a hashed /assets script fails, then shows a manual Reload notice', () => {
+    const page1 = load();
+    const script = document.createElement('script');
+    script.src = 'https://app.example/assets/index-abc.js';
+    page1.fire('error', { target: script });
+    expect(page1.reload).toHaveBeenCalledTimes(1);
+    // After the reload (same tab, same sessionStorage) it fails again.
+    const { reload, fire } = load(page1);
+    fire('error', { target: script });
+    expect(reload).toHaveBeenCalledTimes(1);
+    const notice = document.getElementById('guardentra-boot-recovery');
+    expect(notice?.textContent).toMatch(/could not finish loading/);
+    (notice?.querySelector('button') as HTMLButtonElement).click();
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles the burst of failures from one stale load with one reload and no notice', () => {
+    const { reload, fire } = load();
+    for (const name of ['index-abc.js', 'react-vendor-abc.js']) {
+      const script = document.createElement('script');
+      script.src = `https://app.example/assets/${name}`;
+      fire('error', { target: script });
+    }
+    const preload = {
+      payload: new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js'),
+      preventDefault: vi.fn(),
+    };
+    fire('vite:preloadError', preload);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Never cancelled: the rejection must reach React (see boot-recovery.js).
+    expect(preload.preventDefault).not.toHaveBeenCalled();
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('does not add its notice when React already rendered (the boundary card covers it)', () => {
+    const page1 = load();
+    const script = document.createElement('script');
+    script.src = 'https://app.example/assets/index-abc.js';
+    page1.fire('error', { target: script });
+    const rootEl = document.createElement('div');
+    rootEl.id = 'root';
+    rootEl.appendChild(document.createElement('main'));
+    document.body.appendChild(rootEl);
+    const page2 = load(page1);
+    page2.fire('error', { target: script });
+    expect(page1.reload).toHaveBeenCalledTimes(1);
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('ignores /assets files from another origin', () => {
+    const { reload, fire } = load();
+    const cdn = document.createElement('script');
+    cdn.src = 'https://cdn.example/assets/x.js';
+    fire('error', { target: cdn });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('waits for the DOM before showing the notice when the page is still parsing', () => {
+    const { fakeWindow } = load();
+    const api = fakeWindow.__guardentraBootRecovery as { recover: () => boolean };
+    // Use up the guard, then simulate a still-loading document.
+    (fakeWindow.sessionStorage as { setItem: (k: string, v: string) => void }).setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+    let ready: (() => void) | undefined;
+    const fakeDoc = {
+      readyState: 'loading',
+      addEventListener: (t: string, fn: () => void) => { if (t === 'DOMContentLoaded') ready = fn; },
+      body: document.body,
+      getElementById: document.getElementById.bind(document),
+      createElement: document.createElement.bind(document),
+    };
+    fakeWindow.document = fakeDoc;
+    expect(api.recover()).toBe(false);
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+    ready?.();
+    expect(document.getElementById('guardentra-boot-recovery')).not.toBeNull();
+  });
+
+  it('matches exactly the same errors as the in-app guard', () => {
+    const { fakeWindow } = load();
+    const api = fakeWindow.__guardentraBootRecovery as { isChunkLoadError: (e: unknown) => boolean };
+    for (const msg of [
+      'Failed to fetch dynamically imported module: /assets/a.js',
+      'error loading dynamically imported module',
+      'Importing a module script failed.',
+      'Unable to preload CSS for /assets/a.css',
+      'Loading chunk 3 failed.',
+      'Failed to fetch',
+      'permission-denied',
+      'Missing Firebase Web API key',
+    ]) {
+      const e = new TypeError(msg);
+      expect(api.isChunkLoadError(e), msg).toBe(isChunkLoadError(e));
+    }
+  });
+
+  it('ignores errors from non-asset resources (images, third-party scripts)', () => {
+    const { reload, fire } = load();
+    const img = document.createElement('img');
+    img.src = 'https://app.example/assets/logo.png';
+    fire('error', { target: img });
+    const ext = document.createElement('script');
+    ext.src = 'https://apis.google.com/js/api.js';
+    fire('error', { target: ext });
+    fire('error', { target: window });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('handles vite:preloadError without ever cancelling it, and leaves the notice to React', () => {
+    const page1 = load();
+    const { reload, fire, store } = page1;
+    const stale = new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js');
+    // A lazy module that loaded but threw (app bug) must not trigger a reload.
+    const appBug = { payload: new Error('Missing Firebase Web API key'), preventDefault: vi.fn() };
+    fire('vite:preloadError', appBug);
+    expect(reload).not.toHaveBeenCalled();
+    expect(appBug.preventDefault).not.toHaveBeenCalled();
+    const first = { payload: stale, preventDefault: vi.fn() };
+    fire('vite:preloadError', first);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(first.preventDefault).not.toHaveBeenCalled();
+    const page2 = load({ store, reload });
+    const second = { payload: stale, preventDefault: vi.fn() };
+    page2.fire('vite:preloadError', second);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(second.preventDefault).not.toHaveBeenCalled();
+    // Guard spent: React's error card covers this path, so no second UI.
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('reloads for an uncaught failed dynamic import but not for other rejections', () => {
+    const { reload, fire } = load();
+    fire('unhandledrejection', { reason: new Error('permission-denied') });
+    expect(reload).not.toHaveBeenCalled();
+    fire('unhandledrejection', { reason: new TypeError('Failed to fetch dynamically imported module: /assets/a.js') });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares the storage key and window with the in-app guard', () => {
+    const { fakeWindow } = load();
+    const api = fakeWindow.__guardentraBootRecovery as { KEY: string; RELOAD_WINDOW_MS: number };
+    expect(api.KEY).toBe(CHUNK_RELOAD_KEY);
+    expect(api.RELOAD_WINDOW_MS).toBe(RELOAD_WINDOW_MS);
+  });
+});
