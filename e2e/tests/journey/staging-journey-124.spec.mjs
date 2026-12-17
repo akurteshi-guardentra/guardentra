@@ -195,12 +195,24 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     page.on('console', (m) => {
       if (m.type() !== 'error') return;
       step2Signals.consoleErrors += 1;
-      step2Signals.consoleKinds.push(kindOf(m.text()));
+      const kind = kindOf(m.text());
+      step2Signals.consoleKinds.push(kind);
+      if (kind === 'other' && !step2Signals.otherError) {
+        // First line only, emails and URLs removed, safe characters only, short.
+        step2Signals.otherError = String(m.text()).split('\n')[0]
+          .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '<email>')
+          .replace(/https?:\/\/[^\s'")]+/g, (u) => { try { return new URL(u).pathname.startsWith('/assets/') ? new URL(u).pathname : '<url>'; } catch { return '<url>'; } })
+          .replace(/(?<![\w/-])[A-Za-z0-9_-]{16,}/g, '<id>')
+          .replace(/[^A-Za-z0-9 .,:;'()/_<>\[\]-]/g, '')
+          .slice(0, 140);
+      }
     });
     page.on('requestfailed', (r) => {
       step2Signals.failedRequests += 1;
       const a = assetPath(r.url());
-      if (a) step2Signals.assetFailures.push(`${a}:failed`);
+      // Chromium network error code only (e.g. net::ERR_ABORTED), never a message.
+      const code = /^net::ERR_[A-Z0-9_]{1,40}$/.exec(String(r.failure()?.errorText || ''))?.[0] || 'failed';
+      if (a) step2Signals.assetFailures.push(`${a}:${code}`);
     });
     page.on('response', (r) => {
       const a = assetPath(r.url());
@@ -222,7 +234,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
         const build = async () => {
           const claimAfter = await page.evaluate(() => { try { return sessionStorage.getItem('guardentra_chunk_reload_at'); } catch { return null; } }).catch(() => 'unreadable');
           // navigations counts the goto itself: 1 is normal, 2 means one reload.
-          return `${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} consoleKinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} failedRequests=${step2Signals.failedRequests} assetFailures=${JSON.stringify(step2Signals.assetFailures.slice(0, 8))} navigations=${step2Signals.navigations || 0} reloadClaimedDuringStep=${claimAfter !== 'unreadable' && claimAfter !== claimBefore}`;
+          return `${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} consoleKinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} otherError=${JSON.stringify(step2Signals.otherError || null)} failedRequests=${step2Signals.failedRequests} assetFailures=${JSON.stringify(step2Signals.assetFailures.slice(0, 8))} navigations=${step2Signals.navigations || 0} reloadClaimedDuringStep=${claimAfter !== 'unreadable' && claimAfter !== claimBefore}`;
         };
         const detail = await Promise.race([build(), new Promise((r) => setTimeout(() => r('detail=timeout'), 5000))]);
         console.log(`STEP 2 detail: ${detail}`);
