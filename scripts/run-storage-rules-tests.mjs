@@ -27,7 +27,7 @@ if (dropped.length) {
 }
 
 const child = spawn(
-  'firebase emulators:exec --only firestore,storage --project demo-guardentra-storage-rules "node src/tests/storage.rules.test.mjs"',
+  'firebase emulators:exec --only firestore,storage --project demo-guardentra-storage-rules "node --experimental-strip-types src/tests/storage.rules.test.mjs"',
   { env, stdio: 'inherit', shell: true },
 );
 child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 1)));

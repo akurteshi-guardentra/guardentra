@@ -10,6 +10,14 @@ import {
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getConfiguredStorageBucket } from './adminConfig.ts';
 import { getAdminDb } from './adminDb.ts';
+import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
+import {
+  readUploadsEnabled,
+  readUploadsSwitchState,
+  UPLOADS_DISABLED_CODE,
+  UPLOADS_DISABLED_MESSAGE,
+  type UploadsSwitchState,
+} from './uploadsSwitch.ts';
 import {
   classifyStorageMetadata,
   encodeTrustMapKey,
@@ -26,10 +34,17 @@ import {
   type EvidenceTrustMap,
   type EvidenceTrustRecord,
 } from '../../src/lib/vendor/evidenceTrust.ts';
-import { decisionRequiresNotes, decisionRequiresRemediationPlan, normalizeRemediationDueAt } from '../../src/lib/vendor/assessmentLifecycle.ts';
+import {
+  canSignOffAssessment,
+  decisionRequiresNotes,
+  decisionRequiresRemediationPlan,
+  hasTerminalOrgDecision,
+  normalizeRemediationDueAt,
+} from '../../src/lib/vendor/assessmentLifecycle.ts';
 import type { DecisionOutcome } from '../../src/lib/vendor/assessmentExceptions.ts';
 import type { RiskLevel } from '../../src/lib/vendor/types.ts';
 import { isAnswered, type PortalQuestion } from '../../src/lib/vendor/questionBank.ts';
+import { partitionVendorAssessmentPatch } from '../../src/lib/vendor/vendorAssessmentPrivacy.ts';
 import {
   attestationsComplete,
   effectiveAnswersForProgress,
@@ -42,6 +57,7 @@ import {
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
 import type { AuditEmitEnvelope } from './audit/types.ts';
+import { clearDownloadTokenAtGeneration } from './downloadToken.ts';
 import { authoritativeGeneration, fileAtGeneration } from './storageGeneration.ts';
 
 const DECISION_OUTCOMES: readonly DecisionOutcome[] = [
@@ -62,12 +78,20 @@ export type EvidenceDeps = {
   getAssessment: (assessmentId: string) => Promise<Record<string, unknown> | null>;
   getUser: (uid: string) => Promise<Record<string, unknown> | null>;
   getStorageMetadata: (storagePath: string) => Promise<StorageObjectMeta | null>;
+  clearDownloadToken: (storagePath: string, generation: string) => Promise<void>;
   writeTrustRecord: (
     assessmentId: string,
     storagePath: string,
     record: EvidenceTrustRecord
   ) => Promise<EvidenceTrustRecord>;
   signReadUrl: (storagePath: string, generation: string) => Promise<string>;
+  /** No-upload launch switch (system/uploads). Must fail closed: false on any doubt. */
+  uploadsEnabled: () => Promise<boolean>;
+  /**
+   * Three-state switch read for the answers-only Approve rule. Optional: when it
+   * is absent or returns 'unknown', the strict evidence rule applies.
+   */
+  uploadsSwitchState?: () => Promise<UploadsSwitchState>;
   runAssessmentTransaction: (
     assessmentId: string,
     updater: (current: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>,
@@ -210,7 +234,12 @@ export function toFirestoreAssessmentUpdate(
     }
     if (
       value === null &&
-      (key === 'decisionNotes' || key === 'remediationOwner' || key === 'remediationDueAt')
+      (key === 'decisionNotes' ||
+        key === 'decidedBy' ||
+        key === 'decidedByName' ||
+        key === 'residualRiskLevel' ||
+        key === 'remediationOwner' ||
+        key === 'remediationDueAt')
     ) {
       update[key] = FieldValue.delete();
     } else {
@@ -263,6 +292,9 @@ export async function requireOrgAssessmentAccess(
   if (!userOrg || !assessOrg || userOrg !== assessOrg) {
     throw new HttpError(403, 'Cross-tenant access denied');
   }
+  if (inviteSeatUnclaimed(user)) {
+    throw new HttpError(403, INVITE_SEAT_UNCLAIMED_MESSAGE);
+  }
   const role = String(user.role || 'member');
   if (role !== 'admin' && role !== 'member' && role !== 'owner') {
     throw new HttpError(403, 'Reviewer permission required');
@@ -304,8 +336,23 @@ export async function executeAssessmentTransaction(
       : undefined;
     const skipProductWrite = Boolean(skipProductWriteWhen?.(current, patch));
 
+    const partitioned = partitionVendorAssessmentPatch(patch);
     if (!skipProductWrite) {
-      tx.update(ref, toFirestoreAssessmentUpdate(patch));
+      tx.update(ref, toFirestoreAssessmentUpdate(partitioned.publicPatch));
+    }
+    if (partitioned.hasPrivate) {
+      const organizationId = String(current.organizationId || '').trim();
+      if (!organizationId) {
+        throw new HttpError(500, 'Assessment organization is required for the reviewer record');
+      }
+      tx.set(
+        db.collection('assessment_reviews').doc(assessmentId),
+        {
+          ...toFirestoreAssessmentUpdate(partitioned.privatePatch),
+          organizationId,
+        },
+        { merge: true },
+      );
     }
     commitRelatedWrites?.();
     if (preparedAudit) {
@@ -340,6 +387,17 @@ export function liveEvidenceDeps(): EvidenceDeps {
       if (!exists) return null;
       const [metadata] = await file.getMetadata();
       return metadata as StorageObjectMeta;
+    },
+    async clearDownloadToken(storagePath, generation) {
+      const bound = authoritativeGeneration(generation);
+      if (!bound) {
+        throw new HttpError(409, 'Storage object generation is unavailable.');
+      }
+      const { getStorage } = await import('firebase-admin/storage');
+      ensureAdmin();
+      const bucket = getConfiguredStorageBucket(getStorage());
+      const file = fileAtGeneration(bucket, storagePath, bound);
+      await clearDownloadTokenAtGeneration(file, bound);
     },
     async writeTrustRecord(assessmentId, storagePath, record) {
       ensureAdmin();
@@ -387,6 +445,14 @@ export function liveEvidenceDeps(): EvidenceDeps {
       });
       return url;
     },
+    async uploadsEnabled() {
+      ensureAdmin();
+      return readUploadsEnabled(getAdminDb());
+    },
+    async uploadsSwitchState() {
+      ensureAdmin();
+      return readUploadsSwitchState(getAdminDb());
+    },
     async runAssessmentTransaction(
       assessmentId,
       updater,
@@ -426,6 +492,12 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       return;
     }
     await requirePortalAssessment(decoded, assessmentId);
+    // No-upload launch: an object that reached Storage before the switch went
+    // off (or by any other route) is never accepted, trusted or scanned.
+    if (!(await deps.uploadsEnabled())) {
+      res.status(403).json({ error: UPLOADS_DISABLED_MESSAGE, code: UPLOADS_DISABLED_CODE });
+      return;
+    }
     if (!isPortalEvidencePath(assessmentId, storagePath)) {
       res.status(400).json({ error: 'storagePath must belong to this assessment.' });
       return;
@@ -447,6 +519,23 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       return;
     }
 
+    const generation = authoritativeGeneration(meta.generation);
+    if (!generation) {
+      res.status(409).json({ error: 'Storage object generation is unavailable.' });
+      return;
+    }
+    try {
+      // Clears token metadata for this generation only. The upload-to-validate
+      // interval, and any bearer URL already issued, stay outside this call.
+      await deps.clearDownloadToken(storagePath, generation);
+    } catch {
+      console.error('[evidence] download token removal failed');
+      res.status(503).json({
+        error: 'Evidence could not be accepted until its download token is removed. Retry validation.',
+      });
+      return;
+    }
+
     const contentType = String(meta.contentType || '');
     const sizeBytes = Number(meta.size) || 0;
     const validation = classifyStorageMetadata({ contentType, sizeBytes });
@@ -456,7 +545,7 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       storagePath,
       contentType,
       sizeBytes,
-      generation: meta.generation != null ? String(meta.generation) : undefined,
+      generation,
       updatedAt: new Date().toISOString(),
       validation: validation === 'validated' ? 'validated' : 'rejected',
     };
@@ -540,10 +629,16 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
     }
 
     const nowIso = new Date().toISOString();
+    // No-upload launch: the client's evidence list is ignored and the stored
+    // one is kept, so submit cannot attach file references while uploads are off.
+    const uploadsOn = await deps.uploadsEnabled();
 
     const patch = await deps.runAssessmentTransaction(
       assessmentId,
       async (current) => {
+        if (hasTerminalOrgDecision(current)) {
+          throw new HttpError(409, 'A terminal decision already exists');
+        }
         if (portalSubmissionAlreadyRecorded(current)) return {};
         if (current.portalOpen !== true) {
           throw new HttpError(403, 'Portal is closed');
@@ -583,7 +678,11 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
         return buildPortalSubmitPatch({
           answers: effectiveAnswers,
           comments: rawComments,
-          evidenceByQuestion: rawEvidence,
+          evidenceByQuestion: uploadsOn
+            ? rawEvidence
+            : ((current.evidenceByQuestion && typeof current.evidenceByQuestion === 'object'
+              ? current.evidenceByQuestion
+              : {}) as Record<string, unknown[]>),
           nowIso,
           attestations: serverAttestations,
           answerProposals: rawProposals,
@@ -801,6 +900,9 @@ export async function handleOrgAttachmentDownload(req: Request, res: Response, d
     if (!userOrg || userOrg !== orgId) {
       throw new HttpError(403, 'Cross-tenant access denied');
     }
+    if (inviteSeatUnclaimed(user)) {
+      throw new HttpError(403, INVITE_SEAT_UNCLAIMED_MESSAGE);
+    }
     const meta = await deps.getStorageMetadata(storagePath);
     if (!meta) {
       res.status(404).json({ error: 'Storage object not found.' });
@@ -844,12 +946,22 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       return;
     }
 
-    const { listAssessmentExceptions } = await import(
-      '../../src/lib/vendor/assessmentExceptions.ts'
-    );
-    const { approvalBlockedByUntrustedEvidence } = await import(
-      '../../src/lib/vendor/evidenceTrust.ts'
-    );
+    const {
+      APPROVAL_NEEDS_ANSWERS,
+      APPROVAL_NEEDS_QUESTIONS,
+      APPROVAL_UNLINKED_EVIDENCE,
+      APPROVAL_UNVERIFIED_EVIDENCE,
+      checkApproval,
+      listAssessmentExceptions,
+    } = await import('../../src/lib/vendor/assessmentExceptions.ts');
+    // No-upload launch: only an approval can use the answers-only rule, so the
+    // switch is read only for Approve. Only a successful read of "off" allows
+    // answers-only; a failed read or a missing reader keeps the strict rule.
+    // Files that exist but are untrusted block either way.
+    const switchState: UploadsSwitchState =
+      outcome === 'approved' && deps.uploadsSwitchState ? await deps.uploadsSwitchState() : 'unknown';
+    const uploadsOn = switchState !== 'off';
+    let approvalBasis: 'answers_only' | undefined;
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
@@ -860,7 +972,22 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       if (hasTerminalOrgDecision(current)) {
         throw new HttpError(409, 'A terminal decision already exists');
       }
+      // #124: the review UI already refuses this through canSignOffAssessment.
+      // Reuse that rule here so an untouched assessment cannot be decided by
+      // calling the API directly. Do not tighten this to submitted-only.
+      if (
+        !canSignOffAssessment({
+          status: typeof current.status === 'string' ? current.status : undefined,
+          progressPct: typeof current.progressPct === 'number' ? current.progressPct : undefined,
+          progress: typeof current.progress === 'number' ? current.progress : undefined,
+        })
+      ) {
+        throw new HttpError(409, 'Assessment has not been started and cannot be decided yet.');
+      }
       const questions = Array.isArray(current.questions) ? current.questions : [];
+      // Drafts saved while uploads are off carry no evidence map. Here that means
+      // "no files", never "evidence not tracked" (#304 third finding).
+      const evidenceByQuestion = (current.evidenceByQuestion ?? {}) as Record<string, unknown[]>;
       const exceptions = listAssessmentExceptions({
         questions: questions as {
           id: string;
@@ -869,15 +996,32 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           required?: boolean;
         }[],
         answers: current.answers as Record<string, string | string[]>,
-        evidenceByQuestion: current.evidenceByQuestion as Record<string, unknown[]>,
+        evidenceByQuestion,
         evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
       });
-      if (outcome === 'approved' && approvalBlockedByUntrustedEvidence(exceptions)) {
+      const approval =
+        outcome === 'approved'
+          ? checkApproval({
+              exceptions,
+              questions: questions as { id?: string }[],
+              evidenceByQuestion,
+              evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
+              uploads: switchState,
+            })
+          : undefined;
+      if (approval?.block === 'no_questions') throw new HttpError(409, APPROVAL_NEEDS_QUESTIONS);
+      if (approval?.block === 'unanswered') throw new HttpError(409, APPROVAL_NEEDS_ANSWERS);
+      if (approval?.block === 'unverified_evidence') throw new HttpError(409, APPROVAL_UNVERIFIED_EVIDENCE);
+      if (approval?.block === 'unlinked_evidence') throw new HttpError(409, APPROVAL_UNLINKED_EVIDENCE);
+      if (approval?.block) {
         throw new HttpError(
           409,
-          'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.'
+          uploadsOn
+            ? 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.'
+            : 'A file on a required question is quarantined, failed its malware scan, is still waiting for one, or has an unreadable entry. Approval is blocked.'
         );
       }
+      approvalBasis = approval?.basis;
       if (outcome === 'approved') {
         const satisfying = requiredSatisfyingEvidenceItems({
           questions,
@@ -922,6 +1066,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         remediationOwner,
         remediationDueAt: remediationDueAt || undefined,
         residualRiskLevel,
+        approvalBasis,
       }) as unknown as Record<string, unknown>;
       },
       (current, decisionPatch) => {
@@ -964,6 +1109,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             remediationOwnerPresent: Boolean(remediationOwner),
             remediationDueAt: remediationDueAt || null,
             hasNotes: Boolean(decisionNotes.trim()),
+            approvalBasis: decisionPatch.approvalBasis === 'answers_only' ? 'answers_only' : null,
           },
         };
       },

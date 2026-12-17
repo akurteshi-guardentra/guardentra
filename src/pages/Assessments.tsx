@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, updateDoc } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
@@ -23,7 +23,12 @@ import {
   upsertLocalAssessment,
   type StoredAssessment,
 } from '../lib/vendor/localAssessmentStore';
-import { approvalBlockedByUntrustedEvidence } from '../lib/vendor/evidenceTrust';
+import {
+  recoveryWrite,
+  useUploadsSwitchState,
+  ANSWERS_ONLY_APPROVAL_NOTICE,
+  UPLOADS_OFF_APPROVAL_BLOCKED,
+} from '../lib/uploadsSwitch';
 import { FRAMEWORK_CATALOG } from '../lib/vendor/constants';
 import { effectiveRiskLevel } from '../lib/vendor/risk';
 import type { RiskLevel } from '../lib/vendor/types';
@@ -34,6 +39,11 @@ import {
 } from '../lib/vendor/orgFrameworkPacks';
 import { syncVendorAfterLocalDecision } from '../lib/vendor/syncVendorAssessment';
 import {
+  APPROVAL_NEEDS_ANSWERS,
+  APPROVAL_NEEDS_QUESTIONS,
+  APPROVAL_UNLINKED_EVIDENCE,
+  APPROVAL_UNVERIFIED_EVIDENCE,
+  checkApproval,
   exceptionReasonsLabel,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
@@ -88,8 +98,44 @@ function formatAssessmentAnswer(value: string | string[] | undefined): string {
   return value || 'No Answer';
 }
 
+export function sameOrgReviewRecord(
+  assessments: StoredAssessment[],
+  reviewId: string | null,
+  orgId: string | null | undefined,
+): StoredAssessment | null {
+  if (!reviewId || !orgId) return null;
+  return assessments.find((row) => row.id === reviewId && row.organizationId === orgId) ?? null;
+}
+
+/**
+ * Same reading as the decision API: an absent evidence map means "no files"
+ * (#304 third finding). Browser-only records never had a map, and a record
+ * decided before this rule keeps showing what its reviewer saw.
+ */
+function reviewEvidence(a: StoredAssessment, local: boolean): Record<string, unknown[]> | undefined {
+  const decidedEarlier = hasTerminalOrgDecision(a) && a.approvalBasis !== 'answers_only';
+  return a.evidenceByQuestion ?? (local || decidedEarlier ? undefined : {});
+}
+
+function withRecoveredQuestions(
+  listed: StoredAssessment,
+  recovered: StoredAssessment | null,
+): StoredAssessment {
+  if (!recovered || recovered.id !== listed.id) return listed;
+  return {
+    ...listed,
+    questions: recovered.questions ?? listed.questions,
+    questionCount: recovered.questionCount ?? listed.questionCount,
+    sourceQuestionCount: recovered.sourceQuestionCount ?? listed.sourceQuestionCount,
+  };
+}
+
 export function Assessments() {
   const { user, profile, loading: authLoading } = useAuth();
+  // No-upload launch: with uploads off, Approve may rely on written answers alone.
+  // 'unknown' (loading/error) keeps the strict rule; the server decides either way.
+  const uploadsState = useUploadsSwitchState(profile?.organizationId ? db : null);
+  const uploadsOffForApproval = uploadsState === 'off';
   const orgId = profile?.organizationId;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -97,12 +143,13 @@ export function Assessments() {
   const createdId = params.get('created') || '';
   const monitorFocus = params.get('focus') === 'monitor';
 
-  const { assessments, mode, loading, refreshLocal } = useOrgAssessments(orgId);
+  const { assessments, mode, loading, reviewOverlay, refreshLocal } = useOrgAssessments(orgId);
   const { vendors } = useOrgVendors(orgId);
 
   const [search, setSearch] = useState('');
   const [vendorFilter, setVendorFilter] = useState(presetVendorId || 'all');
-  const [reviewAssessment, setReviewAssessment] = useState<StoredAssessment | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [recoveredAssessment, setRecoveredAssessment] = useState<StoredAssessment | null>(null);
   const [isReviewing, setIsReviewing] = useState(false);
   const [reminderState, setReminderState] = useState<Record<string, 'sending' | 'sent' | 'error'>>({});
   const [packNotices, setPackNotices] = useState<
@@ -129,6 +176,8 @@ export function Assessments() {
   const [archiveReason, setArchiveReason] = useState('');
   const [recoveringEmpty, setRecoveringEmpty] = useState(false);
   const [archivingEmpty, setArchivingEmpty] = useState(false);
+  const reviewFieldsDirty = useRef(false);
+  const seededReviewFields = useRef('');
 
   useEffect(() => {
     if (!toast) return;
@@ -143,6 +192,31 @@ export function Assessments() {
       setPackNotices(packsNeedingUpgradeNotice(defaults));
     });
   }, [orgId]);
+
+  const listedReview = sameOrgReviewRecord(assessments, reviewId, orgId);
+  const reviewAssessment = listedReview
+    ? withRecoveredQuestions(listedReview, recoveredAssessment)
+    : null;
+  const reviewFieldsAuthoritative = mode === 'local' || reviewOverlay === 'ready';
+
+  useEffect(() => {
+    if (!isReviewing || !reviewAssessment || !reviewFieldsAuthoritative) return;
+    if (reviewFieldsDirty.current) return;
+    const signature = [
+      reviewAssessment.id,
+      reviewAssessment.remediationOwner || '',
+      reviewAssessment.remediationDueAt || '',
+      reviewAssessment.residualRiskLevel || '',
+    ].join('\n');
+    if (seededReviewFields.current === signature) return;
+    const vendor = vendors.find((v) => v.id === reviewAssessment.vendorId);
+    setRemediationOwner(reviewAssessment.remediationOwner || vendor?.ownerName || '');
+    setRemediationDueDate(reviewAssessment.remediationDueAt?.slice(0, 10) || '');
+    setResidualRiskLevel(
+      reviewAssessment.residualRiskLevel || (vendor ? effectiveRiskLevel(vendor) : 'Medium'),
+    );
+    seededReviewFields.current = signature;
+  }, [isReviewing, reviewAssessment, reviewFieldsAuthoritative, vendors]);
 
   const isLocalAssessment = (a: StoredAssessment) =>
     a.id.startsWith('local_asm_') || mode === 'local';
@@ -253,19 +327,19 @@ export function Assessments() {
   };
 
   const handleReviewAssessment = async (assessment: StoredAssessment) => {
-    setReviewAssessment(assessment);
+    reviewFieldsDirty.current = false;
+    seededReviewFields.current = '';
+    setReviewId(assessment.id);
+    setRecoveredAssessment(null);
     setReviewAnalysis(null);
     setReviewAiError('');
     setReviewManual(false);
     setReviewFilter('exceptions');
     setDecisionNotes('');
     setDecisionOutcome('approved');
-    const vendor = vendors.find((v) => v.id === assessment.vendorId);
-    setRemediationOwner(assessment.remediationOwner || vendor?.ownerName || '');
-    setRemediationDueDate(assessment.remediationDueAt?.slice(0, 10) || '');
-    setResidualRiskLevel(
-      assessment.residualRiskLevel || (vendor ? effectiveRiskLevel(vendor) : 'Medium')
-    );
+    setRemediationOwner('');
+    setRemediationDueDate('');
+    setResidualRiskLevel('Medium');
     setArchiveReason('');
     setIsReviewing(true);
 
@@ -340,13 +414,34 @@ export function Assessments() {
     return listAssessmentExceptions({
       questions,
       answers: reviewAssessment.answers,
-      evidenceByQuestion: reviewAssessment.evidenceByQuestion,
+      evidenceByQuestion: reviewEvidence(
+        reviewAssessment,
+        mode === 'local' || reviewAssessment.id.startsWith('local_'),
+      ),
       evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
     });
-  }, [reviewAssessment]);
+  }, [reviewAssessment, mode]);
+
+  const approval = checkApproval({
+    exceptions: reviewExceptions,
+    questions: (reviewAssessment?.questions || []) as { id?: string }[],
+    evidenceByQuestion: reviewAssessment?.evidenceByQuestion,
+    evidenceTrustByStoragePath: reviewAssessment?.evidenceTrustByStoragePath,
+    uploads: uploadsState,
+  });
 
   const handleDecideAssessment = async (outcome: DecisionOutcome) => {
     if (!reviewAssessment || !orgId) return;
+    if (mode !== 'local' && reviewOverlay !== 'ready') {
+      setToast({
+        tone: 'err',
+        text:
+          reviewOverlay === 'error'
+            ? 'Reviewer record unavailable. The decision was not recorded.'
+            : 'Reviewer record is still loading. The decision was not recorded.',
+      });
+      return;
+    }
     if (!canSignOffAssessment(reviewAssessment)) {
       setToast({
         tone: 'warn',
@@ -354,10 +449,21 @@ export function Assessments() {
       });
       return;
     }
-    if (outcome === 'approved' && approvalBlockedByUntrustedEvidence(reviewExceptions)) {
+    if (outcome === 'approved' && approval.block) {
       setToast({
         tone: 'warn',
-        text: 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
+        text:
+          approval.block === 'no_questions'
+            ? APPROVAL_NEEDS_QUESTIONS
+            : approval.block === 'unanswered'
+              ? APPROVAL_NEEDS_ANSWERS
+              : approval.block === 'unverified_evidence'
+                ? APPROVAL_UNVERIFIED_EVIDENCE
+                : approval.block === 'unlinked_evidence'
+                  ? APPROVAL_UNLINKED_EVIDENCE
+                  : uploadsOffForApproval
+                    ? UPLOADS_OFF_APPROVAL_BLOCKED
+                    : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
       });
       return;
     }
@@ -429,12 +535,7 @@ export function Assessments() {
         );
       }
 
-      const exceptions = listAssessmentExceptions({
-        questions: (reviewAssessment.questions || []) as any,
-        answers: reviewAssessment.answers,
-        evidenceByQuestion: reviewAssessment.evidenceByQuestion as any,
-        evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
-      });
+      const exceptions = reviewExceptions;
       if (exceptions.length) {
         void emitAuditBestEffort({
           tenantId: orgId,
@@ -458,7 +559,8 @@ export function Assessments() {
       };
       setToast({ tone: 'ok', text: messages[outcome] });
       setIsReviewing(false);
-      setReviewAssessment(null);
+      setReviewId(null);
+      setRecoveredAssessment(null);
     } catch (e) {
       console.error('Decision failed:', e);
       const reason = e instanceof Error && e.message ? e.message : '';
@@ -490,9 +592,14 @@ export function Assessments() {
     setRecoveringEmpty(true);
     try {
       const patch = buildRecoverEmptyAssessmentPatch(reviewAssessment, orgPackDefaults);
-      await persistAssessmentPatch(reviewAssessment, patch);
-      const next = { ...reviewAssessment, ...patch } as StoredAssessment;
-      setReviewAssessment(next);
+      const write = recoveryWrite(
+        patch,
+        reviewAssessment.evidenceByQuestion,
+        mode === 'local' || reviewAssessment.id.startsWith('local_') || uploadsState === 'on',
+      );
+      await persistAssessmentPatch(reviewAssessment, write);
+      const next = { ...reviewAssessment, ...write } as StoredAssessment;
+      setRecoveredAssessment(next);
       setArchiveReason('');
       setToast({
         tone: 'ok',
@@ -541,7 +648,8 @@ export function Assessments() {
         text: 'Empty assessment archived. Create a new assessment when you are ready to send a questionnaire.',
       });
       setIsReviewing(false);
-      setReviewAssessment(null);
+      setReviewId(null);
+      setRecoveredAssessment(null);
       setArchiveReason('');
     } catch (e) {
       console.error('Empty assessment archive failed:', e);
@@ -704,16 +812,28 @@ export function Assessments() {
             reviewFilter={reviewFilter}
             onReviewFilterChange={setReviewFilter}
             reviewExceptions={reviewExceptions}
+            approvalNotice={
+              !approval.block && approval.basis ? ANSWERS_ONLY_APPROVAL_NOTICE : undefined
+            }
             decisionNotes={decisionNotes}
             onDecisionNotesChange={setDecisionNotes}
             decisionOutcome={decisionOutcome}
             onDecisionOutcomeChange={setDecisionOutcome}
             remediationOwner={remediationOwner}
-            onRemediationOwnerChange={setRemediationOwner}
+            onRemediationOwnerChange={(owner) => {
+              reviewFieldsDirty.current = true;
+              setRemediationOwner(owner);
+            }}
             remediationDueDate={remediationDueDate}
-            onRemediationDueDateChange={setRemediationDueDate}
+            onRemediationDueDateChange={(date) => {
+              reviewFieldsDirty.current = true;
+              setRemediationDueDate(date);
+            }}
             residualRiskLevel={residualRiskLevel}
-            onResidualRiskLevelChange={setResidualRiskLevel}
+            onResidualRiskLevelChange={(level) => {
+              reviewFieldsDirty.current = true;
+              setResidualRiskLevel(level);
+            }}
             archiveReason={archiveReason}
             onArchiveReasonChange={setArchiveReason}
             approving={approving}
@@ -726,32 +846,51 @@ export function Assessments() {
             onRecoverEmpty={() => void handleRecoverEmptyAssessment()}
             onArchiveEmpty={() => void handleArchiveEmptyAssessment()}
             onDecide={(outcome) => void handleDecideAssessment(outcome)}
+            reviewerFields={mode === 'local' ? 'ready' : reviewOverlay}
             onDownloadDecisionPacket={() => {
-              if (!reviewAssessment) return;
+              const current = sameOrgReviewRecord(assessments, reviewId, orgId);
+              if (!current) {
+                setToast({
+                  tone: 'err',
+                  text: 'This assessment is no longer in the current organization. The prior record was not exported.',
+                });
+                return;
+              }
               try {
                 // Only a recorded decision may appear as an outcome. Before one exists the
                 // export is a DRAFT summary; the unsaved form selection is never printed.
-                const recorded = recordedDecisionOutcome(reviewAssessment);
+                const recorded = recordedDecisionOutcome(current);
+                if (recorded && mode === 'firestore' && reviewOverlay !== 'ready') {
+                  setToast({
+                    tone: 'err',
+                    text:
+                      reviewOverlay === 'error'
+                        ? 'Reviewer record unavailable. The complete decision packet was not exported.'
+                        : 'Reviewer record is still loading. The complete decision packet was not exported.',
+                  });
+                  return;
+                }
                 openDecisionPacketForPrint({
-                  vendorName: reviewAssessment.vendorName || 'Vendor',
-                  assessmentId: reviewAssessment.id,
-                  frameworksLabel: frameworkLabel(reviewAssessment),
+                  vendorName: current.vendorName || 'Vendor',
+                  assessmentId: current.id,
+                  frameworksLabel: frameworkLabel(current),
                   ...(recorded
                     ? {
                         outcome: recorded,
-                        decisionNotes: reviewAssessment.decisionNotes || undefined,
-                        decidedBy: decidedByDisplay(reviewAssessment, {
+                        decisionNotes: current.decisionNotes || undefined,
+                        decidedBy: decidedByDisplay(current, {
                           uid: user?.uid,
                           label: profile?.displayName || profile?.email,
                         }),
-                        decidedAt: reviewAssessment.decidedAt || undefined,
-                        remediationOwner: reviewAssessment.remediationOwner || undefined,
-                        remediationDueAt: reviewAssessment.remediationDueAt || undefined,
-                        residualRiskLevel: reviewAssessment.residualRiskLevel || undefined,
+                        decidedAt: current.decidedAt || undefined,
+                        remediationOwner: current.remediationOwner || undefined,
+                        remediationDueAt: current.remediationDueAt || undefined,
+                        residualRiskLevel: current.residualRiskLevel || undefined,
+                        approvalBasis: current.approvalBasis,
                         nextReviewAt: decisionNextReviewAt({
                           outcome: recorded,
-                          decidedAt: reviewAssessment.decidedAt,
-                          remediationDueAt: reviewAssessment.remediationDueAt,
+                          decidedAt: current.decidedAt,
+                          remediationDueAt: current.remediationDueAt,
                         }),
                       }
                     : { outcome: null }),
@@ -760,8 +899,8 @@ export function Assessments() {
                     reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
                     answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
                   })),
-                  triageTier: (reviewAssessment as { triageTier?: string }).triageTier,
-                  reviewCadence: (reviewAssessment as { reviewCadence?: string }).reviewCadence,
+                  triageTier: (current as { triageTier?: string }).triageTier,
+                  reviewCadence: (current as { reviewCadence?: string }).reviewCadence,
                 });
                 if (orgId) {
                   void emitAuditBestEffort({

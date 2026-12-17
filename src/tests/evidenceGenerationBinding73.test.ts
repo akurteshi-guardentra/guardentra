@@ -789,6 +789,8 @@ describe('live V4 reviewer signing', () => {
       getAssessment: async () => assessment,
       getUser: async () => user,
       getStorageMetadata: (storagePath: string) => live.getStorageMetadata(storagePath),
+      clearDownloadToken: (storagePath: string, generation: string) =>
+        live.clearDownloadToken(storagePath, generation),
       signReadUrl: (storagePath: string, generation: string) => live.signReadUrl(storagePath, generation),
       writeTrustRecord: async () => {
         throw new Error('trust write not expected');

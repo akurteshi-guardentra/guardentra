@@ -12,6 +12,8 @@ import {
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { MissingEvidence } from '../services/EvidenceReviewService';
+import { db } from '../firebase';
+import { useUploadsEnabled } from '../lib/uploadsSwitch';
 
 interface EvidenceGapCardProps {
   gaps: MissingEvidence[];
@@ -41,9 +43,12 @@ export function EvidenceGapCard({
     }
   };
 
+  // No-upload launch: never ask a vendor to upload while uploads are off.
+  const uploadsOn = useUploadsEnabled(db);
+
   const initOutreachDraft = (gap: MissingEvidence) => {
     const subject = `Urgent Attestation Needed: ${gap.evidenceName} - ${vendorName}`;
-    const body = `Hi Team,\n\nDuring our automated security compliance and policy attestation reviews on Guardentra, we identified a missing evidence item belonging to your profile:\n\n- Evidence Category: ${gap.evidenceName}\n- Policy Alignment Reason: ${gap.reason}\n- Current Risk Urgency: ${gap.priority.toUpperCase()}\n\nPlease upload or attest this document directly in your locker at your earliest convenience to maintain an active, verified GRC trust score status.\n\nBest regards,\nGuardentra Trust Operations Team`;
+    const body = `Hi Team,\n\nDuring our automated security compliance and policy attestation reviews on Guardentra, we identified a missing evidence item belonging to your profile:\n\n- Evidence Category: ${gap.evidenceName}\n- Policy Alignment Reason: ${gap.reason}\n- Current Risk Urgency: ${gap.priority.toUpperCase()}\n\n${uploadsOn ? 'Please upload or attest this document directly in your locker at your earliest convenience to maintain an active, verified GRC trust score status.' : 'Please describe this item in the comments of your GuardEntra questionnaire (document name, date and owner). File uploads are not available in GuardEntra yet, so please do not send the file itself; reply to this email if you have questions.'}\n\nBest regards,\nGuardentra Trust Operations Team`;
     
     setDraftSubject(subject);
     setDraftBody(body);
