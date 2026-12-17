@@ -40,6 +40,7 @@ describe('#124 go-live E2E evidence contract', () => {
       'inbox_receipt',
       'portal_open',
       'answers_persist_reload',
+      'uploads_blocked',
       'clean_evidence_scan',
       'eicar_quarantine',
       'assessment_submit',
@@ -61,6 +62,7 @@ describe('#124 go-live E2E evidence contract', () => {
       'rollback_baseline',
       'approved_deploy',
       'health_readback',
+      'uploads_blocked_readback',
       'bounded_smoke_e2e',
       'environment_isolation',
       'cleanup',
@@ -70,12 +72,35 @@ describe('#124 go-live E2E evidence contract', () => {
     }
   });
 
+  it('no-upload launch: scanner and audit-chain steps are DEFERRED, never passed', () => {
+    const doc = readTemplate();
+    expect(doc.launch_mode).toBe('no_upload');
+    expect([...doc.deferred_until_first_paying_client].sort()).toEqual(
+      ['audit_chain_verify', 'clean_evidence_scan', 'eicar_quarantine'],
+    );
+    const byId = new Map((doc.staging.steps as Step[]).map((s) => [s.id, s]));
+    for (const id of doc.deferred_until_first_paying_client) {
+      expect(byId.get(id)?.result, id).toBe('DEFERRED');
+      expect(byId.get(id)?.detail_redacted, id).toMatch(/not passed/i);
+    }
+    expect(doc.prerequisites.issue_73_scanner_ready_for_promotion).toBe('DEFERRED');
+    expect(doc.prerequisites.issue_74_audit_staging_live_accepted).toBe('DEFERRED');
+    // The upload block itself is a required, unproven step until evidenced.
+    expect(byId.get('uploads_blocked')?.result).toBe('BLOCKED');
+    expect(doc.prerequisites.uploads_off_switch_absent_or_false).toBe(false);
+  });
+
   it('defaults to fail-closed and forbids unsafe evidence shortcuts', () => {
     const doc = readTemplate();
     expect(doc.final_classification).toBe('NOT_READY');
     expect(doc.staging.overall_result).toBe('BLOCKED');
     expect(doc.production.overall_result).toBe('BLOCKED');
-    expect(doc.staging.steps.every((s: Step) => s.result === 'BLOCKED')).toBe(true);
+    const deferred = new Set<string>(doc.deferred_until_first_paying_client);
+    expect(
+      doc.staging.steps
+        .filter((s: Step) => !deferred.has(s.id))
+        .every((s: Step) => s.result === 'BLOCKED'),
+    ).toBe(true);
     expect(doc.production.steps.every((s: Step) => s.result === 'BLOCKED')).toBe(true);
     expect(doc.invariants).toEqual({
       secret_values_recorded: false,

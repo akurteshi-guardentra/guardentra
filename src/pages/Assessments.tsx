@@ -23,7 +23,12 @@ import {
   upsertLocalAssessment,
   type StoredAssessment,
 } from '../lib/vendor/localAssessmentStore';
-import { approvalBlockedByUntrustedEvidence } from '../lib/vendor/evidenceTrust';
+import {
+  recoveryWrite,
+  useUploadsSwitchState,
+  ANSWERS_ONLY_APPROVAL_NOTICE,
+  UPLOADS_OFF_APPROVAL_BLOCKED,
+} from '../lib/uploadsSwitch';
 import { FRAMEWORK_CATALOG } from '../lib/vendor/constants';
 import { effectiveRiskLevel } from '../lib/vendor/risk';
 import type { RiskLevel } from '../lib/vendor/types';
@@ -34,6 +39,11 @@ import {
 } from '../lib/vendor/orgFrameworkPacks';
 import { syncVendorAfterLocalDecision } from '../lib/vendor/syncVendorAssessment';
 import {
+  APPROVAL_NEEDS_ANSWERS,
+  APPROVAL_NEEDS_QUESTIONS,
+  APPROVAL_UNLINKED_EVIDENCE,
+  APPROVAL_UNVERIFIED_EVIDENCE,
+  checkApproval,
   exceptionReasonsLabel,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
@@ -97,6 +107,16 @@ export function sameOrgReviewRecord(
   return assessments.find((row) => row.id === reviewId && row.organizationId === orgId) ?? null;
 }
 
+/**
+ * Same reading as the decision API: an absent evidence map means "no files"
+ * (#304 third finding). Browser-only records never had a map, and a record
+ * decided before this rule keeps showing what its reviewer saw.
+ */
+function reviewEvidence(a: StoredAssessment, local: boolean): Record<string, unknown[]> | undefined {
+  const decidedEarlier = hasTerminalOrgDecision(a) && a.approvalBasis !== 'answers_only';
+  return a.evidenceByQuestion ?? (local || decidedEarlier ? undefined : {});
+}
+
 function withRecoveredQuestions(
   listed: StoredAssessment,
   recovered: StoredAssessment | null,
@@ -112,6 +132,10 @@ function withRecoveredQuestions(
 
 export function Assessments() {
   const { user, profile, loading: authLoading } = useAuth();
+  // No-upload launch: with uploads off, Approve may rely on written answers alone.
+  // 'unknown' (loading/error) keeps the strict rule; the server decides either way.
+  const uploadsState = useUploadsSwitchState(profile?.organizationId ? db : null);
+  const uploadsOffForApproval = uploadsState === 'off';
   const orgId = profile?.organizationId;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -390,10 +414,21 @@ export function Assessments() {
     return listAssessmentExceptions({
       questions,
       answers: reviewAssessment.answers,
-      evidenceByQuestion: reviewAssessment.evidenceByQuestion,
+      evidenceByQuestion: reviewEvidence(
+        reviewAssessment,
+        mode === 'local' || reviewAssessment.id.startsWith('local_'),
+      ),
       evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
     });
-  }, [reviewAssessment]);
+  }, [reviewAssessment, mode]);
+
+  const approval = checkApproval({
+    exceptions: reviewExceptions,
+    questions: (reviewAssessment?.questions || []) as { id?: string }[],
+    evidenceByQuestion: reviewAssessment?.evidenceByQuestion,
+    evidenceTrustByStoragePath: reviewAssessment?.evidenceTrustByStoragePath,
+    uploads: uploadsState,
+  });
 
   const handleDecideAssessment = async (outcome: DecisionOutcome) => {
     if (!reviewAssessment || !orgId) return;
@@ -414,10 +449,21 @@ export function Assessments() {
       });
       return;
     }
-    if (outcome === 'approved' && approvalBlockedByUntrustedEvidence(reviewExceptions)) {
+    if (outcome === 'approved' && approval.block) {
       setToast({
         tone: 'warn',
-        text: 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
+        text:
+          approval.block === 'no_questions'
+            ? APPROVAL_NEEDS_QUESTIONS
+            : approval.block === 'unanswered'
+              ? APPROVAL_NEEDS_ANSWERS
+              : approval.block === 'unverified_evidence'
+                ? APPROVAL_UNVERIFIED_EVIDENCE
+                : approval.block === 'unlinked_evidence'
+                  ? APPROVAL_UNLINKED_EVIDENCE
+                  : uploadsOffForApproval
+                    ? UPLOADS_OFF_APPROVAL_BLOCKED
+                    : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
       });
       return;
     }
@@ -489,12 +535,7 @@ export function Assessments() {
         );
       }
 
-      const exceptions = listAssessmentExceptions({
-        questions: (reviewAssessment.questions || []) as any,
-        answers: reviewAssessment.answers,
-        evidenceByQuestion: reviewAssessment.evidenceByQuestion as any,
-        evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
-      });
+      const exceptions = reviewExceptions;
       if (exceptions.length) {
         void emitAuditBestEffort({
           tenantId: orgId,
@@ -551,8 +592,13 @@ export function Assessments() {
     setRecoveringEmpty(true);
     try {
       const patch = buildRecoverEmptyAssessmentPatch(reviewAssessment, orgPackDefaults);
-      await persistAssessmentPatch(reviewAssessment, patch);
-      const next = { ...reviewAssessment, ...patch } as StoredAssessment;
+      const write = recoveryWrite(
+        patch,
+        reviewAssessment.evidenceByQuestion,
+        mode === 'local' || reviewAssessment.id.startsWith('local_') || uploadsState === 'on',
+      );
+      await persistAssessmentPatch(reviewAssessment, write);
+      const next = { ...reviewAssessment, ...write } as StoredAssessment;
       setRecoveredAssessment(next);
       setArchiveReason('');
       setToast({
@@ -766,6 +812,9 @@ export function Assessments() {
             reviewFilter={reviewFilter}
             onReviewFilterChange={setReviewFilter}
             reviewExceptions={reviewExceptions}
+            approvalNotice={
+              !approval.block && approval.basis ? ANSWERS_ONLY_APPROVAL_NOTICE : undefined
+            }
             decisionNotes={decisionNotes}
             onDecisionNotesChange={setDecisionNotes}
             decisionOutcome={decisionOutcome}
@@ -837,6 +886,7 @@ export function Assessments() {
                         remediationOwner: current.remediationOwner || undefined,
                         remediationDueAt: current.remediationDueAt || undefined,
                         residualRiskLevel: current.residualRiskLevel || undefined,
+                        approvalBasis: current.approvalBasis,
                         nextReviewAt: decisionNextReviewAt({
                           outcome: recorded,
                           decidedAt: current.decidedAt,

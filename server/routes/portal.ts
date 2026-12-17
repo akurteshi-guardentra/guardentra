@@ -3,6 +3,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { getAdminDb } from '../lib/adminDb.ts';
+import { readUploadsEnabled } from '../lib/uploadsSwitch.ts';
 import {
   handleEvidenceDownload,
   handlePortalSubmit,
@@ -97,9 +98,14 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
     }
 
     const assessment = buildPortalAssessmentView(data);
+    // No-upload launch: the portal learns the switch here instead of opening a
+    // Firestore listener (#124 projected portal). Enforcement stays in the rules
+    // and evidence routes; this only drives the UI. Fails closed.
+    const uploadsEnabled = await readUploadsEnabled(getAdminDb());
     res.json({
       token,
       assessment,
+      uploadsEnabled,
       assessmentReadMode: hasPrivateReviewerFields(data) ? 'projected' : 'direct',
       branding: {
         requesterOrgName: requesterOrgName || 'Requesting organization',

@@ -4,11 +4,18 @@
   "repository_sha": null,
   "observed_utc": null,
   "release_state": "PRECHECK",
+  "launch_mode": "no_upload",
+  "deferred_until_first_paying_client": [
+    "clean_evidence_scan",
+    "eicar_quarantine",
+    "audit_chain_verify"
+  ],
   "prerequisites": {
     "issue_72_email_live_accepted": false,
-    "issue_73_scanner_ready_for_promotion": false,
-    "issue_74_audit_staging_live_accepted": false,
-    "required_ci_green": false
+    "issue_73_scanner_ready_for_promotion": "DEFERRED",
+    "issue_74_audit_staging_live_accepted": "DEFERRED",
+    "required_ci_green": false,
+    "uploads_off_switch_absent_or_false": false
   },
   "staging": {
     "project_id": "guardentra-staging",
@@ -66,16 +73,22 @@
         "detail_redacted": null
       },
       {
-        "id": "clean_evidence_scan",
+        "id": "uploads_blocked",
         "result": "BLOCKED",
         "source": null,
         "detail_redacted": null
       },
       {
-        "id": "eicar_quarantine",
-        "result": "BLOCKED",
+        "id": "clean_evidence_scan",
+        "result": "DEFERRED",
         "source": null,
-        "detail_redacted": null
+        "detail_redacted": "DEFERRED, not passed: no-upload launch (Dec 13 launch checklist). Runs at the first-paying-client gate."
+      },
+      {
+        "id": "eicar_quarantine",
+        "result": "DEFERRED",
+        "source": null,
+        "detail_redacted": "DEFERRED, not passed: no-upload launch (Dec 13 launch checklist). Runs at the first-paying-client gate."
       },
       {
         "id": "assessment_submit",
@@ -97,9 +110,9 @@
       },
       {
         "id": "audit_chain_verify",
-        "result": "BLOCKED",
+        "result": "DEFERRED",
         "source": null,
-        "detail_redacted": null
+        "detail_redacted": "DEFERRED, not passed: no-upload launch (Dec 13 launch checklist). Runs at the first-paying-client gate."
       },
       {
         "id": "relogin_persistence",
@@ -149,6 +162,12 @@
       },
       {
         "id": "health_readback",
+        "result": "BLOCKED",
+        "source": null,
+        "detail_redacted": null
+      },
+      {
+        "id": "uploads_blocked_readback",
         "result": "BLOCKED",
         "source": null,
         "detail_redacted": null

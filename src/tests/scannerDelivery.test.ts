@@ -97,6 +97,7 @@ function portalValidateDeps(overrides: Partial<EvidenceDeps> = {}): EvidenceDeps
       storagePath,
     })),
     signReadUrl: vi.fn(async () => 'https://signed.example/tmp'),
+    uploadsEnabled: vi.fn(async () => true),
     runAssessmentTransaction: vi.fn(async (_id, updater) =>
       updater({ organizationId: 'org1', portalOpen: false, questions: [], answers: {} }),
     ),
