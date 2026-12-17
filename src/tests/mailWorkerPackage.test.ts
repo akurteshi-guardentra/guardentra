@@ -137,6 +137,9 @@ describe('mail worker package preparation', () => {
     for (const target of ['prod', 'legacy', 'dev', 'Production', 'toString', '__proto__']) {
       expect(() => assertTarget(target, 'guardentra-prod')).toThrowError(/WRONG_TARGET/);
     }
+    expect(() => assertTarget(['production'] as unknown as string, 'guardentra-prod')).toThrowError(/WRONG_TARGET/);
+    expect(() => assertTarget('production', ['guardentra-prod'] as unknown as string)).toThrowError(/WRONG_PROJECT/);
+    expect(assertTarget('production', 'GUARDENTRA-PROD')).toBe('guardentra-prod');
   });
 
   it('writes a production descriptor and receipt for guardentra-prod with the worker disabled', () => {
@@ -144,7 +147,7 @@ describe('mail worker package preparation', () => {
     scratch.push(dirs.root);
     const receipt = prepareMailWorkerPackage(baseOptions(dirs, {
       target: 'production',
-      projectId: 'guardentra-prod',
+      projectId: 'Guardentra-Prod',
       provider: 'gmail_api',
       gmailSender: 'admin@example.test',
     }));

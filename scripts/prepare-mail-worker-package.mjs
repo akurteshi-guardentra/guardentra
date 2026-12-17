@@ -155,7 +155,7 @@ export function assertTarget(target, projectId) {
   if (!target) {
     throw new PrepareError('MISSING_TARGET', 'Require --target staging|production');
   }
-  if (!Object.prototype.hasOwnProperty.call(TARGET_PROJECTS, target)) {
+  if (typeof target !== 'string' || !Object.prototype.hasOwnProperty.call(TARGET_PROJECTS, target)) {
     throw new PrepareError(
       'WRONG_TARGET',
       `Refuse target "${target}"; only ${Object.keys(TARGET_PROJECTS).join(' or ')} is permitted for package preparation`,
@@ -165,7 +165,10 @@ export function assertTarget(target, projectId) {
   if (!projectId) {
     throw new PrepareError('MISSING_PROJECT_ID', `Require --project-id for ${target} package`);
   }
-  const normalized = String(projectId).toLowerCase();
+  if (typeof projectId !== 'string') {
+    throw new PrepareError('WRONG_PROJECT', 'Require --project-id as a string');
+  }
+  const normalized = projectId.toLowerCase();
   for (const fragment of FORBIDDEN_PROJECT_FRAGMENTS) {
     if (normalized.includes(fragment)) {
       throw new PrepareError('WRONG_PROJECT', `Refuse project fragment: ${fragment}`);
@@ -177,6 +180,7 @@ export function assertTarget(target, projectId) {
       `Refuse project "${projectId}"; ${target} package requires ${expected}`,
     );
   }
+  return expected;
 }
 
 export function descriptorFileName(target) {
@@ -762,7 +766,7 @@ export function prepareMailWorkerPackage(options = {}) {
   if (!outDir) throw new PrepareError('MISSING_OUT_DIR', 'Require --out-dir');
   if (!receiptPath) throw new PrepareError('MISSING_RECEIPT', 'Require --receipt path');
 
-  assertTarget(options.target, options.projectId);
+  const projectId = assertTarget(options.target, options.projectId);
   const sourceSha = assertSourceSha(
     repoRoot,
     options.sourceSha,
@@ -851,7 +855,7 @@ export function prepareMailWorkerPackage(options = {}) {
     const descriptorText = writeTargetDescriptor({
       target: options.target,
       provider,
-      projectId: options.projectId,
+      projectId,
       sourceSha,
       unresolved,
       resolved,
@@ -919,7 +923,7 @@ export function prepareMailWorkerPackage(options = {}) {
       sourceSha,
       target: options.target,
       provider,
-      projectId: options.projectId,
+      projectId,
       codebase: CODEBASE_NAME,
       preparedAt: new Date().toISOString(),
       mailWorkerEnabled: false,
