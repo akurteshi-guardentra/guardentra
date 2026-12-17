@@ -147,6 +147,9 @@ export async function createVendorWithDurableAudit(input: {
             organizationId,
             'vendor.material-reactivate',
             vendorId,
+            // A vendor can be archived and restored repeatedly; each restore
+            // needs its own event. Retries stop at the status check above.
+            nowIso,
           ]),
           tenantId: organizationId,
           eventType: 'vendor.created',
@@ -349,7 +352,8 @@ export async function archiveVendorWithDurableAudit(input: {
     const nextCount = count - 1;
 
     const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
-      eventId: materialAuditEventId([organizationId, 'vendor.archived', vendorId]),
+      // Include the action time so archiving again after a restore is recorded.
+      eventId: materialAuditEventId([organizationId, 'vendor.archived', vendorId, nowIso]),
       tenantId: organizationId,
       eventType: 'vendor.archived',
       actorId,

@@ -4,6 +4,7 @@ import {
   VendorMutationError,
   archiveVendorWithDurableAudit,
   assessmentBlocksVendorArchive,
+  createVendorWithDurableAudit,
   handleOrgVendorArchive,
   type VendorMutationDeps,
 } from '../../server/lib/vendorMutation';
@@ -289,6 +290,54 @@ describe('#226 vendor archive durable audit coupling', () => {
     });
     expect(rows.get('organizations/org1')?.vendorCount).toBe(2);
     expect(rows.get('vendors/v1')?.status).toBe('Archived');
+  });
+
+  it('records every archive and restore when a vendor goes through the cycle twice', async () => {
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': { vendorCount: 0, vendorCap: 2, planId: 'starter' },
+    });
+    const create = (nowIso: string) =>
+      createVendorWithDurableAudit({
+        db,
+        organizationId: 'org1',
+        actorId: 'admin1',
+        ownerName: 'Owner One',
+        vendor: { name: 'Acme', category: 'SaaS', criticality: 'High', source: 'create' },
+        nowIso,
+      });
+    const { vendorId } = await create('2026-11-01T00:00:00.000Z');
+    const archive = (nowIso: string) =>
+      archiveVendorWithDurableAudit({
+        db,
+        organizationId: 'org1',
+        actorId: 'admin1',
+        vendorId,
+        nowIso,
+      });
+
+    await archive('2026-11-02T00:00:00.000Z');
+    await create('2026-11-03T00:00:00.000Z');
+    await archive('2026-11-04T00:00:00.000Z');
+    // A later retry of a finished action must not add another event.
+    expect((await archive('2026-11-04T00:00:01.000Z')).alreadyArchived).toBe(true);
+    await create('2026-11-05T00:00:00.000Z');
+    expect((await create('2026-11-05T00:00:01.000Z')).deduplicated).toBe(true);
+
+    const events = [...rows.entries()]
+      .filter(([k]) => k.startsWith(`${MATERIAL_AUDIT_COLLECTION}/`))
+      .map(([, row]) => [
+        row.envelope.createdAt,
+        row.envelope.eventType,
+        row.envelope.payload.restoredFromArchive === true,
+      ]);
+    expect(events).toEqual([
+      ['2026-11-01T00:00:00.000Z', 'vendor.created', false],
+      ['2026-11-02T00:00:00.000Z', 'vendor.archived', false],
+      ['2026-11-03T00:00:00.000Z', 'vendor.created', true],
+      ['2026-11-04T00:00:00.000Z', 'vendor.archived', false],
+      ['2026-11-05T00:00:00.000Z', 'vendor.created', true],
+    ]);
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
   });
 
   it('rejects cross-tenant archive attempts', async () => {
