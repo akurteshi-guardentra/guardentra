@@ -27,8 +27,13 @@ param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$
   "== 2. No other consumer"
   $tok = gcloud auth print-access-token
   $h = @{ Authorization = "Bearer $tok"; 'x-goog-user-project' = $p }
-  $ext = Invoke-RestMethod -Headers $h -Uri "https://firebaseextensions.googleapis.com/v1beta/projects/$p/instances"
-  if (@($ext.instances).Count -gt 0) { throw "Extension instances exist: $(@($ext.instances | % { $_.name }) -join ', '). Stop: possible double send. Nothing changed." }
+  $extOn = [bool](gcloud services list --enabled --project $p --format='value(config.name)' | Select-String -SimpleMatch 'firebaseextensions.googleapis.com')
+  $extCount = 0
+  if ($extOn) {
+    $ext = Invoke-RestMethod -Headers $h -Uri "https://firebaseextensions.googleapis.com/v1beta/projects/$p/instances"
+    $extCount = ($ext.instances | Where-Object { $_ } | Measure-Object).Count
+  } else { '   Extensions API is off, so no extension can be installed.' }
+  if ($extCount -gt 0) { throw "Extension instances exist: $(($ext.instances | % { $_.name }) -join ', '). Stop: possible double send. Nothing changed." }
   $extFn = gcloud functions list --project $p --format='value(name)' | Select-String 'ext-firestore-send-email'
   if ($extFn) { throw 'An ext-firestore-send-email function exists. Stop: possible double send. Nothing changed.' }
 

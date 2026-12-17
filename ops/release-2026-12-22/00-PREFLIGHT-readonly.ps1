@@ -56,14 +56,32 @@ $R.arRepos = @($repos | ForEach-Object { [ordered]@{ name = $_.name; format = $_
 $imgRepo = $null
 if ($img -match '^([a-z0-9-]+)-docker\.pkg\.dev/([^/]+)/([^/]+)/') { $imgRepo = [ordered]@{ location = $Matches[1]; project = $Matches[2]; repository = $Matches[3] } }
 $R.rollbackRepo = $imgRepo
+$repoDoc = if ($imgRepo) { Get-Api "https://artifactregistry.googleapis.com/v1/projects/$($imgRepo.project)/locations/$($imgRepo.location)/repositories/$($imgRepo.repository)" } else { $null }
+$R.rollbackRepoPolicies = $repoDoc.cleanupPolicies
+$tag = if ($img -match ':([^/:@]+)$') { $Matches[1] } else { '' }
+$keepCover = @()
+if ($repoDoc.cleanupPolicies) {
+  foreach ($pp in $repoDoc.cleanupPolicies.PSObject.Properties) {
+    $c = $pp.Value.condition
+    if ($pp.Value.action -ne 'KEEP' -or -not $c) { continue }
+    $hit = (@($c.versionNamePrefixes) | Where-Object { $_ -and $digest -and $digest.StartsWith($_) }) -or (@($c.tagPrefixes) | Where-Object { $_ -and $tag -and $tag.StartsWith($_) })
+    if ($hit) { $keepCover += $pp.Name }
+  }
+}
+$R.rollbackKeepPolicies = $keepCover
 $imgExists = $false
 if ($digest -and $imgRepo) { $base = $img -replace '(@sha256:[0-9a-f]{64}|:[^/:@]+)$', ''; $d = & gcloud artifacts docker images describe "$base@$digest" --format='value(image_summary.digest)' 2>$null; $imgExists = ("$d".Trim() -eq $digest) }
 $R.rollbackImageExists = $imgExists
-Show 'P3' "rollback image $digest exists=$imgExists in repo $($imgRepo.repository) ($($imgRepo.location)); cleanup policies printed in JSON" $(if ($imgExists) { 'PASS' } else { 'FAIL' })
+Show 'P3' "rollback image $digest exists=$imgExists in repo $($imgRepo.repository) ($($imgRepo.location)); KEEP policies covering it: $(if ($keepCover.Count) { $keepCover -join ', ' } else { 'NONE' })" $(if ($imgExists -and $keepCover.Count) { 'PASS' } else { 'FAIL' })
 
 # P4 Rules now (these are the rollback targets)
 $fsRel = Get-Api "https://firebaserules.googleapis.com/v1/projects/$Proj/releases/cloud.firestore"
 $bucket = (Get-Api "https://firebase.googleapis.com/v1beta1/projects/$Proj").resources.storageBucket
+if (-not $bucket) {
+  $rels = Get-Api "https://firebaserules.googleapis.com/v1/projects/$Proj/releases?pageSize=100"
+  $st = @($rels.releases | Where-Object { $_.name -match '/releases/firebase\.storage/' }) | Select-Object -First 1
+  if ($st) { $bucket = $st.name -replace '.*/releases/firebase\.storage/', '' }
+}
 $stRel = if ($bucket) { Get-Api "https://firebaserules.googleapis.com/v1/projects/$Proj/releases/firebase.storage/$bucket" } else { $null }
 $R.rollbackFirestoreRuleset = $fsRel.rulesetName; $R.storageBucket = $bucket; $R.rollbackStorageRuleset = $stRel.rulesetName
 Show 'P4' "rollback targets: firestore $($fsRel.rulesetName -replace '.*/','')  storage $($stRel.rulesetName -replace '.*/','') (bucket $bucket)" $(if ($fsRel.rulesetName -and $stRel.rulesetName) { 'PASS' } else { 'CHECK' })
@@ -88,13 +106,15 @@ $need = 'gmail.googleapis.com','iamcredentials.googleapis.com','cloudfunctions.g
 $R.mailApis = [ordered]@{}; foreach ($a in $need) { $R.mailApis[$a] = [bool]($apis -contains $a) }
 $fns = @(& gcloud functions list --project $Proj --format='value(name,state)' 2>$null)
 $ext = Get-Api "https://firebaseextensions.googleapis.com/v1beta/projects/$Proj/instances"
-$R.functions = $fns; $R.extensions = @($ext.instances | ForEach-Object { "$($_.name -replace '.*/','') $($_.state)" })
+$R.functions = $fns
+$R.extensionsApiEnabled = [bool]($apis -contains 'firebaseextensions.googleapis.com')
+$R.extensions = if ($ext.apiError) { "unknown ($($ext.apiError -replace '\s+',' '))" } else { @($ext.instances | ForEach-Object { "$($_.name -replace '.*/','') $($_.state)" }) }
 $sa = "mail-worker@$Proj.iam.gserviceaccount.com"
 $R.mailWorkerSa = (& gcloud iam service-accounts describe $sa --project $Proj --format='value(email,uniqueId,disabled)' 2>$null)
 $dns = [ordered]@{}
 foreach ($n in 'guardentra.com','_dmarc.guardentra.com','google._domainkey.guardentra.com') { try { $dns[$n] = @(Resolve-DnsName -Type TXT $n -ErrorAction Stop | ForEach-Object { ($_.Strings -join '') } | Where-Object { $_ -match 'v=spf1|v=DMARC1|v=DKIM1' } | ForEach-Object { $_.Substring(0, [Math]::Min(60, $_.Length)) }) } catch { $dns[$n] = 'none' } }
 $R.senderDns = $dns
-Show 'P6' "mail queue $total docs (states from first $($docs.Count)) (oldest $($R.mailQueue.oldest)); DB $($db.locationId); functions $($fns.Count); extensions $(@($ext.instances).Count); SA exists=$([bool]$R.mailWorkerSa)" 'INFO'
+Show 'P6' "mail queue $total docs (states from first $($docs.Count)) (oldest $($R.mailQueue.oldest)); DB $($db.locationId); functions $($fns.Count); extensions $(if ($ext.apiError) { "unknown (API enabled=$($R.extensionsApiEnabled))" } else { @($ext.instances).Count }); SA exists=$([bool]$R.mailWorkerSa)" 'INFO'
 Show 'P6' ("APIs missing for the worker: " + ((@($need | Where-Object { -not $R.mailApis[$_] })) -join ', ')) 'INFO'
 Show 'P6' ("DNS: " + (($dns.GetEnumerator() | ForEach-Object { "$($_.Key)=$(if ($_.Value -eq 'none' -or @($_.Value).Count -eq 0) {'none'} else {'present'})" }) -join '  ')) 'INFO'
 

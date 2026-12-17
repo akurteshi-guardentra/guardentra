@@ -17,6 +17,7 @@ $PolicyId = 'keep-rollback-5407219'
 if (((Get-Date).ToUniversalTime() - [datetime]::Parse($pf.at).ToUniversalTime()).TotalHours -gt 24) { throw 'Preflight is older than 24 hours. Re-run 00-PREFLIGHT first. Nothing changed.' }
 if (-not $pf.rollbackDigest -or -not $pf.rollbackRepo -or -not $pf.rollbackImageExists) { throw 'Preflight did not find the rollback image. Nothing changed.' }
 if ("$($pf.currentBuild.hash)" -notlike '5407219*') { throw "Prod build is $($pf.currentBuild.hash), not 5407219. Nothing changed." }
+if (-not $Remove -and ($pf.rollbackKeepPolicies | Where-Object { $_ } | Measure-Object).Count -gt 0) { Write-Host "Already protected by: $(@($pf.rollbackKeepPolicies) -join ', '). Nothing to do."; return }
 $repo = "projects/$($pf.rollbackRepo.project)/locations/$($pf.rollbackRepo.location)/repositories/$($pf.rollbackRepo.repository)"
 $api = "https://artifactregistry.googleapis.com/v1/$repo"
 $hdr = @{ Authorization = "Bearer $((& gcloud auth print-access-token).Trim())"; 'x-goog-user-project' = 'guardentra-prod' }
@@ -30,7 +31,7 @@ if ($Remove) {
   if (-not $policies.ContainsKey($PolicyId)) { Write-Host 'Policy not present. Nothing changed.'; return }
   $policies.Remove($PolicyId)
 } else {
-  $policies[$PolicyId] = @{ id = $PolicyId; action = 'KEEP'; condition = @{ versionNamePrefixes = @($pf.rollbackDigest) } }
+  $policies[$PolicyId] = @{ id = $PolicyId; action = 'KEEP'; condition = @{ versionNamePrefixes = @($pf.rollbackDigest.Substring(0, 64)) } }
 }
 $typed = Read-Host "Type guardentra-prod to $(if ($Remove) {'remove'} else {'add'}) policy $PolicyId for $($pf.rollbackDigest.Substring(0,19))..."
 if ($typed -ne 'guardentra-prod') { throw 'Not confirmed. Nothing changed.' }
@@ -44,6 +45,6 @@ $lost = @($policies.Keys | Where-Object { $names -notcontains $_ })
 if ($lost.Count) { throw "Policies missing after the change: $($lost -join ', '). Check the console." }
 if (-not $Remove) {
   $k = $after.cleanupPolicies.$PolicyId
-  if ($k.action -ne 'KEEP' -or @($k.condition.versionNamePrefixes) -notcontains $pf.rollbackDigest) { throw 'Keep policy not read back as expected. Check the console.' }
+  if ($k.action -ne 'KEEP' -or @($k.condition.versionNamePrefixes) -notcontains $pf.rollbackDigest.Substring(0, 64)) { throw 'Keep policy not read back as expected. Check the console.' }
 } elseif ($names -contains $PolicyId) { throw 'Policy still present after removal.' }
 Write-Host 'DONE and verified. Paste the lines above into the thread.'
