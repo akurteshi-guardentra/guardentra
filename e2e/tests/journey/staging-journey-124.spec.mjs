@@ -127,10 +127,16 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     phase = '2';
     await page.goto('/vendors');
-    await expect(page.getByRole('heading', { name: 'Vendors' })).toBeVisible();
-    const localStore = await page.getByText('Local store', { exact: true }).count();
-    const noOrg = await page.getByText(/no organization/i).count();
-    if (localStore === 0 && noOrg === 0) {
+    await expect(page.getByRole('heading', { name: 'Vendors' })).toBeVisible({ timeout: 45_000 });
+    // The org binding loads after the heading; a brief "no organization" notice while the
+    // profile loads is not a failure. It must be gone, and the hosted list must not fall
+    // back to the local store, once the page settles.
+    const settledHosted = await Promise.all([
+      expect(page.getByText('Local store', { exact: true })).toHaveCount(0, { timeout: 30_000 }).then(() => true, () => false),
+      expect(page.getByText(/no organization/i)).toHaveCount(0, { timeout: 30_000 }).then(() => true, () => false),
+      expect(page.getByText(/Unable to load vendors from the cloud/)).toHaveCount(0, { timeout: 30_000 }).then(() => true, () => false),
+    ]);
+    if (settledHosted.every(Boolean)) {
       mark('2', 'PASS');
     } else {
       mark('2', 'FAIL');
