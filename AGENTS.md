@@ -54,7 +54,13 @@ These phrases define **exactly** what an agent may do:
 | **deploy staging** | Separately deploy the verified merged commit to staging; report deployment evidence | production deploy |
 | **deploy production** | Separately deploy the verified merged commit to production **only** after an explicit owner instruction; return deployment verification | any deploy without explicit instruction |
 
+## Repo skills
+
+Repeatable procedures live in `.claude/skills/`: `rules-change`, `independent-review`, `release-preflight` and `evidence-comment`. They summarise the rules above and do not grant any authority.
+
 ## Reference only unless the task needs it
+
+The L0–L5 hierarchy, agency roster, personas and supervisor below were never operated as a live system (17 Dec 2026 gap analysis). Read them as background, not as current process.
 
 The [agency roster](docs/agent-ops/AGENCY_AGENT_ROSTER.md), [management model](docs/agent-ops/AGENTIC_MANAGEMENT_MODEL.md), [toolchain](docs/agent-ops/TOOLCHAIN.md), [dispatch guide](docs/agent-ops/TOOL_DISPATCH.md), [prompt router](docs/agent-ops/TOOL_PROMPT_ROUTER.md) and [personas](docs/agent-ops/personas/README.md) are preserved. Do not load them all, install skills or start extra agents as a default. Use task-specific references if needed. If an already authorized workflow uses a generated packet, keep its required controls and live grant checks; this guide does not change automation or authorize a new run.
 
