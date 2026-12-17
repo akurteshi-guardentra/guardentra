@@ -73,6 +73,30 @@ async function signIn(page) {
   await page.waitForURL(/\/dashboard/, { timeout: 90_000 });
 }
 
+// Redacted step 2 diagnostics: path only (no host or query), the first page headings
+// (UI labels on the synthetic staging tenant, trimmed), and the Total Vendors cell state.
+async function describeStep2(page, totalVendors) {
+  const parts = [];
+  try {
+    parts.push(`path=${new URL(page.url()).pathname}`);
+  } catch {
+    parts.push('path=unknown');
+  }
+  try {
+    const headings = await page.locator('h1, h2').allInnerTexts();
+    parts.push(`headings=${JSON.stringify(headings.slice(0, 5).map((h) => h.trim().slice(0, 40)))}`);
+  } catch {
+    parts.push('headings=unreadable');
+  }
+  try {
+    const n = await totalVendors.count();
+    parts.push(`totalVendors=${n ? JSON.stringify((await totalVendors.first().innerText()).slice(0, 12)) : 'missing'}`);
+  } catch {
+    parts.push('totalVendors=unreadable');
+  }
+  return parts.join(' ');
+}
+
 async function health(page) {
   const res = await page.request.get('/api/health');
   const body = await res.json().catch(() => ({}));
@@ -127,11 +151,16 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     phase = '2';
     await page.goto('/vendors');
-    await expect(page.getByRole('heading', { name: 'Vendors' })).toBeVisible({ timeout: 45_000 });
     // Settled: the vendor load finished (Total Vendors shows a number, not the loading dash).
     // A load that failed closed also settles, with 0, and is caught by the text checks below.
     const totalVendors = page.getByText('Total Vendors', { exact: true }).locator('xpath=following-sibling::p[1]');
-    await expect(totalVendors).toHaveText(/^\d+$/, { timeout: 30_000 });
+    try {
+      await expect(page.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible({ timeout: 45_000 });
+      await expect(totalVendors).toHaveText(/^\d+$/, { timeout: 30_000 });
+    } catch (err) {
+      console.log(`STEP 2 detail: ${await describeStep2(page, totalVendors)}`);
+      throw err;
+    }
     const notHosted = {
       'local store badge': await page.getByText('Local store', { exact: true }).count(),
       'no organization notice': await page.getByText(/no organization/i).count(),
