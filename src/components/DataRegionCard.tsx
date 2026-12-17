@@ -72,8 +72,8 @@ export function DataRegionCard() {
           Data region
         </CardTitle>
         <CardDescription>
-          Your preferred data region. It is recorded once and cannot be changed afterwards. All
-          workspaces are currently hosted in the US; EU hosting is planned.
+          Your preferred data region. It is recorded once and cannot be changed afterwards.
+          Region-specific hosting is not available yet; this records your preference for when it is.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-6">

@@ -117,7 +117,7 @@ export function AuditSpineCard() {
         </CardTitle>
         <CardDescription>
           Check that this organization&apos;s tamper-evident audit trail is intact, and export it
-          (personal data redacted) for your auditors.
+          (passwords, tokens and other secrets removed) for your auditors.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-6">

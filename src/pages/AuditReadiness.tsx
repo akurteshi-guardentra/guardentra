@@ -400,8 +400,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
         }
       }
       if (ref?.id) {
-        pendingSelectId.current = ref.id;
-        setSelectedAudit((prev) => assessmentsRef.current.find((a) => a.id === ref.id) || prev);
+        // The listener may already hold the new doc (local writes fire first). Select it
+        // now; only wait for the next snapshot when it has not arrived yet.
+        const arrived = assessmentsRef.current.find((a) => a.id === ref.id);
+        if (arrived) {
+          pendingSelectId.current = null;
+          setSelectedAudit(arrived);
+        } else {
+          pendingSelectId.current = ref.id;
+        }
       }
       setMainView('audits');
       if (skipped.length) {
