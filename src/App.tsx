@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { DemoProvider } from './lib/DemoContext';
+import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
 
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
 const AppAuthenticated = lazy(() => import('./AppAuthenticated'));
@@ -24,12 +25,16 @@ function App() {
   return (
     <DemoProvider>
       <Router>
-        <Suspense fallback={<RouteFallback />}>
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="*" element={<AppAuthenticated />} />
-          </Routes>
-        </Suspense>
+        {/* Top-level boundary: if the app shell chunk itself fails to load (stale
+            chunk during a rollout), reload once instead of leaving a blank page. */}
+        <RouteErrorBoundary label="GuardEntra">
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="*" element={<AppAuthenticated />} />
+            </Routes>
+          </Suspense>
+        </RouteErrorBoundary>
       </Router>
     </DemoProvider>
   );

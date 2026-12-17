@@ -1,16 +1,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { reloadOnceForChunkError } from '../../lib/chunkReload';
 
 type Props = { children: React.ReactNode; label?: string };
 
 type State = { error: Error | null };
-
-function isChunkLoadError(error: Error): boolean {
-  const msg = `${error.name} ${error.message}`;
-  return /ChunkLoadError|Loading chunk|Failed to fetch|dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
-    msg
-  );
-}
 
 /**
  * Catches lazy-route failures (stale chunk after deploy, network blip).
@@ -24,14 +18,11 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error) {
-    if (isChunkLoadError(error) && !sessionStorage.getItem('guardentra_chunk_reload')) {
-      sessionStorage.setItem('guardentra_chunk_reload', '1');
-      window.location.reload();
-    }
+    // One guarded automatic reload; after that the manual Reload button below.
+    reloadOnceForChunkError(error);
   }
 
   private clearAndReload = () => {
-    sessionStorage.removeItem('guardentra_chunk_reload');
     window.location.reload();
   };
 
