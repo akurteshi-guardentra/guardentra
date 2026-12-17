@@ -7,6 +7,7 @@ import {
   claimChunkReload,
   isChunkLoadError,
   reloadOnceForChunkError,
+  __resetChunkReloadForTests,
 } from '../lib/chunkReload';
 
 function memoryStore() {
@@ -74,14 +75,20 @@ describe('reloadOnceForChunkError', () => {
   const reload = vi.fn();
   beforeEach(() => {
     sessionStorage.clear();
+    __resetChunkReloadForTests();
     reload.mockReset();
     vi.stubGlobal('location', { ...window.location, reload, href: 'http://localhost/vendors' });
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('reloads once for a chunk error and not again on the next failure', () => {
+  it('reloads once for a chunk error; later failures in the same page do not reload again', () => {
     const err = new TypeError('Failed to fetch dynamically imported module: /assets/x.js');
     expect(reloadOnceForChunkError(err)).toBe(true);
+    // Same page, reload still in flight: reports "reloading", no second reload.
+    expect(reloadOnceForChunkError(err)).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Next page load inside the window: guard refuses.
+    __resetChunkReloadForTests();
     expect(reloadOnceForChunkError(err)).toBe(false);
     expect(reload).toHaveBeenCalledTimes(1);
   });
@@ -97,10 +104,11 @@ describe('public/boot-recovery.js', () => {
   const html = fs.readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8');
 
   type Listener = (e: unknown) => void;
-  function load() {
+  // Each load() is a fresh page; pass the previous store to model a reload in the same tab.
+  function load(prev?: { store: ReturnType<typeof memoryStore>; reload: ReturnType<typeof vi.fn> }) {
     const listeners: Record<string, Listener[]> = {};
-    const reload = vi.fn();
-    const store = memoryStore();
+    const reload = prev?.reload ?? vi.fn();
+    const store = prev?.store ?? memoryStore();
     const fakeWindow = {
       sessionStorage: store,
       location: { href: 'https://app.example/vendors', reload },
@@ -129,17 +137,82 @@ describe('public/boot-recovery.js', () => {
   });
 
   it('reloads once when a hashed /assets script fails, then shows a manual Reload notice', () => {
-    const { reload, fire } = load();
+    const page1 = load();
     const script = document.createElement('script');
     script.src = 'https://app.example/assets/index-abc.js';
-    fire('error', { target: script });
-    expect(reload).toHaveBeenCalledTimes(1);
+    page1.fire('error', { target: script });
+    expect(page1.reload).toHaveBeenCalledTimes(1);
+    // After the reload (same tab, same sessionStorage) it fails again.
+    const { reload, fire } = load(page1);
     fire('error', { target: script });
     expect(reload).toHaveBeenCalledTimes(1);
     const notice = document.getElementById('guardentra-boot-recovery');
     expect(notice?.textContent).toMatch(/could not finish loading/);
     (notice?.querySelector('button') as HTMLButtonElement).click();
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles the burst of failures from one stale load with one reload and no notice', () => {
+    const { reload, fire } = load();
+    for (const name of ['index-abc.js', 'react-vendor-abc.js']) {
+      const script = document.createElement('script');
+      script.src = `https://app.example/assets/${name}`;
+      fire('error', { target: script });
+    }
+    const preload = {
+      payload: new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js'),
+      preventDefault: vi.fn(),
+    };
+    fire('vite:preloadError', preload);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(preload.preventDefault).toHaveBeenCalled();
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('ignores /assets files from another origin', () => {
+    const { reload, fire } = load();
+    const cdn = document.createElement('script');
+    cdn.src = 'https://cdn.example/assets/x.js';
+    fire('error', { target: cdn });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('waits for the DOM before showing the notice when the page is still parsing', () => {
+    const { fakeWindow } = load();
+    const api = fakeWindow.__guardentraBootRecovery as { recover: () => boolean };
+    // Use up the guard, then simulate a still-loading document.
+    (fakeWindow.sessionStorage as { setItem: (k: string, v: string) => void }).setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+    let ready: (() => void) | undefined;
+    const fakeDoc = {
+      readyState: 'loading',
+      addEventListener: (t: string, fn: () => void) => { if (t === 'DOMContentLoaded') ready = fn; },
+      body: document.body,
+      getElementById: document.getElementById.bind(document),
+      createElement: document.createElement.bind(document),
+    };
+    fakeWindow.document = fakeDoc;
+    expect(api.recover()).toBe(false);
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+    ready?.();
+    expect(document.getElementById('guardentra-boot-recovery')).not.toBeNull();
+  });
+
+  it('matches exactly the same errors as the in-app guard', () => {
+    const { fakeWindow } = load();
+    const api = fakeWindow.__guardentraBootRecovery as { isChunkLoadError: (e: unknown) => boolean };
+    for (const msg of [
+      'Failed to fetch dynamically imported module: /assets/a.js',
+      'error loading dynamically imported module',
+      'Importing a module script failed.',
+      'Unable to preload CSS for /assets/a.css',
+      'Loading chunk 3 failed.',
+      'Failed to fetch',
+      'permission-denied',
+      'Missing Firebase Web API key',
+    ]) {
+      const e = new TypeError(msg);
+      expect(api.isChunkLoadError(e), msg).toBe(isChunkLoadError(e));
+    }
   });
 
   it('ignores errors from non-asset resources (images, third-party scripts)', () => {
@@ -155,7 +228,8 @@ describe('public/boot-recovery.js', () => {
   });
 
   it('handles vite:preloadError and suppresses the throw only when it reloads', () => {
-    const { reload, fire } = load();
+    const page1 = load();
+    const { reload, fire, store } = page1;
     const stale = new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js');
     // A lazy module that loaded but threw (app bug) must not trigger a reload.
     const appBug = { payload: new Error('Missing Firebase Web API key'), preventDefault: vi.fn() };
@@ -166,8 +240,9 @@ describe('public/boot-recovery.js', () => {
     fire('vite:preloadError', first);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(first.preventDefault).toHaveBeenCalled();
+    const page2 = load({ store, reload });
     const second = { payload: stale, preventDefault: vi.fn() };
-    fire('vite:preloadError', second);
+    page2.fire('vite:preloadError', second);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(second.preventDefault).not.toHaveBeenCalled();
   });

@@ -14,7 +14,10 @@
   'use strict';
   var KEY = 'guardentra_chunk_reload_at';
   var RELOAD_WINDOW_MS = 5 * 60 * 1000;
-  var CHUNK_ERROR_RE = /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|Expected a JavaScript module script/i;
+  var CHUNK_ERROR_RE = /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
+  // Set once this page has started an automatic reload, so the other failures
+  // from the same stale load neither show the notice nor a second reload.
+  var reloading = false;
 
   function now() { return Date.now(); }
 
@@ -54,7 +57,8 @@
     var url = tag === 'SCRIPT' ? target.src : tag === 'LINK' ? target.href : '';
     if (!url) return false;
     try {
-      return new URL(url, root.location.href).pathname.indexOf('/assets/') === 0;
+      var u = new URL(url, root.location.href);
+      return u.origin === new URL(root.location.href).origin && u.pathname.indexOf('/assets/') === 0;
     } catch (_e) {
       return false;
     }
@@ -82,9 +86,11 @@
 
   /** Reload once (guarded) or show the manual notice. Returns true if a reload started. */
   function recover() {
+    if (reloading) return true;
     var storage;
     try { storage = root.sessionStorage; } catch (_e) { storage = null; }
     if (storage && claimReload(storage)) {
+      reloading = true;
       root.location.reload();
       return true;
     }
@@ -103,6 +109,7 @@
     claimReload: claimReload,
     isChunkLoadError: isChunkLoadError,
     recover: recover,
+    isReloading: function () { return reloading; },
   };
   root.__guardentraBootRecovery = api;
 

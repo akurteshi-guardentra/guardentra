@@ -7,7 +7,7 @@ export const CHUNK_RELOAD_KEY = 'guardentra_chunk_reload_at';
 export const RELOAD_WINDOW_MS = 5 * 60 * 1000;
 
 const CHUNK_ERROR_RE =
-  /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|Expected a JavaScript module script/i;
+  /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
 
 export function isChunkLoadError(error: unknown): boolean {
   if (!error) return false;
@@ -38,6 +38,11 @@ export function claimChunkReload(storage: KeyValueStore | null | undefined, at: 
   return true;
 }
 
+/** Test hook: forget an in-page reload (a real reload discards this module). */
+export function __resetChunkReloadForTests(): void {
+  reloadStarted = false;
+}
+
 function sessionStore(): KeyValueStore | null {
   try {
     return window.sessionStorage;
@@ -46,10 +51,25 @@ function sessionStore(): KeyValueStore | null {
   }
 }
 
+/** True while the boot script (public/boot-recovery.js) has a reload in flight. */
+export function isReloadInFlight(): boolean {
+  try {
+    const api = (window as unknown as { __guardentraBootRecovery?: { isReloading?: () => boolean } })
+      .__guardentraBootRecovery;
+    return Boolean(api?.isReloading?.());
+  } catch {
+    return false;
+  }
+}
+
+let reloadStarted = false;
+
 /** Reloads the page if the guard allows it. Returns true when a reload started. */
 export function reloadOnceForChunkError(error: unknown): boolean {
   if (!isChunkLoadError(error)) return false;
+  if (reloadStarted || isReloadInFlight()) return true;
   if (!claimChunkReload(sessionStore())) return false;
+  reloadStarted = true;
   window.location.reload();
   return true;
 }
