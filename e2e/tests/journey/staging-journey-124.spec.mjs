@@ -198,13 +198,16 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       const kind = kindOf(m.text());
       step2Signals.consoleKinds.push(kind);
       if (kind === 'other' && !step2Signals.otherError) {
-        // First line only, emails and URLs removed, safe characters only, short.
-        step2Signals.otherError = String(m.text()).split('\n')[0]
-          .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '<email>')
-          .replace(/https?:\/\/[^\s'")]+/g, (u) => { try { return new URL(u).pathname.startsWith('/assets/') ? new URL(u).pathname : '<url>'; } catch { return '<url>'; } })
-          .replace(/(?<![\w/-])[A-Za-z0-9_-]{16,}/g, '<id>')
-          .replace(/[^A-Za-z0-9 .,:;'()/_<>\[\]-]/g, '')
-          .slice(0, 140);
+        // Allow-listed fields only, never free text (CI logs are public): a leading
+        // label, the JS error class, a Firebase-style code and a fixed known phrase.
+        const first = String(m.text()).split('\n')[0].slice(0, 500);
+        const rawLabel = /^[A-Za-z][A-Za-z ]{0,38}[A-Za-z](?=\s*:)/.exec(first)?.[0] || '';
+        // Keep a label only when it reads like a code label, not a name.
+        const label = /(Error|error|failed|Failed|Warning|Uncaught|Firestore|Auth|React|listen|load)/.test(rawLabel) ? rawLabel : 'unlabelled';
+        const errClass = /\b(TypeError|SyntaxError|ReferenceError|RangeError|ChunkLoadError|AbortError|NetworkError)\b/.exec(first)?.[1] || '';
+        const code = /\b(?:auth|functions|storage|firestore)\/[a-z-]{1,40}\b/.exec(first)?.[0] || '';
+        const known = /Cannot read properties of (?:undefined|null)|is not a function|is not defined|Failed to fetch|Load failed|NetworkError when attempting to fetch resource|Missing or insufficient permissions|The query requires an index|client is offline|Could not reach Cloud Firestore backend|Minified React error #\d{1,4}/.exec(first)?.[0] || '';
+        step2Signals.otherError = [label, errClass, code, known].filter(Boolean).join(' | ');
       }
     });
     page.on('requestfailed', (r) => {
