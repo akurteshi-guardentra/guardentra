@@ -10,6 +10,7 @@
 #   2. Create service account mail-worker@guardentra-prod (NO key is ever created)
 #   3. That SA gets roles/iam.serviceAccountTokenCreator on ITSELF only (keyless Gmail delegation)
 #   4. That SA gets roles/datastore.user (read/update `mail` docs) and roles/eventarc.eventReceiver
+#   5. The default compute (build) account gets roles/cloudbuild.builds.builder (Functions builds)
 # Never: SA keys, secrets, rules, DNS, deploys, other projects.
 # Rollback: remove the Workspace delegation entry, then
 #   gcloud iam service-accounts delete mail-worker@guardentra-prod.iam.gserviceaccount.com --project guardentra-prod
@@ -41,6 +42,13 @@ Step 'datastore.user on the project' {
 }
 Step 'eventarc.eventReceiver on the project' {
   gcloud projects add-iam-policy-binding $p --member "serviceAccount:$sa" --role roles/eventarc.eventReceiver --condition=None --format=none
+}
+# Functions (2nd gen) build with the project's default compute account. An org policy stops Google
+# granting it roles automatically, so without this the first deploy fails with
+# "missing permission on the build service account" (seen on prod 17 Dec; staging has this role).
+$pn = (gcloud projects describe $p --format='value(projectNumber)')
+Step "cloudbuild.builds.builder for the build account $pn-compute@developer" {
+  gcloud projects add-iam-policy-binding $p --member "serviceAccount:$pn-compute@developer.gserviceaccount.com" --role roles/cloudbuild.builds.builder --condition=None --format=none
 }
 
 Write-Host "`n-- Read-back"
