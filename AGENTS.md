@@ -8,13 +8,13 @@ Owner and merge authority: `@akurteshi-guardentra`.
 2. Before editing, record the issue, starting SHA, branch, allowed files/services, acceptance check and rollback. Use the existing [task packet](docs/agent-ops/TASK_PACKET_TEMPLATE.md) when required by the issue or risk. Do not start a parallel writer or touch unrelated work.
 3. Put the next action and proof link in the issue. If blocked, record the specific permission, decision or dependency needed, then switch to the next authorized independent task. Stop after three failed correction cycles and preserve the useful logs and diff.
 
-## Two roles for the current launch
+## Roles (from 17 Dec 2026)
 
-- **Doer: Claude Code on the owner's PC (Duet).** One writer per branch, identified by `tool:*`. Implement, run the relevant checks and close issues after the fix lands and the required evidence exists, subject to owner authorization.
-- **Verifier: Dot.** Check the exact diff, tests and live receipts as applicable; own the release evidence and GO/HOLD recommendation. Do not become a second writer or create another routine approval queue. Optional review uses `review:*` unless the owner explicitly requires review for that issue.
-- Other tools and roles stay on standby. Change writers only after recording the existing branch/SHA and confirming the current writer has stopped. Do not introduce `writer:*` or `reviewer:*` labels.
+- **Lead and writer: Claude.** One writer per branch. Claude plans the backlog, implements, opens PRs and merges into the release candidate after a separate fresh-context reviewer passes and required CI is green (grant: #124 comment 7788246072). Claude Code on the owner's PC (Duet) runs only steps that need that PC.
+- **Reviewer: a fresh Claude session per PR** (see the `independent-review` skill). Codex or ChatGPT may give an optional read-only second opinion on rules, IAM and audit changes; neither is a writer.
+- **Owner:** production deploys and the `main` merge, spend, IAM and secrets, DNS, and data deletion.
 
-GitHub is the work and evidence record; use #all-guardentra for short handoffs and the existing dashboard for the launch checklist. Keep the approved launch scope frozen unless the owner prioritizes a serious security, data-loss or core-workflow blocker.
+GitHub is the work and evidence record; the owner gets one short message for each real decision. Keep the approved launch scope frozen unless the owner prioritizes a serious security, data-loss or core-workflow blocker.
 
 ## What counts as closed
 
