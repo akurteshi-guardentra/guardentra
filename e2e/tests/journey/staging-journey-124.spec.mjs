@@ -165,7 +165,8 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     page.on('pageerror', (e) => {
       // Error class and a Firebase-style code only; never the message text.
       const code = /\(([a-z-]+\/[a-z-]+)\)/.exec(String(e?.message || ''))?.[1];
-      step2Signals.pageErrors.push(code ? `${e?.name || 'Error'}:${code}` : e?.name || 'Error');
+      const name = /^[A-Za-z]{1,40}$/.test(String(e?.name || '')) ? e.name : 'Error';
+      step2Signals.pageErrors.push(code ? `${name}:${code}` : name);
     });
     page.on('console', (m) => { if (m.type() === 'error') step2Signals.consoleErrors += 1; });
     page.on('requestfailed', () => { step2Signals.failedRequests += 1; });
