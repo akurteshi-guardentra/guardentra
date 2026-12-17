@@ -6,21 +6,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeJourneyEvidence } from './journeyEvidence.mjs';
-import { PINNED_JOURNEY_SHA } from './journeyGuard.mjs';
 
 const external = new Set(['6', '7', '14']);
 const full = () => ({
-  observedSha: PINNED_JOURNEY_SHA,
-  workflowSha: 'b'.repeat(40),
+  observedSha: 'c'.repeat(40),
+  expectedSha: 'c'.repeat(40),
+  workflowSha: 'c'.repeat(40),
   steps: ['16a', ...Array.from({ length: 16 }, (_, i) => String(i + 1))]
     .map((id) => ({ id, status: external.has(id) ? 'EXTERNAL' : 'PASS' })),
 });
 
-test('automated completion never claims release acceptance, and separates workflow and app SHAs', () => {
+test('automated completion never claims release acceptance, and records the expected app SHA', () => {
   const result = makeJourneyEvidence(full());
   assert.equal(result.automatedChecks, 'COMPLETE');
   assert.equal(result.releaseGate, 'HOLD');
-  assert.notEqual(result.workflowSha, result.observedSha);
+  assert.equal(result.pinnedSha, result.observedSha);
   assert.deepEqual(result.steps.filter((step) => step.status === 'EXTERNAL').map(({ id }) => id), [...external]);
 });
 
@@ -32,6 +32,7 @@ test('missing, duplicate, or relabelled required evidence never reports complete
     (x) => { x.steps.find(({ id }) => id === '15').status = 'EXTERNAL'; },
     (x) => { x.observedSha = 'a'.repeat(40); },
     (x) => { x.aborted = true; },
+    (x) => { x.expectedSha = undefined; },
   ]) {
     const input = full();
     mutate(input);

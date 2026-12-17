@@ -1,23 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertJourneyRun, PINNED_JOURNEY_SHA } from './journeyGuard.mjs';
+import { assertJourneyRun, JOURNEY_REF } from './journeyGuard.mjs';
+
+const SHA = 'c'.repeat(40);
 import { cleanPdfBytes, eicarPdfBytes, EICAR_SIGNATURE } from './journeyFixtures.mjs';
 
 const ok = {
   target: 'staging',
-  sha: PINNED_JOURNEY_SHA,
+  sha: SHA,
+  workflowSha: SHA,
+  ref: JOURNEY_REF,
   mailTo: 'synthetic@guardentra.com',
 };
 
-test('staging, the pinned SHA, and one company mailbox are accepted', () => {
-  assert.equal(assertJourneyRun(ok).mailTo, 'synthetic@guardentra.com');
+test('staging, the workflow commit, deploy/staging and one company mailbox are accepted', () => {
+  const run = assertJourneyRun(ok);
+  assert.equal(run.mailTo, 'synthetic@guardentra.com');
+  assert.equal(run.expectedSha, SHA);
+});
+
+test('any other branch is refused', () => {
+  assert.throws(() => assertJourneyRun({ ...ok, ref: 'refs/heads/staging-e2e' }), /deploy\/staging/);
+});
+
+test('a missing or malformed SHA is refused', () => {
+  assert.throws(() => assertJourneyRun({ ...ok, sha: '', workflowSha: '' }), /pinned/);
+  assert.throws(() => assertJourneyRun({ ...ok, sha: 'abc', workflowSha: 'abc' }), /pinned/);
 });
 
 test('production is refused', () => {
   assert.throws(() => assertJourneyRun({ ...ok, target: 'prod' }), /staging only/);
 });
 
-test('any other SHA is refused', () => {
+test('a SHA other than the workflow commit is refused', () => {
   assert.throws(() => assertJourneyRun({ ...ok, sha: 'a'.repeat(40) }), /pinned/);
 });
 

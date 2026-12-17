@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   journey:
+    if: github.ref == 'refs/heads/deploy/staging'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: staging-e2e
@@ -30,7 +31,8 @@ jobs:
         working-directory: e2e
     env:
       E2E_TARGET: staging
-      E2E_EXPECT_SHA: a33f3036e4b1314e01a1249c7fca759e775a23b5
+      # The journey runs only from deploy/staging and only against the commit it runs from.
+      E2E_EXPECT_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:

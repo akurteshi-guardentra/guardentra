@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
-import { assertJourneyRun, PINNED_JOURNEY_SHA } from '../../lib/journeyGuard.mjs';
+import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
@@ -91,27 +91,30 @@ async function answerCurrent(page) {
   await choice.click();
 }
 
-test('J1 #124 staging journey on the pinned release', async ({ page, browser, target }) => {
+test('J1 #124 staging journey on the commit staging serves', async ({ page, browser, target }) => {
   test.setTimeout(20 * 60 * 1000);
   const steps = [];
   const mark = (id, status) => record(steps, id, status);
   let phase = '16a';
   let observedSha = null;
+  let expectedSha = null;
   let vendorContext;
   let aborted = false;
   try {
-    assertJourneyRun({
+    ({ expectedSha } = assertJourneyRun({
       target: process.env.E2E_TARGET,
       sha: process.env.E2E_EXPECT_SHA,
+      workflowSha: process.env.GITHUB_SHA,
+      ref: process.env.GITHUB_REF,
       mailTo: process.env.E2E_MAIL_TO,
-    });
+    }));
     if (!email || !password) {
       mark('1', 'FAIL');
     }
 
     const before = await health(page);
     observedSha = before.release.sourceSha || null;
-    if (before.status === 200 && observedSha === PINNED_JOURNEY_SHA && before.release.projectId === 'guardentra-staging') {
+    if (before.status === 200 && observedSha === expectedSha && before.release.projectId === 'guardentra-staging') {
       mark('16a', 'PASS');
     } else {
       mark('16a', 'FAIL');
@@ -279,7 +282,7 @@ test('J1 #124 staging journey on the pinned release', async ({ page, browser, ta
 
     phase = '16';
     const after = await health(page);
-    if (after.status === 200 && after.release?.sourceSha === PINNED_JOURNEY_SHA && after.release.projectId === 'guardentra-staging') {
+    if (after.status === 200 && after.release?.sourceSha === expectedSha && after.release.projectId === 'guardentra-staging') {
       mark('16', 'PASS');
     } else {
       mark('16', 'FAIL');
@@ -295,7 +298,7 @@ test('J1 #124 staging journey on the pinned release', async ({ page, browser, ta
     }
   }
 
-  const evidence = makeJourneyEvidence({ observedSha, workflowSha: process.env.GITHUB_SHA, steps, aborted });
+  const evidence = makeJourneyEvidence({ observedSha, expectedSha, workflowSha: process.env.GITHUB_SHA, steps, aborted });
   writeEvidence(evidence);
   // No raw Playwright error or URL should be printed from a signed-in journey.
   if (evidence.automatedChecks !== 'COMPLETE') {

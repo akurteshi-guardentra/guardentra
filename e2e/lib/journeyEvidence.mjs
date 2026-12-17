@@ -1,5 +1,3 @@
-import { PINNED_JOURNEY_SHA } from './journeyGuard.mjs';
-
 // Fixed labels and reasons are the only text allowed in public job evidence.
 export const JOURNEY_STEPS = Object.freeze({
   '16a': 'Pinned staging health before writes',
@@ -41,12 +39,13 @@ export function makeJourneyEvidence(input = {}) {
     return { id, name: JOURNEY_STEPS[id], status, detail: status === 'EXTERNAL' ? external[id] : '' };
   });
   const observedSha = hash(input.observedSha);
-  const localFailure = input.aborted === true || observedSha !== PINNED_JOURNEY_SHA ||
+  const expectedSha = hash(input.expectedSha);
+  const localFailure = input.aborted === true || !expectedSha || observedSha !== expectedSha ||
     steps.some((step) => step.status === 'FAIL' || step.status === 'NOT_RUN');
   return {
     issue: 124,
     workflowSha: hash(input.workflowSha),
-    pinnedSha: PINNED_JOURNEY_SHA,
+    pinnedSha: expectedSha,
     observedSha,
     aborted: input.aborted === true,
     automatedChecks: localFailure ? 'INCOMPLETE_OR_FAILED' : 'COMPLETE',
