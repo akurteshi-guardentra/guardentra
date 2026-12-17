@@ -208,21 +208,6 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     if ((await vendorPage.locator('input[type="file"]').count()) === 0) mark('9', 'PASS');
     else mark('9', 'FAIL');
 
-    phase = '10';
-    // The server refuses evidence validation while uploads are off.
-    if (!portalAuth) mark('10', 'FAIL');
-    const refused = await vendorPage.request.post('/api/portal/evidence-validate', {
-      data: { assessmentId, storagePath: `portal/${assessmentId}/e2e-not-uploaded.pdf` },
-      headers: { Authorization: portalAuth },
-      failOnStatusCode: false,
-    });
-    const refusedBody = await refused.json().catch(() => ({}));
-    if (refused.status() === 403 && refusedBody.code === 'UPLOADS_DISABLED') {
-      mark('10', 'PASS');
-    } else {
-      mark('10', 'FAIL');
-    }
-
     phase = '8';
     await vendorPage.reload();
     await startQuestionnaire(vendorPage);
@@ -246,6 +231,22 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     ]);
     if (submitted.status() === 200) mark('11', 'PASS');
     else mark('11', 'FAIL');
+
+    phase = '10';
+    // The server refuses evidence validation while uploads are off. The submit request
+    // above is the portal's first Bearer call, so its token is used here.
+    if (!portalAuth) mark('10', 'FAIL');
+    const refused = await vendorPage.request.post('/api/portal/evidence-validate', {
+      data: { assessmentId, storagePath: `portal/${assessmentId}/e2e-not-uploaded.pdf` },
+      headers: { Authorization: portalAuth },
+      failOnStatusCode: false,
+    });
+    const refusedBody = await refused.json().catch(() => ({}));
+    if (refused.status() === 403 && refusedBody.code === 'UPLOADS_DISABLED') {
+      mark('10', 'PASS');
+    } else {
+      mark('10', 'FAIL');
+    }
 
     phase = '12';
     await openReview(page, vendorName);

@@ -52,7 +52,7 @@ jobs:
   # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 cannot install browsers on
   # (first run 41689800988). Move both together when Playwright is upgraded.
   smoke:
-    if: github.event.inputs.suite != 'mail'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -103,7 +103,7 @@ jobs:
     # Staging only. A prod account needs a separate owner OK and a change to e2e/lib/targets.mjs.
     # Off until the owner sets repo variable E2E_REGRESSION_ENABLED=true and creates the environment,
     # so this workflow never creates the environment as a side effect.
-    if: (github.event.inputs.target || 'staging') == 'staging' && vars.E2E_REGRESSION_ENABLED == 'true'
+    if: (github.event.inputs.target || 'staging') == 'staging' && github.event.inputs.suite != 'journey' && vars.E2E_REGRESSION_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Holds E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD for one synthetic staging admin.

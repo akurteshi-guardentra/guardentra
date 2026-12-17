@@ -10,7 +10,7 @@ on:
     inputs:
       mail_to:
         description: 'One @guardentra.com address for the single assessment invite'
-        required: true
+        required: false
         type: string
 
 permissions:
@@ -55,7 +55,7 @@ jobs:
         env:
           E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
           E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
-          E2E_MAIL_TO: ${{ inputs.mail_to }}
+          E2E_MAIL_TO: ${{ inputs.mail_to || secrets.E2E_ADMIN_EMAIL }}
         run: npx playwright test --project=journey --retries=0
 
       - name: Evidence summary
