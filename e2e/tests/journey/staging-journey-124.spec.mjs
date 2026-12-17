@@ -91,6 +91,15 @@ async function describeStep2(page, totalVendors) {
     parts.push('headings=unreadable');
   }
   try {
+    const body = await page.locator('body').innerText();
+    parts.push(`bodyChars=${body.length}`);
+    parts.push(`spinners=${await page.locator('.animate-spin, [role="progressbar"]').count()}`);
+    parts.push(`loadingText=${/loading/i.test(body)}`);
+    parts.push(`rootChildren=${await page.locator('#root > *').count()}`);
+  } catch {
+    parts.push('body=unreadable');
+  }
+  try {
     const n = await totalVendors.count();
     parts.push(`totalVendors=${n ? JSON.stringify((await totalVendors.first().innerText()).slice(0, 12)) : 'missing'}`);
   } catch {
@@ -152,6 +161,15 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     mark('1', 'PASS');
 
     phase = '2';
+    const step2Signals = { pageErrors: [], consoleErrors: 0, failedRequests: 0 };
+    page.on('pageerror', (e) => {
+      // Error class and a Firebase-style code only; never the message text.
+      const code = /\(([a-z-]+\/[a-z-]+)\)/.exec(String(e?.message || ''))?.[1];
+      const name = /^[A-Za-z]{1,40}$/.test(String(e?.name || '')) ? e.name : 'Error';
+      step2Signals.pageErrors.push(code ? `${name}:${code}` : name);
+    });
+    page.on('console', (m) => { if (m.type() === 'error') step2Signals.consoleErrors += 1; });
+    page.on('requestfailed', () => { step2Signals.failedRequests += 1; });
     await page.goto('/vendors');
     // Settled: the vendor load finished (Total Vendors shows a number, not the loading dash).
     // A load that failed closed also settles, with 0, and is caught by the text checks below.
@@ -160,7 +178,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await expect(page.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible({ timeout: 45_000 });
       await expect(totalVendors).toHaveText(/^\d+$/, { timeout: 30_000 });
     } catch (err) {
-      console.log(`STEP 2 detail: ${await describeStep2(page, totalVendors)}`);
+      console.log(`STEP 2 detail: ${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} failedRequests=${step2Signals.failedRequests}`);
       throw err;
     }
     const notHosted = {
