@@ -94,10 +94,16 @@ export function deterministicVendorId(
   return `vendor_${identity.slice('mat_'.length, 'mat_'.length + 40)}`;
 }
 
+function keepExisting<T>(existing: unknown, incoming: T): T | string {
+  return typeof existing === 'string' && existing.trim() ? existing : incoming;
+}
+
 export async function createVendorWithDurableAudit(input: {
   db: Firestore;
   organizationId: string;
   actorId: string;
+  /** Role of the caller; restoring an archived vendor needs admin or owner, like archiving. */
+  actorRole?: string;
   ownerName: string;
   vendor: VendorCreateInput;
   nowIso?: string;
@@ -120,11 +126,107 @@ export async function createVendorWithDurableAudit(input: {
       if (String(existing.organizationId || '') !== organizationId) {
         throw new VendorMutationError(409, 'vendor_identity_conflict', 'Vendor identity conflict.');
       }
+      if (String(existing.status || '') === 'Archived') {
+        // Restoring reverses an archive and uses plan capacity, so it needs the
+        // same role as archiving (#226). Fail closed when the role is unknown.
+        const restoreRole = String(input.actorRole || '').trim().toLowerCase();
+        if (!['admin', 'owner'].includes(restoreRole)) {
+          throw new VendorMutationError(
+            403,
+            'vendor_restore_forbidden',
+            'Only an admin can restore an archived vendor.',
+          );
+        }
+        const org = orgSnap.data() || {};
+        const rawCount = org.vendorCount;
+        const countValid =
+          typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0;
+        if (!countValid) {
+          throw new VendorMutationError(
+            409,
+            'vendor_count_inconsistent',
+            'Organization vendorCount is missing or inconsistent. Repair the counter before restoring a vendor.',
+          );
+        }
+        const plan = getPlan(org.planId);
+        const cap = typeof org.vendorCap === 'number' ? org.vendorCap : plan.vendorCap;
+        if (rawCount >= cap) {
+          throw new VendorMutationError(
+            409,
+            'vendor_cap_reached',
+            `Vendor limit reached (${cap} on ${plan.name}). Upgrade your plan to add more vendors.`,
+          );
+        }
+
+        const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
+          eventId: materialAuditEventId([
+            organizationId,
+            'vendor.material-reactivate',
+            vendorId,
+            // A vendor can be restored more than once; each restore needs its own
+            // record. The Archived check above already makes retries a no-op.
+            nowIso,
+          ]),
+          tenantId: organizationId,
+          eventType: 'vendor.restored',
+          actorId,
+          actorType: 'user',
+          objectType: 'vendor',
+          objectId: vendorId,
+          createdAt: nowIso,
+          payload: {
+            source: vendor.source,
+            restoredFromArchive: true,
+            previousVendorCount: rawCount,
+            nextVendorCount: rawCount + 1,
+          },
+        });
+
+        tx.set(
+          vendorRef,
+          {
+            // Keep the archived vendor's own details; the request only fills blanks.
+            name: keepExisting(existing.name, vendor.name),
+            category: keepExisting(existing.category, vendor.category),
+            criticality: keepExisting(existing.criticality, vendor.criticality),
+            status: 'Active',
+            riskScore: typeof existing.riskScore === 'number' ? existing.riskScore : 0,
+            organizationId,
+            updatedAt: nowIso,
+            archivedAt: null,
+            archivedBy: null,
+            archiveReason: null,
+            ownerName: keepExisting(existing.ownerName, ownerName || 'Unassigned'),
+            primaryContactName: keepExisting(
+              existing.primaryContactName,
+              vendor.primaryContactName || null,
+            ),
+            primaryContactEmail: keepExisting(
+              existing.primaryContactEmail,
+              vendor.primaryContactEmail || null,
+            ),
+          },
+          { merge: true },
+        );
+        tx.set(orgRef, { vendorCount: rawCount + 1 }, { merge: true });
+        commitPreparedMaterialAuditIntent(tx, preparedAudit);
+        return { vendorId, deduplicated: false };
+      }
       return { vendorId, deduplicated: true };
     }
 
     const org = orgSnap.data() || {};
-    const count = typeof org.vendorCount === 'number' ? org.vendorCount : 0;
+    const rawCount = org.vendorCount;
+    const countValid =
+      typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0;
+    if (!countValid) {
+      throw new VendorMutationError(
+        409,
+        'vendor_count_inconsistent',
+        'Organization vendorCount is missing or inconsistent. Repair the counter before creating a vendor.',
+      );
+    }
+    const count = rawCount;
     const plan = getPlan(org.planId);
     const cap = typeof org.vendorCap === 'number' ? org.vendorCap : plan.vendorCap;
     if (count >= cap) {
@@ -269,7 +371,9 @@ export async function archiveVendorWithDurableAudit(input: {
     const nextCount = count - 1;
 
     const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
-      eventId: materialAuditEventId([organizationId, 'vendor.archived', vendorId]),
+      // A restored vendor can be archived again; each archive needs its own record.
+      // The Archived check above already makes retries a no-op.
+      eventId: materialAuditEventId([organizationId, 'vendor.archived', vendorId, nowIso]),
       tenantId: organizationId,
       eventType: 'vendor.archived',
       actorId,
@@ -310,6 +414,7 @@ export type VendorMutationDeps = {
   createVendor: (args: {
     organizationId: string;
     actorId: string;
+    actorRole?: string;
     ownerName: string;
     vendor: VendorCreateInput;
   }) => Promise<VendorCreateResult>;
@@ -406,6 +511,7 @@ export async function handleOrgVendorCreate(
       organizationId,
       actorId: decoded.uid,
       ownerName,
+      actorRole: role,
       vendor,
     });
     res.json({ ok: true, ...result });
