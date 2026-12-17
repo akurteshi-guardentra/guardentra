@@ -2,13 +2,26 @@
 
 Standalone running list of everything found-but-not-fixed while working through `docs/PRODUCT_ROADMAP_2026.md`'s sprints. Each item was discovered as a side effect of other work, deliberately not fixed at the time (out of scope, needs its own testing pass, or would have been scope creep), and should not be lost. Update this file whenever a new one is found or an existing one gets fixed — move fixed items to the "Resolved" section with the commit that fixed them rather than deleting the row.
 
-*Last updated: 2026-11-11 (KI#12: an unclaimed invite profile cannot read or write tenant data. The app unlocks only after the seat claim commits. Checkout still refuses a price outside the server catalog.)*
+*Last updated: 2026-12-17 (gap analysis of release candidate 5cc8f69: open items below are product and platform gaps tracked in GitHub issues, not new code defects).*
 
 ---
 
 ## Open
 
-None.
+These are known gaps in release candidate 5cc8f69, found in the 17 Dec 2026 gap analysis. Each links its tracking issue.
+
+| # | Gap | Tracking |
+|---|---|---|
+| 24 | Billing is not live: Stripe keys and prices are not set in any environment, and there is no customer portal, cancel or trial flow. | #144 |
+| 25 | The audit spine (immutable audit records, hash-chain verify, export) runs on staging but is off in production. Eight audit-integrity P0s remain open. | #74, #154–#168, #13, #14, #16 |
+| 26 | No automatic tamper detection: nothing runs the chain verification on a schedule or alerts on failure. | #15 |
+| 27 | Tenant data is in one region only; the region router and EU Terraform exist but no second Firebase project is live. | #12, #134 |
+| 28 | Production malware scanning of uploads is off, so production must stay in no-upload mode. | #73 |
+| 29 | guardentra.com mail authentication (SPF, DKIM, DMARC) is not complete, so invite mail may land in spam. | #221 |
+| 30 | No automatic post-release checks run against production; `src/tests/e2e.test.ts` and `src/tests/regression.test.ts` are placeholders; no browser tests cover signup, teammate invite, plan limits or checkout. | #124 |
+| 31 | Request validation is hand-written (no shared schema library) and the per-organization AI cap is not merged. | #291 |
+| 32 | 17 older modules are switched off by feature flag in `src/lib/featureFlags.ts` but still ship in the bundle. | — |
+| 33 | `TEST_PLAN.md` describes the old Risks/Policies modules and is out of date. | — |
 
 ## Resolved
 
