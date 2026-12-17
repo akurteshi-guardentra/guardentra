@@ -99,6 +99,18 @@ interface ComplianceFramework {
 
 const FALLBACK_FRAMEWORKS = currentPackDisplayNames();
 
+function reportTime(value: string | undefined): number {
+  const t = value ? new Date(value).getTime() : NaN;
+  return Number.isFinite(t) ? t : 0;
+}
+
+function formatReportDate(value: string | undefined, withTime: boolean): string {
+  const t = reportTime(value);
+  if (!t) return withTime ? 'on an unknown date' : 'Undated';
+  const d = new Date(t);
+  return withTime ? `on ${d.toLocaleString()}` : d.toLocaleDateString();
+}
+
 function resolveFrameworkSelection(current: string, options: string[]): string {
   if (options.includes(current)) return current;
   return options[0] || FALLBACK_FRAMEWORKS[0] || '';
@@ -138,6 +150,8 @@ function normalizeEvidenceGaps(raw: unknown, source: string): EvidenceGapItem[] 
 export function AuditReadiness() {
   const { profile, loading } = useAuth();
   const [assessments, setAssessments] = useState<AuditAssessment[]>([]);
+  const assessmentsRef = React.useRef<AuditAssessment[]>([]);
+  assessmentsRef.current = assessments;
   const [complianceFrameworks, setComplianceFrameworks] = useState<ComplianceFramework[]>([]);
   const [selectedFramework, setSelectedFramework] = useState(
     () => FALLBACK_FRAMEWORKS[0] || ''
@@ -147,6 +161,9 @@ export function AuditReadiness() {
   const [selectedAudit, setSelectedAudit] = useState<AuditAssessment | null>(null);
   const [scanError, setScanError] = useState('');
   const [scanNotice, setScanNotice] = useState('');
+  // Id of the report the last scan wrote, so the page opens it as soon as it arrives
+  // instead of leaving an older report on screen.
+  const pendingSelectId = React.useRef<string | null>(null);
   const [ticketState, setTicketState] = useState<Record<string, 'creating' | 'created' | 'error'>>({});
   // Tickets created from this page had nowhere to be viewed (docs/KNOWN_ISSUES.md #15).
   // `remediation` swaps the main panel for the org-wide list; `remediationKey` forces a
@@ -201,9 +218,18 @@ export function AuditReadiness() {
         snapshot.forEach((d) => {
           data.push({ id: d.id, ...d.data() } as AuditAssessment);
         });
-        data.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        // Reports with a missing or bad createdAt sort last instead of breaking the order.
+        data.sort((a, b) => reportTime(b.createdAt) - reportTime(a.createdAt));
         setAssessments(data);
         setSelectedAudit((prev) => {
+          const pending = pendingSelectId.current;
+          if (pending) {
+            const fresh = data.find((a) => a.id === pending);
+            if (fresh) {
+              pendingSelectId.current = null;
+              return fresh;
+            }
+          }
           if (prev && data.some((a) => a.id === prev.id)) {
             return data.find((a) => a.id === prev.id) || data[0] || null;
           }
@@ -345,7 +371,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
       }
 
       const { summary: _summary, ...stored } = report;
-      await addDoc(
+      const ref = await addDoc(
         collection(db, 'audit_readiness'),
         stripUndefined({
           ...stored,
@@ -372,6 +398,10 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
         } catch (e) {
           console.warn('Compliance progress sync skipped:', e);
         }
+      }
+      if (ref?.id) {
+        pendingSelectId.current = ref.id;
+        setSelectedAudit((prev) => assessmentsRef.current.find((a) => a.id === ref.id) || prev);
       }
       setMainView('audits');
       if (skipped.length) {
@@ -518,12 +548,12 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                   </span>
                 </div>
                 <h3 className="mb-1 text-sm font-bold text-white">
-                  {new Date(audit.createdAt).toLocaleDateString()} Assessment
+                  {formatReportDate(audit.createdAt, false)} Assessment
                 </h3>
                 <p className="font-mono text-[10px] text-slate-500">
                   Status:{' '}
                   <span className={audit.status === 'Ready' ? 'text-emerald-400' : 'text-amber-400'}>
-                    {audit.status}
+                    {audit.status || 'Unknown'}
                   </span>
                 </p>
                 {selectedAudit?.id === audit.id && (
@@ -588,7 +618,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     </div>
                   </div>
                   <p className="text-sm text-slate-500">
-                    Generated on {new Date(selectedAudit.createdAt).toLocaleString()} ·{' '}
+                    Generated {formatReportDate(selectedAudit.createdAt, true)} ·{' '}
                     {selectedAudit.source === 'assessments'
                       ? `computed from your vendor assessments${selectedAudit.aiNotes ? ', notes by AI' : ''}`
                       : 'older AI estimate (re-run the scan for an assessment-based report)'}
@@ -859,7 +889,7 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
     t === 'bad' ? 'text-rose-300' : t === 'warn' ? 'text-amber-300' : 'text-emerald-300';
   return (
     <div className="space-y-3 lg:col-span-2" data-testid="readiness-metrics">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {tiles.map((t) => (
           <div key={t.label} className="rounded-xl border border-white/5 bg-white/5 p-3">
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{t.label}</p>

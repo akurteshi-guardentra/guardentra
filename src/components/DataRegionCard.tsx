@@ -72,8 +72,8 @@ export function DataRegionCard() {
           Data region
         </CardTitle>
         <CardDescription>
-          Residency pin for future EU/US Firebase isolation. Dual projects are not live yet; the
-          field is immutable once set.
+          Your preferred data region. It is recorded once and cannot be changed afterwards. All
+          workspaces are currently hosted in the US; EU hosting is planned.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-6">
