@@ -118,6 +118,11 @@ Show 'P6' "mail queue $total docs (states from first $($docs.Count)) (oldest $($
 Show 'P6' ("APIs missing for the worker: " + ((@($need | Where-Object { -not $R.mailApis[$_] })) -join ', ')) 'INFO'
 Show 'P6' ("DNS: " + (($dns.GetEnumerator() | ForEach-Object { "$($_.Key)=$(if ($_.Value -eq 'none' -or @($_.Value).Count -eq 0) {'none'} else {'present'})" }) -join '  ')) 'INFO'
 
+# P7 Data recovery posture (read-only): PITR, delete protection, scheduled backups
+$sched = Get-Api "https://firestore.googleapis.com/v1/projects/$Proj/databases/(default)/backupSchedules"
+$R.dataRecovery = [ordered]@{ pitr = $db.pointInTimeRecoveryEnablement; versionRetention = $db.versionRetentionPeriod; deleteProtection = $db.deleteProtectionState; backupSchedules = @($sched.backupSchedules | ForEach-Object { "$(if ($_.dailyRecurrence) {'daily'} elseif ($_.weeklyRecurrence) {'weekly'} else {'?'}) retention=$($_.retention)" }) }
+Show 'P7' "data recovery: PITR=$($db.pointInTimeRecoveryEnablement) deleteProtection=$($db.deleteProtectionState) backupSchedules=$(($sched.backupSchedules | Where-Object { $_ } | Measure-Object).Count)" 'INFO'
+
 $file = Join-Path $outDir "preflight-$ReleaseSha.json"
 $R | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 $file
 Write-Host "`nSaved $file. Paste everything above (no secrets in it) into the thread."

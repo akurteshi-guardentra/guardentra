@@ -13,7 +13,20 @@ Candidate: `5306ea57d83232e13f979d62d7a367e5185ba983` (17 Dec, adds the #319 inv
 | 5 | Right after 4 | `.\03-DEPLOY-rules.ps1 -ReleaseSha <sha>` (Firestore + Storage rules from the same SHA) | rules |
 | 6 | ~5 min after 5 | Claude runs the read-only prod smoke (GitHub Actions, target prod, pinned SHA) | no |
 | 7 | After 6 passes | Check the Firebase console shows no mail extension installed, then `mail\03-ENABLE-prod-mail-worker.ps1 -ReleaseSha <sha>`; send ONE invite to your own address; `mail\04-READBACK-prod-mail.ps1` | starts email |
+| 8 | After 7 | **Owner launch check on guardentra.com** (covers the three checks Dot asked for on 17 Dec; staging automation covers them except the real inbox link): in your own test org, (a) open the invite from step 7 **from your inbox** and confirm the vendor portal opens for that assessment, shows the uploads-off notice and has no file picker; (b) answer and submit; (c) record an **Approved** decision; (d) sign out, sign in again, confirm the review still says Approved with your notes; (e) print the decision packet and confirm it says Approved. Tell Claude PASS/FAIL per letter. Keep the test org until a separate cleanup decision | test data in your own org |
 
 Rollback: `.\04-ROLLBACK.ps1 -ReleaseSha <sha>` (rules first, then the existing 5407219 build; `-RulesOnly` for rules alone).
 Email off: `mail\05-ROLLBACK-prod-mail-worker.ps1` (or delete the Workspace delegation entry for an instant stop).
 `01-KEEP-rollback-image.ps1` is not needed: policy `duet-keep-recovery-5407219` already keeps the 5407219 image (preflight P3 checks it).
+
+## Recovery plan (production)
+
+| Situation | Action | Time |
+|---|---|---|
+| App or rules misbehave after release | `.\04-ROLLBACK.ps1 -ReleaseSha <sha>`: Firestore + Storage rules back to the preflight rulesets (efdb7dee / 76913163), then the existing 5407219 build (kept by `duet-keep-recovery-5407219`; no rebuild). Pre-validated before it changes anything | ~5 min |
+| Only the rules are wrong | `.\04-ROLLBACK.ps1 -ReleaseSha <sha> -RulesOnly` | seconds |
+| Email misbehaves | `mail\05-ROLLBACK-prod-mail-worker.ps1` (worker off; queued mail waits), or delete the Workspace delegation entry for an instant stop | 1-3 min |
+| Data loss or corruption | Preflight P7 reports point-in-time recovery, delete protection and backup schedules for the prod database. If they are off, there is no restore point: turning them on is a separate owner decision (PITR and backups cost a little storage) | - |
+| Uploads must stay off | `system/uploads` missing = off; no code change or deploy turns it on (NO_UPLOAD_LAUNCH.md) | - |
+
+Staging evidence for the release gate: app-only rollback rehearsal 17 Dec (back to the previous app in 48 s, forward again in ~5 min, rules untouched); hosted journey on every candidate (#124).
