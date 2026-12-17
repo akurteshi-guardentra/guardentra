@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import React, { Suspense, lazy } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
@@ -173,5 +175,32 @@ describe('RouteErrorBoundary', () => {
     expect(screen.getByText('This view failed to load')).toBeTruthy();
     act(() => screen.getByText('go').click());
     expect(screen.getByText('page ok')).toBeTruthy();
+  });
+});
+
+describe('boundary wiring in the app (source contract)', () => {
+  const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '..', f), 'utf8');
+
+  it('wraps the lazy app shell in ShellBoundary, inside the Router, keyed by pathname', () => {
+    const src = read('App.tsx');
+    expect(src).toMatch(/resetKey=\{pathname\}/);
+    const router = src.indexOf('<Router>');
+    const shell = src.indexOf('<ShellBoundary>');
+    const suspense = src.indexOf('<Suspense', shell);
+    const routes = src.indexOf('<Routes>', shell);
+    expect(router).toBeGreaterThan(-1);
+    expect(shell).toBeGreaterThan(router);
+    expect(suspense).toBeGreaterThan(shell);
+    expect(routes).toBeGreaterThan(suspense);
+    expect(src.indexOf('</ShellBoundary>')).toBeGreaterThan(src.indexOf('</Suspense>'));
+  });
+
+  it('wraps the authenticated views in ViewBoundary keyed by pathname', () => {
+    const src = read('AppAuthenticated.tsx');
+    expect(src).toMatch(/<RouteErrorBoundary label="This view" resetKey=\{pathname\}>/);
+    const open = src.indexOf('<ViewBoundary>');
+    expect(open).toBeGreaterThan(-1);
+    expect(src.indexOf('<Suspense', open)).toBeGreaterThan(open);
+    expect(src.indexOf('</ViewBoundary>')).toBeGreaterThan(open);
   });
 });

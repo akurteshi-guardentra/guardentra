@@ -107,7 +107,9 @@
     if (opts && opts.reactHandles) return false;
     if (appRendered(doc)) return false;
     if (doc && doc.readyState === 'loading') {
-      doc.addEventListener('DOMContentLoaded', function () { showReloadNotice(doc); });
+      doc.addEventListener('DOMContentLoaded', function () {
+        if (!appRendered(doc)) showReloadNotice(doc);
+      });
     } else {
       showReloadNotice(doc);
     }
