@@ -122,8 +122,51 @@ describe('mail worker package preparation', () => {
     ]);
     expect(args.target).toBe('staging');
     expect(() => assertTarget(undefined, 'guardentra-staging')).toThrowError(PrepareError);
-    expect(() => assertTarget('production', 'guardentra-staging')).toThrowError(/WRONG_TARGET|Refuse target/);
+    expect(() => assertTarget('production', 'guardentra-staging')).toThrowError(/WRONG_PROJECT|Refuse project/);
     expect(() => assertTarget('staging', 'guardentra-prod')).toThrowError(/WRONG_PROJECT|Refuse project/);
+  });
+
+  it('pins each target to exactly one project and refuses legacy, demo and unknown targets', () => {
+    expect(() => assertTarget('staging', 'guardentra-staging')).not.toThrow();
+    expect(() => assertTarget('production', 'guardentra-prod')).not.toThrow();
+    expect(() => assertTarget('production', 'GUARDENTRA-PROD')).not.toThrow();
+    for (const project of ['guardentra-7f582', 'guardentra-prod-demo', 'guardentra-production', 'guardentra-prod2', '']) {
+      expect(() => assertTarget('production', project)).toThrowError(PrepareError);
+    }
+    expect(() => assertTarget('staging', 'guardentra-staging-demo')).toThrowError(/WRONG_PROJECT/);
+    for (const target of ['prod', 'legacy', 'dev', 'Production', 'toString', '__proto__']) {
+      expect(() => assertTarget(target, 'guardentra-prod')).toThrowError(/WRONG_TARGET/);
+    }
+  });
+
+  it('writes a production descriptor and receipt for guardentra-prod with the worker disabled', () => {
+    const dirs = tempDirs();
+    scratch.push(dirs.root);
+    const receipt = prepareMailWorkerPackage(baseOptions(dirs, {
+      target: 'production',
+      projectId: 'guardentra-prod',
+      provider: 'gmail_api',
+      gmailSender: 'admin@example.test',
+    }));
+    expect(receipt.target).toBe('production');
+    expect(receipt.projectId).toBe('guardentra-prod');
+    expect(receipt.mailWorkerEnabled).toBe(false);
+    expect(receipt.hashes.productionDescriptor).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(receipt.hashes).not.toHaveProperty('stagingDescriptor');
+    expect(fs.readdirSync(dirs.outDir).sort()).toEqual([
+      'firebase.json',
+      'index.cjs',
+      'package-lock.json',
+      'package.json',
+      'production.descriptor.json',
+    ]);
+    const descriptor = JSON.parse(fs.readFileSync(path.join(dirs.outDir, 'production.descriptor.json'), 'utf8'));
+    expect(descriptor.schema).toBe('guardentra.mail_worker_production_descriptor.v1');
+    expect(descriptor.target).toBe('production');
+    expect(descriptor.projectId).toBe('guardentra-prod');
+    expect(descriptor.params.MAIL_WORKER_ENABLED).toBe(false);
+    const firebaseJson = JSON.parse(fs.readFileSync(path.join(dirs.outDir, 'firebase.json'), 'utf8'));
+    expect(firebaseJson.functions[0].ignore).toContain('production.descriptor.json');
   });
 
   it('records unresolved runtime inputs instead of inventing values', () => {
@@ -204,11 +247,18 @@ describe('mail worker package preparation', () => {
       expect((error as InstanceType<typeof PrepareError>).code).toBe('MISSING_OUT_DIR');
     }
     try {
-      prepareMailWorkerPackage(baseOptions(dirs, { target: 'production' }));
+      prepareMailWorkerPackage(baseOptions(dirs, { target: 'legacy' }));
       expect.fail('expected PrepareError');
     } catch (error) {
       expect(error).toBeInstanceOf(PrepareError);
       expect((error as InstanceType<typeof PrepareError>).code).toBe('WRONG_TARGET');
+    }
+    try {
+      prepareMailWorkerPackage(baseOptions(dirs, { target: 'production' }));
+      expect.fail('expected PrepareError');
+    } catch (error) {
+      expect(error).toBeInstanceOf(PrepareError);
+      expect((error as InstanceType<typeof PrepareError>).code).toBe('WRONG_PROJECT');
     }
     expect(fs.existsSync(dirs.outDir)).toBe(false);
   });

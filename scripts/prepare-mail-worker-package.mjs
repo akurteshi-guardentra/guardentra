@@ -11,8 +11,8 @@
  * Usage:
  *   node scripts/prepare-mail-worker-package.mjs \
  *     --source-sha <40-char-sha> \
- *     --target staging \
- *     --project-id guardentra-staging \
+ *     --target staging|production \
+ *     --project-id guardentra-staging|guardentra-prod (pinned per target) \
  *     --out-dir <new-upload-context-dir> \
  *     --receipt <new-path-outside-out-dir>
  *
@@ -47,7 +47,13 @@ export const CODEBASE_NAME = 'guardentra-mail';
 export const BUNDLE_REL = path.join('dist', 'mail-worker', 'index.cjs');
 export const ALLOWED_TARGET = 'staging';
 export const STAGING_PROJECT_ID = 'guardentra-staging';
-export const FORBIDDEN_PROJECT_FRAGMENTS = ['prod', 'production', 'demo', '7f582'];
+export const PRODUCTION_PROJECT_ID = 'guardentra-prod';
+/** Each target is pinned to exactly one Firebase project. Anything else is refused. */
+export const TARGET_PROJECTS = Object.freeze({
+  staging: STAGING_PROJECT_ID,
+  production: PRODUCTION_PROJECT_ID,
+});
+export const FORBIDDEN_PROJECT_FRAGMENTS = ['demo', '7f582'];
 
 export const PROVIDERS = ['sendgrid', 'gmail_api'];
 const RUNTIME_INPUT_KEYS = {
@@ -147,30 +153,34 @@ function defaultGitRevParse(repoRoot) {
 
 export function assertTarget(target, projectId) {
   if (!target) {
-    throw new PrepareError('MISSING_TARGET', 'Require --target staging');
+    throw new PrepareError('MISSING_TARGET', 'Require --target staging|production');
   }
-  if (target !== ALLOWED_TARGET) {
+  if (!Object.prototype.hasOwnProperty.call(TARGET_PROJECTS, target)) {
     throw new PrepareError(
       'WRONG_TARGET',
-      `Refuse target "${target}"; only "${ALLOWED_TARGET}" is permitted for package preparation`,
+      `Refuse target "${target}"; only ${Object.keys(TARGET_PROJECTS).join(' or ')} is permitted for package preparation`,
     );
   }
+  const expected = TARGET_PROJECTS[target];
   if (!projectId) {
-    throw new PrepareError('MISSING_PROJECT_ID', 'Require --project-id for staging package');
+    throw new PrepareError('MISSING_PROJECT_ID', `Require --project-id for ${target} package`);
   }
   const normalized = String(projectId).toLowerCase();
-  if (normalized !== STAGING_PROJECT_ID) {
-    throw new PrepareError(
-      'WRONG_PROJECT',
-      `Refuse project "${projectId}"; staging package requires ${STAGING_PROJECT_ID}`,
-    );
-  }
   for (const fragment of FORBIDDEN_PROJECT_FRAGMENTS) {
-    if (fragment === 'staging') continue;
-    if (normalized.includes(fragment) && normalized !== STAGING_PROJECT_ID) {
-      throw new PrepareError('WRONG_PROJECT', `Refuse non-staging project fragment: ${fragment}`);
+    if (normalized.includes(fragment)) {
+      throw new PrepareError('WRONG_PROJECT', `Refuse project fragment: ${fragment}`);
     }
   }
+  if (normalized !== expected) {
+    throw new PrepareError(
+      'WRONG_PROJECT',
+      `Refuse project "${projectId}"; ${target} package requires ${expected}`,
+    );
+  }
+}
+
+export function descriptorFileName(target) {
+  return `${target}.descriptor.json`;
 }
 
 /**
@@ -630,7 +640,8 @@ function writePackageManifest({ name, engines, dependencies, main, overrides }) 
   )}\n`;
 }
 
-function writeStagingDescriptor({
+function writeTargetDescriptor({
+  target = ALLOWED_TARGET,
   provider = 'sendgrid',
   projectId,
   sourceSha,
@@ -641,8 +652,8 @@ function writeStagingDescriptor({
 }) {
   return `${JSON.stringify(
     {
-      schema: 'guardentra.mail_worker_staging_descriptor.v1',
-      target: ALLOWED_TARGET,
+      schema: `guardentra.mail_worker_${target}_descriptor.v1`,
+      target,
       projectId,
       codebase: CODEBASE_NAME,
       runtime: 'nodejs22',
@@ -651,7 +662,7 @@ function writeStagingDescriptor({
       sourceSha,
       mailWorkerEnabled: false,
       note:
-        'Staging-only descriptor for a separate Functions codebase. Not wired into root firebase.json. Do not deploy from this preparation alone.',
+        `${target === 'production' ? 'Production' : 'Staging'}-only descriptor (${projectId}) for a separate Functions codebase. Not wired into root firebase.json. Do not deploy from this preparation alone.`,
       firebase: {
         functions: [
           {
@@ -660,7 +671,7 @@ function writeStagingDescriptor({
             runtime: 'nodejs22',
             ignore: [
               'firebase.json',
-              'staging.descriptor.json',
+              descriptorFileName(target),
               '**/.*',
               '**/node_modules/**',
             ],
@@ -835,7 +846,10 @@ export function prepareMailWorkerPackage(options = {}) {
     fs.writeFileSync(path.join(canonicalOut, 'index.cjs'), bundleSource);
     fs.writeFileSync(path.join(canonicalOut, 'package.json'), packageJsonText);
 
-    const descriptorText = writeStagingDescriptor({
+    const descriptorName = descriptorFileName(options.target);
+    const descriptorKey = `${options.target}Descriptor`;
+    const descriptorText = writeTargetDescriptor({
+      target: options.target,
       provider,
       projectId: options.projectId,
       sourceSha,
@@ -844,7 +858,7 @@ export function prepareMailWorkerPackage(options = {}) {
       externalImports,
       dependencies,
     });
-    fs.writeFileSync(path.join(canonicalOut, 'staging.descriptor.json'), descriptorText);
+    fs.writeFileSync(path.join(canonicalOut, descriptorName), descriptorText);
     fs.writeFileSync(
       path.join(canonicalOut, 'firebase.json'),
       `${JSON.stringify(JSON.parse(descriptorText).firebase, null, 2)}\n`,
@@ -903,7 +917,7 @@ export function prepareMailWorkerPackage(options = {}) {
     const receipt = {
       schema: 'guardentra.mail_worker_package_receipt.v1',
       sourceSha,
-      target: ALLOWED_TARGET,
+      target: options.target,
       provider,
       projectId: options.projectId,
       codebase: CODEBASE_NAME,
@@ -933,7 +947,7 @@ export function prepareMailWorkerPackage(options = {}) {
         bundle: path.join(canonicalOut, 'index.cjs'),
         packageJson: path.join(canonicalOut, 'package.json'),
         packageLock: path.join(canonicalOut, 'package-lock.json'),
-        stagingDescriptor: path.join(canonicalOut, 'staging.descriptor.json'),
+        [descriptorKey]: path.join(canonicalOut, descriptorName),
         firebaseJson: path.join(canonicalOut, 'firebase.json'),
         receipt: canonicalReceipt,
       },
@@ -941,7 +955,7 @@ export function prepareMailWorkerPackage(options = {}) {
         bundle: sha256File(path.join(canonicalOut, 'index.cjs')),
         packageJson: sha256Text(packageJsonText),
         packageLock: sha256File(path.join(canonicalOut, 'package-lock.json')),
-        stagingDescriptor: sha256Text(descriptorText),
+        [descriptorKey]: sha256Text(descriptorText),
       },
       smoke,
       exclusions:
