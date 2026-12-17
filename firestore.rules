@@ -584,12 +584,14 @@ service cloud.firestore {
     }
 
     // While uploads are off, a client cannot attach file references to an
-    // assessment. It may leave evidenceByQuestion unchanged or clear it to an
-    // empty map. The cheap checks run first, so the switch is only read when
-    // the evidence map actually changes to something non-empty.
+    // assessment, and cannot clear or drop stored ones: a quarantined, failed,
+    // pending or unreadable entry must keep blocking Approve. An empty map is
+    // accepted only where nothing is stored. The cheap checks run first, so the
+    // switch is only read when stored evidence would really change.
     function evidenceReferencesAllowed() {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['evidenceByQuestion'])
-        || request.resource.data.get('evidenceByQuestion', {}).size() == 0
+        || (resource.data.get('evidenceByQuestion', {}).size() == 0
+          && request.resource.data.get('evidenceByQuestion', {}).size() == 0)
         || uploadsEnabled();
     }
 
