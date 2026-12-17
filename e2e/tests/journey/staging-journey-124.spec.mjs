@@ -85,7 +85,7 @@ async function describeStep2(page, totalVendors) {
   try {
     const headings = await page.locator('h1, h2').allInnerTexts();
     // Fixed UI labels only; anything else (for example a greeting with a name) prints as <other>.
-    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load)$/;
+    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load|GuardEntra failed to load)$/;
     parts.push(`headings=${JSON.stringify(headings.slice(0, 5).map((h) => (known.test(h.trim()) ? h.trim() : '<other>')))}`);
   } catch {
     parts.push('headings=unreadable');
@@ -168,8 +168,44 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       const name = /^[A-Za-z]{1,40}$/.test(String(e?.name || '')) ? e.name : 'Error';
       step2Signals.pageErrors.push(code ? `${name}:${code}` : name);
     });
-    page.on('console', (m) => { if (m.type() === 'error') step2Signals.consoleErrors += 1; });
-    page.on('requestfailed', () => { step2Signals.failedRequests += 1; });
+    // Redacted classes only: which kind of load failure, and which hashed /assets file.
+    step2Signals.consoleKinds = [];
+    step2Signals.assetFailures = [];
+    const kindOf = (text) => {
+      const t = String(text || '');
+      if (/does not provide an export named|ambiguous indirect export|Importing binding name|import not found/i.test(t)) return 'export-mismatch';
+      if (/MIME type/i.test(t)) return 'mime';
+      if (/dynamically imported module|Importing a module script failed/i.test(t)) return 'dynamic-import';
+      if (/Unexpected token/i.test(t) && !/JSON/i.test(t)) return 'unexpected-token';
+      if (/Failed to load resource/i.test(t)) return 'resource';
+      if (/JSON/i.test(t)) return 'json';
+      return 'other';
+    };
+    const assetPath = (url) => {
+      try {
+        const p = new URL(url).pathname;
+        return /^\/assets\/[\w.-]+$/.test(p) || p === '/boot-recovery.js' ? p : null;
+      } catch {
+        return null;
+      }
+    };
+    page.on('console', (m) => {
+      if (m.type() !== 'error') return;
+      step2Signals.consoleErrors += 1;
+      step2Signals.consoleKinds.push(kindOf(m.text()));
+    });
+    page.on('requestfailed', (r) => {
+      step2Signals.failedRequests += 1;
+      const a = assetPath(r.url());
+      if (a) step2Signals.assetFailures.push(`${a}:failed`);
+    });
+    page.on('response', (r) => {
+      const a = assetPath(r.url());
+      if (a && r.status() >= 400) step2Signals.assetFailures.push(`${a}:${r.status()}`);
+    });
+    page.on('framenavigated', (f) => {
+      if (f === page.mainFrame()) step2Signals.navigations = (step2Signals.navigations || 0) + 1;
+    });
     await page.goto('/vendors');
     // Settled: the vendor load finished (Total Vendors shows a number, not the loading dash).
     // A load that failed closed also settles, with 0, and is caught by the text checks below.
@@ -178,7 +214,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await expect(page.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible({ timeout: 45_000 });
       await expect(totalVendors).toHaveText(/^\d+$/, { timeout: 30_000 });
     } catch (err) {
-      console.log(`STEP 2 detail: ${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} failedRequests=${step2Signals.failedRequests}`);
+      console.log(`STEP 2 detail: ${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} consoleKinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} failedRequests=${step2Signals.failedRequests} assetFailures=${JSON.stringify(step2Signals.assetFailures.slice(0, 8))} navigations=${step2Signals.navigations || 0} chunkReloadClaimed=${await page.evaluate(() => { try { return Boolean(sessionStorage.getItem('guardentra_chunk_reload_at')); } catch { return 'unknown'; } }).catch(() => 'unreadable')}`);
       throw err;
     }
     const notHosted = {

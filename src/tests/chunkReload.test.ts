@@ -30,6 +30,22 @@ describe('isChunkLoadError', () => {
       expect(isChunkLoadError(new TypeError(msg)), msg).toBe(true);
     }
     expect(isChunkLoadError({ name: 'ChunkLoadError', message: '' })).toBe(true);
+    // Version skew between revisions during a rollout (Chrome, Firefox, Safari).
+    for (const msg of [
+      "The requested module '/assets/firebase-abc.js' does not provide an export named 't'",
+      'ambiguous indirect export: t',
+      "Importing binding name 't' is not found.",
+      'import not found: t',
+    ]) {
+      expect(isChunkLoadError(new SyntaxError(msg)), msg).toBe(true);
+    }
+    expect(isChunkLoadError(new SyntaxError("Unexpected token '<'"))).toBe(true);
+  });
+
+  it('does not treat JSON or regex syntax errors as stale chunks', () => {
+    expect(isChunkLoadError(new SyntaxError('Unexpected token \'<\', "<!doctype "... is not valid JSON'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('Unexpected end of JSON input'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('Invalid regular expression: /(/: Unterminated group'))).toBe(false);
   });
 
   it('does not match ordinary errors (no reload for app bugs or API failures)', () => {
@@ -222,12 +238,16 @@ describe('public/boot-recovery.js', () => {
       'Importing a module script failed.',
       'Unable to preload CSS for /assets/a.css',
       'Loading chunk 3 failed.',
+      "The requested module '/assets/a.js' does not provide an export named 'x'",
       'Failed to fetch',
       'permission-denied',
       'Missing Firebase Web API key',
+      "Unexpected token '<'",
+      'Unexpected end of JSON input',
     ]) {
-      const e = new TypeError(msg);
-      expect(api.isChunkLoadError(e), msg).toBe(isChunkLoadError(e));
+      for (const e of [new TypeError(msg), new SyntaxError(msg)]) {
+        expect(api.isChunkLoadError(e), `${e.name}: ${msg}`).toBe(isChunkLoadError(e));
+      }
     }
   });
 
