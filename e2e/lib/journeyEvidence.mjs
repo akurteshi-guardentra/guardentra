@@ -10,9 +10,9 @@ export const JOURNEY_STEPS = Object.freeze({
   '5': 'One assessment invitation queued',
   '6': 'Mail provider acceptance and inbox receipt',
   '7': 'Received-link correlation and isolated vendor entry',
-  '8': 'Draft answer and evidence still visible after reload',
-  '9': 'Clean verdict for the uploaded evidence',
-  '10': 'Quarantine verdict for the uploaded scanner fixture',
+  '8': 'Draft answer still selected after reload',
+  '9': 'Uploads off: notice shown and no file picker in the portal',
+  '10': 'Uploads off: server refuses evidence validation',
   '11': 'Vendor submission accepted',
   '12': 'Bounded conditional decision recorded',
   '13': 'Final decision packet printed to PDF in browser',
@@ -24,8 +24,6 @@ const stepOrder = ['16a', ...Array.from({ length: 16 }, (_, i) => String(i + 1))
 const external = Object.freeze({
   '6': 'Queue accepted; provider and recipient proof must be correlated privately.',
   '7': 'Vendor browser entered separately; received invitation link must be matched privately.',
-  '9': 'Clean displayed; match stored verdict to this upload generation before teardown.',
-  '10': 'Quarantine displayed; match stored verdict to this upload generation before teardown.',
   '14': 'Match the current synthetic events to the durable audit chain independently.',
 });
 const hash = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value) ? value : null;

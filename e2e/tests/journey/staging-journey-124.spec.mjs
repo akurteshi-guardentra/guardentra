@@ -2,7 +2,8 @@
  * #124 staging journey, manual dispatch only.
  * One synthetic vendor, one assessment invite to E2E_MAIL_TO (@guardentra.com).
  * Writes on staging. Does not deploy, does not touch production, and does not delete
- * existing rows. Hosted mail, scanner and audit confirmations require private readback.
+ * existing rows. No-upload launch: no file is uploaded; the portal must show the uploads-off notice.
+ * Hosted mail and audit confirmations require private readback.
  * Public output is limited to fixed labels, states and commit SHAs.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -10,7 +11,6 @@ import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun, PINNED_JOURNEY_SHA } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
-import { cleanPdfBytes, eicarPdfBytes } from '../../lib/journeyFixtures.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -89,17 +89,6 @@ async function answerCurrent(page) {
   const choice = panel.locator('.grid button').first();
   await expect(choice).toBeVisible();
   await choice.click();
-}
-
-async function upload(page, name, bytes) {
-  await page.locator('input[type="file"]').setInputFiles({
-    name,
-    mimeType: 'application/pdf',
-    buffer: bytes,
-  });
-  const row = page.getByRole('button', { name, exact: true }).locator('..');
-  await expect(row).toBeVisible({ timeout: 60_000 });
-  return row;
 }
 
 test('J1 #124 staging journey on the pinned release', async ({ page, browser, target }) => {
@@ -196,6 +185,11 @@ test('J1 #124 staging journey on the pinned release', async ({ page, browser, ta
     phase = '7';
     vendorContext = await browser.newContext({ baseURL: target.baseURL });
     const vendorPage = await vendorContext.newPage();
+    let portalAuth = '';
+    vendorPage.on('request', (request) => {
+      const auth = request.headers().authorization || '';
+      if (request.url().includes('/api/portal/') && /^Bearer \S+$/.test(auth)) portalAuth = auth;
+    });
     // Same path as the mail template. Actual inbox/link proof is kept outside public Actions.
     await vendorPage.goto(`/portal/${encodeURIComponent(assessmentId)}`);
     await startQuestionnaire(vendorPage);
@@ -204,21 +198,33 @@ test('J1 #124 staging journey on the pinned release', async ({ page, browser, ta
     phase = '8';
     await answerCurrent(vendorPage);
     await vendorPage.getByRole('button', { name: 'Save Draft', exact: true }).click();
-    phase = '9';
-    const cleanRow = await upload(vendorPage, 'clean-evidence.pdf', cleanPdfBytes());
-    await expect(cleanRow).toContainText('Authoritative clean', { timeout: 180_000 });
-    mark('9', 'EXTERNAL');
-    phase = '10';
-    const eicarRow = await upload(vendorPage, 'eicar-evidence.pdf', eicarPdfBytes());
-    await expect(eicarRow).toContainText('Quarantined', { timeout: 180_000 });
-    mark('10', 'EXTERNAL');
-    phase = '8';
 
+    phase = '9';
+    // Uploads off: the portal shows the notice and no file picker.
+    await expect(vendorPage.getByTestId('portal-uploads-off')).toBeVisible({ timeout: 30_000 });
+    if ((await vendorPage.locator('input[type="file"]').count()) === 0) mark('9', 'PASS');
+    else mark('9', 'FAIL');
+
+    phase = '10';
+    // The server refuses evidence validation while uploads are off.
+    if (!portalAuth) mark('10', 'FAIL');
+    const refused = await vendorPage.request.post('/api/portal/evidence-validate', {
+      data: { assessmentId, storagePath: `portal/${assessmentId}/e2e-not-uploaded.pdf` },
+      headers: { Authorization: portalAuth },
+      failOnStatusCode: false,
+    });
+    const refusedBody = await refused.json().catch(() => ({}));
+    if (refused.status() === 403 && refusedBody.code === 'UPLOADS_DISABLED') {
+      mark('10', 'PASS');
+    } else {
+      mark('10', 'FAIL');
+    }
+
+    phase = '8';
     await vendorPage.reload();
     await startQuestionnaire(vendorPage);
     const panel = questionPanel(vendorPage);
     await expect(panel.locator('.grid button.border-primary')).toHaveCount(1);
-    await expect(vendorPage.getByText('clean-evidence.pdf')).toBeVisible();
     mark('8', 'PASS');
 
     phase = '11';

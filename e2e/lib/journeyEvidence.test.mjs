@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeJourneyEvidence } from './journeyEvidence.mjs';
 import { PINNED_JOURNEY_SHA } from './journeyGuard.mjs';
 
-const external = new Set(['6', '7', '9', '10', '14']);
+const external = new Set(['6', '7', '14']);
 const full = () => ({
   observedSha: PINNED_JOURNEY_SHA,
   workflowSha: 'b'.repeat(40),

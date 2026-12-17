@@ -186,7 +186,7 @@ jobs:
         working-directory: e2e
     env:
       E2E_TARGET: staging
-      E2E_EXPECT_SHA: 36c80b5210e64a8a04fc1f9e8be5abc9e6a3fa53
+      E2E_EXPECT_SHA: a33f3036e4b1314e01a1249c7fca759e775a23b5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -209,7 +209,7 @@ jobs:
         env:
           E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
           E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
-          E2E_MAIL_TO: ${{ inputs.mail_to }}
+          E2E_MAIL_TO: ${{ inputs.mail_to || secrets.E2E_ADMIN_EMAIL }}
         run: npx playwright test --project=journey --retries=0
 
       - name: Evidence summary

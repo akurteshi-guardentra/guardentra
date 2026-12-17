@@ -1,6 +1,6 @@
 /** Guards for the #124 staging journey. Staging only, one pinned SHA, one company mailbox. */
 
-export const PINNED_JOURNEY_SHA = '36c80b5210e64a8a04fc1f9e8be5abc9e6a3fa53';
+export const PINNED_JOURNEY_SHA = 'a33f3036e4b1314e01a1249c7fca759e775a23b5';
 
 const MAILBOX = /^[^\s@<>]+@guardentra\.com$/i;
 
