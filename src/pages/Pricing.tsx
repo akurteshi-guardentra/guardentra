@@ -150,14 +150,14 @@ export function Pricing() {
           <div key={plan.id} className="relative">
             {plan.popular && (
               <div className="absolute -top-4 left-0 right-0 flex justify-center z-10">
-                <span className="bg-gradient-to-r from-indigo-500 to-purple-500 text-white text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1 shadow-[0_0_15px_rgba(99,102,241,0.5)]">
+                <span className="bg-gradient-to-r from-blue-500 to-emerald-500 text-white text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1 shadow-[0_0_15px_rgba(37,99,235,0.5)]">
                   <Sparkles className="h-3 w-3" /> Most Popular
                 </span>
               </div>
             )}
-            <Card className={`h-full flex flex-col relative overflow-hidden ${plan.popular ? 'border-indigo-500/50 shadow-[0_0_30px_rgba(99,102,241,0.15)] bg-indigo-950/20' : ''}`}>
+            <Card className={`h-full flex flex-col relative overflow-hidden ${plan.popular ? 'border-blue-500/50 shadow-[0_0_30px_rgba(37,99,235,0.15)] bg-blue-950/20' : ''}`}>
               {plan.popular && (
-                <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-3xl -mr-16 -mt-16 pointer-events-none" />
+                <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl -mr-16 -mt-16 pointer-events-none" />
               )}
               <CardHeader>
                 <CardTitle className="text-xl text-white">{plan.name}</CardTitle>
@@ -176,7 +176,7 @@ export function Pricing() {
                 <ul className="space-y-3">
                   {plan.features.map((feature, i) => (
                     <li key={i} className="flex items-start gap-3 text-sm text-slate-300">
-                      <CheckCircle2 className="h-5 w-5 text-primary shrink-0" />
+                      <CheckCircle2 className="h-5 w-5 text-primary-text shrink-0" />
                       <span>{feature}</span>
                     </li>
                   ))}

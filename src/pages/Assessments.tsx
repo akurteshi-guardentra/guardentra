@@ -684,7 +684,7 @@ export function Assessments() {
     { label: 'Active Assessments', value: activeCount, tone: 'mb-2 border-blue-500/20 bg-blue-500/10 text-blue-400' },
     { label: 'Avg Completion', value: `${avgCompletion}%`, tone: 'mb-2 border-emerald-500/20 bg-emerald-500/10 text-emerald-400' },
     { label: 'Overdue', value: overdueCount, tone: 'mb-2 border-amber-500/20 bg-amber-500/10 text-amber-400' },
-    { label: 'Linked Vendors', value: vendorOptions.length, tone: 'mb-2 border-purple-500/20 bg-purple-500/10 text-purple-400' },
+    { label: 'Linked Vendors', value: vendorOptions.length, tone: 'mb-2 border-emerald-500/20 bg-emerald-500/10 text-emerald-400' },
   ];
 
   return (
@@ -709,7 +709,7 @@ export function Assessments() {
               .map((n) => `${n.pinnedPackId} → ${n.current.packId}`)
               .join(' · ')}
             . Existing assessments keep their stamped version. Review and pin defaults in{' '}
-            <Link to="/settings" className="text-primary underline-offset-2 hover:underline">
+            <Link to="/settings" className="text-primary-text underline-offset-2 hover:underline">
               Settings
             </Link>
             .
@@ -722,8 +722,9 @@ export function Assessments() {
 
         <PageBand>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-400">
+            <label className="inline-flex items-center gap-2 text-sm text-slate-300">
               <input
+                className="h-4 w-4 accent-blue-500"
                 type="checkbox"
                 checked={openConditionsOnly}
                 onChange={(e) => {
@@ -736,7 +737,7 @@ export function Assessments() {
               />
               Open conditions only (conditional / remediate)
             </label>
-            <Link to="/settings" className="text-xs text-primary hover:underline">
+            <Link to="/settings" className="text-xs text-primary-text hover:underline">
               Verify audit chain (Settings)
             </Link>
           </div>
@@ -786,7 +787,7 @@ export function Assessments() {
                 className="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-slate-900 px-6 py-5"
                 onClick={(e) => e.stopPropagation()}
               >
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                <Loader2 className="h-8 w-8 animate-spin text-primary-text" />
                 <p className="text-sm text-slate-300">Opening review…</p>
                 <button
                   type="button"

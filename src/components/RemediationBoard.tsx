@@ -149,7 +149,7 @@ export function RemediationBoard({
                 className={cn(
                   'rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-widest transition-colors',
                   statusFilter === f
-                    ? 'border-primary/40 bg-primary/20 text-primary'
+                    ? 'border-primary/40 bg-primary/20 text-primary-text'
                     : 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
                 )}
               >

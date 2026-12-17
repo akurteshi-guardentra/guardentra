@@ -313,7 +313,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
     return (
       <div className="space-y-4 p-8">
         <p className="text-rose-400">{error || 'Vendor not found.'}</p>
-        <Link to="/vendors" className="text-primary hover:underline">Back to vendors</Link>
+        <Link to="/vendors" className="text-primary-text hover:underline">Back to vendors</Link>
       </div>
     );
   }
@@ -412,7 +412,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
       <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-medium text-white">
-            <Sparkles className="h-4 w-4 text-primary" />
+            <Sparkles className="h-4 w-4 text-primary-text" />
             AI Risk Narrative
           </div>
           <Button
@@ -498,7 +498,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
               >
                 <button
                   type="button"
-                  className="truncate text-left text-slate-200 hover:text-primary"
+                  className="truncate text-left text-slate-200 hover:text-primary-text"
                   onClick={() => {
                     if (!profile?.organizationId || !vendor) return;
                     void fetchOrgAttachmentDownloadUrl({

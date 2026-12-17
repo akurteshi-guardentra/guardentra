@@ -91,7 +91,7 @@ export function ContractNegotiator() {
            <Button 
              variant="ghost" 
              onClick={() => setShowHistory(!showHistory)}
-             className={cn("text-slate-500 hover:text-white bg-white/[0.03]", showHistory && "bg-primary/20 text-primary")}
+             className={cn("text-slate-500 hover:text-white bg-white/[0.03]", showHistory && "bg-primary/20 text-primary-text")}
            >
               <History className="h-4 w-4 mr-2" />
               History
@@ -150,7 +150,7 @@ export function ContractNegotiator() {
               <Card className="bg-slate-900/40 border-white/5 h-full flex flex-col">
                 <CardHeader className="flex flex-row items-center justify-between">
                     <div className="flex items-center gap-2">
-                        <FileText className="h-4 w-4 text-primary" />
+                        <FileText className="h-4 w-4 text-primary-text" />
                         <CardTitle className="text-sm font-bold uppercase tracking-widest text-slate-500">Contract Snippet</CardTitle>
                     </div>
                 </CardHeader>

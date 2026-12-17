@@ -75,7 +75,7 @@ function TeamMembersCard() {
     <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="text-lg flex items-center gap-2">
-          <Users className="h-5 w-5 text-primary" />
+          <Users className="h-5 w-5 text-primary-text" />
           Team Members
         </CardTitle>
         <CardDescription>
@@ -161,7 +161,7 @@ export function Settings() {
     <div className="mx-auto max-w-5xl space-y-8 animate-in fade-in duration-700">
       <div>
         <h1 className="text-4xl font-bold text-white tracking-tight font-display mb-2 flex items-center gap-3">
-          <SettingsIcon className="h-10 w-10 text-primary" />
+          <SettingsIcon className="h-10 w-10 text-primary-text" />
           Settings
         </h1>
         <p className="text-slate-400 text-lg">
@@ -180,7 +180,7 @@ export function Settings() {
         <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
           <CardHeader className="border-b border-white/5">
             <CardTitle className="text-lg flex items-center gap-2">
-              <Mail className="h-5 w-5 text-primary" />
+              <Mail className="h-5 w-5 text-primary-text" />
               Product support
             </CardTitle>
             <CardDescription>Questions about Guardentra, billing, or your workspace.</CardDescription>
@@ -190,7 +190,7 @@ export function Settings() {
               Email us at{' '}
               <a
                 href={SUPPORT_MAILTO}
-                className="font-medium text-primary underline-offset-2 hover:underline"
+                className="font-medium text-primary-text underline-offset-2 hover:underline"
               >
                 {SUPPORT_EMAIL}
               </a>

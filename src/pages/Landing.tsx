@@ -36,17 +36,17 @@ export function Landing() {
   }, [navigate]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white overflow-hidden selection:bg-indigo-500/30">
+    <div className="min-h-screen bg-slate-950 text-white overflow-hidden selection:bg-blue-500/30">
       <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-indigo-600/10 rounded-full blur-[120px]" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-purple-600/10 rounded-full blur-[120px]" />
+        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-600/10 rounded-full blur-[120px]" />
+        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-emerald-600/10 rounded-full blur-[120px]" />
         <div className="absolute inset-0 opacity-[0.035] bg-[repeating-linear-gradient(0deg,transparent,transparent_2px,rgba(255,255,255,0.4)_2px,rgba(255,255,255,0.4)_3px)]" />
       </div>
 
       <header className="relative z-50 container mx-auto px-6 py-8 flex justify-between items-center bg-transparent">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-indigo-500/20 rounded-lg border border-indigo-500/30">
-            <Shield className="h-6 w-6 text-indigo-400 shadow-[0_0_15px_rgba(129,140,248,0.5)]" />
+          <div className="p-2 bg-blue-500/20 rounded-lg border border-blue-500/30">
+            <Shield className="h-6 w-6 text-blue-400 shadow-[0_0_15px_rgba(129,140,248,0.5)]" />
           </div>
           <span className="text-2xl font-bold font-display tracking-tight">Guardentra</span>
         </div>
@@ -68,7 +68,7 @@ export function Landing() {
             </Button>
           </Link>
           <Link to="/login">
-            <Button className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 h-12 border-glow rounded-xl font-bold shadow-lg shadow-indigo-600/20">
+            <Button className="bg-blue-600 hover:bg-blue-500 text-white px-8 h-12 border-glow rounded-xl font-bold shadow-lg shadow-blue-600/20">
               Request Demo
             </Button>
           </Link>
@@ -78,14 +78,14 @@ export function Landing() {
       <main className="relative z-10 pt-24 pb-32">
         <section className="container mx-auto px-6 text-center">
           <div className="animate-landing-fade">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-[10px] font-bold uppercase tracking-[0.3em] mb-10 shadow-[0_0_20px_rgba(99,102,241,0.1)]">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-[10px] font-bold uppercase tracking-[0.3em] mb-10 shadow-[0_0_20px_rgba(37,99,235,0.1)]">
               <Zap className="h-3.5 w-3.5 fill-current animate-pulse" />
               The Sovereign GRC Layer for Insurance
             </div>
             <h1 className="text-7xl md:text-[7rem] font-bold font-display tracking-tighter mb-8 leading-[0.85] text-white">
               Risk <span className="text-slate-500">is the business.</span>
               <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-purple-300 to-indigo-300 animate-gradient-x">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-300 via-emerald-300 to-blue-300 animate-gradient-x">
                 Control it with AI.
               </span>
             </h1>
@@ -95,7 +95,7 @@ export function Landing() {
             </p>
             <div className="flex flex-col sm:flex-row justify-center items-center gap-6">
               <Link to="/login">
-                <Button className="h-20 px-12 text-xl bg-indigo-600 text-white hover:bg-indigo-500 rounded-3xl font-bold border-glow shadow-2xl shadow-indigo-600/30 group">
+                <Button className="h-20 px-12 text-xl bg-blue-600 text-white hover:bg-blue-500 rounded-3xl font-bold border-glow shadow-2xl shadow-blue-600/30 group">
                   Deploy Instance
                   <ArrowRight className="h-6 w-6 ml-3 group-hover:translate-x-2 transition-transform" />
                 </Button>
@@ -129,7 +129,7 @@ export function Landing() {
           </div>
 
           <div className="mt-32 relative max-w-6xl mx-auto">
-            <div className="absolute inset-0 bg-indigo-500/20 blur-[150px] pointer-events-none rounded-full scale-75" />
+            <div className="absolute inset-0 bg-blue-500/20 blur-[150px] pointer-events-none rounded-full scale-75" />
             <div className="glass-panel border-white/10 rounded-[3rem] p-6 pb-0 overflow-hidden shadow-[0_0_100px_rgba(0,0,0,0.5)]">
               <div className="flex items-center gap-2 mb-6 px-4">
                 <div className="w-3 h-3 rounded-full bg-rose-500/50" />
@@ -153,7 +153,7 @@ export function Landing() {
         <section id="solutions" className="container mx-auto px-6 py-40">
           <div className="text-center mb-24">
             <h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
-              Built for the <span className="text-indigo-400">Sovereign Insurer</span>
+              Built for the <span className="text-blue-400">Sovereign Insurer</span>
             </h2>
             <p className="text-slate-500 max-w-2xl mx-auto text-lg leading-relaxed">
               Generic GRC tools fail in highly regulated environments. Guardentra was built from the ground up to handle
@@ -178,7 +178,7 @@ export function Landing() {
                 },
               ].map((item, i) => (
                 <div key={i} className="flex gap-6 group">
-                  <div className="flex-shrink-0 w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center group-hover:bg-indigo-500 group-hover:text-white transition-all duration-500">
+                  <div className="flex-shrink-0 w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center group-hover:bg-blue-500 group-hover:text-white transition-all duration-500">
                     <CheckCircle2 className="h-6 w-6" />
                   </div>
                   <div>
@@ -190,10 +190,10 @@ export function Landing() {
             </div>
             <div className="glass-panel p-10 rounded-[3rem] border-white/10 relative overflow-hidden group">
               <div className="absolute top-0 right-0 p-8 opacity-5 group-hover:opacity-10 transition-opacity">
-                <Scale className="h-48 w-48 text-indigo-400" />
+                <Scale className="h-48 w-48 text-blue-400" />
               </div>
               <div className="relative z-10">
-                <div className="text-indigo-400 font-mono text-xs mb-4">RELIANCE REPORT // Q2 2026</div>
+                <div className="text-blue-400 font-mono text-xs mb-4">RELIANCE REPORT // Q2 2026</div>
                 <h3 className="text-2xl font-bold mb-6">
                   &quot;Guardentra has transformed our audit cycle from a 6-month manual grind to a continuous,
                   board-ready dashboard.&quot;
@@ -202,7 +202,7 @@ export function Landing() {
                   <div className="w-12 h-12 rounded-xl bg-slate-800" />
                   <div>
                     <div className="font-bold text-white uppercase tracking-wider text-xs">CISO, Global Tier-1 Carrier</div>
-                    <div className="text-[10px] text-slate-500 font-mono mt-1 underline decoration-indigo-500/50">
+                    <div className="text-[10px] text-slate-500 font-mono mt-1 underline decoration-blue-500/50">
                       VERIFIED USER
                     </div>
                   </div>
@@ -216,12 +216,12 @@ export function Landing() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
             {[
               {
-                icon: <Shield className="h-6 w-6 text-indigo-400" />,
+                icon: <Shield className="h-6 w-6 text-blue-400" />,
                 title: 'Critical Infrastructure Risk',
                 desc: 'Identify and defend against physical, logical, and cryptographic threats targeting critical utility grids, aerospace partners, and sovereign networks.',
               },
               {
-                icon: <Globe className="h-6 w-6 text-purple-400" />,
+                icon: <Globe className="h-6 w-6 text-emerald-400" />,
                 title: 'Supply Chain Resilience',
                 desc: 'Track deep sub-tier vendor dependencies in real-time. Detect single points of failure, microelectronics bottlenecks, and international export vulnerabilities.',
               },
@@ -233,9 +233,9 @@ export function Landing() {
             ].map((feature, i) => (
               <div
                 key={i}
-                className="glass-panel p-10 rounded-[2.5rem] border-white/5 hover:border-indigo-500/30 transition-all duration-700 group cursor-default"
+                className="glass-panel p-10 rounded-[2.5rem] border-white/5 hover:border-blue-500/30 transition-all duration-700 group cursor-default"
               >
-                <div className="p-4 bg-white/5 rounded-2xl w-fit mb-8 group-hover:bg-indigo-500/20 group-hover:scale-110 transition-all duration-500">
+                <div className="p-4 bg-white/5 rounded-2xl w-fit mb-8 group-hover:bg-blue-500/20 group-hover:scale-110 transition-all duration-500">
                   {feature.icon}
                 </div>
                 <h3 className="text-2xl font-bold mb-4 tracking-tight">{feature.title}</h3>
@@ -269,8 +269,8 @@ export function Landing() {
         </section>
 
         <section className="container mx-auto px-6 py-32 text-center">
-          <div className="glass-panel p-16 rounded-[3rem] border-indigo-500/20 relative overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-indigo-600/10 to-transparent pointer-events-none" />
+          <div className="glass-panel p-16 rounded-[3rem] border-blue-500/20 relative overflow-hidden">
+            <div className="absolute inset-0 bg-gradient-to-br from-blue-600/10 to-transparent pointer-events-none" />
             <h2 className="text-4xl md:text-6xl font-bold mb-8 relative z-10">
               Stop checking boxes. <br />
               Start managing risk.
@@ -279,7 +279,7 @@ export function Landing() {
               Join 200+ insurance carriers and MGAs who have moved their compliance program into the future.
             </p>
             <Link to="/login" className="relative z-10">
-              <Button className="h-16 px-12 text-lg bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-bold border-glow">
+              <Button className="h-16 px-12 text-lg bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold border-glow">
                 Create Your Free Instance
               </Button>
             </Link>

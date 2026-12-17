@@ -203,7 +203,7 @@ export function AssessmentReviewPanel({
                         className={cn(
                           'rounded-md px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide',
                           reviewFilter === 'exceptions'
-                            ? 'bg-primary/20 text-primary'
+                            ? 'bg-primary/20 text-primary-text'
                             : 'text-slate-500 hover:text-slate-300'
                         )}
                         onClick={() => onReviewFilterChange('exceptions')}
@@ -215,7 +215,7 @@ export function AssessmentReviewPanel({
                         className={cn(
                           'rounded-md px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide',
                           reviewFilter === 'all'
-                            ? 'bg-primary/20 text-primary'
+                            ? 'bg-primary/20 text-primary-text'
                             : 'text-slate-500 hover:text-slate-300'
                         )}
                         onClick={() => onReviewFilterChange('all')}
@@ -369,7 +369,7 @@ export function AssessmentReviewPanel({
                         <div className="flex-1">
                           <p className="mb-2 text-sm font-medium text-slate-200">{q.question}</p>
                           <div className="rounded-xl border border-white/5 bg-white/[0.03] p-4">
-                            <p className="text-sm font-medium text-primary">
+                            <p className="text-sm font-medium text-primary-text">
                               {q.id && reviewAssessment.answers?.[q.id]
                                 ? formatAssessmentAnswer(reviewAssessment.answers[q.id])
                                 : 'No response provided.'}
@@ -406,9 +406,9 @@ export function AssessmentReviewPanel({
 
             <div className="space-y-6">
               <h3 className="text-xs font-bold uppercase tracking-[0.2em] text-slate-500">AI Risk Audit</h3>
-              <Card className="overflow-hidden border-indigo-500/20 bg-indigo-500/5">
+              <Card className="overflow-hidden border-blue-500/20 bg-blue-500/5">
                 <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center gap-2 text-sm font-bold text-indigo-400">
+                  <CardTitle className="flex items-center gap-2 text-sm font-bold text-blue-400">
                     <Sparkles className="h-4 w-4" />
                     Automated Scoring
                   </CardTitle>
@@ -449,8 +449,8 @@ export function AssessmentReviewPanel({
                       <p className="border-l-2 border-primary py-1 pl-3 text-[11px] italic leading-relaxed text-slate-300">
                         &quot;{reviewAnalysis.summary}&quot;
                       </p>
-                      <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/10 p-3">
-                        <p className="mb-1 text-[9px] font-bold uppercase text-indigo-300">
+                      <div className="rounded-lg border border-blue-500/20 bg-blue-500/10 p-3">
+                        <p className="mb-1 text-[9px] font-bold uppercase text-blue-300">
                           CISO Recommendation
                         </p>
                         <p className="text-[10px] text-slate-300">{reviewAnalysis.recommendation}</p>
@@ -650,7 +650,7 @@ function AssessmentDecisionBar({
             className={cn(
               'rounded-lg border px-2 py-2 text-[11px] font-bold uppercase tracking-wide',
               decisionOutcome === id
-                ? 'border-primary bg-primary/20 text-primary'
+                ? 'border-primary bg-primary/20 text-primary-text'
                 : 'border-white/10 text-slate-400 hover:bg-white/5'
             )}
           >

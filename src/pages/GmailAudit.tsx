@@ -614,7 +614,7 @@ export function GmailAudit() {
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-6 mb-6">
                   <div>
-                    <span className="text-[10px] font-bold text-primary uppercase tracking-widest font-mono">Autonomous Scan Complete</span>
+                    <span className="text-[10px] font-bold text-primary-text uppercase tracking-widest font-mono">Autonomous Scan Complete</span>
                     <h3 className="text-xl font-bold text-white font-display mt-1">Audit Assessment Report</h3>
                   </div>
 

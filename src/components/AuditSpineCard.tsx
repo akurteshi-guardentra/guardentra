@@ -112,7 +112,7 @@ export function AuditSpineCard() {
     <Card className="border-white/10 bg-slate-900/50 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="flex items-center gap-2 text-lg">
-          <ShieldCheck className="h-5 w-5 text-primary" />
+          <ShieldCheck className="h-5 w-5 text-primary-text" />
           Audit spine
         </CardTitle>
         <CardDescription>

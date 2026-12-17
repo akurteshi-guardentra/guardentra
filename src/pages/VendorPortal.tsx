@@ -75,7 +75,7 @@ function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; sub
             className="h-full w-full object-contain"
           />
         ) : (
-          <Shield className="h-5 w-5 text-primary" />
+          <Shield className="h-5 w-5 text-primary-text" />
         )}
       </div>
       <div>
@@ -689,7 +689,7 @@ export function VendorPortal() {
   if (isLoading) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center">
-        <Loader2 className="h-8 w-8 text-primary animate-spin mb-3" />
+        <Loader2 className="h-8 w-8 text-primary-text animate-spin mb-3" />
         <p className="text-sm text-slate-500">Loading secure questionnaire…</p>
       </div>
     );
@@ -765,7 +765,7 @@ export function VendorPortal() {
                 </div>
                 <a
                   href="/assessments"
-                  className="mt-4 inline-block text-sm text-primary underline-offset-4 hover:underline"
+                  className="mt-4 inline-block text-sm text-primary-text underline-offset-4 hover:underline"
                 >
                   Return to GuardEntra
                 </a>
@@ -904,7 +904,7 @@ export function VendorPortal() {
                     strokeLinecap="round"
                     strokeDasharray={ring}
                     strokeDashoffset={ringOffset}
-                    className="text-primary transition-all"
+                    className="text-primary-text transition-all"
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -1101,7 +1101,7 @@ export function VendorPortal() {
                   onClick={() => fileInputRef.current?.click()}
                   className="mt-2 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-black/20 px-4 py-8 text-sm text-slate-400 hover:border-primary/40 hover:bg-white/5"
                 >
-                  {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5 text-primary" />}
+                  {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5 text-primary-text" />}
                   {uploading ? 'Uploading…' : 'Click to upload or drag and drop'}
                 </button>
                   </>
@@ -1119,10 +1119,10 @@ export function VendorPortal() {
                     className="mt-2 flex items-center justify-between rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300"
                   >
                     <span className="inline-flex items-center gap-2 truncate">
-                      <FileText className="h-3.5 w-3.5 text-primary" />
+                      <FileText className="h-3.5 w-3.5 text-primary-text" />
                       <button
                         type="button"
-                        className="truncate text-left text-primary hover:underline"
+                        className="truncate text-left text-primary-text hover:underline"
                         onClick={() => {
                           if (!assessmentId || !f.storagePath) return;
                           void fetchPortalEvidenceDownloadUrl({
@@ -1166,7 +1166,7 @@ export function VendorPortal() {
                   type="button"
                   disabled={proposing || !(evidence[currentQuestion.id] || []).length}
                   onClick={() => void proposeFromEvidence()}
-                  className="mt-3 text-xs font-medium text-primary hover:underline disabled:text-slate-600"
+                  className="mt-3 text-xs font-medium text-primary-text hover:underline disabled:text-slate-600"
                 >
                   {proposing ? 'Proposing from evidence…' : 'AI propose answer from uploaded evidence'}
                 </button>

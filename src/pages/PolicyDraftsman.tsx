@@ -144,7 +144,7 @@ export function PolicyDraftsman() {
       <div className="flex justify-between items-start">
         <div>
           <h1 className="text-4xl font-bold text-white tracking-tight font-display flex items-center gap-3">
-            <Zap className="h-10 w-10 text-primary" />
+            <Zap className="h-10 w-10 text-primary-text" />
             AI Policy Draftsman
           </h1>
           <p className="text-slate-400 mt-2 text-lg max-w-2xl">
@@ -171,7 +171,7 @@ export function PolicyDraftsman() {
         <div className="lg:col-span-4 space-y-6">
           <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
             <CardHeader>
-              <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary flex items-center gap-2">
+              <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary-text flex items-center gap-2">
                 <Shield className="h-4 w-4" />
                 Drafting Engine Controls
               </CardTitle>
@@ -195,7 +195,7 @@ export function PolicyDraftsman() {
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-widest">Risk Landscape Mapping</label>
-                  <Badge variant="outline" className={cn(includeRisks ? "bg-primary/20 text-primary" : "text-slate-600")}>
+                  <Badge variant="outline" className={cn(includeRisks ? "bg-primary/20 text-primary-text" : "text-slate-600")}>
                     {includeRisks ? 'Active' : 'Muted'}
                   </Badge>
                 </div>
@@ -267,7 +267,7 @@ export function PolicyDraftsman() {
               </div>
               <div className="flex items-center gap-4">
                 <span className="text-[10px] text-slate-500 uppercase tracking-widest">Tokens: 1,242</span>
-                <Badge variant="outline" className="text-primary border-primary/20">v1.0 DRAFT</Badge>
+                <Badge variant="outline" className="text-primary-text border-primary/20">v1.0 DRAFT</Badge>
               </div>
             </div>
 
@@ -282,7 +282,7 @@ export function PolicyDraftsman() {
                   >
                     <div className="relative">
                       <div className="w-24 h-24 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-                      <Sparkles className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-8 w-8 text-primary" />
+                      <Sparkles className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-8 w-8 text-primary-text" />
                     </div>
                     <div className="text-center">
                       <p className="text-xl font-bold font-display text-white">Synthesizing Security Logic</p>
@@ -318,7 +318,7 @@ export function PolicyDraftsman() {
                    <Shield className="h-32 w-32" />
                 </div>
                 <CardHeader>
-                  <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary">Strategic Rationale</CardTitle>
+                  <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary-text">Strategic Rationale</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <p className="text-slate-300 text-sm italic font-serif leading-relaxed">

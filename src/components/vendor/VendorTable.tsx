@@ -21,12 +21,60 @@ import { deriveAssessmentStatus } from './vendorsHelpers';
 
 function assessmentStatusIcon(status: AssessmentStatus) {
   if (status === 'Completed') return <CheckCircle2 className="h-3.5 w-3.5" />;
-  if (status === 'Under Review') return <Clock className="h-3.5 w-3.5 text-indigo-400" />;
+  if (status === 'Under Review') return <Clock className="h-3.5 w-3.5 text-blue-400" />;
   if (status === 'In Progress') return <Loader2 className="h-3.5 w-3.5" />;
   if (status === 'Sent') return <Loader2 className="h-3.5 w-3.5" />;
   if (status === 'Overdue') return <Clock className="h-3.5 w-3.5 text-rose-400" />;
   if (status === 'Due Soon') return <Clock className="h-3.5 w-3.5" />;
   return <Circle className="h-3.5 w-3.5" />;
+}
+
+function riskTitle(v: Vendor) {
+  if (hasRealRiskScore(v)) return 'Security residual score';
+  if (v.finalRating) return 'Final rating (impact + security)';
+  if (v.residualRiskLevel) return 'Residual risk recorded at the latest assessment decision';
+  if (v.impactLevel) return 'From impact assessment';
+  return 'From vendor criticality (no security score yet)';
+}
+
+function RiskBadge({ v }: { v: Vendor }) {
+  const level = effectiveRiskLevel(v);
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium',
+        riskBandClasses(level)
+      )}
+      title={riskTitle(v)}
+    >
+      <span className="sr-only">Risk: </span>
+      {hasRealRiskScore(v) && (
+        <>
+          <span className="tabular-nums">{displayRiskScore(v)}</span>
+          <span className="opacity-80" aria-hidden="true">·</span>
+        </>
+      )}
+      {level}
+    </span>
+  );
+}
+
+function AssessmentStatusLink({ vendorId, status, count }: { vendorId: string; status: AssessmentStatus; count: number }) {
+  return (
+    <Link
+      to={`/assessments?vendorId=${encodeURIComponent(vendorId)}`}
+      className={cn(
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium hover:underline',
+        assessmentStatusClasses(status)
+      )}
+      title={count ? `${count} assessment(s) — view tracker` : 'No assessments yet — open tracker'}
+    >
+      <span className="sr-only">Assessment status: </span>
+      {assessmentStatusIcon(status)}
+      {status}
+      {count > 0 ? ` · ${count}` : ''}
+    </Link>
+  );
 }
 
 function formatDate(iso?: string) {
@@ -79,121 +127,150 @@ export function VendorTable({
   canArchiveVendor = false,
   archivingVendorId = null,
 }: VendorTableProps) {
+  // Escape closes an open row menu (keyboard users must be able to dismiss it).
+  React.useEffect(() => {
+    if (!menuVendorId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuVendorId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuVendorId, setMenuVendorId]);
+
   return (
     <>
-      <div className="max-h-[min(70vh,40rem)] overflow-auto">
-        <table className="w-full min-w-[900px] text-left text-sm text-slate-200">
-          <thead className="sticky top-0 z-10 border-b border-white/5 bg-slate-950 text-xs uppercase tracking-wide text-slate-500">
+      {/* Phones: one card per vendor so risk, assessment state and actions stay
+          visible without sideways scrolling. Same data and links as the table. */}
+      <ul className="divide-y divide-white/5 md:hidden" aria-label="Vendors" data-testid="vendor-cards">
+        {loading && <li className="px-4 py-10 text-center text-slate-400">Loading vendors…</li>}
+        {!loading && pageRows.length === 0 && (
+          <li className="px-4 py-10 text-center text-slate-400">
+            {vendorsTotal === 0
+              ? 'No vendors yet. Add one or bulk-upload a CSV to start your register.'
+              : 'No vendors match the current filters.'}
+          </li>
+        )}
+        {!loading &&
+          pageRows.map((v) => {
+            const linked = assessmentsByVendor.get(v.id) || [];
+            const aStatus = deriveAssessmentStatus(v, linked);
+            return (
+              <li key={v.id} className="space-y-3 px-4 py-4">
+                <div className="min-w-0">
+                  <Link
+                    to={`/vendors/${v.id}/impact`}
+                    className="block break-words font-medium text-slate-100 hover:text-primary-text"
+                  >
+                    {v.name}
+                  </Link>
+                  <p className="mt-0.5 truncate text-xs text-slate-400">
+                    {[v.category, v.ownerName ? `Owner: ${v.ownerName}` : null].filter(Boolean).join(' · ') || '—'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <RiskBadge v={v} />
+                  <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
+                  <span className="text-xs text-slate-400">Next review: {formatDate(v.nextReviewAt)}</span>
+                </div>
+                <div className="flex gap-2">
+                  <Link
+                    to={`/assessments/triage?vendorId=${v.id}`}
+                    className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    Assess
+                  </Link>
+                  <Link
+                    to={`/vendors/${v.id}/impact`}
+                    className="inline-flex h-9 items-center rounded-md border border-white/15 px-3 text-xs font-medium text-slate-200 hover:bg-white/5"
+                  >
+                    Impact
+                  </Link>
+                </div>
+              </li>
+            );
+          })}
+      </ul>
+
+      <div className="hidden max-h-[min(70vh,40rem)] overflow-auto md:block">
+        <table className="w-full min-w-[820px] text-left text-sm text-slate-200">
+          <caption className="sr-only">Vendor register</caption>
+          <thead className="sticky top-0 z-10 border-b border-white/5 bg-background text-xs uppercase tracking-wide text-slate-400">
             <tr>
-              <th className="px-4 py-3 font-medium">Vendor</th>
-              <th className="px-4 py-3 font-medium">Category</th>
-              <th className="px-4 py-3 font-medium">Primary Contact</th>
-              <th className="px-4 py-3 font-medium">Risk</th>
-              <th className="px-4 py-3 font-medium">Assessment</th>
-              <th className="px-4 py-3 font-medium">Owner</th>
-              <th className="px-4 py-3 font-medium">Next Review</th>
-              <th className="px-4 py-3 font-medium" />
+              <th scope="col" className="px-4 py-3 font-medium">Vendor</th>
+              <th scope="col" className="hidden px-4 py-3 font-medium xl:table-cell">Primary Contact</th>
+              <th scope="col" className="px-4 py-3 font-medium">Risk</th>
+              <th scope="col" className="px-4 py-3 font-medium">Assessment</th>
+              <th scope="col" className="px-4 py-3 font-medium">Owner</th>
+              <th scope="col" className="px-4 py-3 font-medium">Next Review</th>
+              <th scope="col" className="px-4 py-3 font-medium">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
                   Loading vendors…
                 </td>
               </tr>
             )}
             {!loading && pageRows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
                   {vendorsTotal === 0
                     ? 'No vendors yet. Add one or bulk-upload a CSV to start your register.'
                     : 'No vendors match the current filters.'}
                 </td>
               </tr>
             )}
-            {pageRows.map((v) => {
-              const level = effectiveRiskLevel(v);
+            {!loading && pageRows.map((v) => {
               const linked = assessmentsByVendor.get(v.id) || [];
               const aStatus = deriveAssessmentStatus(v, linked);
               return (
                 <tr key={v.id} className="border-t border-white/5 hover:bg-white/[0.03]">
-                  <td className="px-4 py-3">
+                  <td className="max-w-[18rem] px-4 py-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-semibold text-slate-300">
+                      <div
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-semibold text-slate-300"
+                        aria-hidden="true"
+                      >
                         {v.name.slice(0, 2).toUpperCase()}
                       </div>
-                      <button
-                        type="button"
-                        className="min-w-0 truncate text-left font-medium text-slate-100 hover:text-primary"
-                        title={v.name}
-                        onClick={() => onNavigate(`/vendors/${v.id}/impact`)}
-                      >
-                        {v.name}
-                      </button>
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          className="block max-w-full truncate text-left font-medium text-slate-100 hover:text-primary-text"
+                          title={v.name}
+                          onClick={() => onNavigate(`/vendors/${v.id}/impact`)}
+                        >
+                          {v.name}
+                        </button>
+                        <p className="truncate text-xs text-slate-400" title={v.category || undefined}>
+                          {v.category || 'No category'}
+                        </p>
+                      </div>
                     </div>
                   </td>
-                  <td className="max-w-[10rem] truncate px-4 py-3 text-slate-400" title={v.category || undefined}>
-                    {v.category || '—'}
-                  </td>
                   <td
-                    className="max-w-[12rem] truncate px-4 py-3 text-slate-400"
+                    className="hidden max-w-[12rem] truncate px-4 py-3 text-slate-400 xl:table-cell"
                     title={v.primaryContactName || v.primaryContactEmail || undefined}
                   >
                     {v.primaryContactName || v.primaryContactEmail || '—'}
                   </td>
                   <td className="px-4 py-3">
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium',
-                        riskBandClasses(level)
-                      )}
-                      title={
-                        hasRealRiskScore(v)
-                          ? 'Security residual score'
-                          : v.finalRating
-                            ? 'Final rating (impact + security)'
-                            : v.residualRiskLevel
-                              ? 'Residual risk recorded at the latest assessment decision'
-                              : v.impactLevel
-                                ? 'From impact assessment'
-                                : 'From vendor criticality (no security score yet)'
-                      }
-                    >
-                      {hasRealRiskScore(v) && (
-                        <>
-                          <span className="tabular-nums">{displayRiskScore(v)}</span>
-                          <span className="opacity-80">·</span>
-                        </>
-                      )}
-                      {level}
-                    </span>
+                    <RiskBadge v={v} />
                   </td>
                   <td className="px-4 py-3">
-                    <Link
-                      to={`/assessments?vendorId=${encodeURIComponent(v.id)}`}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium hover:underline',
-                        assessmentStatusClasses(aStatus)
-                      )}
-                      title={
-                        linked.length
-                          ? `${linked.length} assessment(s) — view tracker`
-                          : 'No assessments yet — open tracker'
-                      }
-                    >
-                      {assessmentStatusIcon(aStatus)}
-                      {aStatus}
-                      {linked.length > 0 ? ` · ${linked.length}` : ''}
-                    </Link>
+                    <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
                   </td>
                   <td className="max-w-[9rem] truncate px-4 py-3 text-slate-400" title={v.ownerName || undefined}>
                     {v.ownerName || '—'}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-slate-400">
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-400">
                     {formatDate(v.nextReviewAt)}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="whitespace-nowrap px-4 py-3 text-right">
                     <Link
                       to={`/vendors/${v.id}/impact`}
                       className="mr-2 text-xs font-medium text-slate-300 hover:text-white hover:underline"
@@ -202,15 +279,16 @@ export function VendorTable({
                     </Link>
                     <Link
                       to={`/assessments/triage?vendorId=${v.id}`}
-                      className="mr-2 text-xs font-medium text-primary hover:underline"
+                      className="mr-2 text-xs font-medium text-primary-text hover:underline"
+                      aria-label={`Assess ${v.name}`}
                     >
                       Assess
                     </Link>
                     <div className="relative inline-block">
                       <button
                         type="button"
-                        className="text-slate-400 hover:text-white"
-                        aria-label="More actions"
+                        className="rounded p-1 text-slate-400 hover:text-white"
+                        aria-label={`More actions for ${v.name}`}
                         aria-expanded={menuVendorId === v.id}
                         onClick={() =>
                           setMenuVendorId((id) => (id === v.id ? null : v.id))

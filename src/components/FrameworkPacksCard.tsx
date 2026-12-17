@@ -130,7 +130,7 @@ export function FrameworkPacksCard() {
     <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="text-lg flex items-center gap-2">
-          <BookOpen className="h-5 w-5 text-primary" />
+          <BookOpen className="h-5 w-5 text-primary-text" />
           Framework pack versions
         </CardTitle>
         <CardDescription>

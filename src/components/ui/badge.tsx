@@ -14,8 +14,8 @@ function Badge({ className, variant = "default", ...props }: BadgeProps) {
           "border-transparent bg-primary text-primary-foreground shadow hover:bg-primary/80": variant === "default",
           "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80": variant === "secondary",
           "border-transparent bg-destructive text-destructive-foreground shadow hover:bg-destructive/80": variant === "destructive",
-          "border-transparent bg-green-500 text-white shadow hover:bg-green-600": variant === "success",
-          "border-transparent bg-yellow-500 text-white shadow hover:bg-yellow-600": variant === "warning",
+          "border-success/30 bg-success-soft text-success": variant === "success",
+          "border-warning/30 bg-warning-soft text-warning": variant === "warning",
           "text-foreground": variant === "outline",
         },
         className

@@ -464,7 +464,7 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
             size="sm"
             onClick={() => runAuditScan(selectedFramework)}
             disabled={isScanning}
-            className="rounded-full border border-primary/30 bg-primary/20 text-primary hover:bg-primary/30"
+            className="rounded-full border border-primary/30 bg-primary/20 text-primary-text hover:bg-primary/30"
           >
             {isScanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </Button>
@@ -670,7 +670,7 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
                 <div className="mx-auto grid max-w-5xl grid-cols-1 gap-8 lg:grid-cols-2">
                   <div className="rounded-2xl border border-white/5 bg-white/5 p-6 lg:col-span-2">
                     <h3 className="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-500">
-                      <Scale className="h-4 w-4 text-primary" />
+                      <Scale className="h-4 w-4 text-primary-text" />
                       Readiness notes
                     </h3>
                     <div className="prose prose-invert prose-sm max-w-none italic leading-relaxed text-slate-300">
