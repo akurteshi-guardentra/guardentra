@@ -30,7 +30,7 @@ describe('isChunkLoadError', () => {
       expect(isChunkLoadError(new TypeError(msg)), msg).toBe(true);
     }
     expect(isChunkLoadError({ name: 'ChunkLoadError', message: '' })).toBe(true);
-    // Version skew between revisions during a rollout (Chrome, Firefox, Safari).
+    // Module link errors from version skew (Chrome, Firefox, Safari wording).
     for (const msg of [
       "The requested module '/assets/firebase-abc.js' does not provide an export named 't'",
       'ambiguous indirect export: t',
@@ -46,6 +46,13 @@ describe('isChunkLoadError', () => {
     expect(isChunkLoadError(new SyntaxError('Unexpected token \'<\', "<!doctype "... is not valid JSON'))).toBe(false);
     expect(isChunkLoadError(new SyntaxError('Unexpected end of JSON input'))).toBe(false);
     expect(isChunkLoadError(new SyntaxError('Invalid regular expression: /(/: Unterminated group'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('Unexpected token < in JSON at position 0'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError("JSON Parse error: Unrecognized token '<'"))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('JSON.parse: unexpected character at line 1 column 1 of the JSON data'))).toBe(false);
+    // Only HTML-looking module bodies, not any parse error (e.g. eval of bad code).
+    expect(isChunkLoadError(new SyntaxError("Unexpected token '}'"))).toBe(false);
+    // Generic sentences are not module link errors.
+    expect(isChunkLoadError(new Error('Vendor import not found'))).toBe(false);
   });
 
   it('does not match ordinary errors (no reload for app bugs or API failures)', () => {
@@ -199,6 +206,14 @@ describe('public/boot-recovery.js', () => {
     page2.fire('error', { target: script });
     expect(page1.reload).toHaveBeenCalledTimes(1);
     expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('reloads for an uncaught module export mismatch', () => {
+    const { reload, fire } = load();
+    fire('unhandledrejection', {
+      reason: new SyntaxError("The requested module '/assets/firebase-abc.js' does not provide an export named 't'"),
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('ignores /assets files from another origin', () => {

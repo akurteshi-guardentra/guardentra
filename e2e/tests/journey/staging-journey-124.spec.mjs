@@ -169,6 +169,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       step2Signals.pageErrors.push(code ? `${name}:${code}` : name);
     });
     // Redacted classes only: which kind of load failure, and which hashed /assets file.
+    // kindOf mirrors the classifier in src/lib/chunkReload.ts; keep them in step.
     step2Signals.consoleKinds = [];
     step2Signals.assetFailures = [];
     const kindOf = (text) => {
@@ -183,7 +184,9 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     };
     const assetPath = (url) => {
       try {
-        const p = new URL(url).pathname;
+        const u = new URL(url);
+        if (u.origin !== new URL(page.url() === 'about:blank' ? url : page.url()).origin) return null;
+        const p = u.pathname;
         return /^\/assets\/[\w.-]+$/.test(p) || p === '/boot-recovery.js' ? p : null;
       } catch {
         return null;
@@ -206,6 +209,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     page.on('framenavigated', (f) => {
       if (f === page.mainFrame()) step2Signals.navigations = (step2Signals.navigations || 0) + 1;
     });
+    const claimBefore = await page.evaluate(() => { try { return sessionStorage.getItem('guardentra_chunk_reload_at'); } catch { return null; } }).catch(() => null);
     await page.goto('/vendors');
     // Settled: the vendor load finished (Total Vendors shows a number, not the loading dash).
     // A load that failed closed also settles, with 0, and is caught by the text checks below.
@@ -214,7 +218,17 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await expect(page.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible({ timeout: 45_000 });
       await expect(totalVendors).toHaveText(/^\d+$/, { timeout: 30_000 });
     } catch (err) {
-      console.log(`STEP 2 detail: ${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} consoleKinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} failedRequests=${step2Signals.failedRequests} assetFailures=${JSON.stringify(step2Signals.assetFailures.slice(0, 8))} navigations=${step2Signals.navigations || 0} chunkReloadClaimed=${await page.evaluate(() => { try { return Boolean(sessionStorage.getItem('guardentra_chunk_reload_at')); } catch { return 'unknown'; } }).catch(() => 'unreadable')}`);
+      try {
+        const build = async () => {
+          const claimAfter = await page.evaluate(() => { try { return sessionStorage.getItem('guardentra_chunk_reload_at'); } catch { return null; } }).catch(() => 'unreadable');
+          // navigations counts the goto itself: 1 is normal, 2 means one reload.
+          return `${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} consoleKinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} failedRequests=${step2Signals.failedRequests} assetFailures=${JSON.stringify(step2Signals.assetFailures.slice(0, 8))} navigations=${step2Signals.navigations || 0} reloadClaimedDuringStep=${claimAfter !== 'unreadable' && claimAfter !== claimBefore}`;
+        };
+        const detail = await Promise.race([build(), new Promise((r) => setTimeout(() => r('detail=timeout'), 5000))]);
+        console.log(`STEP 2 detail: ${detail}`);
+      } catch {
+        console.log('STEP 2 detail: unavailable');
+      }
       throw err;
     }
     const notHosted = {

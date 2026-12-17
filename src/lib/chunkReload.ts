@@ -7,7 +7,7 @@ export const CHUNK_RELOAD_KEY = 'guardentra_chunk_reload_at';
 export const RELOAD_WINDOW_MS = 5 * 60 * 1000;
 
 const CHUNK_ERROR_RE =
-  /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|does not provide an export named|ambiguous indirect export|Importing binding name|import not found/i;
+  /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|does not provide an export named|ambiguous indirect export|Importing binding name|import not found: \S/i;
 
 export function isChunkLoadError(error: unknown): boolean {
   if (!error) return false;
@@ -16,7 +16,7 @@ export function isChunkLoadError(error: unknown): boolean {
   if (CHUNK_ERROR_RE.test(text)) return true;
   // Unparseable module under a chunk URL (see public/boot-recovery.js). JSON parse
   // errors are app/API errors and stay out.
-  return /SyntaxError/.test(text) && /Unexpected token/i.test(text) && !/JSON/i.test(text);
+  return /SyntaxError/.test(text) && /Unexpected token '?</.test(text) && !/JSON/i.test(text);
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;

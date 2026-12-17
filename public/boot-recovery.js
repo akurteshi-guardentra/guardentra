@@ -14,7 +14,7 @@
   'use strict';
   var KEY = 'guardentra_chunk_reload_at';
   var RELOAD_WINDOW_MS = 5 * 60 * 1000;
-  var CHUNK_ERROR_RE = /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|does not provide an export named|ambiguous indirect export|Importing binding name|import not found/i;
+  var CHUNK_ERROR_RE = /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|does not provide an export named|ambiguous indirect export|Importing binding name|import not found: \S/i;
   // Set once this page has started an automatic reload, so the other failures
   // from the same stale load neither show the notice nor a second reload.
   var reloading = false;
@@ -50,9 +50,9 @@
     var text = typeof err === 'string' ? err : String(err.name || '') + ' ' + String(err.message || '');
     if (CHUNK_ERROR_RE.test(text)) return true;
     // A module that cannot be parsed (e.g. HTML or another revision's file under a
-    // chunk URL) fails with "SyntaxError: Unexpected token". JSON parse errors are
+    // chunk URL) fails with "SyntaxError: Unexpected token '<'". JSON parse errors are
     // app/API errors and stay out.
-    return /SyntaxError/.test(text) && /Unexpected token/i.test(text) && !/JSON/i.test(text);
+    return /SyntaxError/.test(text) && /Unexpected token '?</.test(text) && !/JSON/i.test(text);
   }
 
   function isAppAsset(target) {
