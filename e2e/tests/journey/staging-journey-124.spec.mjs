@@ -201,6 +201,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     phase = '8';
     await answerCurrent(vendorPage);
     await vendorPage.getByRole('button', { name: 'Save Draft', exact: true }).click();
+    // Wait for the draft write to finish before any reload; a refused write is a step 8 failure.
+    const saved = vendorPage.getByText('Saved', { exact: true });
+    const saveFailed = vendorPage.getByText(/^Save failed/);
+    await expect(saved.or(saveFailed).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveFailed.isVisible()) mark('8', 'FAIL');
 
     phase = '9';
     // Uploads off: the portal shows the notice and no file picker.
