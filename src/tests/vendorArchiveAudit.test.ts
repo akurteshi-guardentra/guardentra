@@ -177,6 +177,7 @@ describe('#226 vendor archive durable audit coupling', () => {
         db,
         organizationId: 'org1',
         actorId: 'admin1',
+        actorRole: 'admin',
         ownerName: 'Owner One',
         vendor: { name: 'Acme Cloud', category: 'SaaS', criticality: 'High', source: 'create' },
         nowIso,
@@ -209,8 +210,56 @@ describe('#226 vendor archive durable audit coupling', () => {
       envelopes.filter(match).map((e) => e.createdAt).sort();
     expect(times((e) => e.eventType === 'vendor.archived')).toEqual(archives);
     expect(times((e) => e.payload.restoredFromArchive === true)).toEqual(restores);
+    expect(times((e) => e.eventType === 'vendor.restored')).toEqual(restores);
+    expect(envelopes.filter((e) => e.eventType === 'vendor.created')).toHaveLength(1);
     expect(envelopes).toHaveLength(5);
     expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
+  });
+
+  it('refuses a restore by a member and leaves the vendor archived', async () => {
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': { vendorCount: 0, vendorCap: 5, planId: 'starter' },
+    });
+    const vendor = { name: 'Acme Cloud', category: 'SaaS', criticality: 'High', source: 'create' } as const;
+    const { vendorId } = await createVendorWithDurableAudit({
+      db, organizationId: 'org1', actorId: 'admin1', actorRole: 'admin', ownerName: 'Owner One', vendor,
+      nowIso: '2026-11-01T00:00:00.000Z',
+    });
+    await archiveVendorWithDurableAudit({ db, organizationId: 'org1', actorId: 'admin1', vendorId, nowIso: '2026-11-02T00:00:00.000Z' });
+
+    for (const actorRole of ['member', undefined]) {
+      await expect(
+        createVendorWithDurableAudit({
+          db, organizationId: 'org1', actorId: 'member1', actorRole, ownerName: 'Member', vendor,
+          nowIso: '2026-11-03T00:00:00.000Z',
+        }),
+      ).rejects.toMatchObject({ status: 403, code: 'vendor_restore_forbidden' });
+    }
+    expect(rows.get(`vendors/${vendorId}`)?.status).toBe('Archived');
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(0);
+  });
+
+  it('keeps the archived vendor details on restore', async () => {
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': { vendorCount: 0, vendorCap: 5, planId: 'starter' },
+    });
+    const { vendorId } = await createVendorWithDurableAudit({
+      db, organizationId: 'org1', actorId: 'admin1', actorRole: 'admin', ownerName: 'Owner One',
+      vendor: { name: 'Acme Cloud', category: 'SaaS', criticality: 'Critical', primaryContactName: 'Dana', source: 'create' },
+      nowIso: '2026-11-01T00:00:00.000Z',
+    });
+    await archiveVendorWithDurableAudit({ db, organizationId: 'org1', actorId: 'admin1', vendorId, nowIso: '2026-11-02T00:00:00.000Z' });
+    await createVendorWithDurableAudit({
+      db, organizationId: 'org1', actorId: 'admin2', actorRole: 'owner', ownerName: 'Someone Else',
+      vendor: { name: 'Acme Cloud', category: 'SaaS', criticality: 'Low', source: 'create' },
+      nowIso: '2026-11-03T00:00:00.000Z',
+    });
+    expect(rows.get(`vendors/${vendorId}`)).toMatchObject({
+      status: 'Active',
+      criticality: 'Critical',
+      ownerName: 'Owner One',
+      primaryContactName: 'Dana',
+    });
   });
 
   it('is idempotent when the vendor is already archived', async () => {

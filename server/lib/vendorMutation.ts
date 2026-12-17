@@ -94,10 +94,16 @@ export function deterministicVendorId(
   return `vendor_${identity.slice('mat_'.length, 'mat_'.length + 40)}`;
 }
 
+function keepExisting<T>(existing: unknown, incoming: T): T | string {
+  return typeof existing === 'string' && existing.trim() ? existing : incoming;
+}
+
 export async function createVendorWithDurableAudit(input: {
   db: Firestore;
   organizationId: string;
   actorId: string;
+  /** Role of the caller; restoring an archived vendor needs admin or owner, like archiving. */
+  actorRole?: string;
   ownerName: string;
   vendor: VendorCreateInput;
   nowIso?: string;
@@ -121,6 +127,16 @@ export async function createVendorWithDurableAudit(input: {
         throw new VendorMutationError(409, 'vendor_identity_conflict', 'Vendor identity conflict.');
       }
       if (String(existing.status || '') === 'Archived') {
+        // Restoring reverses an archive and uses plan capacity, so it needs the
+        // same role as archiving (#226). Fail closed when the role is unknown.
+        const restoreRole = String(input.actorRole || '').trim().toLowerCase();
+        if (!['admin', 'owner'].includes(restoreRole)) {
+          throw new VendorMutationError(
+            403,
+            'vendor_restore_forbidden',
+            'Only an admin can restore an archived vendor.',
+          );
+        }
         const org = orgSnap.data() || {};
         const rawCount = org.vendorCount;
         const countValid =
@@ -152,7 +168,7 @@ export async function createVendorWithDurableAudit(input: {
             nowIso,
           ]),
           tenantId: organizationId,
-          eventType: 'vendor.created',
+          eventType: 'vendor.restored',
           actorId,
           actorType: 'user',
           objectType: 'vendor',
@@ -169,9 +185,10 @@ export async function createVendorWithDurableAudit(input: {
         tx.set(
           vendorRef,
           {
-            name: vendor.name,
-            category: vendor.category,
-            criticality: vendor.criticality,
+            // Keep the archived vendor's own details; the request only fills blanks.
+            name: keepExisting(existing.name, vendor.name),
+            category: keepExisting(existing.category, vendor.category),
+            criticality: keepExisting(existing.criticality, vendor.criticality),
             status: 'Active',
             riskScore: typeof existing.riskScore === 'number' ? existing.riskScore : 0,
             organizationId,
@@ -179,13 +196,15 @@ export async function createVendorWithDurableAudit(input: {
             archivedAt: null,
             archivedBy: null,
             archiveReason: null,
-            ownerName: ownerName || 'Unassigned',
-            ...(vendor.primaryContactName
-              ? { primaryContactName: vendor.primaryContactName }
-              : { primaryContactName: null }),
-            ...(vendor.primaryContactEmail
-              ? { primaryContactEmail: vendor.primaryContactEmail }
-              : { primaryContactEmail: null }),
+            ownerName: keepExisting(existing.ownerName, ownerName || 'Unassigned'),
+            primaryContactName: keepExisting(
+              existing.primaryContactName,
+              vendor.primaryContactName || null,
+            ),
+            primaryContactEmail: keepExisting(
+              existing.primaryContactEmail,
+              vendor.primaryContactEmail || null,
+            ),
           },
           { merge: true },
         );
@@ -395,6 +414,7 @@ export type VendorMutationDeps = {
   createVendor: (args: {
     organizationId: string;
     actorId: string;
+    actorRole?: string;
     ownerName: string;
     vendor: VendorCreateInput;
   }) => Promise<VendorCreateResult>;
@@ -491,6 +511,7 @@ export async function handleOrgVendorCreate(
       organizationId,
       actorId: decoded.uid,
       ownerName,
+      actorRole: role,
       vendor,
     });
     res.json({ ok: true, ...result });

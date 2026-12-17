@@ -187,6 +187,7 @@ describe('#160 vendor create durable audit coupling', () => {
       db,
       organizationId: 'org1',
       actorId: 'user1',
+      actorRole: 'admin',
       ownerName: 'Owner One',
       vendor,
       nowIso: '2026-11-04T00:00:00.000Z',
