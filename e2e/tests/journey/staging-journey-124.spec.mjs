@@ -202,10 +202,10 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
         // label, the JS error class, a Firebase-style code and a fixed known phrase.
         const first = String(m.text()).split('\n')[0].slice(0, 500);
         const rawLabel = /^[A-Za-z][A-Za-z ]{0,38}[A-Za-z](?=\s*:)/.exec(first)?.[0] || '';
-        // Keep a label only when it reads like a code label, not a name.
-        const label = /(Error|error|failed|Failed|Warning|Uncaught|Firestore|Auth|React|listen|load)/.test(rawLabel) ? rawLabel : 'unlabelled';
+        // Exact allow-list of the app's own code labels; anything else is 'unlabelled'.
+        const label = /^(?:Firestore Error|AuthContext|orgBootstrap|Error setting up profile listener|useOrgVendors (?:listen|setup) failed(?: FirebaseError)?|useOrgAssessments (?:reviewer )?(?:listen|setup) failed(?: FirebaseError)?|Uncaught(?: Error)?|Error|Warning|FirebaseError)$/.test(rawLabel) ? rawLabel : 'unlabelled';
         const errClass = /\b(TypeError|SyntaxError|ReferenceError|RangeError|ChunkLoadError|AbortError|NetworkError)\b/.exec(first)?.[1] || '';
-        const code = /\b(?:auth|functions|storage|firestore)\/[a-z-]{1,40}\b/.exec(first)?.[0] || '';
+        const code = /\(((?:auth|functions|storage|firestore)\/[a-z]{1,20}(?:-[a-z]{1,20}){0,5})\)/.exec(first)?.[1] || '';
         const known = /Cannot read properties of (?:undefined|null)|is not a function|is not defined|Failed to fetch|Load failed|NetworkError when attempting to fetch resource|Missing or insufficient permissions|The query requires an index|client is offline|Could not reach Cloud Firestore backend|Minified React error #\d{1,4}/.exec(first)?.[0] || '';
         step2Signals.otherError = [label, errClass, code, known].filter(Boolean).join(' | ');
       }
