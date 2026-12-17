@@ -127,12 +127,21 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     phase = '2';
     await page.goto('/vendors');
-    await expect(page.getByRole('heading', { name: 'Vendors' })).toBeVisible();
-    const localStore = await page.getByText('Local store', { exact: true }).count();
-    const noOrg = await page.getByText(/no organization/i).count();
-    if (localStore === 0 && noOrg === 0) {
+    await expect(page.getByRole('heading', { name: 'Vendors' })).toBeVisible({ timeout: 45_000 });
+    // Settled: the vendor load finished (Total Vendors shows a number, not the loading dash).
+    // A load that failed closed also settles, with 0, and is caught by the text checks below.
+    const totalVendors = page.getByText('Total Vendors', { exact: true }).locator('xpath=following-sibling::p[1]');
+    await expect(totalVendors).toHaveText(/^\d+$/, { timeout: 30_000 });
+    const notHosted = {
+      'local store badge': await page.getByText('Local store', { exact: true }).count(),
+      'no organization notice': await page.getByText(/no organization/i).count(),
+      'hosted load failure': await page.getByText(/Unable to load vendors from the cloud/).count(),
+    };
+    const problems = Object.keys(notHosted).filter((key) => notHosted[key] > 0);
+    if (problems.length === 0) {
       mark('2', 'PASS');
     } else {
+      console.log(`STEP 2 detail: ${problems.join(', ')}`);
       mark('2', 'FAIL');
     }
 
