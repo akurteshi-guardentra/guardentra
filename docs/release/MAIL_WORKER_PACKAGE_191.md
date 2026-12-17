@@ -44,8 +44,15 @@ staging descriptor and receipt — they are never invented.
 
 ### Guarantees of the prepare script
 
-1. Refuses missing `--target` / `--project-id` and any target other than
-   `staging` / project other than `guardentra-staging`.
+1. Refuses missing `--target` / `--project-id`. Each target is pinned to one
+   project: `staging` only to `guardentra-staging`, `production` only to
+   `guardentra-prod`. Any other target, any other project, and any project id
+   containing `7f582` (legacy) or `demo` are refused. The production target
+   writes `production.descriptor.json` (schema
+   `guardentra.mail_worker_production_descriptor.v1`) and records
+   `hashes.productionDescriptor` in the receipt. Preparing a production
+   package does not authorize deploying or enabling it; that stays a separate
+   owner step.
 2. Requires checkout `HEAD` to match `--source-sha`, then packages an isolated
    `git archive` of that commit. A dirty tracked worker, lockfile, or package
    script is not the packaged input. Inputs are hashed before and after the
