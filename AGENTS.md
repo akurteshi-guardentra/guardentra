@@ -10,8 +10,11 @@ Owner and merge authority: `@akurteshi-guardentra`.
 
 ## Roles (from 17 Dec 2026)
 
-- **Lead and writer: Claude.** One writer per branch. Claude plans the backlog, implements, opens PRs and merges into the release candidate after a separate fresh-context reviewer passes and required CI is green (grant: #124 comment 7788246072). Claude Code on the owner's PC (Duet) runs only steps that need that PC.
-- **Reviewer: a fresh Claude session per PR** (see the `independent-review` skill). Codex or ChatGPT may give an optional read-only second opinion on rules, IAM and audit changes; neither is a writer.
+The full structure (chief operator, lanes, handoffs, shared-file owners, owner gates) is in [Agent team](docs/agent-ops/AGENT_TEAM.md).
+
+- **Chief operator: the Claude coordinator** in the GuardEntra project. Plans the backlog and waves, opens one lane thread per issue (release, backend & security, UI, QA, ops), keeps one writer per branch, and is the only agent that posts in Slack `#all-guardentra`.
+- **Lane writers: Claude threads.** Implement, open PRs and merge into the release candidate after a separate fresh-context reviewer passes and required CI is green (grant: #124 comment 7788246072), except while the RC is frozen for a release. Claude Code on the owner's PC (Duet) runs only steps that need that PC.
+- **Reviewer: a fresh Claude session per PR** (see the `independent-review` skill), and a fresh release verifier for each release GO/HOLD. Codex and Dot (ChatGPT) are no longer part of the team.
 - **Owner:** production deploys and the `main` merge, spend, IAM and secrets, DNS, and data deletion.
 
 GitHub is the work and evidence record; the owner gets one short message for each real decision. Keep the approved launch scope frozen unless the owner prioritizes a serious security, data-loss or core-workflow blocker.
@@ -56,7 +59,7 @@ These phrases define **exactly** what an agent may do:
 
 ## Repo skills
 
-Repeatable procedures live in `.claude/skills/`: `rules-change`, `independent-review`, `release-preflight` and `evidence-comment`. They summarise the rules above and do not grant any authority.
+Repeatable procedures live in `.claude/skills/`: `lane-start`, `rules-change`, `independent-review`, `evidence-comment`, `release-preflight`, `owner-approval-packet`, `pc-step` and `slack-update`. They summarise the rules above and do not grant any authority.
 
 ## Reference only unless the task needs it
 
