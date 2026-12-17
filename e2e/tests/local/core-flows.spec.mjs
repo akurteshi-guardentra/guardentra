@@ -1,0 +1,117 @@
+import { expect, test } from '@playwright/test';
+import { resolveTarget } from '../../lib/targets.mjs';
+import {
+  emulatorSignIn,
+  getDocFields,
+  markEmailVerified,
+  setIntegerFields,
+  waitForProfile,
+} from '../../lib/emulatorAdmin.mjs';
+
+// Runs only against the app on the Firebase emulators (scripts/run-local-browser-tests.mjs).
+const target = resolveTarget();
+test.skip(target.name !== 'emulator', 'emulator-flows runs only against E2E_TARGET=emulator');
+test.describe.configure({ mode: 'serial' });
+
+const PASSWORD = 'Synthetic-Pass-123!';
+const run = Date.now().toString(36);
+const founderEmail = `founder-${run}@example.test`;
+const teammateEmail = `teammate-${run}@example.test`;
+let founderOrgId = '';
+
+async function signUp(page, name, email) {
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Create one' }).click();
+  await page.getByPlaceholder('Full Name').fill(name);
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Create Account' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+}
+
+test('L1 signup creates a new company workspace with the founder as admin', async ({ page }) => {
+  await signUp(page, 'Synthetic Founder', founderEmail);
+  await expect(page.getByText('Your GuardEntra workspace is ready')).toBeVisible();
+
+  const { uid } = await emulatorSignIn(founderEmail, PASSWORD);
+  const profile = await waitForProfile(uid);
+  expect(profile.role).toBe('admin');
+  founderOrgId = profile.organizationId;
+
+  const org = await getDocFields(`organizations/${founderOrgId}`);
+  expect(org).not.toBeNull();
+  expect(org.seatCount).toBe(1);
+  expect(org.vendorCount).toBe(0);
+});
+
+test('L2 an invited teammate signs up into the same company, not a new one', async ({ page, browser }) => {
+  expect(founderOrgId, 'L1 must run first').not.toBe('');
+  await signInAs(page, founderEmail);
+  await page.goto('/settings');
+  await page.getByPlaceholder('teammate@company.com').fill(teammateEmail);
+  await page.getByRole('button', { name: 'Send Invite' }).click();
+  await expect(page.getByText('Invite created.')).toBeVisible();
+
+  // An invite only lets a VERIFIED address join (rules: hasVerifiedEmail), so an
+  // unverified signup must not land in the company.
+  const context = await browser.newContext();
+  const teammatePage = await context.newPage();
+  await signUp(teammatePage, 'Synthetic Teammate', teammateEmail);
+  const { uid } = await emulatorSignIn(teammateEmail, PASSWORD);
+  await teammatePage.waitForTimeout(3_000);
+  const early = await getDocFields(`users/${uid}`);
+  expect(early?.organizationId ?? null).not.toBe(founderOrgId);
+  await context.close();
+
+  // After the teammate verifies the address and signs in again, they join.
+  await markEmailVerified(uid);
+  const joinContext = await browser.newContext();
+  const joinPage = await joinContext.newPage();
+  await signInAs(joinPage, teammateEmail);
+  const profile = await waitForProfile(uid);
+  await joinContext.close();
+  expect(profile.organizationId).toBe(founderOrgId);
+  expect(profile.role).toBe('member');
+
+  await expect
+    .poll(async () => (await getDocFields(`organizations/${founderOrgId}`))?.seatCount, { timeout: 20_000 })
+    .toBe(2);
+});
+
+test('L3 the vendor plan limit is shown and enforced by the server', async ({ page }) => {
+  expect(founderOrgId, 'L1 must run first').not.toBe('');
+  const { idToken } = await emulatorSignIn(founderEmail, PASSWORD);
+  const create = (name) =>
+    page.request.post('/api/org/vendor-create', {
+      headers: { Authorization: `Bearer ${idToken}` },
+      data: { name, category: 'SaaS', criticality: 'Medium', source: 'create' },
+    });
+
+  // Below the limit a vendor is created and counted.
+  const ok = await create(`Synthetic Vendor ${run}`);
+  expect(ok.status(), await ok.text()).toBe(200);
+  await expect
+    .poll(async () => (await getDocFields(`organizations/${founderOrgId}`))?.vendorCount)
+    .toBe(1);
+
+  // Put the company at its limit, then a new vendor is refused.
+  const org = await getDocFields(`organizations/${founderOrgId}`);
+  const cap = typeof org.vendorCap === 'number' ? org.vendorCap : 25;
+  await setIntegerFields(`organizations/${founderOrgId}`, { vendorCount: cap });
+  const refused = await create(`Synthetic Over Limit ${run}`);
+  expect(refused.status()).toBe(409);
+  expect((await refused.json()).code).toBe('vendor_cap_reached');
+
+  await signInAs(page, founderEmail);
+  await page.goto('/vendors');
+  await expect(page.getByText(/limit reached/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Upgrade plan' })).toBeVisible();
+});
+
+async function signInAs(page, email) {
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+}
