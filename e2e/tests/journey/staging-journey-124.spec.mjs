@@ -74,7 +74,7 @@ async function signIn(page) {
 }
 
 // Redacted step 2 diagnostics: path only (no host or query), the first page headings
-// (UI labels on the synthetic staging tenant, trimmed), and the Total Vendors cell state.
+// (fixed UI labels only), and the Total Vendors cell state.
 async function describeStep2(page, totalVendors) {
   const parts = [];
   try {
@@ -84,7 +84,9 @@ async function describeStep2(page, totalVendors) {
   }
   try {
     const headings = await page.locator('h1, h2').allInnerTexts();
-    parts.push(`headings=${JSON.stringify(headings.slice(0, 5).map((h) => h.trim().slice(0, 40)))}`);
+    // Fixed UI labels only; anything else (for example a greeting with a name) prints as <other>.
+    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|.{0,30} failed to load)$/;
+    parts.push(`headings=${JSON.stringify(headings.slice(0, 5).map((h) => (known.test(h.trim()) ? h.trim() : '<other>')))}`);
   } catch {
     parts.push('headings=unreadable');
   }
