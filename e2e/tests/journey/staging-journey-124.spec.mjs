@@ -99,6 +99,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   let observedSha = null;
   let expectedSha = null;
   let vendorContext;
+  let reloginContext;
   let aborted = false;
   try {
     ({ expectedSha } = assertJourneyRun({
@@ -280,10 +281,15 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     mark('14', 'EXTERNAL');
     phase = '15';
+    // Log out through the UI (bounded), then sign in again in a fresh browser session:
+    // no cookies, storage or cached state from the run.
     await page.getByTitle('Log out').click();
-    await signIn(page);
-    await openReview(page, vendorName);
-    await expectRecordedDecision(page, dueDate);
+    await page.waitForURL((url) => !/^\/(dashboard|assessments)/.test(url.pathname), { timeout: 30_000 });
+    reloginContext = await browser.newContext({ baseURL: target.baseURL });
+    const reloginPage = await reloginContext.newPage();
+    await signIn(reloginPage);
+    await openReview(reloginPage, vendorName);
+    await expectRecordedDecision(reloginPage, dueDate);
     mark('15', 'PASS');
 
     phase = '16';
@@ -299,6 +305,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   } finally {
     try {
       await vendorContext?.close();
+      await reloginContext?.close();
     } catch {
       aborted = true;
     }
