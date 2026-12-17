@@ -82,3 +82,11 @@ export async function markEmailVerified(uid) {
   );
   if (!r.ok) throw new Error(`verify email ${uid}: ${r.status}`);
 }
+
+/** Email-verification codes the auth emulator "sent" to this address. */
+export async function verificationEmailsFor(email) {
+  const r = await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`);
+  if (!r.ok) throw new Error(`oobCodes: ${r.status}`);
+  const { oobCodes = [] } = await r.json();
+  return oobCodes.filter((c) => c.email === email && c.requestType === 'VERIFY_EMAIL');
+}

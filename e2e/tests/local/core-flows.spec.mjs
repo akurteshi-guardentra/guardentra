@@ -5,6 +5,7 @@ import {
   getDocFields,
   markEmailVerified,
   setIntegerFields,
+  verificationEmailsFor,
   waitForProfile,
 } from '../../lib/emulatorAdmin.mjs';
 
@@ -56,20 +57,26 @@ test('L2 an invited teammate signs up into the same company, not a new one', asy
   // unverified signup must not land in the company.
   const context = await browser.newContext();
   const teammatePage = await context.newPage();
-  await signUp(teammatePage, 'Synthetic Teammate', teammateEmail);
+  await teammatePage.goto('/login');
+  await teammatePage.getByRole('button', { name: 'Create one' }).click();
+  await teammatePage.getByPlaceholder('Full Name').fill('Synthetic Teammate');
+  await teammatePage.getByPlaceholder('Email Address').fill(teammateEmail);
+  await teammatePage.getByPlaceholder('Password').fill(PASSWORD);
+  await teammatePage.getByRole('button', { name: 'Create Account' }).click();
+  // The app asks them to verify instead of failing or creating a separate company.
+  await expect(teammatePage.getByRole('heading', { name: 'Verify your email to join your team' })).toBeVisible({
+    timeout: 30_000,
+  });
   const { uid } = await emulatorSignIn(teammateEmail, PASSWORD);
-  await teammatePage.waitForTimeout(3_000);
-  const early = await getDocFields(`users/${uid}`);
-  expect(early?.organizationId ?? null).not.toBe(founderOrgId);
-  await context.close();
+  expect(await getDocFields(`users/${uid}`)).toBeNull();
+  await expect.poll(async () => (await verificationEmailsFor(teammateEmail)).length).toBeGreaterThan(0);
 
-  // After the teammate verifies the address and signs in again, they join.
+  // After clicking the verification link, Retry joins the inviting company.
   await markEmailVerified(uid);
-  const joinContext = await browser.newContext();
-  const joinPage = await joinContext.newPage();
-  await signInAs(joinPage, teammateEmail);
+  await teammatePage.getByRole('button', { name: 'Retry' }).click();
   const profile = await waitForProfile(uid);
-  await joinContext.close();
+  await teammatePage.waitForURL(/\/dashboard/, { timeout: 45_000 });
+  await context.close();
   expect(profile.organizationId).toBe(founderOrgId);
   expect(profile.role).toBe('member');
 
