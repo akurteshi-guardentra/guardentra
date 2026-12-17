@@ -13,6 +13,7 @@ import { riskBandClasses } from '../lib/vendor/risk';
 import { combineImpactAndSecurity, securityLevelFromScore, vendorRatingLabel } from '../lib/vendor/vendorRating';
 import { uploadVendorAttachment, fetchOrgAttachmentDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
 import { openVendorReportForPrint } from '../lib/vendor/reportExport';
+import { useUploadsEnabled, UPLOADS_OFF_STAFF_NOTICE } from '../lib/uploadsSwitch';
 import { authHeaders } from '../lib/authHeaders';
 
 /** Deterministic 3-sentence draft when Gemini is unavailable. */
@@ -69,6 +70,8 @@ export function ImpactAssessment() {
   const [loading, setLoading] = useState(true);
   const [attachments, setAttachments] = useState<UploadedEvidence[]>([]);
   const [uploading, setUploading] = useState(false);
+  // No-upload launch: off until system/uploads says otherwise.
+  const uploadsOn = useUploadsEnabled(profile?.organizationId ? db : null);
   const [narrative, setNarrative] = useState('');
   const [narrativeLoading, setNarrativeLoading] = useState(false);
   const [narrativeError, setNarrativeError] = useState('');
@@ -227,14 +230,18 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
         impactCompletedBy: profile.displayName || profile.email || user?.uid,
         finalRating: finalRating || null,
         criticality: impactLevel,
-        attachments: attachments.map((a) => ({
-          fileName: a.fileName,
-          contentType: a.contentType,
-          sizeBytes: a.sizeBytes,
-          storagePath: a.storagePath,
-          uploadedAt: a.uploadedAt,
-          uploadedBy: profile.displayName || profile.email || user?.uid,
-        })),
+        // While uploads are off the rules refuse a rewritten list, and the list
+        // cannot have grown: removals are saved straight away.
+        ...(uploadsOn && {
+          attachments: attachments.map((a) => ({
+            fileName: a.fileName,
+            contentType: a.contentType,
+            sizeBytes: a.sizeBytes,
+            storagePath: a.storagePath,
+            uploadedAt: a.uploadedAt,
+            uploadedBy: profile.displayName || profile.email || user?.uid,
+          })),
+        }),
       });
       navigate('/vendors');
     } catch (e) {
@@ -246,6 +253,10 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
 
   const onUpload = async (fileList: FileList | null) => {
     if (!fileList?.length || !vendor || !profile?.organizationId) return;
+    if (!uploadsOn) {
+      setError(UPLOADS_OFF_STAFF_NOTICE);
+      return;
+    }
     setUploading(true);
     setError('');
     try {
@@ -281,9 +292,17 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
 
   const removeAttachment = async (storagePath: string) => {
     if (!vendor || !profile) return;
-    const next = attachments.filter((a) => a.storagePath !== storagePath);
-    setAttachments(next);
-    await updateDoc(doc(db, 'vendors', vendor.id), { attachments: next });
+    setError('');
+    try {
+      // Keep the other rows exactly as stored. While uploads are off the rules
+      // only accept entries that are already there, field for field.
+      const ref = doc(db, 'vendors', vendor.id);
+      const stored = ((await getDoc(ref)).data() as Vendor | undefined)?.attachments || [];
+      await updateDoc(ref, { attachments: stored.filter((a) => a.storagePath !== storagePath) });
+      setAttachments((current) => current.filter((a) => a.storagePath !== storagePath));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove the attachment.');
+    }
   };
 
   if (loading) {
@@ -440,8 +459,13 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
               <Paperclip className="h-4 w-4 text-slate-400" />
               General attachments
             </h2>
-            <p className="text-xs text-slate-500">Vendor-level files (SOC reports, contracts). Max 20MB each.</p>
+            <p className="text-xs text-slate-500">
+              {uploadsOn
+                ? 'Vendor-level files (SOC reports, contracts). Max 20MB each.'
+                : UPLOADS_OFF_STAFF_NOTICE}
+            </p>
           </div>
+          {uploadsOn && (
           <div>
             <input
               ref={fileRef}
@@ -461,6 +485,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
               {uploading ? 'Uploading…' : 'Upload'}
             </Button>
           </div>
+          )}
         </div>
         {attachments.length === 0 ? (
           <p className="text-sm text-slate-500">No attachments yet.</p>

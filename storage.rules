@@ -60,6 +60,20 @@ service firebase.storage {
       return request.auth.token.portalAssessmentId == assessmentId;
     }
 
+    // No-upload launch switch (Dec 13 launch checklist). Uploads are OFF unless
+    // Firestore system/uploads has enabled == true. A missing document means off,
+    // so every environment starts closed. Only the Admin SDK / console can write
+    // system/*; firestore.rules and the server read the same switch. Reads and the
+    // scan-gated download routes are not affected.
+    // Storage rules may read at most 2 distinct Firestore documents per request.
+    // Each write path below reads exactly two: users/{uid} or assessments/{id},
+    // plus system/uploads. Adding another document read to a write path will
+    // turn every upload into permission-denied.
+    function uploadsEnabled() {
+      return firestore.exists(/databases/(default)/documents/system/uploads)
+        && firestore.get(/databases/(default)/documents/system/uploads).data.get('enabled', false) == true;
+    }
+
     // Portal evidence uploads (vendor portal session, scoped to its own assessment).
     // Client reads are denied. Vendor and reviewer downloads stay on the
     // scan-gated server routes, which sign one current generation.
@@ -71,7 +85,8 @@ service firebase.storage {
         && isPortalSessionFor(assessmentId)
         && isOpenPortalAssessment(assessmentId)
         && request.resource.size < 25 * 1024 * 1024
-        && isAllowedDocType();
+        && isAllowedDocType()
+        && uploadsEnabled();
     }
 
     // Is the caller a member of the org that owns this path? Both paths below used to
@@ -94,7 +109,8 @@ service firebase.storage {
       allow read: if isMemberOfOrg(orgId);
       allow write: if isMemberOfOrg(orgId)
         && request.resource.size < 25 * 1024 * 1024
-        && isAllowedDocType();
+        && isAllowedDocType()
+        && uploadsEnabled();
     }
 
     // Vendor-level general attachments (src/lib/vendor/evidenceUpload.ts uploadVendorAttachment,
@@ -104,7 +120,8 @@ service firebase.storage {
       allow read: if false;
       allow write: if isMemberOfOrg(orgId)
         && request.resource.size < 20 * 1024 * 1024
-        && isAllowedDocType();
+        && isAllowedDocType()
+        && uploadsEnabled();
     }
   }
 }

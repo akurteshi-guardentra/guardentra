@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { getDoc, onSnapshot } from 'firebase/firestore';
+import { getDoc, onSnapshot, updateDoc } from 'firebase/firestore';
 
 const boundary = vi.hoisted(() => ({
   assessment: {} as Record<string, unknown>,
@@ -10,6 +10,7 @@ const boundary = vi.hoisted(() => ({
   submit: vi.fn(),
   fetch: vi.fn(),
   session: true,
+  uploadsEnabled: false,
 }));
 vi.mock('../firebase', () => ({ db: {}, storage: {}, auth: { currentUser: null } }));
 vi.mock('firebase/auth', () => ({
@@ -36,6 +37,7 @@ beforeEach(() => {
     completedAt: '2026-11-01T00:00:00Z', decisionOutcome: 'approved' };
   boundary.mode = 'projected';
   boundary.session = true;
+  boundary.uploadsEnabled = false;
   boundary.refresh.mockResolvedValue({ ok: true, json: async () => ({ assessment: { evidenceTrustByStoragePath: {} } }) });
   boundary.submit.mockResolvedValue({ ok: true, json: async () => ({ ok: true,
     patch: { completedAt: '2026-11-26T12:00:00Z', status: 'Under Review', portalOpen: false } }) });
@@ -44,6 +46,7 @@ beforeEach(() => {
     if (url === '/api/portal/submit') return boundary.submit(url, init);
     return { ok: true, status: 200, json: async () => ({ token: 'synthetic',
       ...(boundary.session ? { assessment: boundary.assessment, assessmentReadMode: boundary.mode } : {}),
+      uploadsEnabled: boundary.uploadsEnabled,
       branding: { requesterOrgName: 'Synthetic Org' },
     }) };
   });
@@ -61,6 +64,42 @@ function pending() {
     fileName: 'policy.pdf', storagePath: 'portal/a/policy.pdf', sizeBytes: 100, contentType: 'application/pdf',
   }] }, evidenceTrustByStoragePath: {} };
 }
+describe('no-upload launch: portal draft save keeps stored evidence (Dot, Dec 13)', () => {
+  // The session returns the projected view, which keeps six fields per evidence
+  // row; the stored row may carry more. The save must not echo evidence back.
+  const withRow = () => ({ ...editable(), evidenceByQuestion: { q1: [{
+    fileName: 'legacy.pdf', storagePath: 'portal/a/legacy.pdf', sizeBytes: 100, contentType: 'application/pdf',
+  }] }, evidenceTrustByStoragePath: {} });
+
+  async function editCommentAndWaitForSave() {
+    const box = await screen.findByPlaceholderText('Explain controls, exceptions, or compensating measures…');
+    fireEvent.change(box, { target: { value: 'Updated vendor context' } });
+    const draftSave = () =>
+      vi.mocked(updateDoc).mock.calls
+        .map((call) => call[1] as unknown as Record<string, unknown>)
+        .find((data) => data && 'answers' in data);
+    await waitFor(() => expect(draftSave()).toBeTruthy(), { timeout: 4000 });
+    return draftSave()!;
+  }
+
+  it('uploads off: the save carries the changed comment and no evidenceByQuestion', async () => {
+    boundary.assessment = withRow();
+    page();
+    const payload = await editCommentAndWaitForSave();
+    expect(payload).not.toHaveProperty('evidenceByQuestion');
+    expect((payload.comments as Record<string, string>).q1).toBe('Updated vendor context');
+    expect(screen.getByTestId('portal-uploads-off')).toBeInTheDocument();
+  });
+
+  it('uploads on: the save still includes the evidence list (control)', async () => {
+    boundary.assessment = withRow();
+    boundary.uploadsEnabled = true;
+    page();
+    const payload = await editCommentAndWaitForSave();
+    expect(payload).toHaveProperty('evidenceByQuestion');
+  });
+});
+
 describe('#124 portal consumes safe projected data', () => {
   it('opens a historical receipt without a raw Firestore read or scan listener', async () => {
     page();
