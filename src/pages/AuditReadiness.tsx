@@ -40,6 +40,7 @@ import {
   type ReadinessAssessmentInput,
   type ReadinessRemediationInput,
   type ReadinessVendorInput,
+  packForDisplayName,
   type ReadinessMetrics,
   type VendorCoverageResult,
 } from '../lib/auditReadiness/readinessEngine';
@@ -232,7 +233,11 @@ export function AuditReadiness() {
   }, [profile?.organizationId]);
 
   const frameworkOptions = useMemo(() => {
-    const names = complianceFrameworks.map((f) => f.name).filter(Boolean);
+    // Only names that resolve to a shipped GuardEntra pack can be scanned; anything else
+    // would give an empty report (and must never overwrite a compliance row with 0).
+    const names = complianceFrameworks
+      .map((f) => f.name)
+      .filter((n): n is string => Boolean(n) && packForDisplayName(n) !== null);
     if (names.length === 0) return FALLBACK_FRAMEWORKS;
     const merged = [...names];
     for (const f of FALLBACK_FRAMEWORKS) {
@@ -352,7 +357,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
         })
       );
 
-      if (matchingCompliance?.id) {
+      if (matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0) {
         try {
           await updateDoc(doc(db, 'compliance', matchingCompliance.id), {
             progress: report.readinessScore,
@@ -386,6 +391,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
     const s = status.toLowerCase();
     if (s === 'met') return 'border-emerald-500/30 bg-emerald-500/5 text-emerald-300';
     if (s === 'partial') return 'border-amber-500/30 bg-amber-500/5 text-amber-300';
+    if (s === 'not asked') return 'border-white/10 bg-white/5 text-slate-400';
     return 'border-rose-500/30 bg-rose-500/5 text-rose-300';
   };
 

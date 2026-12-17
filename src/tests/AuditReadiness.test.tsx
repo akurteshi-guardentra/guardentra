@@ -127,3 +127,49 @@ describe('Audit Lab scan uses vendor assessments (Dec 2026)', () => {
     (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
   });
 });
+
+describe('Audit Lab compliance sync guard (review of #315)', () => {
+  it('does not offer non-pack names and does not overwrite a compliance row when nothing was measured', async () => {
+    const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
+    const original = onSnapshot.getMockImplementation();
+    const rows = [
+      { id: 'c1', data: () => ({ name: 'SOC 2 Type II', organizationId: 'org' }) },
+      { id: 'c2', data: () => ({ name: currentPackDisplayNames()[0], organizationId: 'org' }) },
+    ];
+    (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (_db: unknown, name: string) => ({ collectionName: name })
+    );
+    (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation((ref: unknown) => ref);
+    (firestore.getDocs as ReturnType<typeof vi.fn>).mockImplementation((q: { collectionName?: string }) =>
+      Promise.resolve(
+        q?.collectionName === 'compliance'
+          ? { docs: rows, size: 2, empty: false }
+          : { docs: [], size: 0, empty: true }
+      )
+    );
+    onSnapshot.mockImplementation((ref: { collectionName?: string }, a: unknown, b: unknown) => {
+      if (ref?.collectionName === 'compliance') {
+        const cb = (typeof a === 'function' ? a : b) as (s: unknown) => void;
+        cb({ docs: rows, size: 2, forEach: (fn: (d: unknown) => void) => rows.forEach(fn) });
+        return vi.fn();
+      }
+      return original!(ref, a, b);
+    });
+    (firestore.updateDoc as ReturnType<typeof vi.fn>).mockClear();
+    (firestore.addDoc as ReturnType<typeof vi.fn>).mockClear();
+
+    renderAuditLab();
+    await screen.findByText(/Pulled from Compliance/i);
+    expect(screen.queryByRole('option', { name: 'SOC 2 Type II' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Start Readiness Scan/i }));
+    await waitFor(() => expect(firestore.addDoc).toHaveBeenCalled());
+    expect(firestore.updateDoc).not.toHaveBeenCalled(); // no vendors -> nothing measured
+
+    onSnapshot.mockImplementation(original!);
+    (firestore.getDocs as ReturnType<typeof vi.fn>).mockImplementation(() =>
+      Promise.resolve({ docs: [], size: 0, empty: true })
+    );
+    (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+    (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+  });
+});

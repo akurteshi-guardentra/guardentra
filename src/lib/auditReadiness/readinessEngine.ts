@@ -17,7 +17,8 @@
 import { FRAMEWORK_PACKS, buildQuestionsForPackIds } from '../vendor/frameworkPacks';
 import type { FrameworkId, RiskLevel } from '../vendor/types';
 
-export type CoverageStatus = 'Met' | 'Partial' | 'Gap';
+/** 'Not asked' = no submitted questionnaire contained the control (tier cap, older pack). */
+export type CoverageStatus = 'Met' | 'Partial' | 'Gap' | 'Not asked';
 export type GapPriority = 'High' | 'Medium' | 'Low';
 export type ReadinessStatus = 'Ready' | 'Near Ready' | 'Not Ready';
 
@@ -109,6 +110,8 @@ export interface ReadinessMetrics {
   openRemediations: number;
   overdueRemediations: number;
   totalControls: number;
+  /** Controls not in any submitted questionnaire; left out of the coverage percentage. */
+  notAskedControls: number;
   metControls: number;
   partialControls: number;
   gapControls: number;
@@ -144,6 +147,8 @@ export interface ReadinessInput {
 const SUBMITTED_STATUSES = new Set(['Completed', 'Under Review']);
 const INACTIVE_VENDOR_STATUSES = new Set(['Archived', 'Terminated']);
 const CLOSED_REMEDIATION_STATUSES = new Set(['Resolved', 'Closed']);
+/** Cap on stored per-vendor rows so the report doc stays far below Firestore's 1 MiB limit. */
+export const MAX_VENDOR_ROWS = 200;
 const SEVERE: Set<string> = new Set<RiskLevel>(['Critical', 'High']);
 
 /** Weights are fixed and documented on the page so a score can be explained to a customer. */
@@ -209,7 +214,11 @@ export function statusForScore(score: number): ReadinessStatus {
 export function computeReadiness(input: ReadinessInput): ReadinessReport {
   const now = (input.now || new Date()).getTime();
   const pack = packForDisplayName(input.framework);
-  const controls = pack ? buildQuestionsForPackIds([pack.packId]) : [];
+  // Only Yes/No/Partially/N/A questions measure a control. Single/multiple-choice items
+  // are company-profile facts with no pass/fail, so they would inflate coverage.
+  const controls = pack
+    ? buildQuestionsForPackIds([pack.packId]).filter((q) => q.type === 'yesno')
+    : [];
 
   const activeVendors = input.vendors.filter((v) => !INACTIVE_VENDOR_STATUSES.has(v.status || ''));
   const vendorById = new Map(activeVendors.map((v) => [v.id, v]));
@@ -223,7 +232,10 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
   const latestOpen = new Map<string, ReadinessAssessmentInput>();
   for (const a of relevant) {
     const vendorId = a.vendorId as string;
-    const submitted = SUBMITTED_STATUSES.has(a.status || '');
+    // An assessment reopened for correction goes back to In Progress but keeps its
+    // submitted snapshot; that snapshot is still the last submitted evidence.
+    const submitted =
+      SUBMITTED_STATUSES.has(a.status || '') || Boolean(a.submittedSnapshot && a.submittedSnapshot.answers);
     const target = submitted ? latestSubmitted : latestOpen;
     const prev = target.get(vendorId);
     const stamp = (x: ReadinessAssessmentInput) => time(x.completedAt) || time(x.createdAt);
@@ -249,11 +261,13 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     let na = 0;
     let other = 0;
     let unanswered = 0;
+    let asked = 0;
     const noVendors: string[] = [];
     const partialVendors: string[] = [];
     let criticalNo = false;
     for (const v of vendorAnswers) {
       if (!v.answers.has(control.controlKey)) continue; // not in that vendor's questionnaire
+      asked += 1;
       const value = v.answers.get(control.controlKey);
       if (!isAnswered(value)) {
         unanswered += 1;
@@ -276,7 +290,10 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
 
     let status: CoverageStatus;
     let evidenceHint: string;
-    if (answered === 0) {
+    if (vendorAnswers.length > 0 && asked === 0) {
+      status = 'Not asked';
+      evidenceHint = 'Not in any submitted questionnaire (for example a shorter tier or older pack version).';
+    } else if (answered === 0) {
       status = 'Gap';
       evidenceHint =
         vendorAnswers.length === 0
@@ -319,14 +336,16 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     }
   }
 
-  const rank: Record<CoverageStatus, number> = { Gap: 0, Partial: 1, Met: 2 };
+  const rank: Record<CoverageStatus, number> = { Gap: 0, Partial: 1, 'Not asked': 2, Met: 3 };
   controlCoverage.sort((a, b) => rank[a.status] - rank[b.status]);
 
   const metControls = controlCoverage.filter((c) => c.status === 'Met').length;
   const partialControls = controlCoverage.filter((c) => c.status === 'Partial').length;
   const gapControls = controlCoverage.filter((c) => c.status === 'Gap').length;
-  const coveragePercent = controls.length
-    ? Math.round(((metControls + partialControls * 0.5) / controls.length) * 100)
+  const notAskedControls = controlCoverage.filter((c) => c.status === 'Not asked').length;
+  const measured = controls.length - notAskedControls;
+  const coveragePercent = measured > 0
+    ? Math.round(((metControls + partialControls * 0.5) / measured) * 100)
     : 0;
 
   // Vendor coverage.
@@ -480,7 +499,8 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     activeVendors.length === 0
       ? `No active vendors yet. Add vendors and send ${input.framework} assessments to measure readiness.`
       : `${assessedVendors} of ${activeVendors.length} active vendors have a submitted ${input.framework} assessment. ` +
-        `${metControls} of ${controls.length} controls are met, ${partialControls} partial and ${gapControls} open. ` +
+        `${metControls} of ${controls.length} controls are met, ${partialControls} partial and ${gapControls} open` +
+        `${notAskedControls ? ` (${notAskedControls} not asked, left out of coverage)` : ''}. ` +
         `Score = ${Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage (${coveragePercent}%) + ` +
         `${Math.round(READINESS_WEIGHTS.vendors * 100)}% vendor coverage (${vendorCoveragePercent}%) + ` +
         `${Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene (${hygienePercent}%). ` +
@@ -496,7 +516,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     recommendations,
     controlCoverage,
     evidenceGaps,
-    vendorCoverage,
+    vendorCoverage: vendorCoverage.slice(0, MAX_VENDOR_ROWS),
     metrics: {
       activeVendors: activeVendors.length,
       assessedVendors,
@@ -510,6 +530,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
       openRemediations: openRems.length,
       overdueRemediations,
       totalControls: controls.length,
+      notAskedControls,
       metControls,
       partialControls,
       gapControls,
@@ -520,7 +541,10 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
   };
 }
 
-/** Compact, non-sensitive facts for the optional AI notes (no answers text, no emails). */
+/**
+ * Compact facts for the optional AI notes: counts and control names only. No vendor
+ * names, answer comments or contact data (red flags name vendors, so they stay out).
+ */
 export function readinessFactsForAi(report: ReadinessReport): string {
   return JSON.stringify({
     framework: report.framework,
@@ -532,7 +556,6 @@ export function readinessFactsForAi(report: ReadinessReport): string {
       .filter((c) => c.status !== 'Met')
       .slice(0, 15)
       .map((c) => ({ control: c.name, category: c.category, status: c.status })),
-    redFlags: report.redFlags,
   });
 }
 

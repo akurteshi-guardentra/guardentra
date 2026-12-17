@@ -178,16 +178,71 @@ describe('Audit Lab readiness engine', () => {
     expect(r.redFlags[0]).toMatch(/not a shipped GuardEntra assessment pack/);
   });
 
-  it('keeps AI facts free of vendor answers text and contact data', () => {
+  it('keeps AI facts free of vendor names, answer text and contact data', () => {
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [
+        { id: 'v1', name: 'Acme', status: 'Active' },
+        { id: 'v2', name: 'Zebracorp', status: 'Active', criticality: 'Critical' },
+      ],
+      assessments: [assessment('a1', 'v1', 'No', { inviteEmail: 'someone@example.com' })],
+      now: NOW,
+    });
+    expect(r.redFlags.join(' ')).toMatch(/Zebracorp/); // shown in the app...
+    const facts = readinessFactsForAi(r);
+    expect(facts).not.toMatch(/example\.com/);
+    expect(facts).not.toMatch(/Zebracorp|Acme/); // ...but never sent to AI
+    expect(JSON.parse(facts).readinessScore).toBe(r.readinessScore);
+  });
+
+  it('keeps a reopened assessment\'s submitted snapshot as evidence', () => {
+    const { questions } = packQuestions();
+    const snap: Record<string, string> = {};
+    for (const q of questions) snap[q.id] = 'Yes';
     const r = computeReadiness({
       framework: FRAMEWORK,
       vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
-      assessments: [assessment('a1', 'v1', 'Yes', { inviteEmail: 'someone@example.com' })],
+      assessments: [
+        assessment('a1', 'v1', '', {
+          status: 'In Progress',
+          dueAt: '2026-11-01T00:00:00Z',
+          submittedSnapshot: { answers: snap },
+        }),
+      ],
       now: NOW,
     });
-    const facts = readinessFactsForAi(r);
-    expect(facts).not.toMatch(/example\.com/);
-    expect(JSON.parse(facts).readinessScore).toBe(r.readinessScore);
+    expect(r.metrics.assessedVendors).toBe(1);
+    expect(r.metrics.overdueAssessments).toBe(0);
+    expect(r.coveragePercent).toBe(100);
+  });
+
+  it('marks controls missing from every questionnaire as Not asked and leaves them out of coverage', () => {
+    const { questions } = packQuestions();
+    const yesno = questions.filter((q) => q.type === 'yesno');
+    const capped = assessment('a1', 'v1', 'Yes', { questions: questions.slice(0, Math.ceil(questions.length / 2)) });
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
+      assessments: [capped],
+      now: NOW,
+    });
+    expect(r.metrics.notAskedControls).toBeGreaterThan(0);
+    expect(r.metrics.totalControls).toBe(yesno.length);
+    expect(r.coveragePercent).toBe(100);
+    expect(r.controlCoverage.find((c) => c.status === 'Not asked')!.evidenceHint).toMatch(/Not in any submitted/);
+  });
+
+  it('measures only Yes/No controls, not single or multiple choice profile questions', () => {
+    const { questions } = packQuestions();
+    const r = computeReadiness({ framework: FRAMEWORK, vendors: [], assessments: [], now: NOW });
+    expect(r.metrics.totalControls).toBe(questions.filter((q) => q.type === 'yesno').length);
+  });
+
+  it('caps stored vendor rows', () => {
+    const vendors = Array.from({ length: 250 }, (_, i) => ({ id: `v${i}`, name: `V${i}`, status: 'Active' }));
+    const r = computeReadiness({ framework: FRAMEWORK, vendors, assessments: [], now: NOW });
+    expect(r.metrics.activeVendors).toBe(250);
+    expect(r.vendorCoverage.length).toBe(200);
   });
 
   it('maps score bands and strips undefined values for Firestore', () => {
