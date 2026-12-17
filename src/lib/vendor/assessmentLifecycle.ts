@@ -364,6 +364,8 @@ export type OrgDecisionPatch = {
   progress?: number;
   portalOpen: boolean;
   completedAt?: string;
+  /** No-upload launch: set to 'answers_only' when Approve relied on written answers alone. */
+  approvalBasis?: 'answers_only';
 };
 
 export function decisionRequiresRemediationPlan(outcome: DecisionOutcome): boolean {
@@ -397,6 +399,8 @@ export function buildOrgDecisionPatch(input: {
   remediationDueAt?: string;
   residualRiskLevel: RiskLevel;
   nowIso?: string;
+  /** Only honoured for an approved outcome. */
+  approvalBasis?: 'answers_only';
 }): OrgDecisionPatch {
   const decidedAt = input.nowIso || new Date().toISOString();
   const notes = input.decisionNotes?.trim();
@@ -443,6 +447,9 @@ export function buildOrgDecisionPatch(input: {
   } else {
     patch.remediationOwner = null;
     patch.remediationDueAt = null;
+  }
+  if (input.outcome === 'approved' && input.approvalBasis === 'answers_only') {
+    patch.approvalBasis = 'answers_only';
   }
   return patch;
 }
