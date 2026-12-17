@@ -105,7 +105,6 @@ function ClearChunkReloadFlag() {
   return null;
 }
 
-/** Authenticated (and login/portal) shell — Firebase loads only when this chunk loads. */
 /** Per-view boundary; clears a shown error when the user goes to another page. */
 function ViewBoundary({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
@@ -116,6 +115,7 @@ function ViewBoundary({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Authenticated (and login/portal) shell — Firebase loads only when this chunk loads. */
 export default function AppAuthenticated() {
   return (
     <AuthProvider>

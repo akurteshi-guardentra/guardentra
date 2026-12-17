@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { reloadOnceForChunkError } from '../../lib/chunkReload';
+import { isChunkLoadError, reloadOnceForChunkError } from '../../lib/chunkReload';
 
 type Props = {
   children: React.ReactNode;
@@ -13,6 +13,9 @@ type Props = {
 
 type State = { error: Error | null; reloading: boolean };
 
+/** If a started reload never happens (e.g. cancelled), show the card after this long. */
+export const RELOAD_STALL_MS = 10_000;
+
 /**
  * Catches lazy-route failures (stale chunk after deploy, network blip).
  * Without this, React white-screens the main pane with no recovery UI.
@@ -24,16 +27,28 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
     return { error, reloading: false };
   }
 
+  private stallTimer: ReturnType<typeof setTimeout> | null = null;
+
   componentDidCatch(error: Error) {
     // One guarded automatic reload; after that the manual Reload button below.
     // While that reload is in flight, render nothing instead of flashing the card.
-    if (reloadOnceForChunkError(error)) this.setState({ reloading: true });
+    if (reloadOnceForChunkError(error)) {
+      this.setState({ reloading: true });
+      if (this.stallTimer) clearTimeout(this.stallTimer);
+      this.stallTimer = setTimeout(() => this.setState({ reloading: false }), RELOAD_STALL_MS);
+    }
   }
 
-  componentDidUpdate(prev: Props) {
-    if (this.state.error && !this.state.reloading && prev.resetKey !== this.props.resetKey) {
+  componentDidUpdate(prev: Props, prevState: State) {
+    // Clear only an error that was already showing before this navigation, so
+    // an error thrown by the new route's own render is not retried at once.
+    if (prevState.error && this.state.error && !this.state.reloading && prev.resetKey !== this.props.resetKey) {
       this.setState({ error: null });
     }
+  }
+
+  componentWillUnmount() {
+    if (this.stallTimer) clearTimeout(this.stallTimer);
   }
 
   private clearAndReload = () => {
@@ -47,11 +62,15 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
 
     const label = this.props.label || 'This page';
     const back = this.props.backTo ?? { to: '/vendors', label: 'Back to Vendors' };
+    const showBack = this.props.resetKey !== back.to;
+    const stale = isChunkLoadError(error);
     return (
       <div className="mx-auto flex max-w-lg flex-col items-center justify-center space-y-4 py-24 text-center">
         <h1 className="font-display text-2xl font-bold text-slate-50">{label} failed to load</h1>
         <p className="text-sm text-slate-400">
-          This usually happens right after an update. Reload to get the latest version.
+          {stale
+            ? 'This usually happens right after an update. Reload to get the latest version.'
+            : 'Something went wrong while loading. Reload to try again.'}
         </p>
         <div className="flex flex-wrap justify-center gap-2 pt-2">
           <button
@@ -61,12 +80,14 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
           >
             Reload page
           </button>
-          <Link
-            to={back.to}
-            className="inline-flex h-9 items-center rounded-md border border-white/10 px-4 text-sm font-medium text-slate-300 hover:bg-white/5"
-          >
-            {back.label}
-          </Link>
+          {showBack ? (
+            <Link
+              to={back.to}
+              className="inline-flex h-9 items-center rounded-md border border-white/10 px-4 text-sm font-medium text-slate-300 hover:bg-white/5"
+            >
+              {back.label}
+            </Link>
+          ) : null}
         </div>
       </div>
     );

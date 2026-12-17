@@ -84,8 +84,17 @@
     doc.body.appendChild(box);
   }
 
-  /** Reload once (guarded) or show the manual notice. Returns true if a reload started. */
-  function recover() {
+  /** True once React has rendered something into #root (its own error card covers it). */
+  function appRendered(doc) {
+    var el = doc && doc.getElementById ? doc.getElementById('root') : null;
+    return !!(el && el.childNodes && el.childNodes.length > 0);
+  }
+
+  /**
+   * Reload once (guarded) or show the manual notice. Returns true if a reload
+   * started. With reactHandles, the notice is left to the React error boundary.
+   */
+  function recover(opts) {
     if (reloading) return true;
     var storage;
     try { storage = root.sessionStorage; } catch (_e) { storage = null; }
@@ -95,6 +104,8 @@
       return true;
     }
     var doc = root.document;
+    if (opts && opts.reactHandles) return false;
+    if (appRendered(doc)) return false;
     if (doc && doc.readyState === 'loading') {
       doc.addEventListener('DOMContentLoaded', function () { showReloadNotice(doc); });
     } else {
@@ -121,13 +132,16 @@
   // Vite reports a failed lazy import here (event.payload is the error). It also
   // fires when a lazy module throws while evaluating (an app bug, not a stale
   // chunk), so only act on load failures; anything else goes to the error UI.
+  // Never cancel the event: cancelling makes import() resolve to undefined and
+  // React.lazy then throws a misleading TypeError. The rejection reaches the
+  // React boundary, which renders nothing while this reload is in flight.
   root.addEventListener('vite:preloadError', function (event) {
     if (!event || !isChunkLoadError(event.payload)) return;
-    if (recover() && typeof event.preventDefault === 'function') event.preventDefault();
+    recover({ reactHandles: true });
   });
 
   // A failed dynamic import() that nothing caught.
   root.addEventListener('unhandledrejection', function (event) {
-    if (event && isChunkLoadError(event.reason)) recover();
+    if (event && isChunkLoadError(event.reason)) recover({ reactHandles: true });
   });
 })(window);

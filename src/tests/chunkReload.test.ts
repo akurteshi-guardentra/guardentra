@@ -165,7 +165,23 @@ describe('public/boot-recovery.js', () => {
     };
     fire('vite:preloadError', preload);
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(preload.preventDefault).toHaveBeenCalled();
+    // Never cancelled: the rejection must reach React (see boot-recovery.js).
+    expect(preload.preventDefault).not.toHaveBeenCalled();
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('does not add its notice when React already rendered (the boundary card covers it)', () => {
+    const page1 = load();
+    const script = document.createElement('script');
+    script.src = 'https://app.example/assets/index-abc.js';
+    page1.fire('error', { target: script });
+    const rootEl = document.createElement('div');
+    rootEl.id = 'root';
+    rootEl.appendChild(document.createElement('main'));
+    document.body.appendChild(rootEl);
+    const page2 = load(page1);
+    page2.fire('error', { target: script });
+    expect(page1.reload).toHaveBeenCalledTimes(1);
     expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
   });
 
@@ -227,7 +243,7 @@ describe('public/boot-recovery.js', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('handles vite:preloadError and suppresses the throw only when it reloads', () => {
+  it('handles vite:preloadError without ever cancelling it, and leaves the notice to React', () => {
     const page1 = load();
     const { reload, fire, store } = page1;
     const stale = new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js');
@@ -239,12 +255,14 @@ describe('public/boot-recovery.js', () => {
     const first = { payload: stale, preventDefault: vi.fn() };
     fire('vite:preloadError', first);
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(first.preventDefault).toHaveBeenCalled();
+    expect(first.preventDefault).not.toHaveBeenCalled();
     const page2 = load({ store, reload });
     const second = { payload: stale, preventDefault: vi.fn() };
     page2.fire('vite:preloadError', second);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(second.preventDefault).not.toHaveBeenCalled();
+    // Guard spent: React's error card covers this path, so no second UI.
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
   });
 
   it('reloads for an uncaught failed dynamic import but not for other rejections', () => {
