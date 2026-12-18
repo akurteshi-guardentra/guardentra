@@ -55,3 +55,17 @@ describe('useDialogFocus', () => {
     expect(document.activeElement).toBe(last);
   });
 });
+
+describe('useDialogFocus escaped focus', () => {
+  it('pulls focus back in when Tab is pressed from outside the dialog', () => {
+    render(
+      <>
+        <button type="button">Outside</button>
+        <Dialog onClose={() => {}} />
+      </>
+    );
+    screen.getByRole('button', { name: 'Outside' }).focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'First' }));
+  });
+});

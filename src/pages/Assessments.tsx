@@ -181,10 +181,13 @@ export function Assessments() {
 
   useEffect(() => {
     // Errors stay until dismissed so they can be read (WCAG 2.2.1); others clear after 4s.
-    if (!toast || toast.tone === 'err') return;
-    const t = window.setTimeout(() => setToast(null), 4000);
+    // While the review dialog is open its focus trap keeps the dismiss button out of
+    // reach, so errors there clear after 10s instead of covering the decision buttons.
+    if (!toast) return;
+    if (toast.tone === 'err' && !isReviewing) return;
+    const t = window.setTimeout(() => setToast(null), toast.tone === 'err' ? 10000 : 4000);
     return () => window.clearTimeout(t);
-  }, [toast]);
+  }, [toast, isReviewing]);
 
   useEffect(() => {
     if (!orgId) return;

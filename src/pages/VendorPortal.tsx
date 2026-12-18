@@ -997,7 +997,7 @@ export function VendorPortal() {
                   setActiveCategory(cat);
                   setQuestionIndex(0);
                 }}
-                aria-current={activeCategory === cat ? 'step' : undefined}
+                aria-current={activeCategory === cat ? 'true' : undefined}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap',
                   activeCategory === cat

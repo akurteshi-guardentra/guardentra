@@ -41,6 +41,13 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onClose: () =
       }
       const first = items[0];
       const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (active === node || !node.contains(active)) {
+        // Focus sits on the dialog itself or escaped it (backdrop click): pull it back in.
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
