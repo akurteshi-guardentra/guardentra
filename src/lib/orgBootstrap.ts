@@ -18,9 +18,25 @@ export { DEFAULT_SEAT_CAP };
 interface NewProfileFields {
   email: string | null;
   displayName: string;
+  /** Firebase Auth emailVerified. An invite only lets a verified address join (rules: hasVerifiedEmail). */
+  emailVerified?: boolean;
 }
 
 export type BootstrapJoinRole = 'admin' | 'member';
+
+/**
+ * A pending team invite exists for this address, but the address is not verified
+ * yet. Firestore rules refuse the join until it is, so ask the user to verify
+ * instead of failing with a generic permission error.
+ */
+export class InviteEmailUnverifiedError extends Error {
+  readonly code = 'invite-email-unverified';
+
+  constructor() {
+    super('Verify your email address to join your team.');
+    this.name = 'InviteEmailUnverifiedError';
+  }
+}
 
 export class InviteLookupUnavailableError extends Error {
   readonly code = 'invite-lookup-unavailable';
@@ -210,6 +226,10 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
       console.error(`orgBootstrap: pending-invite lookup unavailable (${code}); refusing founder fallback`);
       throw new InviteLookupUnavailableError();
     }
+  }
+
+  if (pendingInvite && rawFields.emailVerified === false) {
+    throw new InviteEmailUnverifiedError();
   }
 
   const batch = writeBatch(db);

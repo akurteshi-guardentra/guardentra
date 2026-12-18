@@ -85,6 +85,9 @@ export const HOSTED_PROFILE_MAX_ATTEMPTS = 3;
 /** Base backoff (ms); delays are base * 2^(attempt-1). */
 export const HOSTED_PROFILE_RETRY_BASE_MS = 400;
 
+export const INVITE_EMAIL_UNVERIFIED_MESSAGE =
+  'Your team has invited you. Verify your email address with the link we sent you, then press Retry to join.';
+
 export const HOSTED_PROFILE_LOAD_ERROR =
   'Unable to load your profile from the cloud. Check your connection, then retry. You can also sign out.';
 
@@ -387,6 +390,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 await bootstrapUserProfile(currentUser.uid, {
                   email: currentUser.email,
                   displayName: currentUser.displayName || 'New User',
+                  emailVerified: currentUser.emailVerified,
                 });
                 bootstrapping = false;
                 console.log('AuthContext: Auto-created/joined organization + user profile successfully');
@@ -400,6 +404,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               } catch (initErr: any) {
                 bootstrapping = false;
                 if (disposed || activeUser?.uid !== currentUser.uid) return;
+                if (initErr?.code === 'invite-email-unverified') {
+                  // Not a failure to retry: the user must verify, then press Retry.
+                  setProfileError(INVITE_EMAIL_UNVERIFIED_MESSAGE);
+                  setLoading(false);
+                  return;
+                }
                 console.error('AuthContext: Auto-initialization failed:', initErr);
                 if (initErr?.code === 'permission-denied') {
                   try {
