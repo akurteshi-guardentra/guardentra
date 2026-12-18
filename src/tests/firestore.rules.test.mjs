@@ -1943,15 +1943,27 @@ async function main() {
     await check(`member CANNOT add requester branding where none exists on ${label}`, () =>
       assertFails(updateDoc(doc(memberDb, 'assessments', unbrandedId), { ...BRANDING })),
     );
-    await check(`member CAN still edit vendorName on ${label}`, () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
-    );
-    await check(`member CAN save with requester branding unchanged on ${label}`, () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), {
-        vendorName: `Saved ${label}`,
-        ...BRANDING,
-      })),
-    );
+    // After a terminal decision the assessment identity is frozen too (#302), so there
+    // only a save that leaves branding (and identity) unchanged may succeed.
+    const terminal = Boolean(state.decisionOutcome) && state.decisionOutcome !== 'remediate';
+    if (terminal) {
+      await check(`member CANNOT edit vendorName on ${label} (identity frozen, #302)`, () =>
+        assertFails(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
+      );
+      await check(`member CAN save with requester branding unchanged on ${label}`, () =>
+        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { ...BRANDING })),
+      );
+    } else {
+      await check(`member CAN still edit vendorName on ${label}`, () =>
+        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
+      );
+      await check(`member CAN save with requester branding unchanged on ${label}`, () =>
+        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), {
+          vendorName: `Saved ${label}`,
+          ...BRANDING,
+        })),
+      );
+    }
   }
 
   const brandingPortalId = 'asm-branding-sent';
