@@ -32,6 +32,18 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/src/lib/utils';
 import ReactMarkdown from 'react-markdown';
 import { RemediationService } from '../services/RemediationService';
+import {
+  computeReadiness,
+  readinessFactsForAi,
+  stripUndefined,
+  READINESS_WEIGHTS,
+  type ReadinessAssessmentInput,
+  type ReadinessRemediationInput,
+  type ReadinessVendorInput,
+  packForDisplayName,
+  type ReadinessMetrics,
+  type VendorCoverageResult,
+} from '../lib/auditReadiness/readinessEngine';
 
 const RemediationBoard = React.lazy(() =>
   import('../components/RemediationBoard').then((m) => ({ default: m.RemediationBoard }))
@@ -42,6 +54,7 @@ interface ControlCoverageItem {
   name: string;
   status: 'Met' | 'Partial' | 'Gap';
   evidenceHint: string;
+  category?: string;
 }
 
 interface EvidenceGapItem {
@@ -63,6 +76,11 @@ interface AuditAssessment {
   controlCoverage?: ControlCoverageItem[];
   coveragePercent?: number;
   evidenceGaps?: EvidenceGapItem[];
+  /** Set by assessment-based scans (Dec 2026). Older AI-only reports have none of these. */
+  source?: 'assessments';
+  aiNotes?: boolean;
+  metrics?: ReadinessMetrics;
+  vendorCoverage?: VendorCoverageResult[];
 }
 
 interface ComplianceFramework {
@@ -80,6 +98,18 @@ interface ComplianceFramework {
 }
 
 const FALLBACK_FRAMEWORKS = currentPackDisplayNames();
+
+function reportTime(value: string | undefined): number {
+  const t = value ? new Date(value).getTime() : NaN;
+  return Number.isFinite(t) ? t : 0;
+}
+
+function formatReportDate(value: string | undefined, withTime: boolean): string {
+  const t = reportTime(value);
+  if (!t) return withTime ? 'on an unknown date' : 'Undated';
+  const d = new Date(t);
+  return withTime ? `on ${d.toLocaleString()}` : d.toLocaleDateString();
+}
 
 function resolveFrameworkSelection(current: string, options: string[]): string {
   if (options.includes(current)) return current;
@@ -120,6 +150,8 @@ function normalizeEvidenceGaps(raw: unknown, source: string): EvidenceGapItem[] 
 export function AuditReadiness() {
   const { profile, loading } = useAuth();
   const [assessments, setAssessments] = useState<AuditAssessment[]>([]);
+  const assessmentsRef = React.useRef<AuditAssessment[]>([]);
+  assessmentsRef.current = assessments;
   const [complianceFrameworks, setComplianceFrameworks] = useState<ComplianceFramework[]>([]);
   const [selectedFramework, setSelectedFramework] = useState(
     () => FALLBACK_FRAMEWORKS[0] || ''
@@ -128,6 +160,10 @@ export function AuditReadiness() {
   const [isScanning, setIsScanning] = useState(false);
   const [selectedAudit, setSelectedAudit] = useState<AuditAssessment | null>(null);
   const [scanError, setScanError] = useState('');
+  const [scanNotice, setScanNotice] = useState('');
+  // Id of the report the last scan wrote, so the page opens it as soon as it arrives
+  // instead of leaving an older report on screen.
+  const pendingSelectId = React.useRef<string | null>(null);
   const [ticketState, setTicketState] = useState<Record<string, 'creating' | 'created' | 'error'>>({});
   // Tickets created from this page had nowhere to be viewed (docs/KNOWN_ISSUES.md #15).
   // `remediation` swaps the main panel for the org-wide list; `remediationKey` forces a
@@ -182,9 +218,18 @@ export function AuditReadiness() {
         snapshot.forEach((d) => {
           data.push({ id: d.id, ...d.data() } as AuditAssessment);
         });
-        data.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        // Reports with a missing or bad createdAt sort last instead of breaking the order.
+        data.sort((a, b) => reportTime(b.createdAt) - reportTime(a.createdAt));
         setAssessments(data);
         setSelectedAudit((prev) => {
+          const pending = pendingSelectId.current;
+          if (pending) {
+            const fresh = data.find((a) => a.id === pending);
+            if (fresh) {
+              pendingSelectId.current = null;
+              return fresh;
+            }
+          }
           if (prev && data.some((a) => a.id === prev.id)) {
             return data.find((a) => a.id === prev.id) || data[0] || null;
           }
@@ -214,7 +259,11 @@ export function AuditReadiness() {
   }, [profile?.organizationId]);
 
   const frameworkOptions = useMemo(() => {
-    const names = complianceFrameworks.map((f) => f.name).filter(Boolean);
+    // Only names that resolve to a shipped GuardEntra pack can be scanned; anything else
+    // would give an empty report (and must never overwrite a compliance row with 0).
+    const names = complianceFrameworks
+      .map((f) => f.name)
+      .filter((n): n is string => Boolean(n) && packForDisplayName(n) !== null);
     if (names.length === 0) return FALLBACK_FRAMEWORKS;
     const merged = [...names];
     for (const f of FALLBACK_FRAMEWORKS) {
@@ -229,210 +278,143 @@ export function AuditReadiness() {
 
   const runAuditScan = async (frameworkName: string = selectedFramework) => {
     if (!profile?.organizationId) return;
+    const orgId = profile.organizationId;
     const resolvedFramework = resolveFrameworkSelection(frameworkName, frameworkOptions);
     if (!resolvedFramework) return;
     setIsScanning(true);
     setScanError('');
+    setScanNotice('');
 
     try {
-      const [
-        risksSnap,
-        policiesSnap,
-        incidentsSnap,
-        connectorsSnap,
-        vendorsSnap,
-        complianceSnap,
-        evidenceSnap,
-      ] = await Promise.all([
-        getDocs(query(collection(db, 'risks'), where('organizationId', '==', profile.organizationId))),
-        getDocs(
-          query(
-            collection(db, 'policies'),
-            where('organizationId', '==', profile.organizationId),
-            where('status', '==', 'Active')
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'incidents'),
-            where('organizationId', '==', profile.organizationId),
-            where('status', '!=', 'Resolved')
-          )
-        ),
-        getDocs(
-          query(collection(db, 'connectors'), where('organizationId', '==', profile.organizationId))
-        ),
-        getDocs(query(collection(db, 'vendors'), where('organizationId', '==', profile.organizationId))),
-        getDocs(
-          query(collection(db, 'compliance'), where('organizationId', '==', profile.organizationId))
-        ),
-        getDocs(
-          query(
-            collection(db, 'evidence_reviews'),
-            where('organizationId', '==', profile.organizationId)
-          )
-        ),
-      ]);
+      const byOrg = (name: string) =>
+        getDocs(query(collection(db, name), where('organizationId', '==', orgId)));
 
-      const matchingCompliance = complianceSnap.docs
-        .map((d) => ({ id: d.id, ...d.data() } as ComplianceFramework))
+      // Vendors and assessments are the evidence; without them there is no report.
+      // Remediations, evidence reviews and compliance rows only add detail, so a failed
+      // read there (missing index, rules, offline) no longer kills the whole scan.
+      const [vendorsRes, assessmentsRes, remediationsRes, evidenceRes, complianceRes] =
+        await Promise.allSettled([
+          byOrg('vendors'),
+          byOrg('assessments'),
+          byOrg('remediations'),
+          byOrg('evidence_reviews'),
+          byOrg('compliance'),
+        ]);
+      if (vendorsRes.status === 'rejected' || assessmentsRes.status === 'rejected') {
+        const reason = vendorsRes.status === 'rejected' ? vendorsRes.reason : (assessmentsRes as PromiseRejectedResult).reason;
+        console.error('Audit scan could not read vendors/assessments:', reason);
+        throw new Error(
+          'Could not read your vendors and assessments. Check your connection and try again; if it keeps failing, contact support.'
+        );
+      }
+      const skipped: string[] = [];
+      const docsOf = (res: PromiseSettledResult<{ docs: { id: string; data: () => unknown }[] }>, label: string) => {
+        if (res.status === 'fulfilled') return res.value.docs;
+        console.warn(`Audit scan skipped ${label}:`, res.reason);
+        skipped.push(label);
+        return [];
+      };
+
+      const vendors = docsOf(vendorsRes, 'vendors').map((d) => ({ id: d.id, ...(d.data() as object) }));
+      const assessments = docsOf(assessmentsRes, 'assessments').map((d) => ({
+        id: d.id,
+        ...(d.data() as object),
+      }));
+      const remediations = docsOf(remediationsRes, 'remediation tickets').map((d) => d.data() as object);
+      const evidenceGaps: { evidenceName?: string; reason?: string; priority?: string; vendorName?: string }[] = [];
+      docsOf(evidenceRes, 'evidence reviews').forEach((d) => {
+        const data = d.data() as { missingEvidence?: EvidenceGapItem[]; vendorName?: string };
+        (data.missingEvidence || []).forEach((g) =>
+          evidenceGaps.push({ ...g, vendorName: data.vendorName })
+        );
+      });
+      const matchingCompliance = docsOf(complianceRes, 'compliance')
+        .map((d) => ({ id: d.id, ...(d.data() as object) } as ComplianceFramework))
         .find((f) => f.name === resolvedFramework);
-
-      const complianceGaps = normalizeEvidenceGaps(
-        matchingCompliance?.gapAnalysis?.evidence_gaps,
-        'compliance'
+      normalizeEvidenceGaps(matchingCompliance?.gapAnalysis?.evidence_gaps, 'compliance').forEach((g) =>
+        evidenceGaps.push(g)
       );
 
-      const evidenceReviewGaps: EvidenceGapItem[] = [];
-      evidenceSnap.docs.forEach((d) => {
-        const data = d.data() as {
-          missingEvidence?: EvidenceGapItem[];
-          vendorName?: string;
-        };
-        (data.missingEvidence || []).forEach((g) => {
-          evidenceReviewGaps.push({
-            evidenceName: g.evidenceName,
-            reason: g.reason || `Vendor evidence gap (${data.vendorName || 'vendor'})`,
-            priority: g.priority || 'Medium',
-            source: 'evidence_reviews',
-          });
-        });
-      });
-
-      const knownGaps = [...complianceGaps, ...evidenceReviewGaps].slice(0, 40);
-      const knownControls =
-        matchingCompliance?.aiMetadata?.keyControls ||
-        matchingCompliance?.gapAnalysis?.keyControls ||
-        [];
-
-      const context = {
-        risks: risksSnap.docs.map((d) => d.data()),
-        activePolicies: policiesSnap.docs.map((d) => d.data().title),
-        openIncidents: incidentsSnap.size,
-        connectors: connectorsSnap.docs.map((d) => ({
-          type: d.data().type,
-          health: d.data().health,
-        })),
-        vendors: vendorsSnap.docs.map((d) => ({
-          name: d.data().name,
-          criticality: d.data().criticality,
-          impactLevel: d.data().impactLevel,
-          riskScore: d.data().riskScore,
-        })),
-        knownEvidenceGaps: knownGaps,
-        knownControls,
-        complianceProgress: matchingCompliance?.progress ?? null,
-      };
-
-      const prompt = `Act as a readiness reviewer for GuardEntra-authored assessment packs. You are not an auditor of record and this is not a publisher catalog review or a compliance determination.
-Estimate questionnaire coverage against the selected GuardEntra pack label: ${resolvedFramework}.
-
-Context:
-- Risks: ${JSON.stringify(context.risks).slice(0, 6000)}
-- Active Policies: ${JSON.stringify(context.activePolicies)}
-- Open Incidents: ${context.openIncidents}
-- Infrastructure Health: ${JSON.stringify(context.connectors)}
-- Third-Party Landscape: ${JSON.stringify(context.vendors)}
-- Known evidence gaps (from Compliance + Evidence Reviews): ${JSON.stringify(context.knownEvidenceGaps)}
-- Known controls: ${JSON.stringify(context.knownControls)}
-- Existing compliance progress: ${context.complianceProgress}
-
-Return JSON with:
-- readinessScore (0-100) grounded in the evidence (not optimistic)
-- status ("Ready", "Near Ready", "Not Ready")
-- redFlags (string[])
-- recommendations (string[])
-- auditorOpinion (plain-language readiness notes; do not claim an audit of record or a compliance determination)
-- coveragePercent (0-100) estimated questionnaire coverage for pack label ${resolvedFramework}
-- controlCoverage: array of { id, name, status: Met|Partial|Gap, evidenceHint } — include 6-12 representative questionnaire themes
-- evidenceGaps: array of { evidenceName, reason, priority: High|Medium|Low } merging known gaps and newly inferred ones
-
-Call out TPRM and incident-response gaps when relevant. Do not invent publisher control IDs.`;
-
-      const responseSchema = {
-        type: 'OBJECT',
-        properties: {
-          readinessScore: { type: 'NUMBER' },
-          status: { type: 'STRING' },
-          redFlags: { type: 'ARRAY', items: { type: 'STRING' } },
-          recommendations: { type: 'ARRAY', items: { type: 'STRING' } },
-          auditorOpinion: { type: 'STRING' },
-          coveragePercent: { type: 'NUMBER' },
-          controlCoverage: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: {
-                id: { type: 'STRING' },
-                name: { type: 'STRING' },
-                status: { type: 'STRING' },
-                evidenceHint: { type: 'STRING' },
-              },
-              required: ['id', 'name', 'status', 'evidenceHint'],
-            },
-          },
-          evidenceGaps: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: {
-                evidenceName: { type: 'STRING' },
-                reason: { type: 'STRING' },
-                priority: { type: 'STRING' },
-              },
-              required: ['evidenceName', 'reason', 'priority'],
-            },
-          },
-        },
-        required: [
-          'readinessScore',
-          'status',
-          'redFlags',
-          'recommendations',
-          'auditorOpinion',
-          'controlCoverage',
-          'evidenceGaps',
-        ],
-      };
-
-      const response = await fetch('/api/ai/generate', {
-        method: 'POST',
-        headers: await authHeaders({ 'Content-Type': 'application/json' }),
-        // No model override — the server picks the supported default. This used to pin
-        // 'gemini-3.1-pro-preview', which the server forwarded verbatim; when that name
-        // didn't resolve the scan failed with a generic "AI generation failed".
-        body: JSON.stringify({
-          prompt,
-          responseMimeType: 'application/json',
-          responseSchema,
-        }),
-      });
-      if (!response.ok) throw new Error('AI generation failed');
-      const { text } = await response.json();
-
-      const result = JSON.parse(text || '{}');
-      const readinessScore = Number(result.readinessScore) || 0;
-
-      await addDoc(collection(db, 'audit_readiness'), {
-        ...result,
-        readinessScore,
+      const report = computeReadiness({
         framework: resolvedFramework,
-        organizationId: profile.organizationId,
-        createdAt: new Date().toISOString(),
+        vendors: vendors as ReadinessVendorInput[],
+        assessments: assessments as ReadinessAssessmentInput[],
+        remediations: remediations as ReadinessRemediationInput[],
+        evidenceGaps,
       });
 
-      if (matchingCompliance?.id) {
-        const status =
-          readinessScore >= 85
-            ? 'Compliant'
-            : readinessScore >= 50
-              ? 'In Progress'
-              : 'Needs Attention';
-        await updateDoc(doc(db, 'compliance', matchingCompliance.id), {
-          progress: readinessScore,
-          status,
-          lastAuditReadinessAt: new Date().toISOString(),
-        });
+      // Optional plain-language notes. They never change the computed numbers, and a
+      // failure here still saves the report with the deterministic summary.
+      let auditorOpinion = report.summary;
+      let aiNotes = false;
+      if (report.metrics.activeVendors > 0) {
+        try {
+          const prompt = `Act as a readiness reviewer for a GuardEntra-authored assessment pack labelled ${resolvedFramework}. You are not an auditor of record; do not claim an audit or a compliance determination, and do not invent publisher control IDs.
+The numbers below were computed from the organization's own vendor assessments and are final. Do not change or re-estimate them.
+Facts: ${readinessFactsForAi(report)}
+Write 3-6 short sentences of plain-language readiness notes: what the score means, the biggest third-party risk to fix first, and what to do next.`;
+          const response = await fetch('/api/ai/generate', {
+            method: 'POST',
+            headers: await authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ prompt }),
+          });
+          if (response.ok) {
+            const { text } = await response.json();
+            if (typeof text === 'string' && text.trim()) {
+              auditorOpinion = `${text.trim()}\n\n_${report.summary}_`;
+              aiNotes = true;
+            }
+          }
+        } catch (e) {
+          console.warn('AI readiness notes unavailable:', e);
+        }
+      }
+
+      const { summary: _summary, ...stored } = report;
+      const ref = await addDoc(
+        collection(db, 'audit_readiness'),
+        stripUndefined({
+          ...stored,
+          auditorOpinion,
+          aiNotes,
+          source: 'assessments',
+          organizationId: orgId,
+          createdAt: new Date().toISOString(),
+        })
+      );
+
+      if (matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0) {
+        try {
+          await updateDoc(doc(db, 'compliance', matchingCompliance.id), {
+            progress: report.readinessScore,
+            status:
+              report.readinessScore >= 85
+                ? 'Compliant'
+                : report.readinessScore >= 50
+                  ? 'In Progress'
+                  : 'Needs Attention',
+            lastAuditReadinessAt: new Date().toISOString(),
+          });
+        } catch (e) {
+          console.warn('Compliance progress sync skipped:', e);
+        }
+      }
+      if (ref?.id) {
+        // The listener may already hold the new doc (local writes fire first). Select it
+        // now; only wait for the next snapshot when it has not arrived yet.
+        const arrived = assessmentsRef.current.find((a) => a.id === ref.id);
+        if (arrived) {
+          pendingSelectId.current = null;
+          setSelectedAudit(arrived);
+        } else {
+          pendingSelectId.current = ref.id;
+        }
+      }
+      setMainView('audits');
+      if (skipped.length) {
+        setScanNotice(`Report saved without ${skipped.join(', ')} (could not be read).`);
+      } else if (!aiNotes && report.metrics.activeVendors > 0) {
+        setScanNotice('Report saved. AI notes were unavailable, so the summary is shown instead.');
       }
     } catch (error) {
       console.error('Audit scan failed:', error);
@@ -446,6 +428,7 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
     const s = status.toLowerCase();
     if (s === 'met') return 'border-emerald-500/30 bg-emerald-500/5 text-emerald-300';
     if (s === 'partial') return 'border-amber-500/30 bg-amber-500/5 text-amber-300';
+    if (s === 'not asked') return 'border-white/10 bg-white/5 text-slate-400';
     return 'border-rose-500/30 bg-rose-500/5 text-rose-300';
   };
 
@@ -456,14 +439,16 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
   };
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] gap-6 animate-in fade-in duration-700">
-      <div className="flex w-80 flex-col gap-4">
+    <div className="flex flex-col gap-6 animate-in fade-in duration-700 lg:h-[calc(100vh-8rem)] lg:flex-row">
+      <div className="flex w-full flex-col gap-4 lg:w-80">
         <div className="flex items-center justify-between">
           <h1 className="font-display text-2xl font-bold tracking-tight text-white">Audit Lab</h1>
           <Button
             size="sm"
             onClick={() => runAuditScan(selectedFramework)}
             disabled={isScanning}
+            aria-label="Run readiness scan"
+            title="Run readiness scan"
             className="rounded-full border border-primary/30 bg-primary/20 text-primary hover:bg-primary/30"
           >
             {isScanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -492,7 +477,12 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
           </p>
         </div>
 
-        {scanError && <p className="text-xs text-rose-400">{scanError}</p>}
+        {scanError && (
+          <p role="alert" className="text-xs text-rose-400">
+            {scanError}
+          </p>
+        )}
+        {scanNotice && !scanError && <p className="text-xs text-amber-300">{scanNotice}</p>}
 
         {/* Assessments vs the org-wide remediation list. Tickets created from a readiness
             report used to have no view anywhere in the active app (KNOWN_ISSUES #15). */}
@@ -517,7 +507,7 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
           ))}
         </div>
 
-        <div className="custom-scrollbar flex-1 space-y-3 overflow-y-auto pr-2">
+        <div className="custom-scrollbar max-h-72 flex-1 space-y-3 overflow-y-auto pr-2 lg:max-h-none">
           {isLoading ? (
             <div className="flex justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-slate-700" />
@@ -565,12 +555,12 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
                   </span>
                 </div>
                 <h3 className="mb-1 text-sm font-bold text-white">
-                  {new Date(audit.createdAt).toLocaleDateString()} Assessment
+                  {formatReportDate(audit.createdAt, false)} Assessment
                 </h3>
                 <p className="font-mono text-[10px] text-slate-500">
                   Status:{' '}
                   <span className={audit.status === 'Ready' ? 'text-emerald-400' : 'text-amber-400'}>
-                    {audit.status}
+                    {audit.status || 'Unknown'}
                   </span>
                 </p>
                 {selectedAudit?.id === audit.id && (
@@ -585,7 +575,7 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
         </div>
       </div>
 
-      <div className="glass-panel flex flex-1 flex-col overflow-hidden rounded-2xl border border-white/5">
+      <div className="glass-panel flex min-h-[32rem] flex-1 flex-col overflow-hidden rounded-2xl border border-white/5">
         <AnimatePresence mode="wait">
           {mainView === 'remediation' ? (
             <motion.div
@@ -617,7 +607,7 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
               exit={{ opacity: 0, y: -10 }}
               className="flex flex-1 flex-col overflow-hidden"
             >
-              <div className="flex items-center justify-between border-b border-white/5 bg-white/5 p-8">
+              <div className="flex flex-wrap items-center justify-between gap-6 border-b border-white/5 bg-white/5 p-6 lg:p-8">
                 <div>
                   <div className="mb-1 flex items-center gap-3">
                     <h2 className="text-2xl font-bold text-white">
@@ -635,8 +625,10 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
                     </div>
                   </div>
                   <p className="text-sm text-slate-500">
-                    Generated on {new Date(selectedAudit.createdAt).toLocaleString()} by GuardEntra
-                    readiness estimate
+                    Generated {formatReportDate(selectedAudit.createdAt, true)} ·{' '}
+                    {selectedAudit.source === 'assessments'
+                      ? `computed from your vendor assessments${selectedAudit.aiNotes ? ', notes by AI' : ''}`
+                      : 'older AI estimate (re-run the scan for an assessment-based report)'}
                   </p>
                 </div>
                 <div className="flex items-center gap-8">
@@ -668,6 +660,9 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
 
               <div className="custom-scrollbar flex-1 overflow-y-auto p-8">
                 <div className="mx-auto grid max-w-5xl grid-cols-1 gap-8 lg:grid-cols-2">
+                  {selectedAudit.metrics && (
+                    <MetricsStrip metrics={selectedAudit.metrics} />
+                  )}
                   <div className="rounded-2xl border border-white/5 bg-white/5 p-6 lg:col-span-2">
                     <h3 className="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-500">
                       <Scale className="h-4 w-4 text-primary" />
@@ -696,12 +691,18 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
                                 {c.status}
                               </span>
                             </div>
-                            <p className="font-mono text-[10px] text-slate-500">{c.id}</p>
+                            <p className="text-[10px] uppercase tracking-wide text-slate-500">
+                              {c.category || c.id}
+                            </p>
                             <p className="mt-2 text-xs text-slate-400">{c.evidenceHint}</p>
                           </div>
                         ))}
                       </div>
                     </div>
+                  )}
+
+                  {(selectedAudit.vendorCoverage?.length || 0) > 0 && (
+                    <VendorCoverageTable rows={selectedAudit.vendorCoverage!} />
                   )}
 
                   {(selectedAudit.evidenceGaps?.length || 0) > 0 && (
@@ -828,8 +829,9 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
               <ShieldCheck className="mb-6 h-16 w-16 text-slate-700 opacity-20" />
               <h2 className="mb-2 text-xl font-bold text-white">Audit Readiness Lab</h2>
               <p className="mx-auto mb-8 max-w-xs text-sm">
-                Pick a compliance framework, then run a scan that pulls risks, policies, vendors, and
-                known evidence gaps.
+                Pick a framework pack, then run a scan. GuardEntra checks every control in the pack
+                against your vendors' submitted assessment answers, which vendors are still
+                unassessed, and open decisions and remediation tickets.
               </p>
               <Button
                 onClick={() => runAuditScan(selectedFramework)}
@@ -851,6 +853,107 @@ Call out TPRM and incident-response gaps when relevant. Do not invent publisher 
             </div>
           )}
         </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
+  const tiles: { label: string; value: string; tone?: 'bad' | 'warn' | 'good' }[] = [
+    {
+      label: 'Vendors assessed',
+      value: `${metrics.assessedVendors}/${metrics.activeVendors}`,
+      tone: metrics.activeVendors > 0 && metrics.assessedVendors === metrics.activeVendors ? 'good' : 'warn',
+    },
+    {
+      label: 'Controls met',
+      value: `${metrics.metControls}/${metrics.totalControls}`,
+      tone: metrics.gapControls === 0 && metrics.totalControls > 0 ? 'good' : 'warn',
+    },
+    { label: 'Open controls', value: String(metrics.gapControls), tone: metrics.gapControls ? 'bad' : 'good' },
+    {
+      label: 'Critical/High unassessed',
+      value: String(metrics.criticalUnassessed),
+      tone: metrics.criticalUnassessed ? 'bad' : 'good',
+    },
+    {
+      label: 'Awaiting decision',
+      value: String(metrics.pendingDecisions),
+      tone: metrics.pendingDecisions ? 'warn' : 'good',
+    },
+    {
+      label: 'Overdue (assess./review)',
+      value: String(metrics.overdueAssessments + metrics.overdueReviews),
+      tone: metrics.overdueAssessments + metrics.overdueReviews ? 'bad' : 'good',
+    },
+    {
+      label: 'Open remediation',
+      value: `${metrics.openRemediations}${metrics.overdueRemediations ? ` (${metrics.overdueRemediations} late)` : ''}`,
+      tone: metrics.overdueRemediations ? 'bad' : metrics.openRemediations ? 'warn' : 'good',
+    },
+  ];
+  const toneClass = (t?: string) =>
+    t === 'bad' ? 'text-rose-300' : t === 'warn' ? 'text-amber-300' : 'text-emerald-300';
+  return (
+    <div className="space-y-3 lg:col-span-2" data-testid="readiness-metrics">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {tiles.map((t) => (
+          <div key={t.label} className="rounded-xl border border-white/5 bg-white/5 p-3">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{t.label}</p>
+            <p className={cn('mt-1 font-mono text-lg font-bold', toneClass(t.tone))}>{t.value}</p>
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] text-slate-500">
+        How the score is calculated: {Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage +{' '}
+        {Math.round(READINESS_WEIGHTS.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
+        count double) + {Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
+        A readiness estimate from your own data, not an audit opinion.
+      </p>
+    </div>
+  );
+}
+
+function VendorCoverageTable({ rows }: { rows: VendorCoverageResult[] }) {
+  const stateClass = (s: VendorCoverageResult['state']) =>
+    s === 'Assessed'
+      ? 'text-emerald-300'
+      : s === 'Awaiting decision' || s === 'In progress'
+        ? 'text-amber-300'
+        : 'text-rose-300';
+  return (
+    <div className="space-y-4 lg:col-span-2">
+      <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-violet-300">
+        <ShieldCheck className="h-4 w-4" />
+        Vendor coverage
+      </h3>
+      <div className="overflow-x-auto rounded-xl border border-white/5">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-white/5 text-[10px] uppercase tracking-widest text-slate-500">
+            <tr>
+              <th className="px-4 py-2">Vendor</th>
+              <th className="px-4 py-2">Criticality</th>
+              <th className="px-4 py-2">Status</th>
+              <th className="px-4 py-2">Decision</th>
+              <th className="px-4 py-2 text-right">Answered</th>
+              <th className="px-4 py-2 text-right">&quot;No&quot; answers</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.vendorId} className="border-t border-white/5">
+                <td className="px-4 py-2 text-white">{r.vendorName}</td>
+                <td className="px-4 py-2 text-slate-400">{r.criticality}</td>
+                <td className={cn('px-4 py-2 font-semibold', stateClass(r.state))}>{r.state}</td>
+                <td className="px-4 py-2 capitalize text-slate-400">{r.decisionOutcome || '—'}</td>
+                <td className="px-4 py-2 text-right font-mono text-slate-300">{r.answeredControls}</td>
+                <td className={cn('px-4 py-2 text-right font-mono', r.gapControls ? 'text-rose-300' : 'text-slate-500')}>
+                  {r.gapControls}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

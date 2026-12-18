@@ -194,3 +194,36 @@ describe('OrgBrandingCard load recovery', () => {
     expect(unhandled).toEqual([]);
   });
 });
+
+describe('OrgBrandingCard save errors (Settings, #315)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authState.profile = { organizationId: 'org-synthetic', role: 'admin', displayName: 'Synthetic Admin' };
+    vi.mocked(firestore.getDoc).mockResolvedValue(
+      orgSnap({ name: 'Synthetic Org', industry: 'saas' }) as never
+    );
+  });
+
+  async function save() {
+    render(<OrgBrandingCard />);
+    const button = await screen.findByRole('button', { name: /Save organization profile/i });
+    const select = screen.getAllByRole('combobox')[0] as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: select.options[1].value } });
+    fireEvent.click(button);
+  }
+
+  it('shows a plain admin-only message on permission-denied, never the raw Firebase text', async () => {
+    vi.mocked(firestore.updateDoc).mockRejectedValueOnce(
+      Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
+    );
+    await save();
+    expect(await screen.findByText(/Only an admin of this organization/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Missing or insufficient permissions/i)).not.toBeInTheDocument();
+  });
+
+  it('shows a retry message on other failures', async () => {
+    vi.mocked(firestore.updateDoc).mockRejectedValueOnce(new Error('unavailable'));
+    await save();
+    expect(await screen.findByText(/Check your connection and try again/i)).toBeInTheDocument();
+  });
+});

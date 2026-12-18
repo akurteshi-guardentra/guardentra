@@ -3,7 +3,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuditReadiness } from '../pages/AuditReadiness';
 import { AuthProvider } from '../lib/AuthContext';
-import { currentPackDisplayNames } from '../lib/vendor/frameworkPacks';
+import { buildQuestionsForPackIds, currentPackDisplayNames } from '../lib/vendor/frameworkPacks';
+import { packForDisplayName } from '../lib/auditReadiness/readinessEngine';
 import * as firestore from 'firebase/firestore';
 
 const NYDFS = 'NYDFS Part 500';
@@ -44,18 +45,131 @@ describe('Audit Lab empty-compliance selection (Issue #26 / C-041)', () => {
       expect(firestore.addDoc).toHaveBeenCalled();
     });
 
+    // No vendors: the report is computed locally and AI notes are not requested.
     const generateCalls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([input]) => String(typeof input === 'string' ? input : input?.url || '').includes('/api/ai/generate')
     );
-    expect(generateCalls.length).toBeGreaterThan(0);
-    const generateBody = JSON.parse(String(generateCalls[generateCalls.length - 1][1]?.body || '{}'));
-    expect(generateBody.prompt).not.toMatch(/NYDFS Part 500/);
-    expect(shipped.some((name) => generateBody.prompt.includes(name))).toBe(true);
+    expect(generateCalls.length).toBe(0);
 
     const addPayload = (firestore.addDoc as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1] as {
       framework?: string;
     };
     expect(shipped).toContain(addPayload.framework);
     expect(addPayload.framework).not.toBe(NYDFS);
+  });
+});
+
+describe('Audit Lab scan uses vendor assessments (Dec 2026)', () => {
+  it('scores from submitted answers, asks AI only for notes and saves an assessment-based report', async () => {
+    const pack = packForDisplayName(currentPackDisplayNames()[0])!;
+    const questions = buildQuestionsForPackIds([pack.packId]);
+    const answers = Object.fromEntries(questions.map((q) => [q.id, 'Yes']));
+    const snap = (rows: { id: string; data: Record<string, unknown> }[]) => ({
+      docs: rows.map((r) => ({ id: r.id, data: () => r.data })),
+      size: rows.length,
+      empty: rows.length === 0,
+    });
+    (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (_db: unknown, name: string) => ({ collectionName: name })
+    );
+    (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation((ref: unknown) => ref);
+    const getDocs = firestore.getDocs as ReturnType<typeof vi.fn>;
+    getDocs.mockImplementation((q: unknown) => {
+      const text = JSON.stringify(q) || '';
+      if (text.includes('vendors')) {
+        return Promise.resolve(snap([{ id: 'v1', data: { name: 'Acme', status: 'Active', criticality: 'High' } }]));
+      }
+      if (text.includes('assessments')) {
+        return Promise.resolve(
+          snap([
+            {
+              id: 'a1',
+              data: {
+                vendorId: 'v1',
+                frameworks: [pack.frameworkId],
+                status: 'Completed',
+                decisionOutcome: 'approved',
+                createdAt: '2026-12-01T00:00:00Z',
+                questions,
+                answers,
+              },
+            },
+          ])
+        );
+      }
+      if (text.includes('remediations')) return Promise.reject(new Error('missing index'));
+      return Promise.resolve(snap([]));
+    });
+    (firestore.addDoc as ReturnType<typeof vi.fn>).mockClear();
+
+    renderAuditLab();
+    fireEvent.click(await screen.findByRole('button', { name: /Start Readiness Scan/i }));
+    await waitFor(() => expect(firestore.addDoc).toHaveBeenCalled());
+
+    const generateCalls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([input]) => String(typeof input === 'string' ? input : input?.url || '').includes('/api/ai/generate')
+    );
+    expect(generateCalls.length).toBeGreaterThan(0);
+    const body = JSON.parse(String(generateCalls.at(-1)![1]?.body || '{}'));
+    expect(body.prompt).toMatch(/are final/);
+    expect(body.prompt).not.toMatch(/NYDFS Part 500/);
+
+    const saved = (firestore.addDoc as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1] as Record<string, any>;
+    expect(saved.source).toBe('assessments');
+    expect(saved.metrics.assessedVendors).toBe(1);
+    expect(saved.coveragePercent).toBe(100);
+    expect(saved.readinessScore).toBeGreaterThanOrEqual(85);
+    expect(JSON.stringify(saved)).not.toContain('undefined');
+    // A failed optional read is reported, not fatal.
+    expect(await screen.findByText(/without remediation tickets/i)).toBeInTheDocument();
+    getDocs.mockImplementation(() => Promise.resolve({ docs: [], size: 0, empty: true }));
+    (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+    (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+  });
+});
+
+describe('Audit Lab compliance sync guard (review of #315)', () => {
+  it('does not offer non-pack names and does not overwrite a compliance row when nothing was measured', async () => {
+    const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
+    const original = onSnapshot.getMockImplementation() as (...args: unknown[]) => unknown;
+    const rows = [
+      { id: 'c1', data: () => ({ name: 'SOC 2 Type II', organizationId: 'org' }) },
+      { id: 'c2', data: () => ({ name: currentPackDisplayNames()[0], organizationId: 'org' }) },
+    ];
+    (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (_db: unknown, name: string) => ({ collectionName: name })
+    );
+    (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation((ref: unknown) => ref);
+    (firestore.getDocs as ReturnType<typeof vi.fn>).mockImplementation((q: { collectionName?: string }) =>
+      Promise.resolve(
+        q?.collectionName === 'compliance'
+          ? { docs: rows, size: 2, empty: false }
+          : { docs: [], size: 0, empty: true }
+      )
+    );
+    onSnapshot.mockImplementation((ref: { collectionName?: string }, a: unknown, b: unknown) => {
+      if (ref?.collectionName === 'compliance') {
+        const cb = (typeof a === 'function' ? a : b) as (s: unknown) => void;
+        cb({ docs: rows, size: 2, forEach: (fn: (d: unknown) => void) => rows.forEach(fn) });
+        return vi.fn();
+      }
+      return original(ref, a, b);
+    });
+    (firestore.updateDoc as ReturnType<typeof vi.fn>).mockClear();
+    (firestore.addDoc as ReturnType<typeof vi.fn>).mockClear();
+
+    renderAuditLab();
+    await screen.findByText(/Pulled from Compliance/i);
+    expect(screen.queryByRole('option', { name: 'SOC 2 Type II' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Start Readiness Scan/i }));
+    await waitFor(() => expect(firestore.addDoc).toHaveBeenCalled());
+    expect(firestore.updateDoc).not.toHaveBeenCalled(); // no vendors -> nothing measured
+
+    onSnapshot.mockImplementation(original);
+    (firestore.getDocs as ReturnType<typeof vi.fn>).mockImplementation(() =>
+      Promise.resolve({ docs: [], size: 0, empty: true })
+    );
+    (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+    (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
   });
 });
