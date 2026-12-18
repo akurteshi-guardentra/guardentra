@@ -180,7 +180,8 @@ export function Assessments() {
   const seededReviewFields = useRef('');
 
   useEffect(() => {
-    if (!toast) return;
+    // Errors stay until dismissed so they can be read (WCAG 2.2.1); others clear after 4s.
+    if (!toast || toast.tone === 'err') return;
     const t = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(t);
   }, [toast]);
@@ -763,14 +764,23 @@ export function Assessments() {
 
       {toast && (
         <div
+          role={toast.tone === 'err' ? 'alert' : 'status'}
           className={cn(
-            'fixed bottom-6 right-6 z-[200] max-w-md rounded-xl border px-4 py-3 text-sm shadow-xl',
-            toast.tone === 'ok' && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100',
-            toast.tone === 'warn' && 'border-amber-500/30 bg-amber-500/10 text-amber-100',
-            toast.tone === 'err' && 'border-rose-500/30 bg-rose-500/10 text-rose-100'
+            'fixed bottom-4 left-4 right-4 z-[200] flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xl sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-md',
+            toast.tone === 'ok' && 'border-emerald-500/40 text-emerald-100',
+            toast.tone === 'warn' && 'border-amber-500/40 text-amber-100',
+            toast.tone === 'err' && 'border-rose-500/50 text-rose-100'
           )}
         >
-          {toast.text}
+          <span className="min-w-0 flex-1 break-words">{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss message"
+            className="-mr-1 shrink-0 rounded px-1 text-slate-300 hover:text-white"
+          >
+            ×
+          </button>
         </div>
       )}
 
