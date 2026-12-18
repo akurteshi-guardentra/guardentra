@@ -130,7 +130,8 @@ describe('#124 portal consumes safe projected data', () => {
     };
     page();
     expect(await screen.findByText('AI suggestion (not counted until confirmed)')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'AI suggestion from uploaded evidence' })).toBeInTheDocument();
+    // Uploads are off and q1 has no evidence, so the suggest button is hidden (#324).
+    expect(screen.queryByRole('button', { name: 'AI suggestion from uploaded evidence' })).toBeNull();
     expect(screen.getByText('Progress saves automatically · Unconfirmed AI suggestions do not count as complete')).toBeInTheDocument();
     expect(screen.queryByText(/AI proposal/)).toBeNull();
   });
