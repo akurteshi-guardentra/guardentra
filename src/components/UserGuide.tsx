@@ -106,7 +106,7 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
             <div className="w-full md:w-80 bg-black/20 p-8 border-r border-white/5 space-y-8">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-primary/20 rounded-xl border border-primary/30">
-                  <Shield className="h-6 w-6 text-primary" />
+                  <Shield className="h-6 w-6 text-primary-text" />
                 </div>
                 <h2 className="text-xl font-bold text-white font-display">User Manual</h2>
               </div>
@@ -115,7 +115,7 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                 <div className="space-y-2">
                   <h3 className="text-[10px] uppercase tracking-[0.2em] font-bold text-slate-500 mb-3">Core Pillars</h3>
                   <div className="flex items-center gap-3 text-sm text-slate-400 group">
-                    <div className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
                     Strategic Governance
                   </div>
                   <div className="flex items-center gap-3 text-sm text-slate-400">
@@ -129,7 +129,7 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                 </div>
 
                 <div className="p-4 rounded-xl bg-white/[0.03] border border-white/5">
-                  <div className="flex items-center gap-2 text-primary font-mono text-[10px] uppercase font-bold mb-2">
+                  <div className="flex items-center gap-2 text-primary-text font-mono text-[10px] uppercase font-bold mb-2">
                     <Command className="h-3 w-3" /> UX Tip
                   </div>
                   <p className="text-[11px] text-slate-500 leading-relaxed italic">
@@ -157,7 +157,7 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                      <div className="flex items-center gap-3">
                         <div className={cn(
                           "p-2.5 rounded-xl border transition-all duration-300",
-                          step.category === 'Strategic' ? "bg-indigo-500/10 border-indigo-500/20 text-indigo-400" :
+                          step.category === 'Strategic' ? "bg-blue-500/10 border-blue-500/20 text-blue-400" :
                           step.category === 'Operational' ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" :
                           "bg-amber-500/10 border-amber-500/20 text-amber-400"
                         )}>
@@ -165,7 +165,7 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                         </div>
                         <span className="text-[10px] font-bold uppercase tracking-widest text-slate-600">{step.category}</span>
                      </div>
-                     <h4 className="text-lg font-bold text-white group-hover:text-primary transition-colors">{step.title}</h4>
+                     <h4 className="text-lg font-bold text-white group-hover:text-primary-text transition-colors">{step.title}</h4>
                      <p className="text-sm text-slate-400 leading-relaxed pr-4">
                         {step.description}
                      </p>
@@ -184,7 +184,7 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                       Start by creating your first Risk or Incident to see the AI Command Center in action. Need help?{' '}
                       <a
                         href={SUPPORT_MAILTO}
-                        className="text-primary underline-offset-2 hover:underline"
+                        className="text-primary-text underline-offset-2 hover:underline"
                       >
                         {SUPPORT_EMAIL}
                       </a>

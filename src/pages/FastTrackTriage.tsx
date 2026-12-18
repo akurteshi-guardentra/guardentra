@@ -234,7 +234,7 @@ export function FastTrackTriage() {
       ) : presetVendorId && !loading && !selected ? null : showingResult && recommendation ? (
         <div className="space-y-5 rounded-2xl border border-white/10 bg-slate-900/50 p-6">
           <div className="flex items-start gap-3">
-            <Sparkles className="mt-0.5 h-5 w-5 text-primary" />
+            <Sparkles className="mt-0.5 h-5 w-5 text-primary-text" />
             <div>
               <h2 className="text-lg font-semibold text-slate-50">
                 Recommended: {recommendation.tier}

@@ -14,6 +14,9 @@
 
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
+  /* Primary as TEXT on navy: #2563EB is only 3.6:1 there, so links and
+     accent text use a lighter blue (#60A5FA, about 7:1). */
+  --color-primary-text: hsl(var(--primary-text));
 
   --color-secondary: hsl(var(--secondary));
   --color-secondary-foreground: hsl(var(--secondary-foreground));
@@ -33,6 +36,16 @@
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
 
+  /* GuardEntra status tokens (approved navy / blue / emerald direction).
+     Words always accompany colour; these never encode meaning alone. */
+  --color-surface-raised: hsl(var(--surface-raised));
+  --color-success: hsl(var(--success));
+  --color-success-soft: hsl(var(--success-soft));
+  --color-warning: hsl(var(--warning));
+  --color-warning-soft: hsl(var(--warning-soft));
+  --color-danger: hsl(var(--danger));
+  --color-danger-soft: hsl(var(--danger-soft));
+
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
@@ -40,35 +53,47 @@
 
 @layer base {
   :root {
-    /* Deep Cinematic Dark Mode by Default */
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
+    /* GuardEntra theme: ink/navy surfaces, electric-blue actions, emerald
+       success, restrained red for urgency. Values from the Dec 2026 design
+       handoff proposal (THEME_PROPOSAL.css), mapped onto the existing
+       semantic variables so components keep their current class names.
+       Text pairs checked for WCAG 2.2 AA (>= 4.5:1) on --background/--card. */
+    --background: 215 43% 7%;          /* #0A1019 canvas */
+    --foreground: 213 47% 94%;         /* #E9F0F8 */
 
-    --card: 240 10% 6%;
-    --card-foreground: 0 0% 98%;
+    --card: 215 38% 11%;               /* #111A26 surface */
+    --card-foreground: 213 47% 94%;
+    --surface-raised: 214 38% 15%;     /* #172333 */
 
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
+    --popover: 214 38% 13%;
+    --popover-foreground: 213 47% 94%;
 
-    /* Neon Purple / Indigo Accents */
-    --primary: 263.4 70% 50.4%; 
-    --primary-foreground: 210 40% 98%;
+    --primary: 221 83% 53%;            /* #2563EB action */
+    --primary-foreground: 0 0% 100%;
+    --primary-text: 213 94% 68%;       /* #60A5FA */
 
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
+    --secondary: 214 38% 15%;
+    --secondary-foreground: 213 47% 94%;
 
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
+    --muted: 214 38% 15%;
+    --muted-foreground: 212 23% 75%;   /* #B2C0D0 */
 
-    --accent: 263.4 70% 50.4%;
-    --accent-foreground: 0 0% 98%;
+    --accent: 214 58% 19%;             /* #142C4B soft blue */
+    --accent-foreground: 218 100% 87%; /* #BBD4FF */
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 72% 51%;          /* #DC2626, white text 4.8:1 */
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 263.4 70% 50.4%;
+    --success: 156 72% 67%;            /* #6EE7B7 */
+    --success-soft: 158 46% 12%;       /* #102B22 */
+    --warning: 46 97% 65%;             /* #FCD34D */
+    --warning-soft: 41 43% 13%;        /* #302713 */
+    --danger: 0 94% 82%;               /* #FCA5A5 */
+    --danger-soft: 356 37% 14%;        /* #321719 */
+
+    --border: 214 28% 25%;             /* #2D3C50 decorative */
+    --input: 211 19% 49%;              /* #667D96 control border, 3:1 */
+    --ring: 215 100% 80%;              /* #9AC4FF focus */
 
     --radius: 0.75rem;
   }
@@ -80,9 +105,26 @@
   }
   body {
     @apply bg-background text-foreground antialiased selection:bg-primary/30;
-    background-image: radial-gradient(circle at 50% 0%, rgba(139, 92, 246, 0.15) 0%, rgba(0, 0, 0, 0) 50%),
-                      radial-gradient(circle at 100% 100%, rgba(56, 189, 248, 0.1) 0%, rgba(0, 0, 0, 0) 50%);
+    background-image: radial-gradient(circle at 50% 0%, rgba(37, 99, 235, 0.10) 0%, rgba(0, 0, 0, 0) 55%),
+                      radial-gradient(circle at 100% 100%, rgba(16, 185, 129, 0.05) 0%, rgba(0, 0, 0, 0) 50%);
     background-attachment: fixed;
+  }
+  /* Keep focused items clear of the sticky 64px app header (WCAG 2.4.11). */
+  html {
+    scroll-padding-top: 4rem;
+  }
+  /* Visible keyboard focus for every native control that has no own style. */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-display);
@@ -90,14 +132,15 @@
 }
 
 @layer utilities {
+  /* Kept for existing call sites; now a solid navy surface instead of glass. */
   .glass-panel {
-    @apply bg-black/40 backdrop-blur-xl border border-white/10 shadow-[0_8px_32px_0_rgba(0,0,0,0.36)];
+    @apply bg-card/90 border border-white/10 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.6)];
   }
   .text-glow {
-    text-shadow: 0 0 20px rgba(139, 92, 246, 0.5);
+    text-shadow: none;
   }
   .border-glow {
-    box-shadow: 0 0 15px rgba(139, 92, 246, 0.3), inset 0 0 15px rgba(139, 92, 246, 0.1);
+    box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25);
   }
 
   @keyframes marquee {

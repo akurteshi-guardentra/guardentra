@@ -965,7 +965,7 @@ export function VendorRisk() {
                     {expandedVendor === vendor.id ? 'Close Workspace' : 'Open Workspace'}
                   </Button>
                   <Button 
-                    className="bg-primary/20 hover:bg-primary/30 text-primary border-primary/30"
+                    className="bg-primary/20 hover:bg-primary/30 text-primary-text border-primary/30"
                     onClick={() => runAIAssessment(vendor)}
                     disabled={isAnalyzing === vendor.id}
                   >
@@ -1658,7 +1658,7 @@ export function VendorRisk() {
                       <Newspaper className="h-10 w-10" />
                    </div>
                   <div className="flex justify-between items-start mb-2">
-                    <span className="text-[10px] font-bold text-primary uppercase tracking-widest">{news.vendor}</span>
+                    <span className="text-[10px] font-bold text-primary-text uppercase tracking-widest">{news.vendor}</span>
                     <Badge 
                       variant="outline"
                       className={cn(
@@ -1671,7 +1671,7 @@ export function VendorRisk() {
                       {news.severity}
                     </Badge>
                   </div>
-                  <h3 className="text-xs font-bold text-white mb-2 leading-tight group-hover:text-primary transition-colors underline-offset-4 decoration-primary/20 hover:underline">{news.title}</h3>
+                  <h3 className="text-xs font-bold text-white mb-2 leading-tight group-hover:text-primary-text transition-colors underline-offset-4 decoration-primary/20 hover:underline">{news.title}</h3>
                   <p className="text-[11px] text-slate-400 leading-relaxed line-clamp-2 italic font-serif mb-3">"{news.summary}"</p>
                   
                   <div className="p-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 mb-4">
@@ -1684,7 +1684,7 @@ export function VendorRisk() {
                       <ShieldAlert className="h-3 w-3" />
                       Global Intel • {news.date}
                     </div>
-                    <Button variant="ghost" size="sm" className="h-7 px-2 text-[10px] text-primary font-bold uppercase tracking-widest hover:bg-primary/5">
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-[10px] text-primary-text font-bold uppercase tracking-widest hover:bg-primary/5">
                       Dismiss
                     </Button>
                   </div>

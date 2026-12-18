@@ -43,6 +43,7 @@ GoogleService-Info.plist
 
 # Mockup/reference screenshots dropped at repo root, not app assets
 *.webp
+!public/landing/*.webp
 
 # Terraform local state / secrets
 **/.terraform/

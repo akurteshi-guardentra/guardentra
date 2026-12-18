@@ -30,7 +30,7 @@ export function SetupChecklist({ items, hidden }: Props) {
     <Card className="border-primary/20 bg-primary/5" data-testid="setup-checklist">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-white">
-          <Sparkles className="h-5 w-5 text-primary" />
+          <Sparkles className="h-5 w-5 text-primary-text" />
           Get started
         </CardTitle>
         <CardDescription>
@@ -72,7 +72,7 @@ export function SetupChecklist({ items, hidden }: Props) {
                   {item.done ? (
                     <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden />
                   ) : (
-                    <Icon className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+                    <Icon className="h-5 w-5 shrink-0 text-primary-text" aria-hidden />
                   )}
                   <span className={cn('text-sm font-medium', item.done && 'line-through')}>
                     {item.label}
