@@ -992,3 +992,12 @@ regressions. Before: two isolation failures / one session-policy pass. After:
 validate, download and session policies remain unchanged. Synthetic persistence
 is not hosted audit or journey acceptance. No merge/deployment/rules/config or
 spend. Cursor retains #289, Claude retains #72/#73/#74; owner #126 gate retained.
+
+## 2026-11-29 — #124 cleanup explicit-apply source checkpoint
+
+Codex implements owner Control Center item3 from RCba8e09d on separate branch
+fix/124-cleanup-explicit-apply. Existing script used destructive mode by default.
+New default/--dry-run are read-only; only --apply enables existing mutation
+sinks. Eleven synthetic-client/CLI tests pass; initial test-only typing inference
+was corrected before publication. No live cleanup, migration, rules, IAM, merge
+or deploy. #289 and Cursor's #291 are not modified. Exact CI/head bound in PR.
