@@ -11,6 +11,7 @@ import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
+import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -136,6 +137,8 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   let vendorContext;
   let reloginContext;
   let aborted = false;
+  let createdVendorName = '';
+  let reloginPage;
   try {
     ({ expectedSha } = assertJourneyRun({
       target: process.env.E2E_TARGET,
@@ -271,6 +274,16 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       ? actionsRun.join('-')
       : new Date().toISOString().replace(/[^0-9]/g, '');
     const vendorName = `E2E Journey ${stamp}`;
+    // Earlier runs (before the journey tidied up after itself, or runs that failed part-way)
+    // can leave the register full. Archive a bounded number of them first.
+    const tidied = await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
+    // Housekeeping must not decide step 3: if it left the register unusable, load it once more.
+    const vendorsHeading = page.getByRole('heading', { name: 'Vendors', exact: true });
+    // After unfinished housekeeping, start step 3 from a freshly loaded register (no open row
+    // menu, banner or filter left behind).
+    if (!tidied || !(await vendorsHeading.isVisible().catch(() => false))) await page.goto('/vendors');
+    await vendorsHeading.waitFor({ timeout: 45_000 });
+    await expect(page.getByText('Total Vendors', { exact: true }).locator('xpath=following-sibling::p[1]')).toHaveText(/^\d+$/, { timeout: 30_000 });
     await page.getByRole('button', { name: 'Add vendor' }).click();
     const form = page.locator('form').filter({ hasText: 'Add Vendor' });
     await form.locator('input[name="name"]').fill(vendorName);
@@ -282,6 +295,8 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     ]);
     const vendor = await vendorCreated.json().catch(() => ({}));
     if (!vendorCreated.ok() || !vendor.vendorId) mark('3', 'FAIL');
+    // Reached only when the vendor exists (mark FAIL throws).
+    createdVendorName = vendorName;
     await expect(form).toBeHidden({ timeout: 30_000 });
     mark('3', 'PASS');
 
@@ -417,7 +432,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await page.getByTitle('Log out').click();
     await page.waitForURL((url) => !/^\/(dashboard|assessments)/.test(url.pathname), { timeout: 30_000 });
     reloginContext = await browser.newContext({ baseURL: target.baseURL });
-    const reloginPage = await reloginContext.newPage();
+    reloginPage = await reloginContext.newPage();
     await signIn(reloginPage);
     await openReview(reloginPage, vendorName);
     await expectRecordedDecision(reloginPage, dueDate);
@@ -434,6 +449,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     aborted = true;
     if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
   } finally {
+    // Archive this run's own vendor so repeated runs do not fill the plan vendor limit.
+    // After a failed run the assessment may still be open; the server then keeps the vendor.
+    // Step 15 signs the first page out; by then the re-login page is the signed-in admin.
+    if (createdVendorName) {
+      await tidyJourneyVendors(reloginPage ?? page, target.baseURL, 'own vendor', { exactName: createdVendorName, max: 1, budgetMs: 60_000 });
+    }
     try {
       await vendorContext?.close();
     } catch {
