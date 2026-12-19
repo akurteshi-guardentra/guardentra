@@ -378,12 +378,16 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
           auditorOpinion,
           aiNotes,
           source: 'assessments',
+          // Sources that could not be read, so a partial report is never mistaken for a full one.
+          ...(skipped.length ? { partialSources: skipped } : {}),
           organizationId: orgId,
           createdAt: new Date().toISOString(),
         })
       );
 
-      if (matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0) {
+      // A partial report (some sources unreadable) must not move the compliance status,
+      // or a missing remediation list could mark a framework Compliant.
+      if (matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0 && !skipped.length) {
         try {
           await updateDoc(doc(db, 'compliance', matchingCompliance.id), {
             progress: report.readinessScore,
@@ -412,7 +416,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
       }
       setMainView('audits');
       if (skipped.length) {
-        setScanNotice(`Report saved without ${skipped.join(', ')} (could not be read).`);
+        setScanNotice(`Report saved without ${skipped.join(', ')} (could not be read). Compliance status was not updated.`);
       } else if (!aiNotes && report.metrics.activeVendors > 0) {
         setScanNotice('Report saved. AI notes were unavailable, so the summary is shown instead.');
       }
