@@ -50,8 +50,10 @@ describe('#204 in-range dependency patch', () => {
       '@google-cloud/firestore-api': { 'google-gax': { rimraf: '^6.1.4' } },
     });
     expect(entry('node_modules/@google-cloud/firestore-api/node_modules/rimraf').version).toBe('6.1.4');
-    expect(entry('node_modules/@google-cloud/firestore-api/node_modules/glob').version).toBe('14.0.4');
-    expect(entry('node_modules/@google-cloud/firestore-api/node_modules/minimatch').version).toBe('11.0.5');
+    // glob/minimatch and react-router moved by the 19 Dec 2026 in-range audit fix (minimatch
+    // GHSA-cf2h-pxjq-68xw, react-router GHSA-2rq8-3rm6-2w8f and others); ranges unchanged.
+    expect(entry('node_modules/@google-cloud/firestore-api/node_modules/glob').version).toBe('14.0.9');
+    expect(entry('node_modules/@google-cloud/firestore-api/node_modules/minimatch').version).toBe('11.0.19');
     expect(entry('node_modules/@google-cloud/firestore-api/node_modules/google-gax').version).toBe('5.0.8');
   });
 
@@ -68,9 +70,9 @@ describe('#204 in-range dependency patch', () => {
       'https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.8.tgz',
     );
 
-    expect(entry('node_modules/react-router-dom').version).toBe('7.18.2');
-    expect(entry('node_modules/react-router-dom').dependencies?.['react-router']).toBe('7.18.2');
-    expect(entry('node_modules/react-router').version).toBe('7.18.2');
+    expect(entry('node_modules/react-router-dom').version).toBe('7.18.8');
+    expect(entry('node_modules/react-router-dom').dependencies?.['react-router']).toBe('7.18.8');
+    expect(entry('node_modules/react-router').version).toBe('7.18.8');
 
     expect(entry('node_modules/firebase-admin').version).toBe('14.5.0');
     expect(entry('node_modules/firebase-admin').dependencies?.['@fastify/busboy']).toBe('^3.0.0');
@@ -105,8 +107,8 @@ describe('#204 in-range dependency patch', () => {
 
   it('does not leave a second resolved copy of the other patched packages', () => {
     expect(resolvedVersions('proxy-addr')).toEqual(['2.0.8']);
-    expect(resolvedVersions('react-router')).toEqual(['7.18.2']);
-    expect(resolvedVersions('react-router-dom')).toEqual(['7.18.2']);
+    expect(resolvedVersions('react-router')).toEqual(['7.18.8']);
+    expect(resolvedVersions('react-router-dom')).toEqual(['7.18.8']);
     expect(resolvedVersions('@fastify/busboy')).toEqual(['3.2.2']);
   });
 });
