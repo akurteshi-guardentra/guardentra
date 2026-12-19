@@ -1,0 +1,46 @@
+# AI evidence review
+
+Issue #335. Live on the assessment review screen (`/assessments`, review panel). Hidden modules are not involved; the older `POST /api/ai/evidence-review` used by `/vendors/legacy` is unchanged.
+
+## What it does
+
+A reviewer presses **Review answers with AI**. The server reads the vendor's stored answers and comments, asks Gemini for findings, and keeps only findings whose quotes are found in the vendor's own words. The reviewer accepts or rejects each finding. Accepted findings can be copied into the decision notes. The reviewer still records the assessment decision; the AI never does.
+
+| Rule | Where it is enforced |
+|---|---|
+| The model reads the stored assessment, never text from the request | `handleAiReviewGenerate` in `server/lib/aiEvidenceReview.ts` |
+| Every shown finding has at least one quote found in the cited answer or comment | `validateModelFindings` in `src/lib/aiReview/evidenceReview.ts` |
+| A contradiction cites two different answers | same |
+| No approval, compliance or rating verdicts | prompt, plus `hasDecisionLanguage` drops any that appear |
+| Vendor text cannot instruct the model | prompt treats it as JSON data; an obeying reply fails the checks above |
+| A finding counts only after a reviewer accepts it | `handleAiReviewDecision`; the UI labels everything else "AI draft, not reviewed" |
+| Findings lock when the assessment has a terminal decision | both handlers |
+| Organization members with a claimed seat only; no portal sessions | router guard in `server/routes/ai.ts` plus `requireOrgAssessmentAccess` |
+| Shared per-organization budget (#291) | `resolveGenerateOrganization` and `aiGenerateOrgLimit` on the generate route |
+| Unchanged answers are not sent to the model twice | source hash check before the model call |
+
+## Data
+
+- `assessment_ai_reviews/{assessmentId}`: the current review (model, prompt version, hash of what was read, findings with citations and reviewer decisions). Replaced reviews move to `versions/{reviewId}` under it.
+- No Firestore rule matches this collection, so browsers and portal sessions cannot read or write it (`src/tests/firestore.rules.test.mjs`, "AI evidence review records are server-only"). All access goes through `/api/ai/assessment-review*`.
+- Audit: `ai_review.generated` and `ai_review.finding_decided` are written to the durable audit journal in the same transaction as the record. Payloads carry ids, model, prompt version, the source hash and counts. They carry no vendor text and no reviewer note (#17).
+- What is sent to Gemini: question text, the vendor's answers and comments for answered questions, up to 2,000 characters per field and 60,000 in total. File contents are never sent. Vendor and organization names are not sent.
+
+## Limits to state plainly
+
+- It reviews written answers and comments. It does not read uploaded files; uploads are off under the no-upload launch (`docs/release/NO_UPLOAD_LAUNCH.md`).
+- A grounded quote proves the vendor wrote those words. It does not prove the finding's reasoning is right. That is why each finding needs a reviewer.
+- Very long questionnaires: answers past the 60,000 character budget are left out and the card says how many.
+
+## Quality gate
+
+`src/tests/fixtures/aiReviewGolden/cases.json` holds the golden set: small assessments with what a good review must and must not do.
+
+- **Replay (CI):** `src/tests/aiEvidenceReviewGolden.test.ts` runs in the normal Vitest step. Each case carries a hand-written model reply built around one failure (invented quote, quote pinned on the wrong answer, instruction hidden in vendor text, verdicts, duplicates). The gate asserts exactly which findings reach a reviewer. `npm run eval:ai` prints the scorecard. These replies are fixtures, not captured model output: replay proves the guardrails, not the model.
+- **Live:** `npm run eval:ai -- --live` with `GEMINI_API_KEY` set sends the same cases (synthetic text only) to the real model and scores them: 0 ungrounded findings shown, 0 verdicts, recall of planted issues at least 80%, at most 1 finding on a sound answer. Run it before changing the prompt or the model. It makes one request per case.
+
+When the prompt changes, bump `AI_REVIEW_PROMPT_VERSION`. Stored reviews then count as out of date and the next run replaces them.
+
+## Rollback
+
+Revert the PR. `assessment_ai_reviews` documents can stay; nothing else reads them.

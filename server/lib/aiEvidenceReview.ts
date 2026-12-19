@@ -1,0 +1,471 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { Firestore } from 'firebase-admin/firestore';
+import type { Request, Response } from 'express';
+import {
+  AI_REVIEW_PROMPT_VERSION,
+  buildEvidenceReviewPrompt,
+  buildReviewSources,
+  canonicalSourceText,
+  droppedCount,
+  parseModelFindings,
+  validateModelFindings,
+  type ReviewFinding,
+  type ValidationStats,
+} from '../../src/lib/aiReview/evidenceReview.ts';
+import { hasTerminalOrgDecision } from '../../src/lib/vendor/assessmentLifecycle.ts';
+import {
+  commitPreparedMaterialAuditIntent,
+  materialAuditEventId,
+  prepareMaterialAuditIntent,
+} from './audit/materialIntent.ts';
+import type { AuditEmitEnvelope } from './audit/types.ts';
+import { HttpError, requireOrgAssessmentAccess } from './evidenceAccess.ts';
+
+/**
+ * AI evidence review for the live assessment review screen.
+ *
+ * - Sources are read from the stored assessment, never from the request body.
+ * - The model proposes; only findings whose quotes are found in the vendor's
+ *   own answer or comment are stored (see validateModelFindings).
+ * - Findings are drafts until a reviewer accepts or rejects each one. Nothing
+ *   here records or changes the assessment decision.
+ * - Records live in assessment_ai_reviews/{assessmentId}. No Firestore rule
+ *   matches that collection, so clients cannot read or write it; this module
+ *   is the only reader and writer and checks organization membership itself.
+ * - Generation and every finding decision commit a durable audit intent in the
+ *   same transaction. The audit payload carries provenance only, no vendor text.
+ */
+
+export const AI_REVIEW_COLLECTION = 'assessment_ai_reviews';
+export const AI_REVIEW_VERSIONS = 'versions';
+export const MAX_DECISION_NOTE_CHARS = 500;
+
+export type FindingDecisionValue = 'accepted' | 'rejected';
+
+export type FindingDecision = {
+  decision: FindingDecisionValue;
+  decidedBy: string;
+  decidedByName: string;
+  decidedAt: string;
+  note: string;
+};
+
+export type StoredFinding = ReviewFinding & {
+  decision: FindingDecision | null;
+  /** How many times a reviewer has decided this finding; keys the audit event. */
+  decisionCount: number;
+};
+
+export type StoredAiReview = {
+  organizationId: string;
+  assessmentId: string;
+  reviewId: string;
+  status: 'draft';
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  createdByName: string;
+  model: string;
+  promptVersion: string;
+  sourceHash: string;
+  coverage: { sourcesReviewed: number; sourcesOmitted: number; truncatedFields: number };
+  stats: ValidationStats;
+  findings: StoredFinding[];
+};
+
+type AuditIntent = AuditEmitEnvelope & { eventId: string };
+
+export type AiReviewTransactionResult<T> = {
+  result: T;
+  review?: StoredAiReview;
+  archive?: StoredAiReview;
+  audit?: AuditIntent;
+};
+
+export type AiReviewDeps = {
+  getAssessment: (assessmentId: string) => Promise<Record<string, unknown> | null>;
+  getUser: (uid: string) => Promise<Record<string, unknown> | null>;
+  getReview: (assessmentId: string) => Promise<StoredAiReview | null>;
+  /**
+   * Reads the assessment and the current review, runs `fn`, then writes the
+   * returned review, archive copy and audit intent atomically.
+   */
+  transact: <T>(
+    assessmentId: string,
+    fn: (ctx: {
+      assessment: Record<string, unknown> | null;
+      review: StoredAiReview | null;
+    }) => Promise<AiReviewTransactionResult<T>>,
+  ) => Promise<T>;
+  aiAvailable: () => boolean;
+  generate: (prompt: string) => Promise<{ text: string; model: string }>;
+  /** Maps an upstream model failure to a response (shared with the other AI routes). */
+  sendUpstreamError: (res: Response, err: unknown) => unknown;
+  now?: () => Date;
+  newId?: () => string;
+};
+
+export function sourceHashOf(assessment: Record<string, unknown>): {
+  hash: string;
+  sourceSet: ReturnType<typeof buildReviewSources>;
+} {
+  const sourceSet = buildReviewSources(assessment);
+  const hash = createHash('sha256').update(canonicalSourceText(sourceSet.sources), 'utf8').digest('hex');
+  return { hash, sourceSet };
+}
+
+function caller(req: Request): DecodedIdToken {
+  const user = (req as Request & { user?: DecodedIdToken }).user;
+  // The shared auth middleware lets local demos through without a token. This
+  // feature reads and writes tenant records, so it needs a verified uid everywhere.
+  if (!user || typeof user.uid !== 'string' || !user.uid.trim()) {
+    throw new HttpError(401, 'Authentication required');
+  }
+  return user;
+}
+
+function callerName(decoded: DecodedIdToken): string {
+  const name = typeof decoded.name === 'string' ? decoded.name.trim() : '';
+  const email = typeof decoded.email === 'string' ? decoded.email.trim() : '';
+  return (name || email || 'Reviewer').slice(0, 120);
+}
+
+function tenantOf(assessment: Record<string, unknown>): string {
+  return String(assessment.organizationId || '').trim();
+}
+
+/** A stored review is only ever returned to the organization that owns the assessment. */
+function reviewForAssessment(
+  review: StoredAiReview | null,
+  assessmentId: string,
+  assessment: Record<string, unknown>,
+): StoredAiReview | null {
+  if (!review) return null;
+  if (review.assessmentId !== assessmentId) return null;
+  if (!review.organizationId || review.organizationId !== tenantOf(assessment)) return null;
+  return review;
+}
+
+/** What the browser gets: no uids, plus whether the answers changed or the record is locked. */
+export function toReviewView(review: StoredAiReview, assessment: Record<string, unknown>) {
+  const current = sourceHashOf(assessment);
+  return {
+    reviewId: review.reviewId,
+    createdAt: review.createdAt,
+    createdByName: review.createdByName,
+    model: review.model,
+    promptVersion: review.promptVersion,
+    stale: current.hash !== review.sourceHash,
+    locked: hasTerminalOrgDecision(assessment),
+    coverage: review.coverage,
+    discarded: droppedCount(review.stats),
+    findings: review.findings.map((f) => ({
+      id: f.id,
+      type: f.type,
+      severity: f.severity,
+      title: f.title,
+      detail: f.detail,
+      citations: f.citations.map((c) => ({
+        sourceId: c.sourceId,
+        questionId: c.questionId,
+        questionNumber: c.questionNumber,
+        field: c.field,
+        quote: c.quote,
+      })),
+      decision: f.decision
+        ? {
+            decision: f.decision.decision,
+            decidedByName: f.decision.decidedByName,
+            decidedAt: f.decision.decidedAt,
+            note: f.decision.note,
+          }
+        : null,
+    })),
+  };
+}
+
+export type AiReviewView = ReturnType<typeof toReviewView>;
+
+function sendError(res: Response, err: unknown, deps: Pick<AiReviewDeps, 'sendUpstreamError'>) {
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  deps.sendUpstreamError(res, err);
+}
+
+async function loadAuthorizedAssessment(
+  decoded: DecodedIdToken,
+  assessmentId: string,
+  deps: Pick<AiReviewDeps, 'getAssessment' | 'getUser'>,
+): Promise<Record<string, unknown>> {
+  if (!assessmentId) throw new HttpError(400, 'assessmentId is required.');
+  const assessment = await deps.getAssessment(assessmentId);
+  // Membership is checked before "not found" is revealed for a foreign id.
+  if (!assessment) {
+    const user = await deps.getUser(decoded.uid);
+    if (!user || !String(user.organizationId || '').trim()) {
+      throw new HttpError(403, 'Organization membership required');
+    }
+    throw new HttpError(404, 'Assessment not found');
+  }
+  await requireOrgAssessmentAccess(decoded, assessment, deps.getUser);
+  return assessment;
+}
+
+/** GET /api/ai/assessment-review?assessmentId= — the stored review, no model call. */
+export async function handleAiReviewGet(req: Request, res: Response, deps: AiReviewDeps) {
+  try {
+    const decoded = caller(req);
+    const assessmentId = String(req.query?.assessmentId || '').trim();
+    const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
+    const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
+    res.json({ review: review ? toReviewView(review, assessment) : null });
+  } catch (err) {
+    sendError(res, err, deps);
+  }
+}
+
+/** POST /api/ai/assessment-review { assessmentId } — run the model and store draft findings. */
+export async function handleAiReviewGenerate(req: Request, res: Response, deps: AiReviewDeps) {
+  try {
+    const decoded = caller(req);
+    const assessmentId = String(req.body?.assessmentId || '').trim();
+    const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
+    if (hasTerminalOrgDecision(assessment)) {
+      throw new HttpError(409, 'This assessment already has a recorded decision.');
+    }
+    const { hash, sourceSet } = sourceHashOf(assessment);
+    if (sourceSet.sources.length === 0) {
+      throw new HttpError(409, 'There are no vendor answers to review yet.');
+    }
+
+    // Same answers, same prompt: return the stored review instead of paying for a second run.
+    const existing = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
+    if (existing && existing.sourceHash === hash && existing.promptVersion === AI_REVIEW_PROMPT_VERSION) {
+      res.json({ review: toReviewView(existing, assessment), reused: true });
+      return;
+    }
+
+    if (!deps.aiAvailable()) {
+      res.status(503).json({ error: 'AI review is not available here.', code: 'manual_review' });
+      return;
+    }
+
+    const generated = await deps.generate(buildEvidenceReviewPrompt(sourceSet.sources));
+    const proposed = parseModelFindings(generated.text);
+    if (!proposed) {
+      throw new HttpError(502, 'The AI returned a result that could not be read. Nothing was saved.');
+    }
+    const { findings, stats } = validateModelFindings(proposed, sourceSet.sources);
+
+    const nowIso = (deps.now?.() || new Date()).toISOString();
+    const reviewId = deps.newId?.() || randomUUID();
+    const saved = await deps.transact(assessmentId, async ({ assessment: latest, review: previous }) => {
+      if (!latest) throw new HttpError(404, 'Assessment not found');
+      await requireOrgAssessmentAccess(decoded, latest, deps.getUser);
+      if (hasTerminalOrgDecision(latest)) {
+        throw new HttpError(409, 'This assessment already has a recorded decision.');
+      }
+      const tenantId = tenantOf(latest);
+      if (!tenantId) throw new HttpError(500, 'Assessment organization is required');
+      const review: StoredAiReview = {
+        organizationId: tenantId,
+        assessmentId,
+        reviewId,
+        status: 'draft',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        createdBy: decoded.uid,
+        createdByName: callerName(decoded),
+        model: String(generated.model || 'unknown').slice(0, 80),
+        promptVersion: AI_REVIEW_PROMPT_VERSION,
+        // The hash of what the model actually read, even if answers changed meanwhile.
+        sourceHash: hash,
+        coverage: {
+          sourcesReviewed: sourceSet.sources.length,
+          sourcesOmitted: sourceSet.omitted,
+          truncatedFields: sourceSet.truncatedFields,
+        },
+        stats,
+        findings: findings.map((f) => ({ ...f, decision: null, decisionCount: 0 })),
+      };
+      const prior = reviewForAssessment(previous, assessmentId, latest);
+      return {
+        result: { review, assessment: latest },
+        review,
+        archive: prior || undefined,
+        audit: {
+          eventId: materialAuditEventId([tenantId, 'ai_review.generated', assessmentId, reviewId]),
+          tenantId,
+          eventType: 'ai_review.generated',
+          actorId: decoded.uid,
+          actorType: 'user',
+          objectType: 'assessment',
+          objectId: assessmentId,
+          createdAt: nowIso,
+          payload: {
+            reviewId,
+            operation: 'evidence_review',
+            model: review.model,
+            promptVersion: review.promptVersion,
+            sourceHash: hash,
+            sourcesReviewed: review.coverage.sourcesReviewed,
+            sourcesOmitted: review.coverage.sourcesOmitted,
+            findingsProposed: stats.proposed,
+            findingsKept: stats.kept,
+            findingsDiscarded: droppedCount(stats),
+            replacedReviewId: prior?.reviewId || null,
+          },
+        },
+      };
+    });
+
+    res.json({ review: toReviewView(saved.review, saved.assessment), reused: false });
+  } catch (err) {
+    sendError(res, err, deps);
+  }
+}
+
+/**
+ * POST /api/ai/assessment-review-decision
+ * { assessmentId, reviewId, findingId, decision: 'accepted' | 'rejected', note? }
+ */
+export async function handleAiReviewDecision(req: Request, res: Response, deps: AiReviewDeps) {
+  try {
+    const decoded = caller(req);
+    const assessmentId = String(req.body?.assessmentId || '').trim();
+    const reviewId = String(req.body?.reviewId || '').trim();
+    const findingId = String(req.body?.findingId || '').trim();
+    const decision = String(req.body?.decision || '').trim() as FindingDecisionValue;
+    const note = String(req.body?.note || '').trim();
+    if (!assessmentId) throw new HttpError(400, 'assessmentId is required.');
+    if (!reviewId || !findingId) throw new HttpError(400, 'reviewId and findingId are required.');
+    if (decision !== 'accepted' && decision !== 'rejected') {
+      throw new HttpError(400, 'decision must be accepted or rejected.');
+    }
+    if (note.length > MAX_DECISION_NOTE_CHARS) {
+      throw new HttpError(400, `note must be ${MAX_DECISION_NOTE_CHARS} characters or fewer.`);
+    }
+    // Refuse a foreign or missing assessment before opening a transaction.
+    await loadAuthorizedAssessment(decoded, assessmentId, deps);
+
+    const nowIso = (deps.now?.() || new Date()).toISOString();
+    const saved = await deps.transact(assessmentId, async ({ assessment, review: stored }) => {
+      if (!assessment) throw new HttpError(404, 'Assessment not found');
+      await requireOrgAssessmentAccess(decoded, assessment, deps.getUser);
+      if (hasTerminalOrgDecision(assessment)) {
+        throw new HttpError(409, 'The assessment decision is recorded. AI findings can no longer be changed.');
+      }
+      const review = reviewForAssessment(stored, assessmentId, assessment);
+      if (!review) throw new HttpError(404, 'AI review not found');
+      if (review.reviewId !== reviewId) {
+        throw new HttpError(409, 'This AI review was replaced by a newer one. Reload and try again.');
+      }
+      const index = review.findings.findIndex((f) => f.id === findingId);
+      if (index < 0) throw new HttpError(404, 'Finding not found');
+      const finding = review.findings[index];
+      if (finding.decision && finding.decision.decision === decision && finding.decision.note === note) {
+        return { result: { review, assessment } };
+      }
+      const tenantId = tenantOf(assessment);
+      const sequence = (finding.decisionCount || 0) + 1;
+      const nextFinding: StoredFinding = {
+        ...finding,
+        decisionCount: sequence,
+        decision: {
+          decision,
+          decidedBy: decoded.uid,
+          decidedByName: callerName(decoded),
+          decidedAt: nowIso,
+          note,
+        },
+      };
+      const next: StoredAiReview = {
+        ...review,
+        updatedAt: nowIso,
+        findings: review.findings.map((f, i) => (i === index ? nextFinding : f)),
+      };
+      return {
+        result: { review: next, assessment },
+        review: next,
+        audit: {
+          eventId: materialAuditEventId([
+            tenantId,
+            'ai_review.finding_decided',
+            assessmentId,
+            reviewId,
+            findingId,
+            sequence,
+          ]),
+          tenantId,
+          eventType: 'ai_review.finding_decided',
+          actorId: decoded.uid,
+          actorType: 'user',
+          objectType: 'assessment',
+          objectId: assessmentId,
+          createdAt: nowIso,
+          payload: {
+            reviewId,
+            findingId,
+            findingType: finding.type,
+            severity: finding.severity,
+            decision,
+            previousDecision: finding.decision?.decision || null,
+            hasNote: Boolean(note),
+            model: review.model,
+            promptVersion: review.promptVersion,
+          },
+        },
+      };
+    });
+
+    res.json({ review: toReviewView(saved.review, saved.assessment) });
+  } catch (err) {
+    sendError(res, err, deps);
+  }
+}
+
+/** Firestore-backed reads and the atomic write used by the live routes. */
+export function liveAiReviewStore(getDb: () => Firestore): Pick<
+  AiReviewDeps,
+  'getAssessment' | 'getUser' | 'getReview' | 'transact'
+> {
+  return {
+    async getAssessment(assessmentId) {
+      const snap = await getDb().collection('assessments').doc(assessmentId).get();
+      return snap.exists ? ((snap.data() || {}) as Record<string, unknown>) : null;
+    },
+    async getUser(uid) {
+      const snap = await getDb().collection('users').doc(uid).get();
+      return snap.exists ? ((snap.data() || {}) as Record<string, unknown>) : null;
+    },
+    async getReview(assessmentId) {
+      const snap = await getDb().collection(AI_REVIEW_COLLECTION).doc(assessmentId).get();
+      return snap.exists ? (snap.data() as StoredAiReview) : null;
+    },
+    async transact(assessmentId, fn) {
+      const db = getDb();
+      const assessmentRef = db.collection('assessments').doc(assessmentId);
+      const reviewRef = db.collection(AI_REVIEW_COLLECTION).doc(assessmentId);
+      return db.runTransaction(async (tx) => {
+        const [assessmentSnap, reviewSnap] = await Promise.all([tx.get(assessmentRef), tx.get(reviewRef)]);
+        const outcome = await fn({
+          assessment: assessmentSnap.exists ? ((assessmentSnap.data() || {}) as Record<string, unknown>) : null,
+          review: reviewSnap.exists ? (reviewSnap.data() as StoredAiReview) : null,
+        });
+        // All reads (including the audit journal read) happen before any write.
+        const preparedAudit = outcome.audit
+          ? await prepareMaterialAuditIntent(tx, db, outcome.audit)
+          : null;
+        if (outcome.archive) {
+          tx.set(reviewRef.collection(AI_REVIEW_VERSIONS).doc(outcome.archive.reviewId), outcome.archive);
+        }
+        if (outcome.review) tx.set(reviewRef, outcome.review);
+        if (preparedAudit) commitPreparedMaterialAuditIntent(tx, preparedAudit);
+        return outcome.result;
+      });
+    },
+  };
+}
