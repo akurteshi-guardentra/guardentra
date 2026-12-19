@@ -1,0 +1,38 @@
+import { useEffect } from 'react';
+
+export const APP_TITLE = 'Guardentra';
+const DEFAULT_TITLE = 'Guardentra | Third-Party Risk Assessments';
+
+/** Longest prefix wins. Signed-in routes only; public pages set their own title. */
+const ROUTE_TITLES: [prefix: string, title: string][] = [
+  ['/assessments/triage', 'Risk triage'],
+  ['/assessments/new', 'New assessment'],
+  ['/assessments', 'Assessments'],
+  ['/vendors', 'Vendors'],
+  ['/audit-readiness', 'Audit Lab'],
+  ['/dashboard', 'Dashboard'],
+  ['/settings', 'Settings'],
+  ['/pricing', 'Pricing'],
+  ['/docs', 'Product guide'],
+  ['/onboarding', 'Set up your workspace'],
+];
+
+export function titleForPath(pathname: string): string | null {
+  if (/^\/vendors\/[^/]+\/impact\/?$/.test(pathname)) return 'Impact assessment';
+  const hit = ROUTE_TITLES.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return hit ? hit[1] : null;
+}
+
+export function formatTitle(page: string | null | undefined): string {
+  return page ? `${page} | ${APP_TITLE}` : DEFAULT_TITLE;
+}
+
+/**
+ * Sets the browser tab title for a page (WCAG 2.4.2) so tabs and history
+ * entries can be told apart. Pass null for the default product title.
+ */
+export function usePageTitle(page: string | null | undefined): void {
+  useEffect(() => {
+    document.title = formatTitle(page);
+  }, [page]);
+}

@@ -180,11 +180,12 @@ export function FastTrackTriage() {
 
       {(!presetVendorId || !vendorId) && (
         <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Vendor</label>
+          <label htmlFor="triage-vendor" className="text-xs font-bold uppercase tracking-widest text-slate-500">Vendor</label>
           {loading ? (
             <p className="mt-2 text-sm text-slate-500">Loading vendors…</p>
           ) : (
             <select
+              id="triage-vendor"
               value={vendorId}
               onChange={(e) => setVendorId(e.target.value)}
               className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-black/40 px-4 text-sm text-slate-200"

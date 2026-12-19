@@ -91,6 +91,7 @@ function TeamMembersCard() {
               <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
               <Input
                 type="email"
+                aria-label="Teammate email"
                 placeholder="teammate@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -98,6 +99,7 @@ function TeamMembersCard() {
               />
             </div>
             <select
+              aria-label="Role for the invited teammate"
               value={role}
               onChange={(e) => setRole(e.target.value as OrgInviteRole)}
               className="bg-slate-950 border border-white/10 rounded-xl h-10 px-3 text-sm text-slate-300 [&>option]:bg-slate-950 [&>option]:text-white"

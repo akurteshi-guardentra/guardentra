@@ -75,7 +75,7 @@ export function PlanUsageCard() {
                 <p className="mt-1 text-xl font-semibold text-white">{plan.name}</p>
               </div>
               {org?.subscriptionStatus && org.subscriptionStatus !== 'none' ? (
-                <span className="rounded-md border border-white/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                <span className="rounded-md border border-white/10 px-2 py-1 text-xs font-bold uppercase tracking-wide text-slate-400">
                   {org.subscriptionStatus}
                 </span>
               ) : null}

@@ -437,11 +437,11 @@ export function AssessmentWizard() {
         <>
           Pick frameworks, preview the questionnaire, then send with a due date and reminders.
           {vendorMode === 'local' ? (
-            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-300">
               Local vendors
             </span>
           ) : vendorMode === 'unavailable' ? (
-            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-300">
+            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-rose-300">
               Cloud vendors unavailable
             </span>
           ) : null}
@@ -506,7 +506,7 @@ export function AssessmentWizard() {
                           active ? 'bg-primary/20 text-white' : 'text-slate-300 hover:bg-white/5'
                         )}
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-[10px] font-semibold">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-xs font-semibold">
                           {v.name.slice(0, 2).toUpperCase()}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-medium">{v.name}</span>

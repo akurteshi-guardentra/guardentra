@@ -22,6 +22,7 @@ import { useAuth } from '../lib/AuthContext';
 import { logOut } from '../lib/firebase-utils';
 import { VerificationBanner } from './VerificationBanner';
 import { UserGuide } from './UserGuide';
+import { titleForPath, usePageTitle } from '../lib/pageTitle';
 import { BackButton } from './BackButton';
 import { AICopilotPanel } from './AICopilotPanel';
 import { FEATURES, isFeatureEnabled, type FeatureKey } from '../lib/featureFlags';
@@ -41,6 +42,7 @@ function initialsOf(name: string): string {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
+  usePageTitle(titleForPath(location.pathname));
   // Primary nav destinations — Back is for nested flows (impact, triage, wizard), not these hubs.
   const PRIMARY_NAV_PATHS = new Set([
     '/dashboard',
@@ -150,7 +152,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <nav aria-label="Main navigation" className="custom-scrollbar flex-1 space-y-8 overflow-y-auto px-4 py-6">
           {navGroups.map((group) => (
             <div key={group.label} className="space-y-1">
-              <h3 className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+              <h3 className="mb-2 px-3 text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
                 {group.label}
               </h3>
               {group.items.map((item) => {
@@ -197,7 +199,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             {FEATURES.voiceStudio && (
               <Link
                 to="/ai-assistant"
-                className="mt-1 block text-center text-[10px] font-bold uppercase tracking-widest text-blue-400 hover:text-blue-300"
+                className="mt-1 block text-center text-xs font-bold uppercase tracking-widest text-blue-400 hover:text-blue-300"
               >
                 Open Voice Studio ➜
               </Link>

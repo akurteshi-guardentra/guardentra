@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePageTitle } from '../lib/pageTitle';
 import { useParams } from 'react-router-dom';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { signInWithCustomToken } from 'firebase/auth';
@@ -87,6 +88,7 @@ function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; sub
 }
 
 export function VendorPortal() {
+  usePageTitle('Vendor questionnaire');
   const { assessmentId } = useParams();
   const [assessment, setAssessment] = useState<any>(null);
   const [assessmentReadMode, setAssessmentReadMode] = useState<'direct' | 'projected'>('projected');

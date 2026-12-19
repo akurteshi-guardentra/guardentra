@@ -208,7 +208,7 @@ export function Dashboard() {
           onClick={() => navigate('/vendors')}
         >
           <CardHeader className="pb-2">
-            <CardDescription className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            <CardDescription className="text-xs font-bold uppercase tracking-widest text-slate-500">
               Vendors
             </CardDescription>
             <CardTitle className="font-mono text-3xl text-white" data-testid="dashboard-vendor-count">
@@ -224,7 +224,7 @@ export function Dashboard() {
           onClick={() => navigate('/assessments')}
         >
           <CardHeader className="pb-2">
-            <CardDescription className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            <CardDescription className="text-xs font-bold uppercase tracking-widest text-slate-500">
               Pending assessments
             </CardDescription>
             <CardTitle className="font-mono text-3xl text-white" data-testid="dashboard-pending-count">
@@ -238,7 +238,7 @@ export function Dashboard() {
           onClick={() => navigate('/audit-readiness')}
         >
           <CardHeader className="pb-2">
-            <CardDescription className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            <CardDescription className="text-xs font-bold uppercase tracking-widest text-slate-500">
               Audit Lab
             </CardDescription>
             <CardTitle className="font-mono text-3xl text-white" data-testid="dashboard-readiness">

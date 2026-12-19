@@ -359,7 +359,7 @@ export function AssessmentReviewPanel({
                             <div className="mt-2 flex items-center gap-2">
                               <Badge
                                 variant="outline"
-                                className="border-white/10 px-1.5 py-0 text-[11px] text-slate-400"
+                                className="border-white/10 px-1.5 py-0 text-xs text-slate-400"
                               >
                                 {ex.category}
                               </Badge>
@@ -403,7 +403,7 @@ export function AssessmentReviewPanel({
                             <div className="mt-2 flex items-center gap-2">
                               <Badge
                                 variant="outline"
-                                className="border-white/10 px-1.5 py-0 text-[11px] text-slate-400"
+                                className="border-white/10 px-1.5 py-0 text-xs text-slate-400"
                               >
                                 {q.category}
                               </Badge>

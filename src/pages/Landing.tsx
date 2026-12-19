@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { usePageTitle } from '../lib/pageTitle';
 import { Shield, ArrowRight, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
@@ -23,6 +24,7 @@ const PILLARS = [
 ];
 
 export function Landing() {
+  usePageTitle(null);
   const navigate = useNavigate();
 
   // After first paint: only hydrate Firebase if a persisted session hint exists.

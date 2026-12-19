@@ -80,7 +80,7 @@ export function FastTrackStageBar({
             <>
               <span
                 className={cn(
-                  'flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold tabular-nums',
+                  'flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold tabular-nums',
                   isCurrent && 'bg-primary text-white',
                   !isCurrent && 'bg-white/5 text-slate-500'
                 )}

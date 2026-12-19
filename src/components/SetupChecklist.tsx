@@ -78,7 +78,7 @@ export function SetupChecklist({ items, hidden }: Props) {
                     {item.label}
                   </span>
                   {item.done ? (
-                    <span className="ml-auto text-[10px] uppercase tracking-widest text-emerald-500">
+                    <span className="ml-auto text-xs uppercase tracking-widest text-emerald-500">
                       Done
                     </span>
                   ) : null}

@@ -32,7 +32,7 @@ export function PageShell({
       <header className="flex flex-col gap-4 border-b border-white/8 pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-3xl space-y-2">
           {eyebrow ? (
-            <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-primary-text/80">{eyebrow}</p>
+            <p className="text-xs font-bold uppercase tracking-[0.24em] text-primary-text/80">{eyebrow}</p>
           ) : null}
           <h1 className="font-display text-3xl font-bold tracking-tight text-slate-50 md:text-4xl">{title}</h1>
           {description ? <div className="text-sm leading-6 text-slate-400">{description}</div> : null}

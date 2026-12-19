@@ -27,12 +27,12 @@ export function AssessmentsPageHeader({
             ? 'Track open conditions, remediation, and next-review dates after decisions.'
             : 'Track questionnaires, review exceptions, and record decisions.'}{' '}
           {mode === 'local' ? (
-            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-300">
               Local store
             </span>
           ) : null}
           {mode === 'unavailable' ? (
-            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-400">
+            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-rose-400">
               Cloud unavailable
             </span>
           ) : null}
@@ -63,7 +63,7 @@ export function AssessmentsStatsGrid({
           key={stat.label}
           className="flex min-w-[9rem] flex-1 flex-col justify-center bg-slate-950/60 px-4 py-3"
         >
-          <p className="truncate text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{stat.label}</p>
+          <p className="text-xs font-semibold uppercase leading-4 tracking-wide text-slate-400">{stat.label}</p>
           <p className="mt-1 font-display text-xl font-bold tabular-nums text-slate-100">{stat.value}</p>
         </div>
       ))}

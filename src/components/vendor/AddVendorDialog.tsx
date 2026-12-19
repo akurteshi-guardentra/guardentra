@@ -24,12 +24,12 @@ export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVen
         <h3 className="text-lg font-semibold text-white">Add Vendor</h3>
         {formError && <p className="text-sm text-rose-400">{formError}</p>}
         <div>
-          <label className="text-xs font-medium text-slate-400">Name</label>
-          <Input name="name" className="mt-1 border-white/10 bg-black/20 text-white" required />
+          <label htmlFor="add-vendor-name" className="text-xs font-medium text-slate-400">Name</label>
+          <Input id="add-vendor-name" name="name" className="mt-1 border-white/10 bg-black/20 text-white" required />
         </div>
         <div>
-          <label className="text-xs font-medium text-slate-400">Category</label>
-          <select name="category" className={cn(SELECT_CLASS, 'mt-1 w-full')} required>
+          <label htmlFor="add-vendor-category" className="text-xs font-medium text-slate-400">Category</label>
+          <select id="add-vendor-category" name="category" className={cn(SELECT_CLASS, 'mt-1 w-full')} required>
             {VENDOR_CATEGORIES.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -38,8 +38,9 @@ export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVen
           </select>
         </div>
         <div>
-          <label className="text-xs font-medium text-slate-400">Criticality</label>
+          <label htmlFor="add-vendor-criticality" className="text-xs font-medium text-slate-400">Criticality</label>
           <select
+            id="add-vendor-criticality"
             name="criticality"
             className={cn(SELECT_CLASS, 'mt-1 w-full')}
             defaultValue="Medium"
@@ -52,16 +53,18 @@ export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVen
           </select>
         </div>
         <div>
-          <label className="text-xs font-medium text-slate-400">Primary contact</label>
+          <label htmlFor="add-vendor-contact" className="text-xs font-medium text-slate-400">Primary contact</label>
           <Input
+            id="add-vendor-contact"
             name="primaryContactName"
             className="mt-1 border-white/10 bg-black/20 text-white"
             placeholder="Name"
           />
         </div>
         <div>
-          <label className="text-xs font-medium text-slate-400">Contact email</label>
+          <label htmlFor="add-vendor-email" className="text-xs font-medium text-slate-400">Contact email</label>
           <Input
+            id="add-vendor-email"
             name="primaryContactEmail"
             type="email"
             className="mt-1 border-white/10 bg-black/20 text-white"

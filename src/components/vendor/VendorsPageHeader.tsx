@@ -26,7 +26,7 @@ export function VendorsPageHeader({
         <>
           Add the companies you work with, then triage their risk and send them a security assessment.
           {dataMode === 'local' ? (
-            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-300">
               Local store
             </span>
           ) : null}
@@ -80,7 +80,7 @@ export function VendorsStatsGrid({
           className="flex min-w-[9rem] flex-1 items-center justify-between gap-3 bg-slate-950/60 px-4 py-3"
         >
           <div className="min-w-0">
-            <p className="truncate text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{card.label}</p>
+            <p className="text-xs font-semibold uppercase leading-4 tracking-wide text-slate-400">{card.label}</p>
             <p className="mt-1 font-display text-xl font-bold tabular-nums text-slate-100">{card.value}</p>
           </div>
           <card.icon className={card.tone} />

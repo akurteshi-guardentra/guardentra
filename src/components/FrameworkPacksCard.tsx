@@ -189,7 +189,7 @@ export function FrameworkPacksCard() {
                     {aiSuggestions[pinnedPackId]?.length > 0 && (
                       <ul className="mt-2 space-y-1 border-t border-white/5 pt-2 max-h-40 overflow-y-auto">
                         {aiSuggestions[pinnedPackId].map((m) => (
-                          <li key={`${m.fromControlKey}-${m.toControlKey}`} className="text-[11px] text-slate-400">
+                          <li key={`${m.fromControlKey}-${m.toControlKey}`} className="text-xs text-slate-400">
                             <span className="font-mono text-slate-500">{m.fromControlKey}</span>
                             {' → '}
                             <span className="font-mono text-slate-300">{m.toControlKey || 'needs review'}</span>
@@ -210,10 +210,11 @@ export function FrameworkPacksCard() {
                 const selected = draft[fw] || getCurrentPack(fw)?.packId || '';
                 return (
                   <div key={fw} className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-widest w-36 shrink-0">
+                    <label htmlFor={`pack-${fw}`} className="text-xs font-bold text-slate-500 uppercase tracking-widest w-36 shrink-0">
                       {fw}
                     </label>
                     <select
+                      id={`pack-${fw}`}
                       disabled={!isAdmin}
                       value={selected}
                       onChange={(e) => setDraft((d) => ({ ...d, [fw]: e.target.value }))}
@@ -245,7 +246,7 @@ export function FrameworkPacksCard() {
             {message && <p className="text-xs text-emerald-400">{message}</p>}
             {error && <p className="text-xs text-rose-400">{error}</p>}
 
-            <p className="text-[11px] text-slate-600 leading-relaxed">
+            <p className="text-xs text-slate-600 leading-relaxed">
               Library ships {FRAMEWORK_PACKS.length} packs. Content updates are released by Guardentra —
               standards are never auto-downloaded into your tenant.
             </p>

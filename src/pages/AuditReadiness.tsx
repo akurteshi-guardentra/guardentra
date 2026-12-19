@@ -460,10 +460,11 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
         </div>
 
         <div className="space-y-2">
-          <label className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+          <label htmlFor="audit-lab-framework" className="text-xs font-bold uppercase tracking-widest text-slate-400">
             Framework
           </label>
           <select
+            id="audit-lab-framework"
             value={selectedFramework}
             onChange={(e) => setSelectedFramework(e.target.value)}
             className="h-9 w-full rounded-lg border border-white/10 bg-slate-950 px-3 text-sm text-white [&>option]:bg-slate-950 [&>option]:text-white"
@@ -474,7 +475,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
               </option>
             ))}
           </select>
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-slate-500">
             {complianceFrameworks.length > 0
               ? 'Pulled from Compliance; scan syncs progress back.'
               : 'No Compliance frameworks yet — using common defaults.'}
@@ -500,7 +501,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
               type="button"
               onClick={() => setMainView(tab.id)}
               className={cn(
-                'flex-1 rounded-md px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest transition-colors',
+                'flex-1 rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-widest transition-colors',
                 mainView === tab.id
                   ? 'bg-white/10 text-white'
                   : 'text-slate-500 hover:text-slate-300'
@@ -542,12 +543,12 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                 )}
               >
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  <span className="text-xs font-bold uppercase tracking-widest text-slate-500">
                     {audit.framework}
                   </span>
                   <span
                     className={cn(
-                      'font-mono text-[10px]',
+                      'font-mono text-xs',
                       audit.readinessScore > 80
                         ? 'text-emerald-400'
                         : audit.readinessScore > 50
@@ -561,7 +562,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                 <h3 className="mb-1 text-sm font-bold text-white">
                   {formatReportDate(audit.createdAt, false)} Assessment
                 </h3>
-                <p className="font-mono text-[10px] text-slate-500">
+                <p className="font-mono text-xs text-slate-500">
                   Status:{' '}
                   <span className={audit.status === 'Ready' ? 'text-emerald-400' : 'text-amber-400'}>
                     {audit.status || 'Unknown'}
@@ -619,7 +620,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     </h2>
                     <div
                       className={cn(
-                        'rounded-full border bg-white/5 px-3 py-1 text-[10px] font-bold uppercase tracking-widest',
+                        'rounded-full border bg-white/5 px-3 py-1 text-xs font-bold uppercase tracking-widest',
                         selectedAudit.status === 'Ready'
                           ? 'border-emerald-500/30 text-emerald-400'
                           : 'border-amber-500/30 text-amber-400'
@@ -638,7 +639,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                 <div className="flex items-center gap-8">
                   {typeof selectedAudit.coveragePercent === 'number' && (
                     <div className="text-right">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                      <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
                         Estimated coverage
                       </p>
                       <p className="font-mono text-2xl font-bold text-sky-300">
@@ -647,7 +648,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     </div>
                   )}
                   <div className="text-right">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                    <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
                       Readiness Score
                     </p>
                     <p
@@ -691,11 +692,11 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                           >
                             <div className="mb-1 flex items-center justify-between gap-2">
                               <span className="text-sm font-semibold text-white">{c.name}</span>
-                              <span className="text-[10px] font-bold uppercase tracking-wide">
+                              <span className="text-xs font-bold uppercase tracking-wide">
                                 {c.status}
                               </span>
                             </div>
-                            <p className="text-[10px] uppercase tracking-wide text-slate-500">
+                            <p className="text-xs uppercase tracking-wide text-slate-500">
                               {c.category || c.id}
                             </p>
                             <p className="mt-2 text-xs text-slate-400">{c.evidenceHint}</p>
@@ -731,7 +732,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                               <div className="flex shrink-0 items-center gap-2">
                                 <span
                                   className={cn(
-                                    'rounded-full border px-2 py-0.5 text-[10px] font-mono',
+                                    'rounded-full border px-2 py-0.5 text-xs font-mono',
                                     priorityClass(gap.priority)
                                   )}
                                 >
@@ -741,7 +742,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  className="h-7 border-white/10 px-2 text-[10px]"
+                                  className="h-7 border-white/10 px-2 text-xs"
                                   disabled={state === 'creating' || state === 'created'}
                                   onClick={() =>
                                     void handleCreateTicket(key, `Evidence gap: ${gap.evidenceName}`, gap.reason)
@@ -803,7 +804,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                               type="button"
                               variant="outline"
                               size="sm"
-                              className="h-7 shrink-0 border-white/10 px-2 text-[10px]"
+                              className="h-7 shrink-0 border-white/10 px-2 text-xs"
                               disabled={state === 'creating' || state === 'created'}
                               onClick={() => void handleCreateTicket(key, rec, rec)}
                               title={state === 'created' ? 'Remediation ticket created' : 'Create remediation ticket'}
@@ -903,12 +904,12 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {tiles.map((t) => (
           <div key={t.label} className="rounded-xl border border-white/5 bg-white/5 p-3">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{t.label}</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-500">{t.label}</p>
             <p className={cn('mt-1 font-mono text-lg font-bold', toneClass(t.tone))}>{t.value}</p>
           </div>
         ))}
       </div>
-      <p className="text-[11px] text-slate-500">
+      <p className="text-xs text-slate-500">
         How the score is calculated: {Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage +{' '}
         {Math.round(READINESS_WEIGHTS.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
         count double) + {Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
@@ -933,7 +934,7 @@ function VendorCoverageTable({ rows }: { rows: VendorCoverageResult[] }) {
       </h3>
       <div className="overflow-x-auto rounded-xl border border-white/5">
         <table className="w-full text-left text-xs">
-          <thead className="bg-white/5 text-[10px] uppercase tracking-widest text-slate-500">
+          <thead className="bg-white/5 text-xs uppercase tracking-widest text-slate-500">
             <tr>
               <th className="px-4 py-2">Vendor</th>
               <th className="px-4 py-2">Criticality</th>

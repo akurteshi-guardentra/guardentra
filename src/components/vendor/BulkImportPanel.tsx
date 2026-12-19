@@ -175,7 +175,7 @@ export function BulkImportPanel({
                 </tbody>
               </table>
               {bulkRows.length > 8 && (
-                <p className="border-t border-white/5 px-3 py-1.5 text-[11px] text-slate-500">
+                <p className="border-t border-white/5 px-3 py-1.5 text-xs text-slate-500">
                   +{bulkRows.length - 8} more row(s)
                 </p>
               )}

@@ -259,7 +259,7 @@ export function AssessmentTrackerTable({
                         </Link>
                         <p className="text-xs text-slate-500">Linked vendor</p>
                         {hasEmptyQuestionSnapshot(a) && a.status !== 'Completed' && (
-                          <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+                          <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-amber-300">
                             <AlertTriangle className="h-3 w-3" />
                             Empty questionnaire
                           </p>
