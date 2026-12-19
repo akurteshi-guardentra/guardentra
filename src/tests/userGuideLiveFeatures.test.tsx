@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { UserGuide } from '../components/UserGuide';
 
 // The quick guide (the ? button on every page) is the first thing a new customer
@@ -25,7 +25,7 @@ describe('quick guide', () => {
   it('describes the live vendor review steps', () => {
     render(<UserGuide isOpen onClose={() => {}} />);
     const dialog = screen.getByRole('dialog', { name: 'Quick guide' });
-    for (const heading of ['1. Add your vendors', '5. Review and decide', '6. Check audit readiness']) {
+    for (const heading of ['1. Add your vendors', '5. Review and decide', 'Check audit readiness']) {
       expect(screen.getByRole('heading', { name: heading })).toBeTruthy();
     }
     expect(dialog.textContent).toContain('support@guardentra.com');
@@ -35,6 +35,15 @@ describe('quick guide', () => {
     render(<UserGuide isOpen onClose={() => {}} />);
     const text = screen.getByRole('dialog', { name: 'Quick guide' }).textContent ?? '';
     for (const word of FROZEN_MODULE_WORDS) expect(text).not.toMatch(word);
+  });
+
+  it('moves focus into the guide and closes on Escape', () => {
+    const onClose = vi.fn();
+    render(<UserGuide isOpen onClose={onClose} />);
+    const dialog = screen.getByRole('dialog', { name: 'Quick guide' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('renders nothing when closed', () => {

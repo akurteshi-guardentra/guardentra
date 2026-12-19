@@ -666,7 +666,7 @@ export function AssessmentWizard() {
             <div className="flex items-start gap-3">
               <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" />
               <div className="text-sm">
-                <p className="font-medium text-sky-100">Smart dedupe across frameworks</p>
+                <p className="font-medium text-sky-100">Duplicate questions removed</p>
                 <p className="text-slate-400">
                   Estimated unique set: <strong className="text-white">{uniqueQuestions}</strong> questions
                   {activeTier && uncappedQuestions.length > uniqueQuestions

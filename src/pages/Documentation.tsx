@@ -16,7 +16,7 @@ const LIVE = [
     name: 'Vendors',
     path: '/vendors',
     icon: Building2,
-    desc: 'Register third parties, set business impact, and track assessment status.',
+    desc: 'Add vendors, set business impact, and track assessment status.',
   },
   {
     name: 'Assessments',

@@ -224,8 +224,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 size="icon"
                 onClick={() => setIsUserGuideOpen(true)}
                 className="h-8 w-8 text-slate-400 transition-colors hover:text-primary-text"
-                aria-label="Open user guide"
-                title="User guide"
+                aria-label="Open quick guide"
+                title="Quick guide"
               >
                 <HelpCircle className="h-5 w-5" aria-hidden="true" />
               </Button>

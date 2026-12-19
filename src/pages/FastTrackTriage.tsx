@@ -136,7 +136,7 @@ export function FastTrackTriage() {
           recommendation?: typeof recommendation;
         };
         if (!response.ok || !body.recommendation) {
-          throw new Error(body.error || 'Could not save authoritative FastTrack triage.');
+          throw new Error(body.error || 'Could not save the triage. Please try again.');
         }
         acceptedRecommendation = body.recommendation;
       }

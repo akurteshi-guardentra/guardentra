@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   Shield,
   Building2,
@@ -14,6 +14,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from './ui/button';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 interface GuideStep {
   icon: LucideIcon;
@@ -29,7 +30,7 @@ const steps: GuideStep[] = [
     icon: Building2,
     title: '1. Add your vendors',
     description:
-      'List the companies you work with, one at a time or with a bulk import. Record who owns the relationship and how critical the vendor is.',
+      'List the companies you work with, one at a time or with a bulk import. Record how critical each vendor is.',
     where: 'Vendors',
   },
   {
@@ -62,7 +63,7 @@ const steps: GuideStep[] = [
   },
   {
     icon: Scale,
-    title: '6. Check audit readiness',
+    title: 'Check audit readiness',
     description:
       'Audit Lab summarizes how ready you are for an audit, based on your vendor assessments, and lists what to fix first.',
     where: 'Audit Lab',
@@ -71,12 +72,15 @@ const steps: GuideStep[] = [
     icon: SettingsIcon,
     title: 'Team and settings',
     description:
-      'Invite teammates, set your company name and logo for vendor questionnaires, and export your audit trail.',
+      'Invite teammates and set the company name and logo that vendors see on their questionnaires.',
     where: 'Settings',
   },
 ];
 
 export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Focus moves into the guide, Tab stays inside it, Escape closes it.
+  useDialogFocus(dialogRef, onClose, isOpen);
   return (
     <AnimatePresence>
       {isOpen && (
@@ -92,6 +96,8 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
             initial={{ scale: 0.9, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.9, opacity: 0, y: 20 }}
+            ref={dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Quick guide"
@@ -105,10 +111,10 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                 <h2 className="font-display text-xl font-bold text-white">Quick guide</h2>
               </div>
               <p className="text-sm leading-relaxed text-slate-400">
-                GuardEntra takes each vendor through six steps, from adding them to recording your decision. The
-                step bar at the top of Vendors and Assessments shows where you are.
+                GuardEntra takes each vendor from being added to a recorded decision. The step bar at the top of
+                Vendors and Assessments shows where you are.
               </p>
-              <Button onClick={onClose} className="w-full border border-white/10 bg-white/5 text-white hover:bg-white/10">
+              <Button data-autofocus onClick={onClose} className="w-full border border-white/10 bg-white/5 text-white hover:bg-white/10">
                 Close guide
               </Button>
             </div>
