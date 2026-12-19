@@ -116,8 +116,8 @@ export function AuditSpineCard() {
           Audit spine
         </CardTitle>
         <CardDescription>
-          Verify the tamper-evident Postgres hash chain and export the redacted trail for this
-          organization. Requires local/staging Cloud SQL when enabled.
+          Check that this organization&apos;s tamper-evident audit trail is intact, and export it
+          (passwords, tokens and other secrets removed) for your auditors.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-6">
@@ -159,7 +159,8 @@ export function AuditSpineCard() {
           </p>
         ) : (
           <p className="text-xs text-slate-500">
-            See docs/FASTTRACK_PHASE2.md for tamper test: mutate a hash as migrator → verify must fail.
+            Verification recomputes the hash of every recorded event. If any record was altered,
+            the check fails and tells you where.
           </p>
         )}
       </CardContent>

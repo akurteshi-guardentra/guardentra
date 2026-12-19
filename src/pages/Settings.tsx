@@ -201,9 +201,8 @@ export function Settings() {
 
         <Card className="bg-slate-900/20 border-dashed border-white/10">
           <CardContent className="p-5 text-xs text-slate-500 leading-relaxed">
-            Coming later: AI Copilot tuning, MFA, storage quotas, and notification engine
-            controls are not persisted yet — they will return when those modules ship. Use
-            Team Members and Framework pack versions above for live workspace settings.
+            Coming in a later release: multi-factor authentication, notification preferences and
+            storage quotas.
           </CardContent>
         </Card>
       </div>
