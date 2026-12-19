@@ -14,10 +14,11 @@ const ROUTE_TITLES: [prefix: string, title: string][] = [
   ['/settings', 'Settings'],
   ['/pricing', 'Pricing'],
   ['/docs', 'Product guide'],
-  ['/onboarding', 'Set up your workspace'],
 ];
 
 export function titleForPath(pathname: string): string | null {
+  // Hidden module route: keep the default title.
+  if (pathname === '/vendors/legacy' || pathname.startsWith('/vendors/legacy/')) return null;
   if (/^\/vendors\/[^/]+\/impact\/?$/.test(pathname)) return 'Impact assessment';
   const hit = ROUTE_TITLES.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`));
   return hit ? hit[1] : null;

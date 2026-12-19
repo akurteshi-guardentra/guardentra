@@ -18,6 +18,7 @@ describe('page titles', () => {
 
   it('falls back to the product title for unknown or hidden routes', () => {
     expect(titleForPath('/risks')).toBeNull();
+    expect(titleForPath('/vendors/legacy')).toBeNull();
     expect(formatTitle(null)).toBe('Guardentra | Third-Party Risk Assessments');
     expect(formatTitle('Vendors')).toBe('Vendors | Guardentra');
   });

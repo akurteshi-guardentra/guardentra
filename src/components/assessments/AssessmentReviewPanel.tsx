@@ -424,7 +424,7 @@ export function AssessmentReviewPanel({
               <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">AI suggestion</h3>
               <Card className="overflow-hidden border-blue-500/20 bg-blue-500/5">
                 <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center gap-2 text-sm font-bold text-blue-300">
+                  <CardTitle as="h4" className="flex items-center gap-2 text-sm font-bold text-blue-300">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
                     Automated scoring
                   </CardTitle>

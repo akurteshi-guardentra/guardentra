@@ -211,7 +211,7 @@ export function Dashboard() {
             <CardDescription className="text-xs font-bold uppercase tracking-widest text-slate-500">
               Vendors
             </CardDescription>
-            <CardTitle className="font-mono text-3xl text-white" data-testid="dashboard-vendor-count">
+            <CardTitle as="p" className="font-mono text-3xl text-white" data-testid="dashboard-vendor-count">
               {vendorDisplay}
             </CardTitle>
           </CardHeader>
@@ -227,7 +227,7 @@ export function Dashboard() {
             <CardDescription className="text-xs font-bold uppercase tracking-widest text-slate-500">
               Pending assessments
             </CardDescription>
-            <CardTitle className="font-mono text-3xl text-white" data-testid="dashboard-pending-count">
+            <CardTitle as="p" className="font-mono text-3xl text-white" data-testid="dashboard-pending-count">
               {pendingDisplay}
             </CardTitle>
           </CardHeader>
@@ -241,7 +241,7 @@ export function Dashboard() {
             <CardDescription className="text-xs font-bold uppercase tracking-widest text-slate-500">
               Audit Lab
             </CardDescription>
-            <CardTitle className="font-mono text-3xl text-white" data-testid="dashboard-readiness">
+            <CardTitle as="p" className="font-mono text-3xl text-white" data-testid="dashboard-readiness">
               {readinessDisplay}
             </CardTitle>
           </CardHeader>

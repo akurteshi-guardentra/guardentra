@@ -47,6 +47,8 @@ test('A1 public pages have no serious accessibility violations', async ({ page }
 });
 
 test('A2 signed-in pages have no serious accessibility violations and distinct titles', async ({ page }) => {
+  // Signup, nine page scans and two dialogs: give slow machines headroom.
+  test.setTimeout(240_000);
   // Keep the first-visit quick guide closed; it has its own check below.
   await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
   await page.goto('/login');
