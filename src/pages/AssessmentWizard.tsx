@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
@@ -428,7 +429,7 @@ export function AssessmentWizard() {
 
   return (
     <PageShell
-      eyebrow="FastTrack · Build & send"
+      eyebrow="Step 3 of 6 · Build & send"
       title="New assessment"
       showFastTrack
       fastTrackStage="wizard"
@@ -437,11 +438,11 @@ export function AssessmentWizard() {
         <>
           Pick frameworks, preview the questionnaire, then send with a due date and reminders.
           {vendorMode === 'local' ? (
-            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-300">
               Local vendors
             </span>
           ) : vendorMode === 'unavailable' ? (
-            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-300">
+            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-rose-300">
               Cloud vendors unavailable
             </span>
           ) : null}
@@ -506,7 +507,7 @@ export function AssessmentWizard() {
                           active ? 'bg-primary/20 text-white' : 'text-slate-300 hover:bg-white/5'
                         )}
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-[10px] font-semibold">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-xs font-semibold">
                           {v.name.slice(0, 2).toUpperCase()}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-medium">{v.name}</span>
@@ -536,7 +537,7 @@ export function AssessmentWizard() {
                       <p className="text-sm text-slate-400">{selected.category || 'Uncategorized'}</p>
                       {activeTier && (
                         <p className="mt-2 text-xs text-emerald-300/90">
-                          FastTrack <span className="font-semibold">{activeTier}</span> scope
+                          Recommended <span className="font-semibold">{activeTier}</span> scope
                           (max {activeTier === 'Lite' ? 20 : activeTier === 'Standard' ? 50 : 100}{' '}
                           unique questions)
                           {' · '}
@@ -584,7 +585,7 @@ export function AssessmentWizard() {
                   <div>
                     <h2 className="text-lg font-semibold text-white">Build the right assessment</h2>
                     <p className="text-sm text-slate-400">
-                      Select assessment packs. GuardEntra removes duplicate questions automatically.
+                      Select assessment packs. Guardentra removes duplicate questions automatically.
                     </p>
                   </div>
                 </div>
@@ -666,7 +667,7 @@ export function AssessmentWizard() {
             <div className="flex items-start gap-3">
               <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" />
               <div className="text-sm">
-                <p className="font-medium text-sky-100">Smart dedupe across frameworks</p>
+                <p className="font-medium text-sky-100">Duplicate questions removed</p>
                 <p className="text-slate-400">
                   Estimated unique set: <strong className="text-white">{uniqueQuestions}</strong> questions
                   {activeTier && uncappedQuestions.length > uniqueQuestions
@@ -812,7 +813,7 @@ export function AssessmentWizard() {
               <select
                 value={reminderId}
                 onChange={(e) => setReminderId(e.target.value as ReminderScheduleId)}
-                className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-black/40 px-4 text-sm text-slate-200"
+                className={cn(SELECT_CLASS, 'mt-2 w-full')}
               >
                 {REMINDER_SCHEDULES.map((s) => (
                   <option key={s.id} value={s.id}>

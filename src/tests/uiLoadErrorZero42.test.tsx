@@ -74,6 +74,8 @@ describe('Dashboard load/error/zero states (#42)', () => {
     expect(screen.getByTestId('dashboard-vendor-count')).toHaveTextContent('—');
     expect(screen.getByTestId('dashboard-pending-count')).toHaveTextContent('—');
     expect(screen.queryByText(/^0$/)).not.toBeInTheDocument();
+    // A failed load never shows the overview status line (no false "all clear").
+    expect(screen.queryByTestId('dashboard-status')).not.toBeInTheDocument();
   });
 
   it('renders readiness 0% instead of an em dash when score is zero', async () => {

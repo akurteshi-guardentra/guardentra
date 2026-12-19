@@ -34,7 +34,7 @@ function claimIdsFromRegister(markdown: string): string[] {
 describe('Issue #26 safe pack wording', () => {
   it('exports the required baseline sentence', () => {
     expect(SAFE_PACK_BASELINE).toBe(
-      'GuardEntra-authored assessment packs aligned to selected security domains.'
+      'Guardentra-authored assessment packs aligned to selected security domains.'
     );
   });
 
@@ -48,7 +48,7 @@ describe('Issue #26 safe pack wording', () => {
       expect(item.description).not.toMatch(/standard framework/i);
     }
     for (const pack of FRAMEWORK_PACKS) {
-      expect(pack.changelog).toMatch(/GuardEntra-authored assessment pack/i);
+      expect(pack.changelog).toMatch(/Guardentra-authored assessment pack/i);
       expect(pack.changelog).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
       expect(pack.changelog).not.toMatch(/Annex A/i);
       expect(pack.changelog).not.toMatch(/Type II questionnaire/i);

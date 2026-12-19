@@ -11,6 +11,7 @@
     "wait-for-release": "node scripts/wait-for-release.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.56.1"
+    "@playwright/test": "1.56.1",
+    "axe-core": "4.14.1"
   }
 }

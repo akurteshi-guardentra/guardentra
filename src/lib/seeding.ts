@@ -78,7 +78,7 @@ export function buildSampleSeedRecords(options: SeedOptions): Array<{
       status: 'Open',
       impact: 5,
       likelihood: 3,
-      mitigation: 'Send GuardEntra-authored assessment packs and review unanswered items weekly.',
+      mitigation: 'Send Guardentra-authored assessment packs and review unanswered items weekly.',
     },
     {
       slug: 'inadequate-vendor-risk-program',
@@ -220,7 +220,7 @@ export function buildSampleSeedRecords(options: SeedOptions): Array<{
     {
       slug: 'nist-csf-2',
       name: 'NIST CSF 2.0',
-      description: 'GuardEntra-authored assessment pack (NIST CSF 2.0-labelled).',
+      description: 'Guardentra-authored assessment pack (NIST CSF 2.0-labelled).',
       progress: 0,
       status: 'In Progress',
       nextAudit: '2026-12-31',
@@ -228,7 +228,7 @@ export function buildSampleSeedRecords(options: SeedOptions): Array<{
     {
       slug: 'iso27001',
       name: 'ISO 27001:2022',
-      description: 'GuardEntra-authored assessment pack (ISO 27001-labelled).',
+      description: 'Guardentra-authored assessment pack (ISO 27001-labelled).',
       progress: 0,
       status: 'In Progress',
       nextAudit: '2026-11-15',
@@ -236,7 +236,7 @@ export function buildSampleSeedRecords(options: SeedOptions): Array<{
     {
       slug: 'soc2',
       name: 'SOC 2',
-      description: 'GuardEntra-authored assessment pack (SOC 2-labelled).',
+      description: 'Guardentra-authored assessment pack (SOC 2-labelled).',
       progress: 0,
       status: 'In Progress',
       nextAudit: '2026-10-01',
@@ -244,7 +244,7 @@ export function buildSampleSeedRecords(options: SeedOptions): Array<{
     {
       slug: 'hipaa',
       name: 'HIPAA',
-      description: 'GuardEntra-authored assessment pack (HIPAA-labelled).',
+      description: 'Guardentra-authored assessment pack (HIPAA-labelled).',
       progress: 0,
       status: 'In Progress',
       nextAudit: '2026-09-20',

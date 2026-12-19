@@ -204,7 +204,7 @@ export function VendorTable({
           })}
       </ul>
 
-      <div className="hidden max-h-[min(70vh,40rem)] overflow-auto md:block">
+      <div className="relative hidden max-h-[min(70vh,40rem)] overflow-auto md:block">
         <table className="w-full min-w-[820px] text-left text-sm text-slate-200">
           <caption className="sr-only">Vendor register</caption>
           <thead className="sticky top-0 z-10 border-b border-white/5 bg-background text-xs uppercase tracking-wide text-slate-400">
@@ -329,7 +329,7 @@ export function VendorTable({
                               onNavigate(`/assessments/triage?vendorId=${v.id}`);
                             }}
                           >
-                            Start FastTrack
+                            Start triage
                           </button>
                           <button
                             type="button"

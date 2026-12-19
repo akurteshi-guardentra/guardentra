@@ -35,7 +35,7 @@ if (
   connectAuthEmulator(auth, LOCAL_EMULATOR_ENDPOINTS.authUrl, { disableWarnings: true });
   connectFirestoreEmulator(db, LOCAL_EMULATOR_ENDPOINTS.firestoreHost, LOCAL_EMULATOR_ENDPOINTS.firestorePort);
   connectStorageEmulator(storage, LOCAL_EMULATOR_ENDPOINTS.storageHost, LOCAL_EMULATOR_ENDPOINTS.storagePort);
-  console.info('GuardEntra local synthetic emulators attached. Not staging or production.');
+  console.info('Guardentra local synthetic emulators attached. Not staging or production.');
 }
 
 // Explicitly set persistence to local to handle iframe storage restrictions

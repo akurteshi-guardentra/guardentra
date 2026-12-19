@@ -87,7 +87,7 @@
       'background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:8px;font:14px system-ui,sans-serif;z-index:2147483647';
     var text = doc.createElement('p');
     text.style.margin = '0 0 12px 0';
-    text.textContent = 'GuardEntra was just updated and this page could not finish loading.';
+    text.textContent = 'Guardentra was just updated and this page could not finish loading.';
     var btn = doc.createElement('button');
     btn.type = 'button';
     btn.textContent = 'Reload page';

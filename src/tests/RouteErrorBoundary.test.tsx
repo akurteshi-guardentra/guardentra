@@ -43,7 +43,7 @@ describe('RouteErrorBoundary', () => {
   it('reloads once on a stale chunk and renders nothing while the reload is pending', () => {
     const { container } = render(
       <MemoryRouter>
-        <RouteErrorBoundary label="GuardEntra">
+        <RouteErrorBoundary label="Guardentra">
           <Boom error={new TypeError(STALE)} />
         </RouteErrorBoundary>
       </MemoryRouter>
@@ -65,7 +65,7 @@ describe('RouteErrorBoundary', () => {
     );
     const { container } = render(
       <MemoryRouter>
-        <RouteErrorBoundary label="GuardEntra">
+        <RouteErrorBoundary label="Guardentra">
           <Suspense fallback={<span>loading</span>}>
             <Lazy />
           </Suspense>
@@ -96,16 +96,16 @@ describe('RouteErrorBoundary', () => {
     vi.useFakeTimers();
     render(
       <MemoryRouter>
-        <RouteErrorBoundary label="GuardEntra">
+        <RouteErrorBoundary label="Guardentra">
           <Boom error={new TypeError(STALE)} />
         </RouteErrorBoundary>
       </MemoryRouter>
     );
-    expect(screen.queryByText('GuardEntra failed to load')).toBeNull();
+    expect(screen.queryByText('Guardentra failed to load')).toBeNull();
     act(() => {
       vi.advanceTimersByTime(RELOAD_STALL_MS);
     });
-    expect(screen.getByText('GuardEntra failed to load')).toBeTruthy();
+    expect(screen.getByText('Guardentra failed to load')).toBeTruthy();
     expect(screen.getByText(/right after an update/)).toBeTruthy();
   });
 
@@ -127,14 +127,14 @@ describe('RouteErrorBoundary', () => {
     const bug = new Error('Missing Firebase Web API key');
     const ui = (resetKey: string, error: Error | null) => (
       <MemoryRouter>
-        <RouteErrorBoundary label="GuardEntra" resetKey={resetKey} backTo={{ to: '/', label: 'Back to home' }}>
+        <RouteErrorBoundary label="Guardentra" resetKey={resetKey} backTo={{ to: '/', label: 'Back to home' }}>
           <Boom error={error} />
         </RouteErrorBoundary>
       </MemoryRouter>
     );
     const { rerender } = render(ui('/vendors', bug));
     expect(reload).not.toHaveBeenCalled();
-    expect(screen.getByText('GuardEntra failed to load')).toBeTruthy();
+    expect(screen.getByText('Guardentra failed to load')).toBeTruthy();
     expect(screen.getByText(/Something went wrong/)).toBeTruthy();
     expect(screen.getByText('Back to home').getAttribute('href')).toBe('/');
     act(() => rerender(ui('/', bug)));

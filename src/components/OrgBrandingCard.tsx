@@ -1,3 +1,5 @@
+import { cn } from '../lib/utils';
+import { SELECT_CLASS } from './ui/select';
 import React, { useEffect, useState } from 'react';
 import { Building2, Loader2 } from 'lucide-react';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
@@ -163,7 +165,7 @@ export function OrgBrandingCard() {
                 value={industry}
                 disabled={!isAdmin}
                 onChange={(e) => setIndustry(e.target.value)}
-                className="mt-2 h-10 w-full rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-white disabled:opacity-60"
+                className={cn(SELECT_CLASS, 'mt-2 w-full')}
               >
                 <option value="">Select industry…</option>
                 {INDUSTRY_OPTIONS.map(([value, label]) => (

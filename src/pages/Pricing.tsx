@@ -1,3 +1,4 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Sparkles, Loader2, AlertCircle } from 'lucide-react';
@@ -5,7 +6,7 @@ import { Button } from '@/src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/src/components/ui/card';
 import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
-import { SUPPORT_MAILTO } from '../lib/brand';
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 import { PLANS } from '../lib/plans';
 
 // Caps/labels from src/lib/plans.ts (ARCHITECTURE_FOUNDATION.md §4).
@@ -20,7 +21,7 @@ const plans = [
       `${PLANS.starter.seatCap} seats`,
       'Vendor questionnaire portal + evidence',
       'Audit Lab (1 assessment pack)',
-      'Markdown TPRM register export',
+      'Vendor register export (Markdown)',
     ],
     priceId: {
       monthly: import.meta.env.VITE_STRIPE_PRICE_STARTER_MONTHLY || '',
@@ -37,8 +38,6 @@ const plans = [
       `Up to ${PLANS.growth.vendorCap} vendors`,
       `${PLANS.growth.seatCap} seats`,
       'Multi-pack questionnaires + bulk CSV',
-      'Priority email support',
-      'AI review assists (soft usage cap)',
     ],
     priceId: {
       monthly: import.meta.env.VITE_STRIPE_PRICE_GROWTH_MONTHLY || '',
@@ -52,9 +51,9 @@ const plans = [
     price: { monthly: 'Custom' as const, annual: 'Custom' as const },
     features: [
       'Higher/unlimited vendors',
-      'SSO / SAML',
-      'Dedicated staging environment',
-      'BAA / DPA process',
+      'SSO / SAML (planned)',
+      'Dedicated staging environment (planned)',
+      'BAA / DPA process (planned)',
       'Negotiated add-on modules',
     ],
     priceId: {
@@ -63,6 +62,10 @@ const plans = [
     },
   },
 ];
+
+function formatPrice(value: number | 'Custom'): string {
+  return typeof value === 'number' ? value.toLocaleString('en-US') : value;
+}
 
 export function Pricing() {
   const { t } = useTranslation();
@@ -84,8 +87,9 @@ export function Pricing() {
       window.location.href = SUPPORT_MAILTO;
       return;
     }
-    if (!priceId) {
-      setError('Self-serve checkout is not configured yet. Contact sales to subscribe.');
+    if (!priceId || !stripeConfigured) {
+      // Online checkout is not switched on yet: start the plan by email instead.
+      window.location.href = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Start a Guardentra plan')}`;
       return;
     }
 
@@ -118,29 +122,35 @@ export function Pricing() {
       )}
 
       <div className="text-center space-y-4">
-        <h1 className="text-4xl font-bold tracking-tight text-white font-display">{t('pricing.title')}</h1>
-        <p className="text-lg text-slate-400 max-w-2xl mx-auto">
+        <h1 className={PAGE_TITLE_CLASS}>{t('pricing.title')}</h1>
+        <p className={`${PAGE_INTRO_CLASS} mx-auto max-w-2xl`}>
           {t('pricing.subtitle')}
         </p>
         {!stripeConfigured && (
-          <p className="mx-auto max-w-xl rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100/90">
-            Stripe price IDs are not set in this environment. Starter and Growth checkout stay
-            disabled until <code className="font-mono">VITE_STRIPE_PRICE_*</code> is configured.
-            Gov contact sales still works.
+          <p className="mx-auto max-w-xl rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-slate-300">
+            Online checkout is coming soon. To start or change a plan today, email{' '}
+            <a href={SUPPORT_MAILTO} className="text-primary-text underline-offset-2 hover:underline">
+              {SUPPORT_EMAIL}
+            </a>
+            .
           </p>
         )}
 
         <div className="flex items-center justify-center gap-3 mt-8">
           <span className={`text-sm ${!isAnnual ? 'text-white' : 'text-slate-400'}`}>{t('pricing.monthly')}</span>
           <button
+            type="button"
+            role="switch"
+            aria-checked={isAnnual}
+            aria-label="Bill annually"
             onClick={() => setIsAnnual(!isAnnual)}
-            className="relative inline-flex h-6 w-11 items-center rounded-full bg-primary/20 border border-primary/50 transition-colors focus:outline-none"
+            className="relative inline-flex h-6 w-11 items-center rounded-full bg-primary/20 border border-primary/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
           >
             <span className={`inline-block h-4 w-4 transform rounded-full bg-primary transition-transform ${isAnnual ? 'translate-x-6' : 'translate-x-1'}`} />
           </button>
           <span className={`text-sm ${isAnnual ? 'text-white' : 'text-slate-400'}`}>{t('pricing.annually')}</span>
           <span className="ml-2 inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-400 ring-1 ring-inset ring-emerald-500/20">
-            Save 20%
+            2 months free
           </span>
         </div>
       </div>
@@ -167,7 +177,7 @@ export function Pricing() {
                 <div className="mb-6">
                   <span className="text-4xl font-bold text-white">
                     {typeof plan.price.monthly === 'number' ? '$' : ''}
-                    {isAnnual ? plan.price.annual : plan.price.monthly}
+                    {formatPrice(isAnnual ? plan.price.annual : plan.price.monthly)}
                   </span>
                   {typeof plan.price.monthly === 'number' && (
                     <span className="text-slate-400 ml-2">/{isAnnual ? 'year' : 'month'}</span>
@@ -187,15 +197,14 @@ export function Pricing() {
                   const priceId = isAnnual ? plan.priceId.annually : plan.priceId.monthly;
                   const checkoutDisabled =
                     plan.id !== 'gov' &&
-                    (!stripeConfigured || !priceId || hasActiveSubscription);
+                    hasActiveSubscription;
                   return (
                     <Button
                       className={`w-full ${plan.popular ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-white/5 hover:bg-white/10 text-white border border-white/10'} ${checkoutDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
                       onClick={() => handleSubscribe(priceId)}
                       disabled={
                         loadingPlan === priceId ||
-                        hasActiveSubscription ||
-                        (plan.id !== 'gov' && (!stripeConfigured || !priceId))
+                        hasActiveSubscription
                       }
                     >
                       {loadingPlan === priceId ? (
@@ -203,9 +212,9 @@ export function Pricing() {
                       ) : hasActiveSubscription ? (
                         t('pricing.current_plan')
                       ) : plan.id === 'gov' ? (
-                        'Contact Sales'
+                        'Contact sales'
                       ) : !stripeConfigured || !priceId ? (
-                        'Checkout unavailable'
+                        'Email us to start'
                       ) : (
                         t('pricing.subscribe')
                       )}

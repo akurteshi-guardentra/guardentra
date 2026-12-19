@@ -204,7 +204,7 @@ export async function resolveNotificationIntent(input: {
   if (!organization) {
     throw new NotificationIntentError(404, 'organization_missing', 'Authoritative organization no longer exists');
   }
-  const organizationName = cleanLabel(organization.name, 'A GuardEntra customer');
+  const organizationName = cleanLabel(organization.name, 'A Guardentra customer');
 
   if (intent.intentType === 'vendor_welcome') {
     const vendor = await store.getVendor(intent.objectId);

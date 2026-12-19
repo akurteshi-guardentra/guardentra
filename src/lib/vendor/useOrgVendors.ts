@@ -57,7 +57,7 @@ export async function promoteLocalVendors(orgId: string): Promise<Map<string, st
 /**
  * Shared vendor list for Vendors directory consumers (wizard, Assessments).
  * Demo/dev may fall back to localStorage when Firestore is missing or times out.
- * Hosted GuardEntra fail-closes: timeout/error never presents local-only rows
+ * Hosted Guardentra fail-closes: timeout/error never presents local-only rows
  * as authoritative and never claims a durable save.
  */
 export function useOrgVendors(orgId?: string | null) {
