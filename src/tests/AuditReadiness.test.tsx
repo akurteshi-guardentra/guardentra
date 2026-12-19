@@ -98,9 +98,13 @@ describe('Audit Lab scan uses vendor assessments (Dec 2026)', () => {
         );
       }
       if (text.includes('remediations')) return Promise.reject(new Error('missing index'));
+      if (text.includes('compliance')) {
+        return Promise.resolve(snap([{ id: 'c1', data: { name: currentPackDisplayNames()[0] } }]));
+      }
       return Promise.resolve(snap([]));
     });
     (firestore.addDoc as ReturnType<typeof vi.fn>).mockClear();
+    (firestore.updateDoc as ReturnType<typeof vi.fn>).mockClear();
 
     renderAuditLab();
     fireEvent.click(await screen.findByRole('button', { name: /Start Readiness Scan/i }));
@@ -122,6 +126,9 @@ describe('Audit Lab scan uses vendor assessments (Dec 2026)', () => {
     expect(JSON.stringify(saved)).not.toContain('undefined');
     // A failed optional read is reported, not fatal.
     expect(await screen.findByText(/without remediation tickets/i)).toBeInTheDocument();
+    // A partial report is marked as such and never moves the compliance status.
+    expect(saved.partialSources).toEqual(['remediation tickets']);
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
     getDocs.mockImplementation(() => Promise.resolve({ docs: [], size: 0, empty: true }));
     (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
     (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
