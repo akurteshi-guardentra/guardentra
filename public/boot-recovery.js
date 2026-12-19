@@ -63,6 +63,9 @@
     var tag = String(target.tagName).toUpperCase();
     var url = tag === 'SCRIPT' ? target.src : tag === 'LINK' ? target.href : '';
     if (!url) return false;
+    // Only code and styles count. A font or other preload that fails (blocked web
+    // fonts, a dropped request) leaves a working page and must never reload it.
+    if (tag === 'LINK' && !/(^|\s)(stylesheet|modulepreload)(\s|$)/i.test(String(target.rel || ''))) return false;
     try {
       var u = new URL(url, root.location.href);
       return u.origin === new URL(root.location.href).origin && u.pathname.indexOf('/assets/') === 0;
@@ -123,6 +126,16 @@
     return false;
   }
 
+  /**
+   * True while the app is only warming up chunks ahead of need (src/lib/routePreload.ts).
+   * A failed warm-up changes nothing on screen, so it must not reload the page or
+   * spend the one automatic reload. The route's own import fails again later and
+   * is handled then.
+   */
+  function warmingUp() {
+    return Number(root.__guardentraWarmups) > 0;
+  }
+
   var api = {
     KEY: KEY,
     RELOAD_WINDOW_MS: RELOAD_WINDOW_MS,
@@ -135,6 +148,7 @@
 
   // A hashed script or stylesheet under /assets/ failed to load (404, wrong MIME).
   root.addEventListener('error', function (event) {
+    if (warmingUp()) return;
     if (event && isAppAsset(event.target)) recover();
   }, true);
 
@@ -145,6 +159,7 @@
   // React.lazy then throws a misleading TypeError. The rejection reaches the
   // React boundary, which renders nothing while this reload is in flight.
   root.addEventListener('vite:preloadError', function (event) {
+    if (warmingUp()) return;
     if (!event || !isChunkLoadError(event.payload)) return;
     recover({ reactHandles: true });
   });

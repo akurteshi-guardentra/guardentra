@@ -84,8 +84,8 @@ export default defineConfig(({ mode }) => {
               ) {
                 return 'react-vendor';
               }
-              // Firebase by product, so the three large SDKs download in parallel and a
-              // change in one does not invalidate the browser cache of the others.
+              // Firebase by product, so the large SDKs download in parallel instead of as
+              // one 700 kB file. (Shared Firebase core code lands in the auth chunk.)
               if (/[/\\]@firebase[/\\]firestore[/\\]/.test(id)) return 'firebase-firestore';
               if (/[/\\]@firebase[/\\]auth[/\\]/.test(id)) return 'firebase-auth';
               if (/[/\\]@firebase[/\\]storage[/\\]/.test(id)) return 'firebase-storage';

@@ -11,7 +11,6 @@
     "wait-for-release": "node scripts/wait-for-release.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.56.1",
-    "lighthouse": "12.8.2"
+    "@playwright/test": "1.56.1"
   }
 }

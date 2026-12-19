@@ -34,14 +34,16 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             e2e/package-lock.json
+            e2e/perf/package-lock.json
 
       - run: npm ci
 
       # A complete but fake client config for the local emulator project id, so the
-      # sign-in page renders. These are placeholders, not credentials.
+      # sign-in page renders. These are placeholders, not credentials (the app only
+      # checks that the key starts with "AIza").
       - name: Build
         env:
-          VITE_FIREBASE_API_KEY: AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00
+          VITE_FIREBASE_API_KEY: AIza-placeholder-not-a-real-key
           VITE_FIREBASE_PROJECT_ID: demo-guardentra-local
           VITE_FIREBASE_AUTH_DOMAIN: demo-guardentra-local.firebaseapp.com
           VITE_FIREBASE_STORAGE_BUCKET: demo-guardentra-local.appspot.com
@@ -71,13 +73,14 @@ jobs:
           npm ci
           npm run test:unit
           npx playwright install --with-deps chromium
+          cd perf && npm ci
 
       - name: Page speed budgets (Lighthouse)
-        working-directory: e2e
+        working-directory: e2e/perf
         env:
           E2E_TARGET: local
           E2E_LOCAL_URL: http://127.0.0.1:3000
-        run: node scripts/lighthouse-check.mjs --runs 3 --out "$RUNNER_TEMP/lighthouse.md"
+        run: node lighthouse-check.mjs --runs 3 --out "$RUNNER_TEMP/lighthouse.md"
 
       - name: Small load check (runner only)
         working-directory: e2e

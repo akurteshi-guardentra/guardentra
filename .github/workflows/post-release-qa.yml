@@ -101,10 +101,13 @@ jobs:
   # Page speed after a release. Lighthouse loads the two signed-out pages a few times
   # (GET only), so it may run against prod too. The small load check is STAGING ONLY:
   # the script refuses any other target (e2e/lib/perfBudget.mjs) and the step is skipped.
-  # Report only for now: budgets are shown in the summary but do not fail the release QA,
+  # Report only: results go to the summary and never fail the release QA (continue-on-error),
   # because hosted timings vary with the network. The enforced gate is perf.yml on PRs.
+  # Lighthouse lives in its own package (e2e/perf), so it is not installed in the jobs that
+  # hold the staging credentials. This job uses no secret.
   perf:
     needs: smoke
+    continue-on-error: true
     if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -120,16 +123,23 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: e2e/package-lock.json
+          cache-dependency-path: |
+            e2e/package-lock.json
+            e2e/perf/package-lock.json
 
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - run: npm ci
+        working-directory: e2e/perf
 
       - name: Page speed (Lighthouse, report only)
-        run: node scripts/lighthouse-check.mjs --report --out "$RUNNER_TEMP/lighthouse.md"
+        continue-on-error: true
+        working-directory: e2e/perf
+        run: node lighthouse-check.mjs --report --out "$RUNNER_TEMP/lighthouse.md"
 
-      - name: Small load check (staging only)
+      - name: Small load check (staging only, report only)
         if: always() && env.E2E_TARGET == 'staging'
+        continue-on-error: true
         run: node scripts/load-test.mjs --users 3 --seconds 30 --rps 5 --out "$RUNNER_TEMP/load.md"
 
       - name: Summary

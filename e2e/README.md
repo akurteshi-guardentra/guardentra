@@ -29,11 +29,12 @@ and its unit tests (`npm run test:unit`).
 
 ## Page speed
 
-- `scripts/lighthouse-check.mjs` loads the home and sign-in pages as a throttled phone and as a desktop
+- `perf/lighthouse-check.mjs` loads the home and sign-in pages as a throttled phone and as a desktop
   (Lighthouse, median of 3) and compares them with `perf/budgets.json`. GET only, no sign-in.
   On every PR it runs against the build served on the runner and fails over budget (`.github/workflows/perf.yml`).
   After a release it runs against the released site and reports only (`perf` job in `post-release-qa.yml`).
-- `scripts/load-test.mjs` is a small bounded load check: at most 5 users, 60 s and 10 requests/s.
+  `perf/` is its own package (`cd perf && npm ci`), so Lighthouse is not installed in the jobs that hold staging credentials.
+- `scripts/load-test.mjs` is a small bounded load check: at most 5 users, 60 s and 10 requests/s, redirects not followed.
   **Staging or loopback only.** Production is refused in code (`lib/perfBudget.mjs`), whatever is passed.
 - The signed-in regression prints how long each page took until its heading was visible (record only).
 

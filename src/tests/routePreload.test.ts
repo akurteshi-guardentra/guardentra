@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { routesToPreload } from '../lib/routePreload';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { preload, routesToPreload } from '../lib/routePreload';
+
+vi.mock('../pages/Login', () => {
+  throw new TypeError('Failed to fetch dynamically imported module: /assets/Login-abc.js');
+});
 
 describe('routesToPreload', () => {
   it('warms nothing for a new visitor on the public home page', () => {
@@ -27,5 +31,33 @@ describe('routesToPreload', () => {
   it('warms the vendor portal without the sign-in page or the app shell layout', () => {
     expect(routesToPreload('/portal/abc', false)).toEqual(['app', 'portal']);
     expect(routesToPreload('/portal/abc', true)).toEqual(['app', 'portal']);
+  });
+});
+
+describe('preload', () => {
+  type W = Window & { __guardentraWarmups?: number };
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (window as W).__guardentraWarmups;
+  });
+
+  it('marks the warm-up while it is pending and clears the mark when it fails, without an unhandled rejection', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      preload(['login']);
+      expect((window as W).__guardentraWarmups).toBe(1);
+      await vi.waitFor(() => expect((window as W).__guardentraWarmups).toBe(0));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('does nothing while the browser is offline', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    preload(['login']);
+    expect((window as W).__guardentraWarmups).toBeUndefined();
   });
 });

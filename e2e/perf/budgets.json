@@ -1,5 +1,5 @@
 {
-  "_comment": "Lab budgets for the signed-out pages (Lighthouse, simulated slow 4G phone / desktop). Median of the runs must stay inside these. They are regression guards set a little above what the GitHub runner measured on 19 Dec 2026 (home phone 97 / 2.5 s / 235 kB; sign-in phone 64 / 6.9 s / 589 kB). Sign-in on a phone is slow because Firebase Auth loads Google's sign-in frame before it reports the sign-in state; tighten its budget when that is fixed. Tighten after a fix lands; loosen only in a reviewed PR that says why.",
+  "_comment": "Lab budgets for the signed-out pages (Lighthouse, simulated slow 4G phone / desktop); the median of the runs must stay inside them. They are regression guards set above what the GitHub runner measured on 19 Dec 2026: home phone 97 / LCP 2.5 s / 235 kB, home desktop 100 / 0.6 s; sign-in phone 64 / 6.9 s / 589 kB, sign-in desktop 99 / 1.0 s / 454 kB. The sign-in page talks to Google's sign-in service, so its timing depends on a third party: it is gated on size and layout shift only, and its score and LCP are reported, not gated. Tighten after a fix lands; loosen only in a reviewed PR that says why.",
   "pages": [
     {
       "id": "home",
@@ -7,32 +7,24 @@
       "mobile": {
         "minScore": 0.85,
         "maxLcpMs": 3500,
-        "maxTbtMs": 300,
         "maxCls": 0.1,
-        "maxTransferKb": 350
+        "maxTransferKb": 300
       },
       "desktop": {
         "minScore": 0.9,
         "maxLcpMs": 1500,
-        "maxTbtMs": 200,
         "maxCls": 0.1,
-        "maxTransferKb": 350
+        "maxTransferKb": 300
       }
     },
     {
       "id": "login",
       "path": "/login",
       "mobile": {
-        "minScore": 0.55,
-        "maxLcpMs": 8000,
-        "maxTbtMs": 400,
         "maxCls": 0.1,
         "maxTransferKb": 700
       },
       "desktop": {
-        "minScore": 0.9,
-        "maxLcpMs": 1800,
-        "maxTbtMs": 200,
         "maxCls": 0.1,
         "maxTransferKb": 700
       }

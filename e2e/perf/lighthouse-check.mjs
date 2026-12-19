@@ -4,11 +4,13 @@
  * Loads each page a few times as a throttled phone and as a desktop, takes the
  * median, and compares it with perf/budgets.json. GET requests only, no sign-in.
  *
- *   E2E_TARGET=local   node scripts/lighthouse-check.mjs            # PR gate: fails over budget
- *   E2E_TARGET=staging node scripts/lighthouse-check.mjs --report   # report only (exit 0)
+ *   E2E_TARGET=local   node lighthouse-check.mjs            # PR gate: fails over budget
+ *   E2E_TARGET=staging node lighthouse-check.mjs --report   # report only (always exit 0)
+ *
+ * Run from e2e/perf after `npm ci` there and in e2e (Chromium comes from Playwright).
  *
  * Options: --runs <n> (default 3), --report, --out <file.md>
- * Exit 0 inside budget (or --report), 1 over budget, 2 bad input or no measurement.
+ * Exit 0 inside budget (or --report), 1 over budget, 2 bad input or nothing measured.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -23,19 +25,31 @@ import { median, checkBudget } from '../lib/perfBudget.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name) => { const i = process.argv.indexOf(name); return i > -1 ? process.argv[i + 1] : undefined; };
 const reportOnly = process.argv.includes('--report');
-const runs = Math.min(5, Math.max(1, Number(arg('--runs') || 3)));
+const runsArg = Number(arg('--runs') ?? 3);
+if (!Number.isInteger(runsArg) || runsArg < 1) { console.error('--runs must be a whole number from 1 to 5'); process.exit(2); }
+const runs = Math.min(5, runsArg);
 const out = arg('--out');
 
 let target, budgets;
 try {
   target = resolveTarget();
-  budgets = JSON.parse(readFileSync(path.join(here, '..', 'perf', 'budgets.json'), 'utf8'));
+  budgets = JSON.parse(readFileSync(path.join(here, 'budgets.json'), 'utf8'));
 } catch (e) { console.error(e.message); process.exit(2); }
 
-const chrome = await chromeLauncher.launch({
-  chromePath: process.env.E2E_CHROMIUM_PATH || chromium.executablePath(),
-  chromeFlags: ['--headless=new', '--no-sandbox', '--disable-gpu'],
-});
+// Report mode never fails the run it is part of: say what happened and exit 0.
+function giveUp(message) {
+  console.error(message);
+  if (reportOnly && out) writeFileSync(out, `### Page speed on ${target.name}\n\nNOT MEASURED: ${message}\n`);
+  process.exit(reportOnly ? 0 : 2);
+}
+
+let chrome;
+try {
+  chrome = await chromeLauncher.launch({
+    chromePath: process.env.E2E_CHROMIUM_PATH || chromium.executablePath(),
+    chromeFlags: ['--headless=new', '--no-sandbox', '--disable-gpu'],
+  });
+} catch (e) { giveUp(`Chromium did not start: ${e.message}`); }
 
 async function measure(url, formFactor) {
   const flags = { port: chrome.port, onlyCategories: ['performance'], output: 'json', logLevel: 'error' };
@@ -70,7 +84,8 @@ try {
         ['score', 'fcpMs', 'lcpMs', 'tbtMs', 'cls', 'ttfbMs', 'transferKb'].map((k) => [k, median(samples.map((s) => s[k]))])
       );
       if (!samples.length) unmeasured = true;
-      const failures = checkBudget(m, page[formFactor] || {});
+      if (!page[formFactor]) { console.error(`budgets.json has no ${formFactor} budget for ${page.id}`); await chrome.kill(); process.exit(2); }
+      const failures = samples.length ? checkBudget(m, page[formFactor]) : ['not measured'];
       if (failures.length) failed = true;
       rows.push({ page: page.id, formFactor, samples: samples.length, m, failures });
       console.log(`${page.id} ${formFactor}: score ${Math.round(m.score * 100)}, LCP ${Math.round(m.lcpMs)} ms, ` +
@@ -98,5 +113,6 @@ const md = [
 if (out) writeFileSync(out, md + '\n');
 else console.log('\n' + md);
 
+if (reportOnly) process.exit(0);
 if (unmeasured) process.exit(2);
-process.exit(failed && !reportOnly ? 1 : 0);
+process.exit(failed ? 1 : 0);

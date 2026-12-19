@@ -5,7 +5,7 @@
  *
  * A few virtual users request the signed-out pages, the health endpoint and the
  * page's own scripts for a short time, at a capped rate (hard ceilings: 5 users,
- * 60 s, 10 requests/s). It answers "does the site stay fast and error-free under
+ * 60 s, 10 requests/s). Redirects are not followed, so no request can leave the target host. It answers "does the site stay fast and error-free under
  * a little concurrent traffic", not "how much can it take". GET only, no sign-in.
  *
  *   E2E_TARGET=staging node scripts/load-test.mjs [--users 3] [--seconds 30] [--rps 5] [--out file.md]
@@ -28,7 +28,10 @@ const headers = { 'user-agent': 'GuardEntra-PostRelease-QA (load-check)' };
 // The scripts and styles the home page itself references, so the mix looks like a real visit.
 const paths = ['/', '/login', '/api/health'];
 try {
-  const html = await (await fetch(new URL('/', target.baseURL), { headers, signal: AbortSignal.timeout(15_000) })).text();
+  // Redirects are never followed: a redirect could point at another host (production).
+  const home = await fetch(new URL('/', target.baseURL), { headers, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+  if (home.status !== 200) throw new Error(`home page answered ${home.status}, expected 200 with no redirect`);
+  const html = await home.text();
   for (const m of html.matchAll(/(?:src|href)="(\/assets\/[A-Za-z0-9._-]+\.(?:js|css))"/g)) paths.push(m[1]);
 } catch (e) { console.error(`Could not read the home page: ${e.message}`); process.exit(1); }
 
@@ -49,7 +52,7 @@ async function user() {
     const t0 = performance.now();
     let status = 0;
     try {
-      const res = await fetch(new URL(p, target.baseURL), { headers, signal: AbortSignal.timeout(20_000) });
+      const res = await fetch(new URL(p, target.baseURL), { headers, redirect: 'manual', signal: AbortSignal.timeout(20_000) });
       await res.arrayBuffer();
       status = res.status;
     } catch { status = 0; }
@@ -61,11 +64,13 @@ await Promise.all(Array.from({ length: plan.users }, user));
 const times = results.map((x) => x.ms);
 const errors = results.filter((x) => x.status === 0 || x.status >= 500);
 const limited = results.filter((x) => x.status === 429);
+const redirected = results.filter((x) => x.status >= 300 && x.status < 400);
 const errorRate = results.length ? errors.length / results.length : 1;
 const p50 = percentile(times, 50);
 const p95 = percentile(times, 95);
 const failures = [];
 if (!results.length) failures.push('no requests completed');
+if (redirected.length) failures.push(`${redirected.length} requests were answered with a redirect (not followed)`);
 if (errorRate > THRESHOLDS.maxErrorRate) failures.push(`error rate ${(errorRate * 100).toFixed(1)}% is over ${THRESHOLDS.maxErrorRate * 100}%`);
 if (p95 > THRESHOLDS.maxP95Ms) failures.push(`p95 ${Math.round(p95)} ms is over ${THRESHOLDS.maxP95Ms} ms`);
 

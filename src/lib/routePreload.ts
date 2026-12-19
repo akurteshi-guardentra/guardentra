@@ -4,8 +4,11 @@
  * the page). Each loader is the same `import()` the lazy route uses, so the
  * browser fetches every file once and the route picks up the request in flight.
  *
- * A failed warm-up is ignored here on purpose: the lazy route runs the same
- * import again and its error goes through the normal recovery
+ * A failed warm-up must change nothing for the visitor. While one is pending,
+ * `window.__guardentraWarmups` is above zero and public/boot-recovery.js skips its
+ * automatic reload (Vite reports every failed import() through `vite:preloadError`,
+ * warm-ups included). The lazy route runs the same import again when it is really
+ * needed, and that failure goes through the normal recovery
  * (RouteErrorBoundary + src/lib/chunkReload.ts).
  */
 export const loadAppAuthenticated = () => import('../AppAuthenticated');
@@ -41,17 +44,27 @@ export function routesToPreload(pathname: string, hasSession: boolean): PreloadT
   return ['app', 'layout'];
 }
 
+type WarmupWindow = Window & { __guardentraWarmups?: number };
+
 export function preload(targets: PreloadTarget[]): void {
+  if (typeof window === 'undefined') return;
+  // Offline: every request would fail. Leave the page alone.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const w = window as WarmupWindow;
   for (const target of targets) {
+    w.__guardentraWarmups = (w.__guardentraWarmups ?? 0) + 1;
+    const done = () => {
+      w.__guardentraWarmups = Math.max(0, (w.__guardentraWarmups ?? 1) - 1);
+    };
     try {
-      void LOADERS[target]().catch(() => {});
+      void LOADERS[target]().then(done, done);
     } catch {
-      /* ignored: see the note at the top of this file */
+      done();
     }
   }
 }
 
-/** For "Sign in" links: start the sign-in page download on hover or focus. */
+/** For "Sign in" links: start the sign-in page download on hover or keyboard focus. */
 export function warmLogin(): void {
   preload(['app', 'login']);
 }

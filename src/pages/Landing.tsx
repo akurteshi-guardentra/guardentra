@@ -83,7 +83,6 @@ export function Landing() {
             className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
             onPointerEnter={warmLogin}
             onFocus={warmLogin}
-            onTouchStart={warmLogin}
           >
             Sign in
           </Link>
