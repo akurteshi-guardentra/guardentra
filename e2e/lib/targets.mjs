@@ -26,6 +26,14 @@ export const TARGETS = {
     projectId: process.env.E2E_LOCAL_PROJECT || null,
     mutates: false,
   },
+  // The app on the Firebase emulators (scripts/run-local-browser-tests.mjs).
+  // Writes only to the demo-guardentra-local emulator project, never to a cloud project.
+  emulator: {
+    baseURL: process.env.E2E_LOCAL_URL || 'http://127.0.0.1:5173',
+    environment: 'local-emulator',
+    projectId: 'demo-guardentra-local',
+    mutates: true,
+  },
 };
 
 export function resolveTarget(name = process.env.E2E_TARGET) {
@@ -34,7 +42,7 @@ export function resolveTarget(name = process.env.E2E_TARGET) {
   if (!target) {
     throw new Error(`E2E_TARGET must be one of ${Object.keys(TARGETS).join(', ')}; got "${key}".`);
   }
-  if (key === 'local') {
+  if (key === 'local' || key === 'emulator') {
     const host = new URL(target.baseURL).hostname;
     if (host !== '127.0.0.1' && host !== 'localhost') {
       throw new Error('E2E_LOCAL_URL must be a loopback address.');
