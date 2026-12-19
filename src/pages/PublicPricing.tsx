@@ -24,7 +24,7 @@ export function PublicPricing() {
       <PublicHeader />
       <main className="container mx-auto max-w-5xl px-6 pb-24 pt-10 md:pt-16">
         <div className="space-y-4 text-center">
-          <h1 className="font-display text-4xl font-bold tracking-tight md:text-5xl">Published prices. No sales call.</h1>
+          <h1 className="font-display text-4xl font-bold tracking-tight md:text-5xl">Published prices. No sales call to see them.</h1>
           <p className="mx-auto max-w-2xl text-lg leading-relaxed text-slate-300">
             Flat monthly plans in US dollars for vendor security reviews. Every plan includes the vendor
             questionnaire portal and a recorded decision for each review.

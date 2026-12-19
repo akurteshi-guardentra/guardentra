@@ -17,13 +17,13 @@ export function PublicHeader() {
           </span>
           <span className="text-2xl font-bold font-display tracking-tight">Guardentra</span>
         </Link>
-        <nav aria-label="Homepage" className="hidden lg:flex items-center gap-10 text-sm font-medium text-slate-300">
-          <a href="/#workflow" className="hover:text-white">
+        <nav aria-label="Main" className="hidden lg:flex items-center gap-10 text-sm font-medium text-slate-300">
+          <Link to={{ pathname: '/', hash: '#workflow' }} className="hover:text-white">
             How it works
-          </a>
-          <a href="/#packs" className="hover:text-white">
+          </Link>
+          <Link to={{ pathname: '/', hash: '#packs' }} className="hover:text-white">
             Assessment packs
-          </a>
+          </Link>
           <Link to="/pricing" className="hover:text-white">
             Pricing
           </Link>

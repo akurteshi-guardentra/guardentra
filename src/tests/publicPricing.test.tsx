@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PublicPricing } from '../pages/PublicPricing';
 import { PLANS } from '../lib/plans';
+import { UNSUPPORTED_AUTHORITY_CLAIM_RE } from '../lib/vendor/safePackWording';
 
 function renderPage() {
   return render(
@@ -40,6 +41,16 @@ describe('public pricing page', () => {
     expect(screen.getByRole('link', { name: 'Contact sales' }).getAttribute('href')).toMatch(/^mailto:/);
     expect(screen.queryByRole('button', { name: /subscribe/i })).toBeNull();
     for (const link of screen.getAllByRole('link', { name: 'Sign in' })) expect(link).toHaveAttribute('href', '/login');
+  });
+
+  it('makes no popularity, authority or evidence-upload claim on public pages', () => {
+    renderPage();
+    expect(screen.queryByText(/most popular/i)).toBeNull();
+    for (const file of ['../pages/PublicPricing.tsx', '../pages/Landing.tsx', '../components/public/PublicChrome.tsx', '../components/pricing/PlanGrid.tsx', '../lib/pricingPlans.ts']) {
+      const source = readFileSync(path.resolve(__dirname, file), 'utf8');
+      expect(source).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
+      expect(source).not.toMatch(/Most Popular|trusted by|\+ evidence/i);
+    }
   });
 
   it('keeps Firebase out of the public page (no auth context import)', () => {

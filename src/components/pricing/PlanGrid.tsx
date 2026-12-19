@@ -23,7 +23,7 @@ export function PlanGrid({
             {popular && (
               <div className="absolute -top-4 left-0 right-0 z-10 flex justify-center">
                 <span className="flex items-center gap-1 rounded-full bg-gradient-to-r from-blue-500 to-emerald-500 px-3 py-1 text-xs font-bold text-white shadow-[0_0_15px_rgba(37,99,235,0.5)]">
-                  <Sparkles className="h-3 w-3" aria-hidden="true" /> Most Popular
+                  <Sparkles className="h-3 w-3" aria-hidden="true" /> Recommended
                 </span>
               </div>
             )}

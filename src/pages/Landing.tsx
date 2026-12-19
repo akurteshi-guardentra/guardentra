@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
 import { PLANS } from '../lib/plans';
+import { PRICING_PLANS } from '../lib/pricingPlans';
 import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DEMO_MAILTO, PublicFooter, PublicHeader } from '../components/public/PublicChrome';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
@@ -14,6 +15,10 @@ const WORKFLOW = [
   { icon: Users, title: 'Review', desc: 'Find gaps in the answers and ask the vendor for clarification.' },
   { icon: CheckCircle2, title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
 ];
+
+const priceOf = (id: 'starter' | 'growth') => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
+const STARTER_PRICE = priceOf('starter');
+const GROWTH_PRICE = priceOf('growth');
 
 const AUDIENCES = [
   {
@@ -42,6 +47,13 @@ const PILLARS = [
 export function Landing() {
   usePageTitle(null);
   const navigate = useNavigate();
+  const { hash } = useLocation();
+
+  // Header links arrive as /#section, also from other public pages: scroll there once rendered.
+  useEffect(() => {
+    if (!hash) return;
+    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [hash]);
 
   // After first paint: only hydrate Firebase if a persisted session hint exists.
   useEffect(() => {
@@ -94,7 +106,7 @@ export function Landing() {
             <p className="max-w-3xl mx-auto text-lg md:text-xl text-slate-300 mb-12 leading-relaxed">
               Built for US companies that need to review their vendors' security without an enterprise budget.
               Send a questionnaire, review the answers, and record a decision a person stands behind.
-              Plans from $149 a month. {SAFE_PACK_BASELINE}
+              Plans from ${STARTER_PRICE} a month. {SAFE_PACK_BASELINE}
             </p>
             <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
               <a
@@ -185,8 +197,8 @@ export function Landing() {
           <div className="mt-10 rounded-2xl border border-blue-500/20 bg-card/70 p-8 text-center">
             <h3 className="text-2xl font-bold tracking-tight">Published prices</h3>
             <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-300">
-              Starter is $149 a month for up to {PLANS.starter.vendorCap} vendors and {PLANS.starter.seatCap} seats.
-              Growth is $399 a month for up to {PLANS.growth.vendorCap} vendors and {PLANS.growth.seatCap} seats.
+              Starter is ${STARTER_PRICE} a month for up to {PLANS.starter.vendorCap} vendors and {PLANS.starter.seatCap} seats.
+              Growth is ${GROWTH_PRICE} a month for up to {PLANS.growth.vendorCap} vendors and {PLANS.growth.seatCap} seats.
             </p>
             <Link
               to="/pricing"

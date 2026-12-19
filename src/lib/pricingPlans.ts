@@ -10,7 +10,7 @@ export const PRICING_PLANS = [
     features: [
       `Up to ${PLANS.starter.vendorCap} vendors`,
       `${PLANS.starter.seatCap} seats`,
-      'Vendor questionnaire portal + evidence',
+      'Vendor questionnaire portal',
       'Audit Lab (1 assessment pack)',
       'Vendor register export (Markdown)',
     ],
