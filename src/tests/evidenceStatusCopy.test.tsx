@@ -121,7 +121,9 @@ describe('PortalEvidenceFiles', () => {
     expect(screen.getByText('Being checked for viruses')).toBeInTheDocument();
     expect(screen.getByText('Blocked by the security check')).toBeInTheDocument();
     expect(screen.getByText(/Remove it and upload a different copy/)).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'bad.pdf: Blocked by the security check' })).toBeInTheDocument();
+    expect(screen.getByTestId('portal-evidence-status')).toHaveTextContent(
+      'soc2.pdf: Virus check passed. bad.pdf: Blocked by the security check. new.pdf: Being checked for viruses',
+    );
   });
 
   it('removes and opens the file the vendor picked', () => {
@@ -214,7 +216,9 @@ describe('portal wiring for a batch', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../pages/VendorPortal.tsx'), 'utf8');
   it('reads the file list, answers and comments from refs when a file finishes', () => {
     expect(source).toContain('getList: () => evidenceRef.current[question.id] || []');
-    expect(source).toContain('scheduleSave(answersRef.current, commentsRef.current, next)');
+    expect(source).toContain('scheduleSave(answersRef.current, commentsRef.current, next, proposalsRef.current)');
+    expect(source).toContain('if (assessmentIdRef.current !== batchAssessmentId) return;');
+    expect(source).toContain('trustedEvidenceFileNames(evidence[currentQuestion.id] || [], trustMap)');
     expect(source).toContain('evidenceRef.current = next;');
   });
 });

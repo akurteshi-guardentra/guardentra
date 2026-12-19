@@ -114,6 +114,8 @@ export function VendorPortal() {
   commentsRef.current = comments;
   const evidenceRef = useRef(evidence);
   evidenceRef.current = evidence;
+  const assessmentIdRef = useRef(assessmentId);
+  assessmentIdRef.current = assessmentId;
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
   // survives a reload (#124 acceptance finding 1).
@@ -147,7 +149,11 @@ export function VendorPortal() {
   // browser open it and replace the page, which would lose unsaved answers.
   useEffect(() => {
     const keepPage = (e: DragEvent) => {
-      if (Array.from(e.dataTransfer?.types || []).includes('Files')) e.preventDefault();
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+      e.preventDefault();
+      // Outside the upload box the pointer shows that a drop does nothing.
+      const inBox = (e.target as Element | null)?.closest?.('[data-testid="portal-upload-drop"]');
+      if (!inBox) e.dataTransfer.dropEffect = 'none';
     };
     window.addEventListener('dragover', keepPage);
     window.addEventListener('drop', keepPage);
@@ -158,6 +164,8 @@ export function VendorPortal() {
   }, []);
   const [proposing, setProposing] = useState(false);
   const [proposals, setProposals] = useState<Record<string, AnswerProposal>>({});
+  const proposalsRef = useRef(proposals);
+  proposalsRef.current = proposals;
   const [attestations, setAttestations] = useState<PortalAttestations>({
     accuracy: false,
     authority: false,
@@ -449,9 +457,10 @@ export function VendorPortal() {
   );
 
   const setAnswer = (questionId: string, value: AnswerValue | string | string[]) => {
-    const next = { ...answers, [questionId]: value };
+    const next = { ...answersRef.current, [questionId]: value };
+    answersRef.current = next;
     setAnswers(next);
-    scheduleSave(next, comments, evidence);
+    scheduleSave(next, commentsRef.current, evidenceRef.current);
   };
 
   const toggleMultiChoice = (questionId: string, option: string) => {
@@ -462,9 +471,10 @@ export function VendorPortal() {
   };
 
   const setComment = (questionId: string, value: string) => {
-    const next = { ...comments, [questionId]: value };
+    const next = { ...commentsRef.current, [questionId]: value };
+    commentsRef.current = next;
     setComments(next);
-    scheduleSave(answers, next, evidence);
+    scheduleSave(answersRef.current, next, evidenceRef.current);
   };
 
   // Several files (picked or dropped) go up one after another. The question is
@@ -474,7 +484,12 @@ export function VendorPortal() {
   const handleFiles = async (picked: FileList | File[] | null | undefined) => {
     const files = Array.from(picked || []);
     const question = currentQuestion;
-    if (!files.length || !question || !assessmentId || uploading) return;
+    const batchAssessmentId = assessmentId;
+    if (!files.length || !question || !assessmentId) return;
+    if (uploading) {
+      setUploadError('Wait for the current upload to finish, then add more files.');
+      return;
+    }
     if (!uploadsOn) {
       setUploadError(UPLOADS_OFF_NOTICE);
       return;
@@ -510,10 +525,12 @@ export function VendorPortal() {
           return uploaded;
         },
         commitList: (list, uploaded) => {
+          // The page moved to another assessment mid-batch: never write there.
+          if (assessmentIdRef.current !== batchAssessmentId) return;
           const next = { ...evidenceRef.current, [question.id]: list };
           evidenceRef.current = next;
           setEvidence(next);
-          scheduleSave(answersRef.current, commentsRef.current, next);
+          scheduleSave(answersRef.current, commentsRef.current, next, proposalsRef.current);
           if (assessment?.organizationId) {
             portalAudit.enqueue({
               tenantId: assessment.organizationId,
@@ -537,7 +554,8 @@ export function VendorPortal() {
 
   const proposeFromEvidence = async () => {
     if (!currentQuestion || !assessmentId) return;
-    const files = trustedEvidenceFileNames(evidence[currentQuestion.id] || []);
+    // The server checks each file's recorded state again before any AI call.
+    const files = trustedEvidenceFileNames(evidence[currentQuestion.id] || [], trustMap);
     if (!files.length) {
       setUploadError(AI_NEEDS_CHECKED_FILE);
       return;
@@ -1146,6 +1164,7 @@ export function VendorPortal() {
                 <div
                   data-testid="portal-upload-drop"
                   onDragOver={(e) => {
+                    if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
                     e.preventDefault();
                     if (!uploading) setDragOver(true);
                   }}
@@ -1196,10 +1215,11 @@ export function VendorPortal() {
                       });
                   }}
                   onRemove={(f) => {
-                    const list = (evidence[currentQuestion.id] || []).filter((x) => x.storagePath !== f.storagePath);
-                    const next = { ...evidence, [currentQuestion.id]: list };
+                    const list = (evidenceRef.current[currentQuestion.id] || []).filter((x) => x.storagePath !== f.storagePath);
+                    const next = { ...evidenceRef.current, [currentQuestion.id]: list };
+                    evidenceRef.current = next;
                     setEvidence(next);
-                    scheduleSave(answers, comments, next);
+                    scheduleSave(answersRef.current, commentsRef.current, next);
                   }}
                 />
                 {(uploadsOn || (evidence[currentQuestion.id] || []).length > 0) && (

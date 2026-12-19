@@ -26,7 +26,13 @@ export function PortalEvidenceFiles<F extends PortalFile>({
   onRemove: (file: F) => void;
 }) {
   if (!files.length) return null;
+  // One spoken summary for the whole list, so a status change is read once.
+  const summary = files.map((f) => `${f.fileName}: ${evidenceStatusCopy(stateOf(f), 'vendor').label}`).join('. ');
   return (
+    <>
+    <p className="sr-only" role="status" aria-live="polite" data-testid="portal-evidence-status">
+      {summary}
+    </p>
     <ul className="mt-2 space-y-2" data-testid="portal-evidence-files">
       {files.map((f) => {
         const status = evidenceStatusCopy(stateOf(f), 'vendor');
@@ -49,8 +55,6 @@ export function PortalEvidenceFiles<F extends PortalFile>({
                   {f.fileName}
                 </button>
                 <span
-                  role="status"
-                  aria-label={`${f.fileName}: ${status.label}`}
                   className={cn('inline-flex shrink-0 items-center gap-1 font-medium', EVIDENCE_TONE_TEXT_CLASS[status.tone])}
                 >
                   {status.busy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
@@ -73,5 +77,6 @@ export function PortalEvidenceFiles<F extends PortalFile>({
         );
       })}
     </ul>
+    </>
   );
 }

@@ -33,7 +33,7 @@ export function evidenceStatusCopy(state: DisplayState, audience: EvidenceStatus
         tone: 'wait',
         busy: true,
         help: vendor
-          ? 'You can keep answering. The check usually takes less than a minute.'
+          ? 'You can keep answering while the file is checked.'
           : 'The file can be opened once the check has passed.',
       };
     case 'uploaded':
@@ -53,7 +53,7 @@ export function evidenceStatusCopy(state: DisplayState, audience: EvidenceStatus
         label: 'Blocked by the security check',
         tone: 'blocked',
         help: vendor
-          ? 'This file was not accepted and will not be shared with the reviewer. Remove it and upload a different copy, for example a fresh PDF export.'
+          ? 'This file was not accepted and the reviewer cannot open it. Remove it and upload a different copy, for example a fresh PDF export.'
           : 'This file was blocked and cannot be opened. Ask the vendor to upload a different copy.',
       };
     case 'scan_failed':
@@ -87,7 +87,7 @@ export const EVIDENCE_TONE_TEXT_CLASS: Record<EvidenceStatusTone, string> = {
 
 /** Shown when a vendor asks for an AI suggestion with no checked file on the question. */
 export const AI_NEEDS_CHECKED_FILE =
-  'An AI suggestion needs at least one file on this question that has passed the virus check. Upload a file, or wait for the check to finish.';
+  'An AI suggestion needs at least one file on this question that has passed the virus check.';
 
 const KNOWN_FILE_MESSAGES = [/must be .{0,20}\d+ ?MB/i, /^Allowed types/i, /is empty/i, /not available yet/i];
 
