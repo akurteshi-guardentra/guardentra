@@ -2,9 +2,16 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { DemoProvider } from './lib/DemoContext';
 import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
+import { hasPersistedFirebaseSession } from './lib/sessionRedirect';
+import { loadAppAuthenticated, preload, routesToPreload } from './lib/routePreload';
 
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
-const AppAuthenticated = lazy(() => import('./AppAuthenticated'));
+const AppAuthenticated = lazy(loadAppAuthenticated);
+
+// Start the downloads this visit needs before React renders (see routePreload.ts).
+if (typeof window !== 'undefined') {
+  preload(routesToPreload(window.location.pathname, hasPersistedFirebaseSession()));
+}
 
 function RouteFallback() {
   return (

@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "lint": "tsc --noEmit",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && (git rev-parse HEAD > dist/.commit-sha 2>/dev/null || true)",
+    "build": "vite build && node scripts/precompress-dist.mjs && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && (git rev-parse HEAD > dist/.commit-sha 2>/dev/null || true)",
     "build:mail-worker": "esbuild server/mailWorkerFunctions.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/mail-worker/index.cjs",
     "build:mail-worker-gmail": "esbuild server/mailWorkerGmailFunctions.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/mail-worker/index.cjs",
     "test:mail-worker-firestore": "firebase emulators:exec --only firestore --project demo-guardentra-firestore-rules \"vitest run src/tests/mailWorker.firestore.test.ts src/tests/mailReconcile.firestore.test.ts\"",
@@ -61,6 +61,9 @@
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.1",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
     "@tailwindcss/vite": "^4.3.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
