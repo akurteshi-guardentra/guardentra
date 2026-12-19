@@ -34,9 +34,11 @@ export function SetupChecklist({ items, hidden }: Props) {
           Get started
         </CardTitle>
         <CardDescription>
-          Your Guardentra workspace is ready. Add your first vendor to begin your third-party risk
-          workflow. You can complete your organization profile and assessment-pack defaults at any
-          time.
+          Your Guardentra workspace is ready.{' '}
+          {primary?.id === 'firstAssessment'
+            ? 'Your first vendor is in. Send them an assessment next.'
+            : 'Add your first vendor to begin your third-party risk workflow.'}{' '}
+          You can complete your organization profile and assessment-pack defaults at any time.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -49,6 +51,18 @@ export function SetupChecklist({ items, hidden }: Props) {
           >
             <Building2 className="mr-2 h-5 w-5" />
             Add your first vendor
+          </Button>
+        )}
+
+        {primary?.id === 'firstAssessment' && (
+          <Button
+            type="button"
+            className="h-12 w-full bg-primary text-base font-semibold text-white hover:bg-primary/90 sm:w-auto"
+            onClick={() => navigate(primary.href)}
+            data-testid="send-first-assessment-cta"
+          >
+            <ClipboardList className="mr-2 h-5 w-5" />
+            Send your first assessment
           </Button>
         )}
 
