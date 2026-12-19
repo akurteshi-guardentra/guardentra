@@ -49,6 +49,8 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 
 When the prompt changes, bump `AI_REVIEW_PROMPT_VERSION`. Stored reviews then count as out of date and the next run replaces them.
 
+Hosted check: the staging journey (`e2e/tests/journey`) presses "Review answers with AI" once on its synthetic assessment and prints one line, `AI_REVIEW PASS|UNAVAILABLE|FAIL|NOT_RUN` with counts only. It is a note in the run log, not one of the 16 journey steps.
+
 ## Rollback
 
 Revert the PR. `assessment_ai_reviews` documents can stay; nothing else reads them.

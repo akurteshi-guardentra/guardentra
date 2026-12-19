@@ -12,6 +12,7 @@ import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
+import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -64,6 +65,24 @@ function waitForPost(page, baseURL, path) {
     (response) => response.url() === expected && response.request().method() === 'POST',
     { timeout: 45_000 },
   );
+}
+
+// AI evidence review (#335): press the button once on the submitted assessment and print one
+// redacted line (fixed label and counts). It is a note, not one of the 16 journey steps: the
+// model being busy or switched off must not decide the release journey, so nothing here throws.
+async function probeAiReview(page, baseURL) {
+  try {
+    const button = page.getByTestId('ai-evidence-review').getByRole('button', { name: /^(Review answers with AI|Run again)$/ });
+    await button.waitFor({ timeout: 20_000 });
+    const [response] = await Promise.all([
+      waitForPost(page, baseURL, '/api/ai/assessment-review'),
+      button.click(),
+    ]);
+    const body = await response.json().catch(() => null);
+    console.log(classifyAiReviewResponse(response.status(), body).line);
+  } catch {
+    console.log('AI_REVIEW NOT_RUN');
+  }
 }
 
 async function signIn(page) {
@@ -401,6 +420,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     phase = '12';
     await openReview(page, vendorName);
     await expect(page.getByText('Decision Terminal')).toBeVisible({ timeout: 45_000 });
+    await probeAiReview(page, target.baseURL);
     await page.getByRole('button', { name: 'Conditional', exact: true }).click();
     await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
     await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
