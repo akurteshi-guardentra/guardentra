@@ -9,6 +9,14 @@ export const RELOAD_WINDOW_MS = 5 * 60 * 1000;
 const CHUNK_ERROR_RE =
   /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|does not provide an export named|ambiguous indirect export|Importing binding name|import not found: \S/i;
 
+/**
+ * A script file that arrived cut off (connection dropped mid-response) fails to parse
+ * with one of these (Chrome, Safari, Firefox wording). Seen on staging 19 Dec 2026:
+ * the lazy page then showed the error card because no reload was tried.
+ */
+const CUT_OFF_MODULE_RE =
+  /Unexpected end of (?:input|script)|Unexpected EOF|got end of script|Invalid or unexpected token|unterminated (?:string|template|regular expression) literal/i;
+
 export function isChunkLoadError(error: unknown): boolean {
   if (!error) return false;
   const e = error as { name?: unknown; message?: unknown };
@@ -16,7 +24,8 @@ export function isChunkLoadError(error: unknown): boolean {
   if (CHUNK_ERROR_RE.test(text)) return true;
   // Unparseable module under a chunk URL (see public/boot-recovery.js). JSON parse
   // errors are app/API errors and stay out.
-  return /SyntaxError/.test(text) && /Unexpected token '?</.test(text) && !/JSON/i.test(text);
+  if (!/SyntaxError/.test(text) || /JSON/i.test(text)) return false;
+  return /Unexpected token '?</.test(text) || CUT_OFF_MODULE_RE.test(text);
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
