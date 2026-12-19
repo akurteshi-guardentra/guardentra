@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Download, Upload, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/utils';
 import type { ParsedBulkVendor } from '../../lib/vendor/csvBulk';
+import { useDialogFocus } from '../../lib/useDialogFocus';
 
 type BulkImportPanelProps = {
   bulkFileRef: React.RefObject<HTMLInputElement | null>;
@@ -41,6 +42,11 @@ export function BulkImportPanel({
   closeBulkModal,
   downloadVendorCsvTemplate,
 }: BulkImportPanelProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Escape closes the panel, except while an import is running.
+  useDialogFocus(panelRef, () => {
+    if (!bulkImporting) closeBulkModal();
+  });
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
@@ -48,10 +54,17 @@ export function BulkImportPanel({
         if (e.target === e.currentTarget && !bulkImporting) closeBulkModal();
       }}
     >
-      <div className="w-full max-w-xl space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bulk-upload-title"
+        className="w-full max-w-xl space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
+      >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-lg font-semibold text-white">Bulk upload vendors</h3>
+            <h2 id="bulk-upload-title" className="text-lg font-semibold text-white">Bulk upload vendors</h2>
             <p className="mt-1 text-sm text-slate-400">
               1) Download template → 2) Fill &amp; save as CSV → 3) Choose file → 4) Import
             </p>

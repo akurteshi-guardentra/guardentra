@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
 import { VENDOR_CATEGORIES } from '../../lib/vendor/constants';
 import { SELECT_CLASS } from './AddVendorDialog';
+import { useDialogFocus } from '../../lib/useDialogFocus';
 
 type InviteVendorDialogProps = {
   inviteError: string;
@@ -18,20 +19,26 @@ export function InviteVendorDialog({
   onClose,
   onSubmit,
 }: InviteVendorDialogProps) {
+  const formRef = useRef<HTMLFormElement>(null);
+  useDialogFocus(formRef, onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
       <form
+        ref={formRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="invite-vendor-title"
         onSubmit={onSubmit}
         className="w-full max-w-md space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
       >
         <div>
-          <h3 className="text-lg font-semibold text-white">Invite Vendor</h3>
+          <h2 id="invite-vendor-title" className="text-lg font-semibold text-white">Invite Vendor</h2>
           <p className="mt-1 text-xs text-slate-500">
             Adds the vendor to your register and queues a welcome email to their primary
             contact.
           </p>
         </div>
-        {inviteError && <p className="text-sm text-rose-400">{inviteError}</p>}
+        {inviteError && <p role="alert" className="text-sm text-rose-400">{inviteError}</p>}
         <div>
           <label className="text-xs font-medium text-slate-400">Vendor name</label>
           <Input name="name" className="mt-1 border-white/10 bg-black/20 text-white" required />

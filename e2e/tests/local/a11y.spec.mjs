@@ -81,9 +81,44 @@ test('A2 signed-in pages have no serious accessibility violations and distinct t
   await page.getByRole('button', { name: 'Add vendor' }).first().click();
   await expect(page.getByLabel('Name', { exact: true })).toBeVisible();
   await expectAccessible(page, 'add vendor dialog');
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  // The dialog is a real modal: named, focus inside it, Escape closes it.
+  const addDialog = page.getByRole('dialog', { name: 'Add Vendor' });
+  await expect(addDialog).toBeVisible();
+  await expect(page.getByLabel('Name', { exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(addDialog).toBeHidden();
 
   await page.getByRole('button', { name: 'Open quick guide' }).click();
   await expect(page.getByRole('dialog', { name: 'Quick guide' })).toBeVisible();
   await expectAccessible(page, 'quick guide');
+});
+
+test('A3 phone navigation drawer keeps hidden content out of reach', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  // Closed drawer: its links are not reachable; the page is.
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(nav).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+  // Open drawer: focus moves into it and the page behind is inert.
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await expect(nav).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused();
+  expect(await page.evaluate(() => Boolean(document.querySelector('main')?.closest('[inert]')))).toBe(true);
+  await expectAccessible(page, 'phone drawer');
+
+  // Escape closes it and returns focus to the menu button.
+  await page.keyboard.press('Escape');
+  await expect(nav).toBeHidden();
+  expect(await page.evaluate(() => Boolean(document.querySelector('main')?.closest('[inert]')))).toBe(false);
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeFocused();
+  await context.close();
 });

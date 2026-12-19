@@ -79,6 +79,33 @@ export function Layout({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [sidebarOpen]);
 
+  // Below the lg breakpoint the sidebar is an off-canvas drawer. While it is
+  // closed its links must not be reachable by keyboard or screen reader, and
+  // while it is open the page behind it must not be (WCAG 2.4.3 / 4.1.2).
+  const [isDesktop, setIsDesktop] = React.useState(
+    () => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1024px)').matches
+  );
+  React.useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => {
+      setIsDesktop(mq.matches);
+      if (mq.matches) setSidebarOpen(false);
+    };
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const drawerOpen = sidebarOpen && !isDesktop;
+  const menuButtonRef = React.useRef<HTMLButtonElement>(null);
+  const closeButtonRef = React.useRef<HTMLButtonElement>(null);
+  const wasDrawerOpen = React.useRef(false);
+  React.useEffect(() => {
+    if (drawerOpen) closeButtonRef.current?.focus();
+    else if (wasDrawerOpen.current) menuButtonRef.current?.focus();
+    wasDrawerOpen.current = drawerOpen;
+  }, [drawerOpen]);
+
   const navGroups = [
     {
       label: 'Command',
@@ -126,6 +153,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       />
 
       <div
+        inert={!isDesktop && !sidebarOpen}
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-background text-slate-300 transition-transform duration-300 ease-in-out lg:sticky lg:top-0 lg:z-0 lg:translate-x-0 lg:bg-card/60',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
@@ -142,6 +170,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             variant="ghost"
             size="icon"
             className="ml-auto text-slate-400 hover:text-white lg:hidden"
+            ref={closeButtonRef}
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation"
           >
@@ -208,13 +237,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
       </div>
 
-      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+      <div inert={drawerOpen} className="relative z-10 flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-x-4 border-b border-white/5 bg-background/90 px-4 backdrop-blur sm:gap-x-6 sm:px-6 lg:px-8">
           <Button
             variant="ghost"
             size="icon"
+            ref={menuButtonRef}
             className="-m-2.5 p-2.5 text-slate-400 lg:hidden"
             onClick={() => setSidebarOpen(true)}
+            aria-expanded={drawerOpen}
           >
             <span className="sr-only">Open navigation</span>
             <Menu className="h-6 w-6" aria-hidden="true" />

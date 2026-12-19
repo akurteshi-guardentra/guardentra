@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
 import { VENDOR_CATEGORIES, RISK_LEVELS } from '../../lib/vendor/constants';
+import { useDialogFocus } from '../../lib/useDialogFocus';
 
 export const SELECT_CLASS =
   'h-9 rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-white [&>option]:bg-slate-950 [&>option]:text-white';
@@ -15,17 +16,24 @@ type AddVendorDialogProps = {
 };
 
 export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVendorDialogProps) {
+  const formRef = useRef<HTMLFormElement>(null);
+  // Focus starts in the dialog, Tab stays inside it, Escape closes it.
+  useDialogFocus(formRef, onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
       <form
+        ref={formRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-vendor-title"
         onSubmit={onSubmit}
         className="w-full max-w-md space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
       >
-        <h3 className="text-lg font-semibold text-white">Add Vendor</h3>
-        {formError && <p className="text-sm text-rose-400">{formError}</p>}
+        <h2 id="add-vendor-title" className="text-lg font-semibold text-white">Add Vendor</h2>
+        {formError && <p role="alert" className="text-sm text-rose-400">{formError}</p>}
         <div>
           <label htmlFor="add-vendor-name" className="text-xs font-medium text-slate-400">Name</label>
-          <Input id="add-vendor-name" name="name" className="mt-1 border-white/10 bg-black/20 text-white" required />
+          <Input id="add-vendor-name" name="name" data-autofocus autoComplete="off" className="mt-1 border-white/10 bg-black/20 text-white" required />
         </div>
         <div>
           <label htmlFor="add-vendor-category" className="text-xs font-medium text-slate-400">Category</label>
@@ -58,7 +66,7 @@ export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVen
             id="add-vendor-contact"
             name="primaryContactName"
             className="mt-1 border-white/10 bg-black/20 text-white"
-            placeholder="Name"
+            placeholder="e.g. Jane Doe"
           />
         </div>
         <div>
@@ -68,7 +76,7 @@ export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVen
             name="primaryContactEmail"
             type="email"
             className="mt-1 border-white/10 bg-black/20 text-white"
-            placeholder="email@vendor.com"
+            placeholder="e.g. jane@vendor.com"
           />
         </div>
         <div className="flex justify-end gap-2 pt-2">
