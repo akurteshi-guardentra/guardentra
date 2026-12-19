@@ -114,7 +114,7 @@ $R.mailWorkerSa = (& gcloud iam service-accounts describe $sa --project $Proj --
 $dns = [ordered]@{}
 foreach ($n in 'guardentra.com','_dmarc.guardentra.com','google._domainkey.guardentra.com') { try { $dns[$n] = @(Resolve-DnsName -Type TXT $n -ErrorAction Stop | ForEach-Object { ($_.Strings -join '') } | Where-Object { $_ -match 'v=spf1|v=DMARC1|v=DKIM1' } | ForEach-Object { $_.Substring(0, [Math]::Min(60, $_.Length)) }) } catch { $dns[$n] = 'none' } }
 $R.senderDns = $dns
-Show 'P6' "mail queue $total docs (states from first $($docs.Count)) (oldest $($R.mailQueue.oldest)); DB $($db.locationId); functions $($fns.Count); extensions $(if ($ext.apiError) { "unknown (API enabled=$($R.extensionsApiEnabled))" } else { @($ext.instances).Count }); SA exists=$([bool]$R.mailWorkerSa)" 'INFO'
+Show 'P6' "mail queue $total docs (states from first $($docs.Count)) (oldest $($R.mailQueue.oldest)); DB $($db.locationId); functions $($fns.Count); extensions $(if ($ext.apiError) { "unknown (API enabled=$($R.extensionsApiEnabled))" } else { @($ext.instances | Where-Object { $_ }).Count }); SA exists=$([bool]$R.mailWorkerSa)" 'INFO'
 Show 'P6' ("APIs missing for the worker: " + ((@($need | Where-Object { -not $R.mailApis[$_] })) -join ', ')) 'INFO'
 Show 'P6' ("DNS: " + (($dns.GetEnumerator() | ForEach-Object { "$($_.Key)=$(if ($_.Value -eq 'none' -or @($_.Value).Count -eq 0) {'none'} else {'present'})" }) -join '  ')) 'INFO'
 
