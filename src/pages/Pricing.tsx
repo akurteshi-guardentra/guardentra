@@ -37,8 +37,6 @@ const plans = [
       `Up to ${PLANS.growth.vendorCap} vendors`,
       `${PLANS.growth.seatCap} seats`,
       'Multi-pack questionnaires + bulk CSV',
-      'Priority email support',
-      'AI review assists (soft usage cap)',
     ],
     priceId: {
       monthly: import.meta.env.VITE_STRIPE_PRICE_GROWTH_MONTHLY || '',
@@ -52,9 +50,9 @@ const plans = [
     price: { monthly: 'Custom' as const, annual: 'Custom' as const },
     features: [
       'Higher/unlimited vendors',
-      'SSO / SAML',
-      'Dedicated staging environment',
-      'BAA / DPA process',
+      'SSO / SAML (planned)',
+      'Dedicated staging environment (planned)',
+      'BAA / DPA process (planned)',
       'Negotiated add-on modules',
     ],
     priceId: {

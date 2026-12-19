@@ -62,6 +62,14 @@ describe('pricing page copy', () => {
     expect(source).not.toMatch(/Checkout unavailable/);
   });
 
+  it('marks unbuilt Gov features as planned and sells nothing else unbuilt (owner decision 19 Dec)', () => {
+    for (const feature of ['SSO / SAML', 'Dedicated staging environment', 'BAA / DPA process']) {
+      expect(source).toContain(`'${feature} (planned)'`);
+      expect(source).not.toContain(`'${feature}'`);
+    }
+    expect(source).not.toMatch(/Priority email support|AI review assists/);
+  });
+
   it('does not overstate the annual saving (annual = 10 x monthly)', () => {
     expect(source).not.toMatch(/Save 20%/);
     const prices = [...source.matchAll(/monthly: (\d+), annual: (\d+)/g)];
