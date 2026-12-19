@@ -29,6 +29,21 @@ const MANAGED_FRAMEWORKS: FrameworkId[] = [
   'cis_controls',
 ];
 
+/** Names people know, shown instead of the internal framework keys. */
+const FRAMEWORK_NAMES: Record<string, string> = {
+  nist_csf_2: 'NIST CSF',
+  iso27001: 'ISO 27001',
+  soc2: 'SOC 2',
+  hipaa: 'HIPAA',
+  pci_dss_4: 'PCI DSS',
+  cis_controls: 'CIS Controls',
+};
+
+const PACK_STATUS_NAMES: Record<string, string> = {
+  current: 'current',
+  superseded: 'older version',
+};
+
 type AiMapSuggestion = {
   fromControlKey: string;
   toControlKey: string | null;
@@ -130,8 +145,8 @@ export function FrameworkPacksCard() {
     <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="text-lg flex items-center gap-2">
-          <BookOpen className="h-5 w-5 text-primary-text" />
-          Framework pack versions
+          <BookOpen className="h-5 w-5 text-primary-text" aria-hidden="true" />
+          Framework versions
         </CardTitle>
         <CardDescription>
           {SAFE_PACK_BASELINE} Existing assessments keep their stamped pack;
@@ -210,8 +225,8 @@ export function FrameworkPacksCard() {
                 const selected = draft[fw] || getCurrentPack(fw)?.packId || '';
                 return (
                   <div key={fw} className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <label htmlFor={`pack-${fw}`} className="text-xs font-bold text-slate-500 uppercase tracking-widest w-36 shrink-0">
-                      {fw}
+                    <label htmlFor={`pack-${fw}`} className="w-36 shrink-0 text-sm font-medium text-slate-300">
+                      {FRAMEWORK_NAMES[fw] || fw}
                     </label>
                     <select
                       id={`pack-${fw}`}
@@ -222,7 +237,7 @@ export function FrameworkPacksCard() {
                     >
                       {packs.map((p) => (
                         <option key={p.packId} value={p.packId}>
-                          {p.displayName} ({p.status})
+                          {p.displayName} ({PACK_STATUS_NAMES[p.status] || p.status})
                         </option>
                       ))}
                     </select>
@@ -237,18 +252,18 @@ export function FrameworkPacksCard() {
                 disabled={saving}
                 className="h-11"
               >
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save pack defaults'}
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save framework versions'}
               </Button>
             ) : (
-              <p className="text-xs text-slate-500">Only organization admins can change pack defaults.</p>
+              <p className="text-xs text-slate-400">Only organization admins can change these defaults.</p>
             )}
 
-            {message && <p className="text-xs text-emerald-400">{message}</p>}
-            {error && <p className="text-xs text-rose-400">{error}</p>}
+            {message && <p role="status" className="text-sm text-emerald-400">{message}</p>}
+            {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
 
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Library ships {FRAMEWORK_PACKS.length} packs. Content updates are released by Guardentra —
-              standards are never auto-downloaded into your tenant.
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Guardentra provides {FRAMEWORK_PACKS.length} question sets. Updates are released by Guardentra
+              and are never added to your workspace automatically.
             </p>
           </>
         )}

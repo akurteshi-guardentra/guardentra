@@ -77,6 +77,12 @@ test('A2 signed-in pages have no serious accessibility violations and distinct t
     await expectAccessible(page, path);
   }
 
+  // Settings has a section menu that moves focus to the chosen section.
+  await page.goto('/settings');
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Team members' }).click();
+  await expect(page.locator('#team')).toBeFocused();
+  await expect(page.getByLabel('NIST CSF', { exact: true })).toBeVisible();
+
   // An unknown address says so instead of silently showing the dashboard.
   await page.goto('/no-such-page');
   await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
