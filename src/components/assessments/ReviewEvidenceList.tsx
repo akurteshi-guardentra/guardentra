@@ -50,7 +50,7 @@ export function ReviewEvidenceList({
               <span className="truncate">{f.fileName || 'Unnamed file'}</span>
               <span
                 className={cn(
-                  'shrink-0 text-[10px] uppercase tracking-wide',
+                  'shrink-0 text-xs uppercase tracking-wide',
                   clean ? 'text-emerald-400' : blocked ? 'text-rose-400' : 'text-slate-500'
                 )}
               >

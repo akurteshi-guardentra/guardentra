@@ -1,10 +1,15 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+/* Fonts are self-hosted (variable woff2, split by unicode-range) instead of a
+   render-blocking request chain to fonts.googleapis.com and fonts.gstatic.com.
+   The two fonts used above the fold are preloaded from index.html (vite.config.ts). */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/space-grotesk/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
@@ -36,7 +41,7 @@
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
 
-  /* GuardEntra status tokens (approved navy / blue / emerald direction).
+  /* Guardentra status tokens (approved navy / blue / emerald direction).
      Words always accompany colour; these never encode meaning alone. */
   --color-surface-raised: hsl(var(--surface-raised));
   --color-success: hsl(var(--success));
@@ -53,7 +58,7 @@
 
 @layer base {
   :root {
-    /* GuardEntra theme: ink/navy surfaces, electric-blue actions, emerald
+    /* Guardentra theme: ink/navy surfaces, electric-blue actions, emerald
        success, restrained red for urgency. Values from the Dec 2026 design
        handoff proposal (THEME_PROPOSAL.css), mapped onto the existing
        semantic variables so components keep their current class names.
@@ -179,5 +184,19 @@
 
   .animate-landing-fade-delay {
     animation: landing-fade 0.7s ease-out 0.35s both;
+  }
+}
+
+/* Arrow for the shared dropdown style (src/components/ui/select.ts). */
+.select-chevron {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem;
+}
+@media (forced-colors: active) {
+  .select-chevron {
+    appearance: auto;
+    background-image: none;
   }
 }

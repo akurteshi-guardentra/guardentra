@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { UserGuide } from '../components/UserGuide';
+
+// The quick guide (the ? button on every page) is the first thing a new customer
+// reads, so it must describe only what they can use.
+const FROZEN_MODULE_WORDS = [
+  /risk management/i,
+  /draftsman/i,
+  /calendar/i,
+  /connector/i,
+  /executive report/i,
+  /platform health/i,
+  /command center/i,
+  /incident/i,
+  /trust vault/i,
+  /value at risk/i,
+];
+
+describe('quick guide', () => {
+  it('describes the live vendor review steps', () => {
+    render(<UserGuide isOpen onClose={() => {}} />);
+    const dialog = screen.getByRole('dialog', { name: 'Quick guide' });
+    for (const heading of ['1. Add your vendors', '5. Review and decide', 'Check audit readiness']) {
+      expect(screen.getByRole('heading', { name: heading })).toBeTruthy();
+    }
+    expect(dialog.textContent).toContain('support@guardentra.com');
+  });
+
+  it('does not describe hidden modules', () => {
+    render(<UserGuide isOpen onClose={() => {}} />);
+    const text = screen.getByRole('dialog', { name: 'Quick guide' }).textContent ?? '';
+    for (const word of FROZEN_MODULE_WORDS) expect(text).not.toMatch(word);
+  });
+
+  it('moves focus into the guide and closes on Escape', () => {
+    const onClose = vi.fn();
+    render(<UserGuide isOpen onClose={onClose} />);
+    const dialog = screen.getByRole('dialog', { name: 'Quick guide' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders nothing when closed', () => {
+    render(<UserGuide isOpen={false} onClose={() => {}} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('pricing page copy', () => {
+  const source = readFileSync(path.resolve(__dirname, '../pages/Pricing.tsx'), 'utf8');
+
+  it('shows no developer configuration text to customers', () => {
+    // The env names may be read in code, but never inside rendered text.
+    expect(source).not.toMatch(/Stripe price IDs/);
+    expect(source).not.toMatch(/<code[^>]*>\s*VITE_/);
+    expect(source).not.toMatch(/Checkout unavailable/);
+  });
+
+  it('marks unbuilt Gov features as planned and sells nothing else unbuilt (owner decision 19 Dec)', () => {
+    for (const feature of ['SSO / SAML', 'Dedicated staging environment', 'BAA / DPA process']) {
+      expect(source).toContain(`'${feature} (planned)'`);
+      expect(source).not.toContain(`'${feature}'`);
+    }
+    expect(source).not.toMatch(/Priority email support|AI review assists/);
+  });
+
+  it('does not overstate the annual saving (annual = 10 x monthly)', () => {
+    expect(source).not.toMatch(/Save 20%/);
+    const prices = [...source.matchAll(/monthly: (\d+), annual: (\d+)/g)];
+    expect(prices.length).toBe(2);
+    for (const [, monthly, annual] of prices) expect(Number(annual)).toBe(Number(monthly) * 10);
+  });
+});

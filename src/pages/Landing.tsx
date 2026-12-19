@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
+import { usePageTitle } from '../lib/pageTitle';
 import { Shield, ArrowRight, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
+import { warmLogin } from '../lib/routePreload';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
 
 
@@ -11,7 +13,7 @@ const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo reques
 
 const WORKFLOW = [
   { icon: Building2, title: 'Intake', desc: 'Add vendors and capture key information and an owner.' },
-  { icon: ClipboardList, title: 'Assessment', desc: 'Send a GuardEntra assessment pack and collect the vendor’s answers.' },
+  { icon: ClipboardList, title: 'Assessment', desc: 'Send a Guardentra assessment pack and collect the vendor’s answers.' },
   { icon: Users, title: 'Review', desc: 'Find gaps in the answers and ask the vendor for clarification.' },
   { icon: CheckCircle2, title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
 ];
@@ -23,6 +25,7 @@ const PILLARS = [
 ];
 
 export function Landing() {
+  usePageTitle(null);
   const navigate = useNavigate();
 
   // After first paint: only hydrate Firebase if a persisted session hint exists.
@@ -80,6 +83,8 @@ export function Landing() {
           <Link
             to="/login"
             className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
+            onPointerEnter={warmLogin}
+            onFocus={warmLogin}
           >
             Sign in
           </Link>

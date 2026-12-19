@@ -1,3 +1,5 @@
+import { cn } from '../lib/utils';
+import { SELECT_CLASS } from './ui/select';
 import React, { useEffect, useState } from 'react';
 import { Globe, Loader2 } from 'lucide-react';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
@@ -92,7 +94,7 @@ export function DataRegionCard() {
                 value={draft}
                 disabled={!isAdmin}
                 onChange={(e) => setDraft(e.target.value as DataRegion)}
-                className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-black/40 px-3 text-sm text-white"
+                className={cn(SELECT_CLASS, 'mt-2 w-full')}
               >
                 <option value="us">US</option>
                 <option value="eu">EU</option>

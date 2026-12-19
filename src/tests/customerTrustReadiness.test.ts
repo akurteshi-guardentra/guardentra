@@ -56,7 +56,7 @@ describe('#119 customer trust readiness contract', () => {
 
   it('does not contain unsupported certification assertions', () => {
     const security = fs.readFileSync(path.join(trustDir, 'SECURITY_OVERVIEW.md'), 'utf8');
-    expect(security).not.toMatch(/GuardEntra (is|is currently) (SOC 2|ISO 27001|FedRAMP)/i);
+    expect(security).not.toMatch(/Guardentra (is|is currently) (SOC 2|ISO 27001|FedRAMP)/i);
     expect(security).toMatch(/must not state or imply.*SOC 2 certified/is);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * GuardEntra assessment pack library (implementation provenance only — not a rights record).
+ * Guardentra assessment pack library (implementation provenance only — not a rights record).
  * Pack versions are published in-repo; publisher standards are never auto-downloaded.
  */
 import type { FrameworkId } from './types';
@@ -63,7 +63,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     displayName: 'NIST CSF 1.1',
     releasedAt: '2018-04-16',
     changelog:
-      'GuardEntra-authored assessment pack (NIST CSF 1.1-labelled version). Superseded by the 2.0-labelled pack.',
+      'Guardentra-authored assessment pack (NIST CSF 1.1-labelled version). Superseded by the 2.0-labelled pack.',
     status: 'superseded',
     controlKeys: controlKeysForFramework('nist_csf_2', CSF_2_ONLY_KEYS),
   },
@@ -74,7 +74,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     displayName: 'NIST CSF 2.0',
     releasedAt: '2024-02-26',
     changelog:
-      'GuardEntra-authored assessment pack (NIST CSF 2.0-labelled version), including additional Govern-oriented questions versus the 1.1-labelled pack.',
+      'Guardentra-authored assessment pack (NIST CSF 2.0-labelled version), including additional Govern-oriented questions versus the 1.1-labelled pack.',
     status: 'current',
   },
   {
@@ -84,7 +84,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     displayName: 'ISO 27001:2013',
     releasedAt: '2013-10-01',
     changelog:
-      'GuardEntra-authored assessment pack (ISO 27001:2013-labelled version). Superseded by the 2022-labelled pack.',
+      'Guardentra-authored assessment pack (ISO 27001:2013-labelled version). Superseded by the 2022-labelled pack.',
     status: 'superseded',
     controlKeys: controlKeysForFramework('iso27001', ISO_2022_ONLY_KEYS),
   },
@@ -95,7 +95,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     displayName: 'ISO 27001:2022',
     releasedAt: '2022-10-25',
     changelog:
-      'GuardEntra-authored assessment pack (ISO 27001:2022-labelled version), including additional DLP, crisis-communication, and data-protection questions versus the 2013-labelled pack.',
+      'Guardentra-authored assessment pack (ISO 27001:2022-labelled version), including additional DLP, crisis-communication, and data-protection questions versus the 2013-labelled pack.',
     status: 'current',
   },
   {
@@ -104,7 +104,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     version: 'current',
     displayName: 'SOC 2',
     releasedAt: '2026-01-01',
-    changelog: 'GuardEntra-authored assessment pack (SOC 2-labelled).',
+    changelog: 'Guardentra-authored assessment pack (SOC 2-labelled).',
     status: 'current',
   },
   {
@@ -113,7 +113,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     version: 'current',
     displayName: 'HIPAA',
     releasedAt: '2026-01-01',
-    changelog: 'GuardEntra-authored assessment pack (HIPAA-labelled).',
+    changelog: 'Guardentra-authored assessment pack (HIPAA-labelled).',
     status: 'current',
   },
   {
@@ -122,7 +122,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     version: '4.0',
     displayName: 'PCI DSS 4.0',
     releasedAt: '2022-03-31',
-    changelog: 'GuardEntra-authored assessment pack (PCI DSS 4.0-labelled).',
+    changelog: 'Guardentra-authored assessment pack (PCI DSS 4.0-labelled).',
     status: 'current',
   },
   {
@@ -131,7 +131,7 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     version: 'current',
     displayName: 'CIS Controls',
     releasedAt: '2026-01-01',
-    changelog: 'GuardEntra-authored assessment pack (CIS Controls-labelled).',
+    changelog: 'Guardentra-authored assessment pack (CIS Controls-labelled).',
     status: 'current',
   },
 ];

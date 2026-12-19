@@ -1,3 +1,5 @@
+import { cn } from '../lib/utils';
+import { SELECT_CLASS } from './ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Loader2, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
@@ -28,6 +30,22 @@ const MANAGED_FRAMEWORKS: FrameworkId[] = [
   'pci_dss_4',
   'cis_controls',
 ];
+
+/** Names people know, shown instead of the internal framework keys. */
+const FRAMEWORK_NAMES: Record<string, string> = {
+  nist_csf_2: 'NIST CSF',
+  iso27001: 'ISO 27001',
+  soc2: 'SOC 2',
+  hipaa: 'HIPAA',
+  pci_dss_4: 'PCI DSS',
+  cis_controls: 'CIS Controls',
+};
+
+const PACK_STATUS_NAMES: Record<FrameworkPack['status'], string> = {
+  current: 'current',
+  superseded: 'older version',
+  preview: 'preview',
+};
 
 type AiMapSuggestion = {
   fromControlKey: string;
@@ -80,9 +98,9 @@ export function FrameworkPacksCard() {
     try {
       await saveOrgFrameworkPackDefaults(orgId, draft);
       setDefaults(draft);
-      setMessage('Default packs saved. New assessments use these versions; existing ones stay pinned.');
+      setMessage('Framework versions saved. New assessments use these versions; existing ones keep theirs.');
     } catch (e: any) {
-      setError(e?.message || 'Could not save pack defaults.');
+      setError(e?.message || 'Could not save framework versions.');
     } finally {
       setSaving(false);
     }
@@ -130,8 +148,8 @@ export function FrameworkPacksCard() {
     <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="text-lg flex items-center gap-2">
-          <BookOpen className="h-5 w-5 text-primary-text" />
-          Framework pack versions
+          <BookOpen className="h-5 w-5 text-primary-text" aria-hidden="true" />
+          Framework versions
         </CardTitle>
         <CardDescription>
           {SAFE_PACK_BASELINE} Existing assessments keep their stamped pack;
@@ -141,7 +159,7 @@ export function FrameworkPacksCard() {
       <CardContent className="p-6 space-y-5">
         {loading ? (
           <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading packs…
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading framework versions…
           </div>
         ) : (
           <>
@@ -189,7 +207,7 @@ export function FrameworkPacksCard() {
                     {aiSuggestions[pinnedPackId]?.length > 0 && (
                       <ul className="mt-2 space-y-1 border-t border-white/5 pt-2 max-h-40 overflow-y-auto">
                         {aiSuggestions[pinnedPackId].map((m) => (
-                          <li key={`${m.fromControlKey}-${m.toControlKey}`} className="text-[11px] text-slate-400">
+                          <li key={`${m.fromControlKey}-${m.toControlKey}`} className="text-xs text-slate-400">
                             <span className="font-mono text-slate-500">{m.fromControlKey}</span>
                             {' → '}
                             <span className="font-mono text-slate-300">{m.toControlKey || 'needs review'}</span>
@@ -210,18 +228,19 @@ export function FrameworkPacksCard() {
                 const selected = draft[fw] || getCurrentPack(fw)?.packId || '';
                 return (
                   <div key={fw} className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-widest w-36 shrink-0">
-                      {fw}
+                    <label htmlFor={`pack-${fw}`} className="w-36 shrink-0 text-sm font-medium text-slate-300">
+                      {FRAMEWORK_NAMES[fw] || fw}
                     </label>
                     <select
+                      id={`pack-${fw}`}
                       disabled={!isAdmin}
                       value={selected}
                       onChange={(e) => setDraft((d) => ({ ...d, [fw]: e.target.value }))}
-                      className="flex-1 bg-black/40 border border-white/10 rounded-xl h-11 px-4 text-sm text-slate-300 [&>option]:bg-slate-950 [&>option]:text-white"
+                      className={cn(SELECT_CLASS, 'flex-1')}
                     >
                       {packs.map((p) => (
                         <option key={p.packId} value={p.packId}>
-                          {p.displayName} ({p.status})
+                          {p.displayName} ({PACK_STATUS_NAMES[p.status] || p.status})
                         </option>
                       ))}
                     </select>
@@ -236,16 +255,16 @@ export function FrameworkPacksCard() {
                 disabled={saving}
                 className="h-11"
               >
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save pack defaults'}
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save framework versions'}
               </Button>
             ) : (
-              <p className="text-xs text-slate-500">Only organization admins can change pack defaults.</p>
+              <p className="text-xs text-slate-400">Only organization admins can change these defaults.</p>
             )}
 
-            {message && <p className="text-xs text-emerald-400">{message}</p>}
-            {error && <p className="text-xs text-rose-400">{error}</p>}
+            {message && <p role="status" className="text-sm text-emerald-400">{message}</p>}
+            {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
 
-            <p className="text-[11px] text-slate-600 leading-relaxed">
+            <p className="text-xs text-slate-400 leading-relaxed">
               Library ships {FRAMEWORK_PACKS.length} packs. Content updates are released by Guardentra —
               standards are never auto-downloaded into your tenant.
             </p>

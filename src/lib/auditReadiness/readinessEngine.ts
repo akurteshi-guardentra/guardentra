@@ -448,7 +448,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
   const redFlags: string[] = [];
   const recommendations: string[] = [];
   if (!pack) {
-    redFlags.push(`"${input.framework}" is not a shipped GuardEntra assessment pack, so no controls could be checked.`);
+    redFlags.push(`"${input.framework}" is not a shipped Guardentra assessment pack, so no controls could be checked.`);
   }
   if (activeVendors.length === 0) {
     redFlags.push('No active vendors yet, so there is nothing to measure.');
@@ -504,7 +504,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
         `Score = ${Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage (${coveragePercent}%) + ` +
         `${Math.round(READINESS_WEIGHTS.vendors * 100)}% vendor coverage (${vendorCoveragePercent}%) + ` +
         `${Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene (${hygienePercent}%). ` +
-        'This is a GuardEntra readiness estimate from your own assessment data, not an audit opinion.';
+        'This is a Guardentra readiness estimate from your own assessment data, not an audit opinion.';
 
   return {
     framework: input.framework,

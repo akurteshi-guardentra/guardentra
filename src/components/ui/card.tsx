@@ -11,8 +11,13 @@ const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDiv
 ))
 CardHeader.displayName = "CardHeader"
 
-const CardTitle = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<HTMLHeadingElement>>(({ className, ...props }, ref) => (
-  <h3 ref={ref} className={cn("font-semibold leading-none tracking-tight font-display", className)} {...props} />
+type CardTitleProps = React.HTMLAttributes<HTMLHeadingElement> & {
+  /** Heading level. Defaults to h2 (a card directly under the page h1). Use "p" for values that are not headings. */
+  as?: 'h2' | 'h3' | 'h4' | 'p';
+};
+
+const CardTitle = React.forwardRef<HTMLHeadingElement, CardTitleProps>(({ className, as: Tag = 'h2', ...props }, ref) => (
+  <Tag ref={ref} className={cn("font-semibold leading-none tracking-tight font-display", className)} {...props} />
 ))
 CardTitle.displayName = "CardTitle"
 

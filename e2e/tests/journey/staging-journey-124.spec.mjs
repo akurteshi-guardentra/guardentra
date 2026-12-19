@@ -86,7 +86,7 @@ async function describeStep2(page, totalVendors) {
   try {
     const headings = await page.locator('h1, h2').allInnerTexts();
     // Fixed UI labels only; anything else (for example a greeting with a name) prints as <other>.
-    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load|GuardEntra failed to load)$/;
+    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load|GuardEntra failed to load|Guardentra failed to load)$/;
     parts.push(`headings=${JSON.stringify(headings.slice(0, 5).map((h) => (known.test(h.trim()) ? h.trim() : '<other>')))}`);
   } catch {
     parts.push('headings=unreadable');

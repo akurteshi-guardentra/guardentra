@@ -369,7 +369,7 @@ export function Assessments() {
       const answers = questions
         .map((q) => `${q.question}: ${formatAssessmentAnswer(assessment.answers?.[q.id])}`)
         .join('\n');
-      const prompt = `Review vendor questionnaire answers for "${assessment.vendorName}" using the selected GuardEntra assessment pack label "${frameworkLabel(assessment)}". This is not an audit of record or a compliance determination.
+      const prompt = `Review vendor questionnaire answers for "${assessment.vendorName}" using the selected Guardentra assessment pack label "${frameworkLabel(assessment)}". This is not an audit of record or a compliance determination.
         Answers:
         ${answers}
 
@@ -725,10 +725,10 @@ export function Assessments() {
         <AssessmentsStatsGrid stats={statCards} />
 
         <PageBand>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4">
             <label className="inline-flex items-center gap-2 text-sm text-slate-300">
               <input
-                className="h-4 w-4 accent-blue-500"
+                className="h-4 w-4 shrink-0 rounded border-white/20 accent-blue-500"
                 type="checkbox"
                 checked={openConditionsOnly}
                 onChange={(e) => {
@@ -739,10 +739,10 @@ export function Assessments() {
                   setParams(next, { replace: true });
                 }}
               />
-              Open conditions only (conditional / remediate)
+              Show only assessments with open conditions
             </label>
             <Link to="/settings" className="text-xs text-primary-text hover:underline">
-              Verify audit chain (Settings)
+              Check the audit trail in Settings
             </Link>
           </div>
           <AssessmentTrackerTable

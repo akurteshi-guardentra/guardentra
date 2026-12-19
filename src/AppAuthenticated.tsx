@@ -5,9 +5,11 @@ import { isProfileBootstrapped } from './lib/bootstrapGate';
 import { BootstrapRecoveryPanel } from './components/BootstrapRecoveryPanel';
 import { ProfileLoadErrorPanel } from './components/ProfileLoadErrorPanel';
 import { ComingLater } from './pages/ComingLater';
+import { NotFound } from './pages/NotFound';
 import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
 import { isFeatureEnabled, type FeatureKey } from './lib/featureFlags';
 import { LocalSyntheticBanner } from './components/LocalSyntheticBanner';
+import { loadDashboard, loadLayout, loadLogin, loadVendorPortal } from './lib/routePreload';
 // Spine pages: eager so Vendor → Assess / Impact / triage never white-screens
 // on a stale lazy chunk after deploy.
 import { VendorsDirectory } from './pages/VendorsDirectory';
@@ -16,15 +18,15 @@ import { AssessmentWizard } from './pages/AssessmentWizard';
 import { ImpactAssessment } from './pages/ImpactAssessment';
 import { Assessments } from './pages/Assessments';
 
-const Layout = lazy(() => import('./components/Layout').then((m) => ({ default: m.Layout })));
-const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+const Layout = lazy(() => loadLayout().then((m) => ({ default: m.Layout })));
+const Dashboard = lazy(() => loadDashboard().then((m) => ({ default: m.Dashboard })));
 const RiskManagement = lazy(() => import('./pages/RiskManagement').then((m) => ({ default: m.RiskManagement })));
 const Compliance = lazy(() => import('./pages/Compliance').then((m) => ({ default: m.Compliance })));
 const Incidents = lazy(() => import('./pages/Incidents').then((m) => ({ default: m.Incidents })));
 const Connectors = lazy(() => import('./pages/Connectors').then((m) => ({ default: m.Connectors })));
 const Policies = lazy(() => import('./pages/Policies').then((m) => ({ default: m.Policies })));
 const VendorRisk = lazy(() => import('./pages/VendorRisk').then((m) => ({ default: m.VendorRisk })));
-const VendorPortal = lazy(() => import('./pages/VendorPortal').then((m) => ({ default: m.VendorPortal })));
+const VendorPortal = lazy(() => loadVendorPortal().then((m) => ({ default: m.VendorPortal })));
 const AuditReadiness = lazy(() => import('./pages/AuditReadiness').then((m) => ({ default: m.AuditReadiness })));
 const SystemHealth = lazy(() => import('./pages/SystemHealth').then((m) => ({ default: m.SystemHealth })));
 const ExecutiveReports = lazy(() => import('./pages/ExecutiveReports').then((m) => ({ default: m.ExecutiveReports })));
@@ -45,7 +47,7 @@ const TrustIntelligence = lazy(() =>
   import('./pages/TrustIntelligence').then((m) => ({ default: m.TrustIntelligence }))
 );
 const GmailAudit = lazy(() => import('./pages/GmailAudit').then((m) => ({ default: m.GmailAudit })));
-const Login = lazy(() => import('./pages/Login').then((m) => ({ default: m.Login })));
+const Login = lazy(() => loadLogin().then((m) => ({ default: m.Login })));
 
 function RouteFallback() {
   return (
@@ -268,7 +270,7 @@ export default function AppAuthenticated() {
                         }
                       />
                       <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="*" element={<NotFound />} />
                     </Routes>
                   </Suspense>
                   </ViewBoundary>

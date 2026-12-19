@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../ui/select';
 import React from 'react';
 import { ANSWERS_ONLY_LABEL } from '../../lib/uploadsSwitch';
 import {
@@ -393,7 +394,7 @@ export function AssessmentReviewPanel({
                             <div className="mt-2 flex items-center gap-2">
                               <Badge
                                 variant="outline"
-                                className="border-white/10 px-1.5 py-0 text-[11px] text-slate-400"
+                                className="border-white/10 px-1.5 py-0 text-xs text-slate-400"
                               >
                                 {ex.category}
                               </Badge>
@@ -438,7 +439,7 @@ export function AssessmentReviewPanel({
                             <div className="mt-2 flex items-center gap-2">
                               <Badge
                                 variant="outline"
-                                className="border-white/10 px-1.5 py-0 text-[11px] text-slate-400"
+                                className="border-white/10 px-1.5 py-0 text-xs text-slate-400"
                               >
                                 {q.category}
                               </Badge>
@@ -459,7 +460,7 @@ export function AssessmentReviewPanel({
               <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">AI suggestion</h3>
               <Card className="overflow-hidden border-blue-500/20 bg-blue-500/5">
                 <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center gap-2 text-sm font-bold text-blue-300">
+                  <CardTitle as="h4" className="flex items-center gap-2 text-sm font-bold text-blue-300">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
                     Automated scoring
                   </CardTitle>
@@ -737,7 +738,7 @@ function AssessmentDecisionBar({
         <select
           value={residualRiskLevel}
           onChange={(e) => onResidualRiskLevelChange(e.target.value as RiskLevel)}
-          className="mt-1 h-10 w-full rounded-lg border border-input bg-slate-950 px-2 text-sm text-white"
+          className={cn(SELECT_CLASS, 'mt-1 w-full')}
         >
           {(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => (
             <option key={level} value={level}>{level}</option>

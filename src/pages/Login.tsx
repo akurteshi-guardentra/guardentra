@@ -8,7 +8,10 @@ import { ProfileLoadErrorPanel } from '../components/ProfileLoadErrorPanel';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Shield, Loader2, Mail, Lock, User, AlertCircle } from 'lucide-react';
+import { usePageTitle } from '../lib/pageTitle';
+
 export function Login() {
+  usePageTitle('Sign in');
   const { user, profile, loading: authLoading, profileError } = useAuth();
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
@@ -150,7 +153,7 @@ export function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4 relative overflow-hidden">
+    <main className="min-h-screen bg-background flex flex-col items-center justify-center p-4 relative overflow-hidden">
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-blue-900/20 rounded-full blur-[120px] pointer-events-none" />
 
       <div className="glass-panel p-8 rounded-2xl max-w-md w-full text-center relative z-10 border-blue-500/30">
@@ -160,7 +163,7 @@ export function Login() {
           </div>
         </div>
         <h1 className="text-3xl font-bold text-white font-display mb-2">Guardentra</h1>
-        <p className="text-slate-400 mb-8">Enterprise Risk & Compliance Intelligence</p>
+        <p className="text-slate-400 mb-8">Third-party risk assessments</p>
 
         {isInIframe && (
           <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-xs text-left flex gap-3">
@@ -319,6 +322,6 @@ export function Login() {
       <Link to="/" className="relative z-10 mt-6 text-sm text-slate-400 hover:text-white">
         ← Back to home
       </Link>
-    </div>
+    </main>
   );
 }

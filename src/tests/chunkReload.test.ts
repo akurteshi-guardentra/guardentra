@@ -139,6 +139,19 @@ describe('reloadOnceForChunkError', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('still reloads once for a route that fails while a chunk warm-up is pending', () => {
+    // boot-recovery.js is muted during warm-ups (routePreload.ts); the boundary path is not.
+    const w = window as Window & { __guardentraWarmups?: number };
+    w.__guardentraWarmups = 2;
+    try {
+      const err = new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js');
+      expect(reloadOnceForChunkError(err)).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      delete w.__guardentraWarmups;
+    }
+  });
+
   it('does not reload for other errors', () => {
     expect(reloadOnceForChunkError(new Error('boom'))).toBe(false);
     expect(reload).not.toHaveBeenCalled();
@@ -180,6 +193,46 @@ describe('public/boot-recovery.js', () => {
     expect(boot).toBeLessThan(app);
     expect(src).not.toMatch(/\bon(click|error|load)\s*=/);
     expect(src).not.toMatch(/\beval\(/);
+  });
+
+  it('does not reload or show a notice when a font preload fails', () => {
+    const { reload, fire } = load();
+    const font = document.createElement('link');
+    font.rel = 'preload';
+    font.setAttribute('as', 'font');
+    font.href = 'https://app.example/assets/inter-latin-wght-normal-abc.woff2';
+    fire('error', { target: font });
+    expect(reload).not.toHaveBeenCalled();
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('still reloads when a stylesheet or modulepreload link under /assets fails', () => {
+    for (const rel of ['stylesheet', 'modulepreload']) {
+      const { reload, fire } = load();
+      const link = document.createElement('link');
+      link.rel = rel;
+      link.href = 'https://app.example/assets/index-abc.css';
+      fire('error', { target: link });
+      expect(reload).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('ignores load failures while the app is only warming up chunks, and acts again afterwards', () => {
+    const { reload, fire, fakeWindow, store } = load();
+    const failure = { payload: new TypeError('Failed to fetch dynamically imported module: /assets/Login-abc.js') };
+    const link = document.createElement('link');
+    link.rel = 'modulepreload';
+    link.href = 'https://app.example/assets/Login-abc.js';
+    fakeWindow.__guardentraWarmups = 2;
+    fire('vite:preloadError', failure);
+    fire('error', { target: link });
+    expect(reload).not.toHaveBeenCalled();
+    // The one automatic reload was not spent.
+    expect(store.getItem('guardentra_chunk_reload_at')).toBeNull();
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+    fakeWindow.__guardentraWarmups = 0;
+    fire('vite:preloadError', failure);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('reloads once when a hashed /assets script fails, then shows a manual Reload notice', () => {

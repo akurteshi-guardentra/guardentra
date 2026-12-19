@@ -1,0 +1,13 @@
+{
+  "name": "guardentra-e2e-perf",
+  "private": true,
+  "type": "module",
+  "description": "Lighthouse page speed check. Its own package so Lighthouse's dependency tree is never installed in the jobs that hold staging credentials.",
+  "scripts": {
+    "check": "node lighthouse-check.mjs"
+  },
+  "devDependencies": {
+    "chrome-launcher": "1.2.0",
+    "lighthouse": "12.8.2"
+  }
+}
