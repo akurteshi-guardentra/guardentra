@@ -42,11 +42,11 @@ if ($typed -ne $Proj) { throw 'Not confirmed. Nothing changed.' }
 $T0 = (Get-Date).ToUniversalTime()
 # Fresh firebase-tools in its own %TEMP% folder (a broken npx cache crashed the 19 Dec first try).
 $fb = Join-Path $env:TEMP ("gentra-fbtools-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-npm install --prefix $fb --no-audit --no-fund --loglevel=error firebase-tools@14
+npm install --prefix $fb --no-audit --no-fund --loglevel=error firebase-tools@14.27.0
 if ($LASTEXITCODE -ne 0) { throw 'Installing firebase-tools failed. Nothing changed.' }
 & (Join-Path $fb 'node_modules\.bin\firebase.cmd') --version
 if ($LASTEXITCODE -ne 0) { throw 'firebase-tools does not start. Nothing changed.' }
-& (Join-Path $fb 'node_modules\.bin\firebase.cmd') apphosting:rollouts:create guardentra-prod --project $Proj --git_commit $ReleaseSha --force
+& (Join-Path $fb 'node_modules\.bin\firebase.cmd') apphosting:rollouts:create guardentra-prod --project $Proj --git-commit $ReleaseSha --force
 if ($LASTEXITCODE -ne 0) { throw 'Rollout command failed. Prod should still serve the old build: check App Hosting > Rollouts, then re-run 00-PREFLIGHT.' }
 
 Write-Host 'Waiting for guardentra.com to serve the candidate (up to 20 min)...'
