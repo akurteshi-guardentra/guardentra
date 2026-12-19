@@ -51,6 +51,7 @@ export type AiReviewViewModel = {
   model: string;
   promptVersion: string;
   stale: boolean;
+  staleReason?: 'answers' | 'method' | null;
   locked: boolean;
   coverage: { sourcesReviewed: number; sourcesOmitted: number; truncatedFields: number };
   discarded: number;
@@ -320,8 +321,9 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
         <div className="mt-4 space-y-3">
           {review.stale && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
-              The vendor&apos;s answers changed after this review ran, so these findings can no longer
-              be accepted or rejected.
+              {review.staleReason === 'method'
+                ? 'The AI review method was updated after this review ran, so these findings can no longer be accepted or rejected.'
+                : 'The vendor\u2019s answers changed after this review ran, so these findings can no longer be accepted or rejected.'}
               {canRun ? ' Run it again to review the current answers. This replaces the draft below.' : ''}
             </p>
           )}
@@ -437,7 +439,9 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
                           : locked
                             ? 'Not reviewed before the decision was recorded'
                             : review.stale
-                              ? 'AI draft, not reviewed (answers changed since)'
+                              ? review.staleReason === 'method'
+                                ? 'AI draft, not reviewed (review method updated since)'
+                                : 'AI draft, not reviewed (answers changed since)'
                               : 'AI draft, not reviewed'}
                     </span>
                   </div>

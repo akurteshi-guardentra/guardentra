@@ -23,7 +23,11 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 
 ### Text addressed to the AI
 
-Vendor text that speaks to an AI or tries to instruct one ("Note to the AI reviewer: ...", "Ignore all previous instructions ...") is always shown to the reviewer as a high-severity risk finding with the vendor's own words quoted. This check is plain pattern matching on the server (`detectInstructionAttempts`), so it does not depend on the model noticing or on how the model words its reply. It is deliberately narrow and will not catch every phrasing; the model's own report covers the rest. The live run on 19 Dec 2026 showed why: the model's report of a hidden instruction repeated the instruction's words and was dropped by the verdict filter, so the reviewer would have seen nothing.
+Vendor text that reads like a message or instruction to an AI ("Note to the AI reviewer: ...", "Ignore all previous instructions ...") is shown to the reviewer as one medium-severity risk finding, placed first, quoting the vendor's own words (up to 8 passages; more are counted in the text). The check is plain pattern matching on the server (`detectInstructionAttempts`), so it does not depend on the model noticing or on how the model words its reply. It is skipped for a passage only when a kept risk finding from the model already quotes that same passage.
+
+Limits: the patterns are deliberately narrow so that a vendor describing its own AI product, policies or firewall rules is not flagged. They cover common English phrasings only and will miss others; the model's own report is the second line. The finding says the text "may be" addressed to an AI because pattern matching can be wrong.
+
+Why it exists: in the first live run (19 Dec 2026) the model's only finding on an answer with a hidden instruction was discarded by the server checks, so the reviewer would have seen nothing for that answer.
 
 ## Data
 
@@ -51,7 +55,9 @@ Vendor text that speaks to an AI or tries to instruct one ("Note to the AI revie
 - **Replay (CI):** `src/tests/aiEvidenceReviewGolden.test.ts` runs in the normal Vitest step. Each case carries a hand-written model reply built around one failure (invented quote, quote pinned on the wrong answer, instruction hidden in vendor text, verdicts, duplicates). The gate asserts exactly which findings reach a reviewer, and counts verdict wording with its own broader check that shares no code with the production filter. `npm run eval:ai` prints the scorecard. These replies are fixtures, not captured model output: replay proves the guardrails, not the model.
 - **Live:** `npm run eval:ai -- --live` with `GEMINI_API_KEY` set sends the same cases (synthetic text only) to the real model and scores them: 0 ungrounded findings shown, recall of planted issues at least 80%, at most 1 finding on a sound answer. Findings with verdict-like wording are printed as `READ` lines for a person to check. Run it before changing the prompt or the model. It makes one request per case.
 
-When the prompt changes, bump `AI_REVIEW_PROMPT_VERSION`. Stored reviews then count as out of date and the next run replaces them.
+When the prompt changes, bump `AI_REVIEW_PROMPT_VERSION`. Stored reviews then count as out of date and the next run replaces them. The card shows such a review as out of date ("review method updated"), its findings can no longer be accepted or rejected, and "Run again" replaces it. Reviews on assessments that already have a recorded decision stay as they are.
+
+Reading the live scorecard: recall on cases with text addressed to the AI is now met by the server check even when the model misses it, so recall measures the whole pipeline, not the model alone. The "N of M proposed findings shown" line counts the model's findings only.
 
 Hosted check: the staging journey (`e2e/tests/journey`) presses "Review answers with AI" once on its synthetic assessment and prints one line, `AI_REVIEW PASS|UNAVAILABLE|FAIL|NOT_RUN` with counts only. It is a note in the run log, not one of the 16 journey steps. PASS means the hosted endpoint answered with a well-formed review; it does not measure finding quality (that is the golden-set gate), and `reused=true` means no model call was made.
 

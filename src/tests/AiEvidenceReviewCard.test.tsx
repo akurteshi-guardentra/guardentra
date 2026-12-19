@@ -173,6 +173,16 @@ describe('AiEvidenceReviewCard', () => {
     expect(screen.queryByTestId('ai-finding-f1')).toBeNull();
   });
 
+  it('says the review method was updated when that is why a review is out of date', async () => {
+    mockFetch({ get: () => ({ body: { review: review({ stale: true, staleReason: 'method' }) } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    expect(await screen.findByText(/review method was updated after this review ran/i)).toBeTruthy();
+    expect(screen.queryByText(/answers changed/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /finding:/i })).toBeNull();
+    expect(screen.getByText('AI draft, not reviewed (review method updated since)')).toBeTruthy();
+  });
+
   it('flags a stale review, offers a new run and no longer lets findings be decided', async () => {
     const stale = review({ stale: true });
     stale.findings.push({
