@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { isChunkLoadError, reloadOnceForChunkError } from '../../lib/chunkReload';
+import { isChunkLoadError, reloadFresh, reloadOnceForChunkError } from '../../lib/chunkReload';
 
 type Props = {
   children: React.ReactNode;
@@ -52,7 +52,8 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
   }
 
   private clearAndReload = () => {
-    window.location.reload();
+    // Also replaces cached /assets copies, so a broken cached file cannot repeat the error.
+    reloadFresh();
   };
 
   render() {
