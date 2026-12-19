@@ -249,13 +249,28 @@ records; production still requires a separate owner-authorized live workstream.
 | Staging automatic scanner | **LIVE VERIFIED** |
 | Durable Cloud Tasks delivery | **LIVE VERIFIED** |
 | Eventarc | **NOT CONFIGURED** (optional; not required for the proven Cloud Tasks path) |
-| Production scanner | **NOT DEPLOYED** |
+| Production scanner | **INFRA BUILT, CONFIG IN REPO, NOT ROLLED OUT** |
 
 ### Production
 
-**Out of scope.** Do not add Direct VPC, ClamAV, scanner secrets, or scanner
-enablement to `apphosting.prod.yaml` / `apphosting.production.yaml` until a
-separate owner-authorized production workstream.
+Owner-authorized workstream #73. State on 2026-12-19:
+
+| Item | Value / status |
+|------|----------------|
+| ClamAV VM | `guardentra-prod-clamav-01`, us-central1-a, internal IP `10.128.0.2`, no external IP; clamd on tcp:3310 via a `clamav-daemon.socket` drop-in |
+| Firewall | allow tcp:3310 (p800) only from the `default` subnets of the backend region and us-central1; deny tcp:3310 (p900) from the rest of the VPC |
+| Cloud Tasks | queue `evidence-malware-scan` (us-central1), created **PAUSED** |
+| Task SA | `evidence-scan-task@guardentra-prod.iam.gserviceaccount.com`, no project roles |
+| Secret | `EVIDENCE_SCANNER_SECRET` (Secret Manager reference only) |
+| Read-only verify | ops `04-VERIFY` passed: clean file passes, EICAR caught, 25 MB scan 19.2 s (limit 20 s, tight on e2-micro) |
+| App config | `apphosting.prod.yaml` / `apphosting.production.yaml`: Direct VPC egress + scanner variables; static gate `config_ready` |
+| Rollout | **NOT DONE.** Owner-gated (scanner A4, with the uploads decision): roll out, read back revision/env/vpcAccess, run a connectivity test from the app subnet to `10.128.0.2:3310`, then resume the queue |
+
+`config_ready` is not live proof. Record LIVE VERIFIED only after the A4 rollout,
+readback and a hosted clean/EICAR run.
+
+Rollback: pause the queue (uploads stay `scan_pending`, fail-closed), or roll
+traffic back to the previous prod build.
 
 ## Staging secrets / IAM
 

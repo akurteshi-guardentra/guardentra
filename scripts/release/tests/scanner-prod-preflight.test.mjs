@@ -1,14 +1,47 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { evaluateProductionScannerManifest } from '../scanner-prod-preflight.mjs';
+import { evaluateProductionScannerManifest, parseAppHostingEnv } from '../scanner-prod-preflight.mjs';
 
-test('current production manifest is safely disabled, not falsely live', () => {
-  const text = fs.readFileSync('apphosting.prod.yaml', 'utf8');
-  const result = evaluateProductionScannerManifest(text);
-  assert.equal(result.ok, true);
-  assert.equal(result.state, 'disabled');
-  assert.equal(result.liveProof, false);
+
+const PROD_FILES = ['apphosting.prod.yaml', 'apphosting.production.yaml'];
+
+// #73 C2: both production manifests carry the scanner block. config_ready is a static
+// result only; it is never live proof (that needs the owner-gated A4 rollout + readback).
+for (const file of PROD_FILES) {
+  test(`${file} is config_ready for the production scanner, not falsely live`, () => {
+    const text = fs.readFileSync(file, 'utf8');
+    const result = evaluateProductionScannerManifest(text);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.ok, true);
+    assert.equal(result.state, 'config_ready');
+    assert.equal(result.liveProof, false);
+
+    const env = parseAppHostingEnv(text);
+    assert.equal(env.get('CLAMAV_HOST').value, '10.128.0.2');
+    assert.equal(env.get('CLAMAV_PORT').value, '3310');
+    assert.equal(env.get('EVIDENCE_SCANNER_TASK_QUEUE').value, 'evidence-malware-scan');
+    assert.equal(env.get('EVIDENCE_SCANNER_TASK_LOCATION').value, 'us-central1');
+    assert.equal(
+      env.get('EVIDENCE_SCANNER_TASK_SERVICE_ACCOUNT').value,
+      'evidence-scan-task@guardentra-prod.iam.gserviceaccount.com',
+    );
+    assert.equal(
+      env.get('EVIDENCE_SCANNER_TASK_TARGET_URL').value,
+      'https://guardentra-prod--guardentra-prod.us-central1.hosted.app/api/internal/evidence-scan-task',
+    );
+  });
+}
+
+test('apphosting.prod.yaml and apphosting.production.yaml configure the same backend', () => {
+  // Header comments differ; everything from runConfig down must be identical.
+  const body = (file) => {
+    const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    const start = text.search(/^runConfig:|^env:/m);
+    assert.ok(start >= 0, `${file} has no runConfig/env section`);
+    return text.slice(start);
+  };
+  assert.equal(body('apphosting.prod.yaml'), body('apphosting.production.yaml'));
 });
 
 const ready = `
