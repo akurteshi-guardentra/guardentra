@@ -31,6 +31,12 @@ import {
   applyTierQuestionCap,
 } from '../lib/vendor/frameworkPacks';
 import { loadOrgFrameworkPackDefaults } from '../lib/vendor/orgFrameworkPacks';
+import {
+  US_BUYER_PACKS,
+  buyerPackForFrameworks,
+  buyerPackQuestionCount,
+  getBuyerPack,
+} from '../lib/vendor/buyerPacks';
 import { useOrgVendors } from '../lib/vendor/useOrgVendors';
 import { createLocalAssessment } from '../lib/vendor/localAssessmentStore';
 import {
@@ -59,7 +65,14 @@ export function AssessmentWizard() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const presetVendorId = params.get('vendorId') || '';
-  const presetFrameworks = parseFrameworksParam(params.get('frameworks'));
+  // ?pack=us_healthcare starts from a US buyer pack; an explicit ?frameworks= list wins.
+  const presetBuyerPack = getBuyerPack(params.get('pack'));
+  const explicitFrameworks = parseFrameworksParam(params.get('frameworks'));
+  const presetFrameworks = explicitFrameworks.length
+    ? explicitFrameworks
+    : presetBuyerPack
+      ? [...presetBuyerPack.frameworks]
+      : [];
   const presetTier = params.get('tier');
   const [packDefaults, setPackDefaults] = useState<Partial<Record<FrameworkId, string>>>({});
   const [activeTier, setActiveTier] = useState<string | null>(
@@ -588,6 +601,52 @@ export function AssessmentWizard() {
                       Select assessment packs. Guardentra removes duplicate questions automatically.
                     </p>
                   </div>
+                </div>
+
+                <div
+                  className="mt-4"
+                  role="group"
+                  aria-labelledby="us-buyer-packs-label"
+                  data-testid="us-buyer-packs"
+                >
+                  <p
+                    id="us-buyer-packs-label"
+                    className="text-xs font-semibold uppercase tracking-wide text-slate-400"
+                  >
+                    US buyer packs
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                    {US_BUYER_PACKS.map((pack) => {
+                      const active = buyerPackForFrameworks(frameworks)?.id === pack.id;
+                      return (
+                        <button
+                          key={pack.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setFrameworks([...pack.frameworks])}
+                          className={cn(
+                            'rounded-xl border p-3 text-left',
+                            active
+                              ? 'border-primary bg-primary/15'
+                              : 'border-white/10 bg-black/20 hover:bg-white/5'
+                          )}
+                        >
+                          <p className="flex items-center justify-between gap-2 font-medium text-white">
+                            {pack.name}
+                            {active ? <Check className="h-4 w-4 shrink-0" aria-hidden /> : null}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-400">{pack.description}</p>
+                          <p className="mt-2 text-xs text-primary-text">
+                            Up to {buyerPackQuestionCount(pack, packDefaults)} unique questions
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-xs text-slate-400">
+                    A buyer pack selects Guardentra-authored assessment packs for you. You can
+                    still add or remove packs below.
+                  </p>
                 </div>
 
                 <div className="mt-4 flex flex-wrap gap-1 border-b border-white/5 pb-px">

@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PublicPricing } from '../pages/PublicPricing';
-import { PLANS } from '../lib/plans';
+import { FREE_PLAN, PLANS } from '../lib/plans';
 import { UNSUPPORTED_AUTHORITY_CLAIM_RE } from '../lib/vendor/safePackWording';
 
 function renderPage() {
@@ -20,6 +20,10 @@ describe('public pricing page', () => {
   it('shows the monthly prices and plan limits without signing in', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Published prices');
+    const free = screen.getByTestId('pricing-free-plan');
+    expect(free).toHaveTextContent('$0');
+    expect(free).toHaveTextContent(`Up to ${FREE_PLAN.vendorCap} vendors`);
+    expect(screen.getByRole('link', { name: 'Start free' })).toHaveAttribute('href', '/login');
     expect(screen.getByText('$149')).toBeInTheDocument();
     expect(screen.getByText('$399')).toBeInTheDocument();
     expect(screen.getByText(`Up to ${PLANS.starter.vendorCap} vendors`)).toBeInTheDocument();

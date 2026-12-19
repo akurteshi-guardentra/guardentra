@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
-import { PLANS } from '../lib/plans';
+import { FREE_PLAN, PLANS } from '../lib/plans';
 import { PRICING_PLANS } from '../lib/pricingPlans';
 import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -106,7 +106,7 @@ export function Landing() {
             <p className="max-w-3xl mx-auto text-lg md:text-xl text-slate-300 mb-12 leading-relaxed">
               Built for US companies that need to review their vendors' security without an enterprise budget.
               Send a questionnaire, review the answers, and record a decision a person stands behind.
-              Plans from ${STARTER_PRICE} a month. {SAFE_PACK_BASELINE}
+              Free for up to {FREE_PLAN.vendorCap} vendors, then plans from ${STARTER_PRICE} a month. {SAFE_PACK_BASELINE}
             </p>
             <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
               <a
@@ -197,6 +197,7 @@ export function Landing() {
           <div className="mt-10 rounded-2xl border border-blue-500/20 bg-card/70 p-8 text-center">
             <h3 className="text-2xl font-bold tracking-tight">Published prices</h3>
             <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-300">
+              Free covers up to {FREE_PLAN.vendorCap} vendors.
               Starter is ${STARTER_PRICE} a month for up to {PLANS.starter.vendorCap} vendors and {PLANS.starter.seatCap} seats.
               Growth is ${GROWTH_PRICE} a month for up to {PLANS.growth.vendorCap} vendors and {PLANS.growth.seatCap} seats.
             </p>

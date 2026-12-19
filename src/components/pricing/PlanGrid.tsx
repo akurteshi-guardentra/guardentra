@@ -1,21 +1,46 @@
 import React from 'react';
 import { CheckCircle2, Sparkles } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../ui/card';
-import { PRICING_PLANS, formatPrice, type PricingPlan } from '../../lib/pricingPlans';
+import { FREE_PRICING_PLAN, PRICING_PLANS, formatPrice, type PricingPlan } from '../../lib/pricingPlans';
 
 /**
  * The plan cards, shared by the signed-in Pricing page and the public one.
- * Presentation only: the caller supplies each plan's button.
+ * Presentation only: the caller supplies each plan's button and what sits
+ * under the Free plan (a note when signed in, a sign-up link when not).
  */
 export function PlanGrid({
   isAnnual,
   renderAction,
+  freeAction,
 }: {
   isAnnual: boolean;
+  freeAction: React.ReactNode;
   renderAction: (plan: PricingPlan) => React.ReactNode;
 }) {
   return (
-    <div className="mt-12 grid gap-8 md:grid-cols-3">
+    <div className="mt-12 grid gap-8 md:grid-cols-2 xl:grid-cols-4">
+      <div className="relative" data-testid="pricing-free-plan">
+        <Card className="relative flex h-full flex-col overflow-hidden">
+          <CardHeader>
+            <CardTitle className="text-xl text-white">{FREE_PRICING_PLAN.name}</CardTitle>
+            <CardDescription className="min-h-10">{FREE_PRICING_PLAN.description}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1">
+            <div className="mb-6">
+              <span className="text-4xl font-bold text-white">$0</span>
+            </div>
+            <ul className="space-y-3">
+              {FREE_PRICING_PLAN.features.map((feature) => (
+                <li key={feature} className="flex items-start gap-3 text-sm text-slate-300">
+                  <CheckCircle2 className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+                  <span>{feature}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+          <CardFooter>{freeAction}</CardFooter>
+        </Card>
+      </div>
       {PRICING_PLANS.map((plan) => {
         const popular = 'popular' in plan && plan.popular;
         return (

@@ -1,4 +1,4 @@
-import { PLANS } from './plans';
+import { FREE_PLAN, PLANS } from './plans';
 
 // Caps/labels from src/lib/plans.ts (ARCHITECTURE_FOUNDATION.md §4).
 export const PRICING_PLANS = [
@@ -10,8 +10,8 @@ export const PRICING_PLANS = [
     features: [
       `Up to ${PLANS.starter.vendorCap} vendors`,
       `${PLANS.starter.seatCap} seats`,
-      'Vendor questionnaire portal',
-      'Audit Lab (1 assessment pack)',
+      'Everything in Free',
+      'Audit Lab',
       'Vendor register export (Markdown)',
     ],
     priceId: {
@@ -28,7 +28,8 @@ export const PRICING_PLANS = [
     features: [
       `Up to ${PLANS.growth.vendorCap} vendors`,
       `${PLANS.growth.seatCap} seats`,
-      'Multi-pack questionnaires + bulk CSV',
+      'Everything in Starter',
+      'Bulk vendor import (CSV)',
     ],
     priceId: {
       monthly: import.meta.env.VITE_STRIPE_PRICE_GROWTH_MONTHLY || '',
@@ -53,6 +54,19 @@ export const PRICING_PLANS = [
     },
   },
 ];
+
+// Free plan: no payment, plan limits only (src/lib/plans.ts FREE_PLAN).
+export const FREE_PRICING_PLAN = {
+  name: FREE_PLAN.name,
+  description: 'Run your first vendor reviews. No card, no time limit.',
+  features: [
+    `Up to ${FREE_PLAN.vendorCap} vendors`,
+    `${PLANS.starter.seatCap} seats`,
+    'Every assessment pack (SOC 2, NIST CSF 2.0, HIPAA, PCI DSS 4.0 and more)',
+    'Vendor questionnaire portal',
+    'PDF vendor assessment report',
+  ],
+};
 
 export function formatPrice(value: number | 'Custom'): string {
   return typeof value === 'number' ? value.toLocaleString('en-US') : value;

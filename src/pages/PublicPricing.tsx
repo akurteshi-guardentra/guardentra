@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { PlanGrid } from '../components/pricing/PlanGrid';
 import { PublicFooter, PublicHeader } from '../components/public/PublicChrome';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
+import { FREE_PLAN } from '../lib/plans';
 import { usePageTitle } from '../lib/pageTitle';
 
 const START_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Start a Guardentra plan')}`;
@@ -13,7 +14,8 @@ const ACTION_CLASS =
 
 /**
  * Pricing for visitors who are not signed in. Static: no sign-in state and no
- * checkout. Plans start by email until online checkout is switched on.
+ * checkout. Free starts with sign-up; paid plans start by email until online
+ * checkout is switched on.
  */
 export function PublicPricing() {
   usePageTitle('Pricing');
@@ -22,12 +24,12 @@ export function PublicPricing() {
   return (
     <div className="min-h-screen bg-background text-white selection:bg-blue-500/30">
       <PublicHeader />
-      <main className="container mx-auto max-w-5xl px-6 pb-24 pt-10 md:pt-16">
+      <main className="container mx-auto max-w-7xl px-6 pb-24 pt-10 md:pt-16">
         <div className="space-y-4 text-center">
           <h1 className="font-display text-4xl font-bold tracking-tight md:text-5xl">Published prices. No sales call to see them.</h1>
           <p className="mx-auto max-w-2xl text-lg leading-relaxed text-slate-300">
-            Flat monthly plans in US dollars for vendor security reviews. Every plan includes the vendor
-            questionnaire portal and a recorded decision for each review.
+            Start free with up to {FREE_PLAN.vendorCap} vendors, then flat monthly plans in US dollars. Every plan includes the
+            vendor questionnaire portal and a recorded decision for each review.
           </p>
           <div className="flex items-center justify-center gap-3 pt-4">
             <span className={`text-sm ${!isAnnual ? 'text-white' : 'text-slate-400'}`}>Monthly</span>
@@ -52,6 +54,11 @@ export function PublicPricing() {
 
         <PlanGrid
           isAnnual={isAnnual}
+          freeAction={
+            <Link to="/login" className={`${ACTION_CLASS} border border-white/10 bg-white/5 hover:bg-white/10`}>
+              Start free
+            </Link>
+          }
           renderAction={(plan) =>
             plan.id === 'gov' ? (
               <a href={SALES_MAILTO} className={`${ACTION_CLASS} border border-white/10 bg-white/5 hover:bg-white/10`}>

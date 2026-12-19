@@ -5,10 +5,11 @@ import { doc, getDoc } from 'firebase/firestore';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { useAuth } from '../lib/AuthContext';
 import { db } from '../firebase';
-import { DEFAULT_SEAT_CAP, DEFAULT_VENDOR_CAP, getPlan } from '../lib/plans';
+import { DEFAULT_SEAT_CAP, vendorEntitlementFromOrgData } from '../lib/plans';
 
 type OrgPlanSnap = {
   planId?: string;
+  createdAt?: string;
   vendorCount?: number;
   vendorCap?: number;
   seatCount?: number;
@@ -41,9 +42,10 @@ export function PlanUsageCard() {
     };
   }, [orgId]);
 
-  const plan = getPlan(org?.planId);
+  // Free plan or the stored plan: same rule the server applies when adding a vendor.
+  const plan = vendorEntitlementFromOrgData(org);
   const vendorCount = typeof org?.vendorCount === 'number' ? org.vendorCount : 0;
-  const vendorCap = typeof org?.vendorCap === 'number' ? org.vendorCap : DEFAULT_VENDOR_CAP;
+  const vendorCap = plan.vendorCap;
   const seatCount = typeof org?.seatCount === 'number' ? org.seatCount : 1;
   const seatCap = typeof org?.seatCap === 'number' ? org.seatCap : DEFAULT_SEAT_CAP;
   const vendorsNear = vendorCount >= Math.max(1, vendorCap - 2);
@@ -80,6 +82,12 @@ export function PlanUsageCard() {
                 </span>
               ) : null}
             </div>
+            {plan.free ? (
+              <p className="text-sm text-slate-300" data-testid="free-plan-note">
+                No payment needed. The Free plan covers {vendorCap} vendors and {seatCap} seats,
+                with every assessment pack and the PDF report included.
+              </p>
+            ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <Meter
                 label="Vendors"

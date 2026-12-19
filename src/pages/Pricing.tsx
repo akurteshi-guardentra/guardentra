@@ -54,7 +54,7 @@ export function Pricing() {
   };
 
   return (
-    <div className="relative mx-auto h-full max-w-5xl space-y-8">
+    <div className="relative mx-auto h-full max-w-7xl space-y-8">
       {error && (
         <div className="fixed top-24 right-6 z-50 p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold shadow-2xl backdrop-blur-md flex items-center gap-2 max-w-sm">
           <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
@@ -98,6 +98,11 @@ export function Pricing() {
 
       <PlanGrid
         isAnnual={isAnnual}
+        freeAction={
+          <p className="w-full rounded-md border border-white/10 bg-white/5 px-4 py-2 text-center text-sm text-slate-200">
+            {hasActiveSubscription ? 'Included in every plan' : 'Every new workspace starts here'}
+          </p>
+        }
         renderAction={(plan) => {
           const priceId = isAnnual ? plan.priceId.annually : plan.priceId.monthly;
           const checkoutDisabled = plan.id !== 'gov' && hasActiveSubscription;
