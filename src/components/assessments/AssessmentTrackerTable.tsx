@@ -257,6 +257,7 @@ export function AssessmentTrackerTable({
                   )}
                   <span className="tabular-nums">{progressOf(a)}% answered</span>
                   <span className="whitespace-nowrap">Due {dueLabel(a)}</span>
+                  {(a.sentAt || a.completedAt) && <span className="whitespace-nowrap">{lifecycleDatesLabel(a)}</span>}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -285,7 +286,13 @@ export function AssessmentTrackerTable({
                       className="h-11 border-white/10 px-3"
                       disabled={reminderState[a.id] === 'sending' || isLocalAssessment(a)}
                       onClick={() => void onSendReminder(a)}
-                      aria-label={`Send reminder to ${a.vendorName || 'vendor'}`}
+                      aria-label={
+                        reminderState[a.id] === 'sent'
+                          ? `Reminder sent to ${a.vendorName || 'vendor'}`
+                          : reminderState[a.id] === 'error'
+                            ? `Could not send reminder to ${a.vendorName || 'vendor'}. Try again`
+                            : `Send reminder to ${a.vendorName || 'vendor'}`
+                      }
                     >
                       {reminderState[a.id] === 'sending' ? (
                         <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />

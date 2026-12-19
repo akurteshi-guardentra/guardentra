@@ -248,7 +248,7 @@ export function Dashboard() {
                 </ul>
                 {stats.attention.length > ATTENTION_LIMIT && (
                   <Link to="/assessments" className="mt-3 inline-block text-sm text-primary-text hover:underline">
-                    See all {stats.attention.length} in Assessments
+                    Open Assessments to see the rest
                   </Link>
                 )}
               </>

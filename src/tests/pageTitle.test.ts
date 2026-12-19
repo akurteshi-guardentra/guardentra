@@ -9,9 +9,10 @@ describe('page titles', () => {
     expect(new Set(titles).size).toBe(paths.length);
   });
 
-  it('matches nested routes by the longest prefix', () => {
+  it('matches exact routes only, so unknown addresses keep the default title', () => {
     expect(titleForPath('/assessments/triage')).toBe('Risk triage');
-    expect(titleForPath('/assessments/abc')).toBe('Assessments');
+    expect(titleForPath('/assessments/abc')).toBeNull();
+    expect(titleForPath('/settings/')).toBe('Settings');
     expect(titleForPath('/vendors/v1/impact')).toBe('Impact assessment');
     expect(titleForPath('/vendorsX')).toBeNull();
   });

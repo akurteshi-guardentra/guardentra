@@ -3,8 +3,8 @@ import { useEffect } from 'react';
 export const APP_TITLE = 'Guardentra';
 const DEFAULT_TITLE = 'Guardentra | Third-Party Risk Assessments';
 
-/** Longest prefix wins. Signed-in routes only; public pages set their own title. */
-const ROUTE_TITLES: [prefix: string, title: string][] = [
+/** Exact routes only, so an unknown address under a known one is not titled as that page. Public pages set their own title. */
+const ROUTE_TITLES: [path: string, title: string][] = [
   ['/assessments/triage', 'Risk triage'],
   ['/assessments/new', 'New assessment'],
   ['/assessments', 'Assessments'],
@@ -20,7 +20,8 @@ export function titleForPath(pathname: string): string | null {
   // Hidden module route: keep the default title.
   if (pathname === '/vendors/legacy' || pathname.startsWith('/vendors/legacy/')) return null;
   if (/^\/vendors\/[^/]+\/impact\/?$/.test(pathname)) return 'Impact assessment';
-  const hit = ROUTE_TITLES.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  const hit = ROUTE_TITLES.find(([route]) => path === route);
   return hit ? hit[1] : null;
 }
 

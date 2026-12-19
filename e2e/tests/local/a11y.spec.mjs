@@ -80,6 +80,9 @@ test('A2 signed-in pages have no serious accessibility violations and distinct t
   // An unknown address says so instead of silently showing the dashboard.
   await page.goto('/no-such-page');
   await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  await page.goto('/settings/no-such-page');
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  await expect(page).not.toHaveTitle(/Settings/);
   await expectAccessible(page, 'page not found');
 
   await page.goto('/vendors');
@@ -147,7 +150,12 @@ test('A4 phone Assessments shows cards and does not scroll sideways', async ({ b
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.waitForTimeout(800);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    // Page content scrolls inside <main>, so measure it as well as the document.
+    const overflow = await page.evaluate(() => {
+      const doc = document.documentElement;
+      const main = document.querySelector('main');
+      return Math.max(doc.scrollWidth - doc.clientWidth, main ? main.scrollWidth - main.clientWidth : 0);
+    });
     expect(overflow, `${path} sideways overflow in px`).toBeLessThanOrEqual(1);
   }
   await page.goto('/assessments');

@@ -32,6 +32,27 @@ describe('dashboard "needs your attention" list', () => {
     expect(items).toEqual([]);
   });
 
+  it('lists a past-due assessment that was never started, as the tracker does', () => {
+    const items = deriveAttentionItems(
+      [{ id: 'unsent', status: 'Not Started', vendorId: 'v1', vendorName: 'Acme', dueDate: '2026-12-01' }],
+      TODAY,
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'overdue' });
+    expect(items[0].detail).toContain('not started');
+  });
+
+  it('does not call a remediation follow-up ready for review', () => {
+    const items = deriveAttentionItems(
+      [
+        { id: 'fix', status: 'Under Review', decisionOutcome: 'remediate', vendorId: 'v1', vendorName: 'Acme', dueDate: '2026-12-01' },
+        { id: 'new', status: 'Under Review', vendorId: 'v2', vendorName: 'Borealis' },
+      ],
+      TODAY,
+    );
+    expect(items.map((i) => i.id)).toEqual(['new']);
+  });
+
   it('is safe with missing or odd fields and encodes the vendor id', () => {
     const items = deriveAttentionItems(
       [
