@@ -42,7 +42,7 @@ export const PRICING_PLANS = [
     description: PLANS.gov.description,
     price: { monthly: 'Custom' as const, annual: 'Custom' as const },
     features: [
-      'Higher/unlimited vendors',
+      'Higher vendor limits',
       'SSO / SAML (planned)',
       'Dedicated staging environment (planned)',
       'BAA / DPA process (planned)',
