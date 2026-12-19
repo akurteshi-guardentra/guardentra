@@ -31,6 +31,7 @@ export const signInWithGoogle = async () => {
         await bootstrapUserProfile(user.uid, {
           email: user.email,
           displayName: user.displayName || 'New User',
+          emailVerified: user.emailVerified,
         });
       } catch (e: any) {
         if (e.code === 'permission-denied') {
@@ -65,8 +66,22 @@ export const signUpWithEmail = async (email: string, password: string, name: str
     // Joins an existing org if there's a pending invite for this email, otherwise
     // creates a new org — atomically either way (see orgBootstrap.ts).
     try {
-      await bootstrapUserProfile(user.uid, { email: user.email, displayName: name });
+      await bootstrapUserProfile(user.uid, {
+        email: user.email,
+        displayName: name,
+        emailVerified: user.emailVerified,
+      });
     } catch (e: any) {
+      if (e?.code === 'invite-email-unverified') {
+        // Invited teammate: they join after verifying, so the verification email
+        // must still go out. The app shows the "verify to join" panel meanwhile.
+        try {
+          await sendEmailVerification(user);
+        } catch (sendErr) {
+          console.warn('Could not send verification email', sendErr);
+        }
+        return user;
+      }
       if (e.code === 'permission-denied') {
         handleFirestoreError(e, OperationType.WRITE, 'organizations+users/' + user.uid);
       }
