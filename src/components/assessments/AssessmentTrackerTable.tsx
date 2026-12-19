@@ -1,5 +1,7 @@
+import { SELECT_CLASS } from '../ui/select';
 import React from 'react';
 import { assessmentDueDay } from '../../lib/vendor/dueDate';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { Link } from 'react-router-dom';
 import {
   Plus,
@@ -15,6 +17,7 @@ import {
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
+import { assessmentStatusClasses } from '../../lib/vendor/risk';
 import { cn } from '../../lib/utils';
 import {
   deriveStatusFromAssessments,
@@ -23,8 +26,6 @@ import {
 import { FRAMEWORK_CATALOG } from '../../lib/vendor/constants';
 import { hasEmptyQuestionSnapshot } from '../../lib/vendor/emptyAssessmentRecovery';
 
-const SELECT_CLASS =
-  'h-9 rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-white [&>option]:bg-slate-950 [&>option]:text-white';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -115,7 +116,7 @@ function AssessmentEmptyState({
         <p className="mb-4 text-sm text-slate-400">
           {hasAnyAssessments
             ? 'No assessments match this filter.'
-            : 'No assessments yet. Start with FastTrack triage to pick scope, then send the questionnaire.'}
+            : 'No assessments yet. Start with risk triage to pick the scope, then send the questionnaire.'}
         </p>
         <Button className="bg-primary text-white hover:bg-primary/90" onClick={onCreateNew}>
           <Plus className="mr-2 h-4 w-4" />
@@ -161,6 +162,8 @@ export function AssessmentTrackerTable({
   onReview,
   onCreateNew,
 }: AssessmentTrackerTableProps) {
+  // One layout at a time: a card list on phones, the table from the md breakpoint up.
+  const isPhone = useMediaQuery('(max-width: 767px)');
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-white/5 p-4">
@@ -196,26 +199,139 @@ export function AssessmentTrackerTable({
         </span>
       </div>
 
-      <div className="max-h-[min(70vh,40rem)] overflow-auto">
+      {isPhone ? (
+        <ul className="divide-y divide-white/5" aria-label="Assessments" data-testid="assessment-cards">
+          {loading && (
+            <li className="px-4 py-10 text-center text-slate-400">
+              <Loader2 className="mx-auto mb-2 h-6 w-6 animate-spin" aria-hidden="true" />
+              Loading assessments…
+            </li>
+          )}
+          {!loading && filtered.length === 0 && (
+            <li className="px-4 py-10 text-center">
+              <p className="mb-4 text-sm text-slate-400">
+                {assessmentsCount > 0
+                  ? 'No assessments match this filter.'
+                  : 'No assessments yet. Start with risk triage to pick the scope, then send the questionnaire.'}
+              </p>
+              <Button className="bg-primary text-white hover:bg-primary/90" onClick={onCreateNew}>
+                <Plus className="mr-2 h-4 w-4" />
+                New assessment
+              </Button>
+            </li>
+          )}
+          {!loading &&
+            filtered.map((a) => (
+              <li key={a.id} className="space-y-3 px-4 py-4">
+                <div className="min-w-0">
+                  <Link
+                    to={`/vendors/${a.vendorId}/impact`}
+                    className="block break-words text-base font-medium text-slate-100 hover:text-primary-text hover:underline"
+                  >
+                    {a.vendorName || 'Vendor'}
+                  </Link>
+                  <p className="mt-0.5 break-words text-sm text-slate-400">{frameworkLabel(a)}</p>
+                  {hasEmptyQuestionSnapshot(a) && a.status !== 'Completed' && (
+                    <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-amber-300">
+                      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                      Empty questionnaire
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-400">
+                  <span
+                    className={cn(
+                      'inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                      assessmentStatusClasses(rowStatus(a))
+                    )}
+                  >
+                    <span className="sr-only">Assessment status: </span>
+                    {rowStatus(a)}
+                  </span>
+                  {decisionLabel(a) && (
+                    <span className={cn('font-medium', decisionLabel(a)!.className)}>
+                      <span className="sr-only">Decision: </span>
+                      {decisionLabel(a)!.label}
+                    </span>
+                  )}
+                  <span className="tabular-nums">{progressOf(a)}% answered</span>
+                  <span className="whitespace-nowrap">Due {dueLabel(a)}</span>
+                  {(a.sentAt || a.completedAt) && <span className="whitespace-nowrap">{lifecycleDatesLabel(a)}</span>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    className="h-11 bg-primary px-4 text-white hover:bg-primary/90"
+                    onClick={() => void onReview(a)}
+                  >
+                    <ClipboardCheck className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    Review
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-11 border-white/10 px-3"
+                    disabled={isLocalAssessment(a)}
+                    onClick={() => void onOpenPortalLink(a)}
+                    aria-label={`Open vendor portal for ${a.vendorName || 'vendor'} in a new tab`}
+                  >
+                    <ExternalLink className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    Portal
+                  </Button>
+                  {a.status !== 'Completed' && a.status !== 'Under Review' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-11 border-white/10 px-3"
+                      disabled={reminderState[a.id] === 'sending' || isLocalAssessment(a)}
+                      onClick={() => void onSendReminder(a)}
+                      aria-label={
+                        reminderState[a.id] === 'sent'
+                          ? `Reminder sent to ${a.vendorName || 'vendor'}`
+                          : reminderState[a.id] === 'error'
+                            ? `Could not send reminder to ${a.vendorName || 'vendor'}. Try again`
+                            : `Send reminder to ${a.vendorName || 'vendor'}`
+                      }
+                    >
+                      {reminderState[a.id] === 'sending' ? (
+                        <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : reminderState[a.id] === 'sent' ? (
+                        <CheckCircle2 className="mr-1.5 h-4 w-4 text-emerald-400" aria-hidden="true" />
+                      ) : (
+                        <Mail className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                      )}
+                      {reminderState[a.id] === 'sent'
+                        ? 'Reminder sent'
+                        : reminderState[a.id] === 'error'
+                          ? 'Could not send'
+                          : 'Remind'}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+        </ul>
+      ) : (
+      <div className="relative max-h-[min(70vh,40rem)] overflow-auto">
         <table className="w-full text-left text-sm text-slate-200">
-          <thead className="sticky top-0 z-10 border-b border-white/5 bg-slate-950">
+          <thead className="sticky top-0 z-10 border-b border-white/5 bg-background">
             <tr>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Vendor
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Framework
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Status
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Progress
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Due / Timeline
               </th>
-              <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-400">
                 Actions
               </th>
             </tr>
@@ -251,14 +367,14 @@ export function AssessmentTrackerTable({
                       <div className="min-w-0">
                         <Link
                           to={`/vendors/${a.vendorId}/impact`}
-                          className="block truncate text-sm font-medium text-slate-100 hover:text-primary hover:underline"
+                          className="block truncate text-sm font-medium text-slate-100 hover:text-primary-text hover:underline"
                           title={a.vendorName || 'Vendor'}
                         >
                           {a.vendorName || 'Vendor'}
                         </Link>
                         <p className="text-xs text-slate-500">Linked vendor</p>
                         {hasEmptyQuestionSnapshot(a) && a.status !== 'Completed' && (
-                          <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+                          <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-amber-300">
                             <AlertTriangle className="h-3 w-3" />
                             Empty questionnaire
                           </p>
@@ -269,7 +385,7 @@ export function AssessmentTrackerTable({
                   <td className="px-4 py-3">
                     <Badge
                       variant="outline"
-                      className="border-indigo-500/20 font-mono text-[10px] uppercase tracking-tighter text-indigo-400"
+                      className="border-blue-500/25 text-xs font-medium text-blue-300"
                     >
                       {frameworkLabel(a)}
                     </Badge>
@@ -277,31 +393,21 @@ export function AssessmentTrackerTable({
                   <td className="px-4 py-3">
                     <span
                       className={cn(
-                        'rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider',
-                        rowStatus(a) === 'Sent'
-                          ? 'bg-amber-500/10 text-amber-400'
-                          : rowStatus(a) === 'In Progress'
-                            ? 'bg-blue-500/10 text-blue-400'
-                            : rowStatus(a) === 'Under Review'
-                              ? 'bg-indigo-500/10 text-indigo-400'
-                              : rowStatus(a) === 'Completed'
-                                ? 'bg-emerald-500/10 text-emerald-400'
-                                : rowStatus(a) === 'Overdue'
-                                  ? 'bg-rose-500/10 text-rose-400'
-                                  : rowStatus(a) === 'Due Soon'
-                                    ? 'bg-orange-500/10 text-orange-400'
-                                    : 'bg-slate-500/10 text-slate-400'
+                        'inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                        assessmentStatusClasses(rowStatus(a))
                       )}
                     >
+                      <span className="sr-only">Assessment status: </span>
                       {rowStatus(a)}
                     </span>
                     {decisionLabel(a) && (
                       <p
                         className={cn(
-                          'mt-1 text-[10px] font-semibold uppercase tracking-wide',
+                          'mt-1 text-xs font-medium',
                           decisionLabel(a)!.className
                         )}
                       >
+                        <span className="sr-only">Decision: </span>
                         {decisionLabel(a)!.label}
                       </p>
                     )}
@@ -311,14 +417,14 @@ export function AssessmentTrackerTable({
                       <div className="h-1.5 max-w-[60px] flex-1 overflow-hidden rounded-full bg-white/5">
                         <div className="h-full bg-primary" style={{ width: `${progressOf(a)}%` }} />
                       </div>
-                      <span className="font-mono text-xs tabular-nums text-slate-500">
+                      <span className="text-xs tabular-nums text-slate-400">
                         {progressOf(a)}%
                       </span>
                     </div>
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                    <div className="italic">Due {dueLabel(a)}</div>
-                    <div className="mt-0.5 text-[10px] not-italic text-slate-600">
+                  <td className="px-4 py-3 text-xs text-slate-400">
+                    <div className="whitespace-nowrap">Due {dueLabel(a)}</div>
+                    <div className="mt-0.5 text-xs text-slate-400">
                       {lifecycleDatesLabel(a)}
                     </div>
                   </td>
@@ -331,7 +437,7 @@ export function AssessmentTrackerTable({
                           'h-8 w-8 p-0 transition-colors',
                           isLocalAssessment(a)
                             ? 'cursor-not-allowed text-slate-600'
-                            : 'text-slate-400 hover:text-primary'
+                            : 'text-slate-400 hover:text-primary-text'
                         )}
                         disabled={isLocalAssessment(a)}
                         onClick={() => void onOpenPortalLink(a)}
@@ -340,8 +446,9 @@ export function AssessmentTrackerTable({
                             ? 'Portal link available after cloud sync'
                             : 'Open Vendor Portal in new tab'
                         }
+                        aria-label={`Open vendor portal for ${a.vendorName || 'vendor'} in a new tab`}
                       >
-                        <ExternalLink className="h-4 w-4" />
+                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
                       </Button>
                       {a.status !== 'Completed' && a.status !== 'Under Review' && (
                         <Button
@@ -353,7 +460,7 @@ export function AssessmentTrackerTable({
                               ? 'text-emerald-400'
                               : reminderState[a.id] === 'error' || isLocalAssessment(a)
                                 ? 'text-rose-400/70'
-                                : 'text-slate-400 hover:text-primary'
+                                : 'text-slate-400 hover:text-primary-text'
                           )}
                           disabled={reminderState[a.id] === 'sending' || isLocalAssessment(a)}
                           onClick={() => void onSendReminder(a)}
@@ -366,6 +473,7 @@ export function AssessmentTrackerTable({
                                   ? 'Could not send — check vendor has a contact email'
                                   : 'Send Reminder'
                           }
+                          aria-label={`Send reminder to ${a.vendorName || 'vendor'}`}
                         >
                           {reminderState[a.id] === 'sending' ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
@@ -394,6 +502,7 @@ export function AssessmentTrackerTable({
           </tbody>
         </table>
       </div>
+      )}
     </>
   );
 }

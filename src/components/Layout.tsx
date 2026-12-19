@@ -22,6 +22,7 @@ import { useAuth } from '../lib/AuthContext';
 import { logOut } from '../lib/firebase-utils';
 import { VerificationBanner } from './VerificationBanner';
 import { UserGuide } from './UserGuide';
+import { titleForPath, usePageTitle } from '../lib/pageTitle';
 import { BackButton } from './BackButton';
 import { AICopilotPanel } from './AICopilotPanel';
 import { FEATURES, isFeatureEnabled, type FeatureKey } from '../lib/featureFlags';
@@ -41,6 +42,7 @@ function initialsOf(name: string): string {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
+  usePageTitle(titleForPath(location.pathname));
   // Primary nav destinations — Back is for nested flows (impact, triage, wizard), not these hubs.
   const PRIMARY_NAV_PATHS = new Set([
     '/dashboard',
@@ -66,6 +68,43 @@ export function Layout({ children }: { children: React.ReactNode }) {
       return () => clearTimeout(timer);
     }
   }, []);
+
+  // Escape closes the mobile navigation drawer (WCAG 2.2: dismissible overlay).
+  React.useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sidebarOpen]);
+
+  // Below the lg breakpoint the sidebar is an off-canvas drawer. While it is
+  // closed its links must not be reachable by keyboard or screen reader, and
+  // while it is open the page behind it must not be (WCAG 2.4.3 / 4.1.2).
+  const [isDesktop, setIsDesktop] = React.useState(
+    () => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1024px)').matches
+  );
+  React.useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => {
+      setIsDesktop(mq.matches);
+      if (mq.matches) setSidebarOpen(false);
+    };
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const drawerOpen = sidebarOpen && !isDesktop;
+  const menuButtonRef = React.useRef<HTMLButtonElement>(null);
+  const closeButtonRef = React.useRef<HTMLButtonElement>(null);
+  const wasDrawerOpen = React.useRef(false);
+  React.useEffect(() => {
+    if (drawerOpen) closeButtonRef.current?.focus();
+    else if (wasDrawerOpen.current) menuButtonRef.current?.focus();
+    wasDrawerOpen.current = drawerOpen;
+  }, [drawerOpen]);
 
   const navGroups = [
     {
@@ -110,35 +149,39 @@ export function Layout({ children }: { children: React.ReactNode }) {
           sidebarOpen ? 'block' : 'hidden'
         )}
         onClick={() => setSidebarOpen(false)}
+        aria-hidden="true"
       />
 
       <div
+        inert={!isDesktop && !sidebarOpen}
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col border-r border-white/10 text-slate-300 glass-panel transition-transform duration-300 ease-in-out lg:static lg:block lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-50 flex h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-background text-slate-300 transition-transform duration-300 ease-in-out lg:sticky lg:top-0 lg:z-0 lg:translate-x-0 lg:bg-card/60',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
         <div className="flex h-16 shrink-0 items-center border-b border-white/5 px-6">
-          <div className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-primary/50 border-glow bg-primary/20">
-            <Shield className="h-5 w-5 text-primary" />
+          <div className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-primary/40 bg-primary/15">
+            <Shield className="h-5 w-5 text-primary-text" aria-hidden="true" />
           </div>
-          <span className="ml-3 font-display text-xl font-bold tracking-tight text-white text-glow">
+          <span className="ml-3 font-display text-xl font-bold tracking-tight text-white">
             Guardentra
           </span>
           <Button
             variant="ghost"
             size="icon"
             className="ml-auto text-slate-400 hover:text-white lg:hidden"
+            ref={closeButtonRef}
             onClick={() => setSidebarOpen(false)}
+            aria-label="Close navigation"
           >
             <X className="h-5 w-5" />
           </Button>
         </div>
 
-        <nav className="custom-scrollbar flex-1 space-y-8 overflow-y-auto px-4 py-6">
+        <nav aria-label="Main navigation" className="custom-scrollbar flex-1 space-y-8 overflow-y-auto px-4 py-6">
           {navGroups.map((group) => (
             <div key={group.label} className="space-y-1">
-              <h3 className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-600">
+              <h3 className="mb-2 px-3 text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
                 {group.label}
               </h3>
               {group.items.map((item) => {
@@ -148,17 +191,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <Link
                     key={item.href}
                     to={item.href}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => setSidebarOpen(false)}
                     className={cn(
                       'group flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200',
                       isActive
-                        ? 'border border-primary/30 bg-primary/15 text-white shadow-[0_0_15px_rgba(var(--primary-rgb),0.1)]'
-                        : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                        ? 'border border-primary/40 bg-primary/15 text-white'
+                        : 'border border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
                     )}
                   >
                     <item.icon
                       className={cn(
                         'mr-3 h-4 w-4 flex-shrink-0 transition-colors',
-                        isActive ? 'text-primary' : 'text-slate-500 group-hover:text-slate-300'
+                        isActive ? 'text-primary-text' : 'text-slate-400 group-hover:text-slate-200'
                       )}
                     />
                     {item.name}
@@ -174,16 +219,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
             {FEATURES.aiCopilot && (
               <Button
                 onClick={() => setIsCopilotOpen(true)}
-                className="h-9 w-full cursor-pointer select-none justify-start border-none border-glow bg-indigo-600 text-xs text-white hover:bg-indigo-500"
+                className="h-9 w-full cursor-pointer select-none justify-start border-none border-glow bg-blue-600 text-xs text-white hover:bg-blue-500"
               >
-                <Sparkles className="mr-2 h-4 w-4 text-indigo-200" />
+                <Sparkles className="mr-2 h-4 w-4 text-blue-200" />
                 AI Trust Copilot
               </Button>
             )}
             {FEATURES.voiceStudio && (
               <Link
                 to="/ai-assistant"
-                className="mt-1 block text-center text-[10px] font-bold uppercase tracking-widest text-indigo-400 hover:text-indigo-300"
+                className="mt-1 block text-center text-xs font-bold uppercase tracking-widest text-blue-400 hover:text-blue-300"
               >
                 Open Voice Studio ➜
               </Link>
@@ -192,15 +237,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
       </div>
 
-      <div className="relative z-10 flex flex-1 flex-col overflow-hidden">
-        <header className="flex h-16 shrink-0 items-center gap-x-4 border-b border-white/5 bg-slate-900/60 px-4 shadow-lg sm:gap-x-6 sm:px-6 lg:px-8">
+      <div inert={drawerOpen} className="relative z-10 flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-x-4 border-b border-white/5 bg-background/90 px-4 backdrop-blur sm:gap-x-6 sm:px-6 lg:px-8">
           <Button
             variant="ghost"
             size="icon"
+            ref={menuButtonRef}
             className="-m-2.5 p-2.5 text-slate-400 lg:hidden"
             onClick={() => setSidebarOpen(true)}
+            aria-expanded={drawerOpen}
           >
-            <span className="sr-only">Open sidebar</span>
+            <span className="sr-only">Open navigation</span>
             <Menu className="h-6 w-6" aria-hidden="true" />
           </Button>
           <div className="flex flex-1 items-center justify-end gap-x-4 self-stretch lg:gap-x-6">
@@ -209,17 +256,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 variant="ghost"
                 size="icon"
                 onClick={() => setIsUserGuideOpen(true)}
-                className="h-8 w-8 text-slate-400 transition-colors hover:text-primary"
+                className="h-8 w-8 text-slate-400 transition-colors hover:text-primary-text"
+                aria-label="Open quick guide"
+                title="Quick guide"
               >
-                <HelpCircle className="h-5 w-5" />
+                <HelpCircle className="h-5 w-5" aria-hidden="true" />
               </Button>
               <div className="flex items-center gap-x-3">
                 <div className="mr-2 hidden flex-col items-end sm:flex">
                   <span className="text-sm font-medium text-white">
                     {profile?.displayName || user?.displayName || 'Analyst'}
                   </span>
-                  <span className="font-mono text-xs text-slate-400">
-                    {profile?.role?.toUpperCase() || 'CISO'}
+                  <span className="text-xs capitalize text-slate-400">
+                    {profile?.role || 'CISO'}
                   </span>
                 </div>
                 <div className="h-8 w-8 rounded-full bg-gradient-to-tr from-primary to-blue-500 p-[1px]">
@@ -241,10 +290,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 </div>
                 <button
                   onClick={() => void logOut('/')}
-                  className="ml-2 p-2 text-slate-400 transition-colors hover:text-rose-400"
+                  className="ml-2 rounded-md p-2 text-slate-400 transition-colors hover:text-rose-300"
                   title="Log out"
+                  aria-label="Log out"
                 >
-                  <LogOut className="h-5 w-5" />
+                  <LogOut className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
             </div>

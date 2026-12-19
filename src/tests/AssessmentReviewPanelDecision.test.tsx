@@ -96,3 +96,15 @@ describe('AssessmentReviewPanel decision area', () => {
     expect(screen.getByText('Decision Terminal')).toBeTruthy();
   });
 });
+
+describe('AssessmentReviewPanel accessibility (R2 polish)', () => {
+  it('is a labelled modal dialog with a named close button and outcome state', () => {
+    renderPanel({});
+    expect(screen.getByRole('dialog', { name: 'Acme' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Close review' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reject' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Approve' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByLabelText('Notes (optional)')).toBeTruthy();
+    expect(screen.getByText(/not a decision/i)).toBeTruthy();
+  });
+});

@@ -3,7 +3,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
 import { VENDOR_CATEGORIES, RISK_LEVELS } from '../../lib/vendor/constants';
-import { SELECT_CLASS } from './AddVendorDialog';
+import { SELECT_CLASS } from '../ui/select';
 
 type VendorsFiltersBarProps = {
   search: string;
@@ -105,7 +105,7 @@ export function VendorsFiltersBar({
           variant="outline"
           className={cn(
             'shrink-0 border-white/10 text-slate-300',
-            showMoreFilters && 'border-primary/40 bg-primary/10 text-primary'
+            showMoreFilters && 'border-primary/40 bg-primary/10 text-primary-text'
           )}
           onClick={() => setShowMoreFilters((v) => !v)}
         >

@@ -42,6 +42,23 @@ describe('isChunkLoadError', () => {
     expect(isChunkLoadError(new SyntaxError("Unexpected token '<'"))).toBe(true);
   });
 
+  it('treats a script file that arrived cut off as a stale chunk (staging, 19 Dec 2026)', () => {
+    for (const msg of [
+      'Unexpected end of input', // Chrome
+      'Invalid or unexpected token', // Chrome, cut inside a string
+      'Unexpected end of script', // Safari
+      'Unexpected EOF', // Safari
+      'expected expression, got end of script', // Firefox
+      'unterminated string literal', // Firefox
+      'Unterminated template literal', // Chrome, cut inside a template
+      'unterminated regular expression literal', // Firefox
+    ]) {
+      expect(isChunkLoadError(new SyntaxError(msg)), msg).toBe(true);
+      // Only as a SyntaxError: the same words in another error are not a module parse failure.
+      expect(isChunkLoadError(new Error(msg)), `Error: ${msg}`).toBe(false);
+    }
+  });
+
   it('does not treat JSON or regex syntax errors as stale chunks', () => {
     expect(isChunkLoadError(new SyntaxError('Unexpected token \'<\', "<!doctype "... is not valid JSON'))).toBe(false);
     expect(isChunkLoadError(new SyntaxError('Unexpected end of JSON input'))).toBe(false);
@@ -49,7 +66,13 @@ describe('isChunkLoadError', () => {
     expect(isChunkLoadError(new SyntaxError('Unexpected token < in JSON at position 0'))).toBe(false);
     expect(isChunkLoadError(new SyntaxError("JSON Parse error: Unrecognized token '<'"))).toBe(false);
     expect(isChunkLoadError(new SyntaxError('JSON.parse: unexpected character at line 1 column 1 of the JSON data'))).toBe(false);
-    // Only HTML-looking module bodies, not any parse error (e.g. eval of bad code).
+    // Cut-off JSON (an API response) is never a stale chunk.
+    expect(isChunkLoadError(new SyntaxError('JSON Parse error: Unexpected EOF'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('JSON.parse: unexpected end of data at line 1 column 1 of the JSON data'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('JSON Parse error: Unterminated string'))).toBe(false);
+    // A DOMException SyntaxError (invalid selector) is an app bug, not a load failure.
+    expect(isChunkLoadError({ name: 'SyntaxError', message: "Failed to execute 'querySelector' on 'Document': 'a[' is not a valid selector." })).toBe(false);
+    // Only HTML-looking or cut-off module bodies, not any parse error (e.g. eval of bad code).
     expect(isChunkLoadError(new SyntaxError("Unexpected token '}'"))).toBe(false);
     // Generic sentences are not module link errors.
     expect(isChunkLoadError(new Error('Vendor import not found'))).toBe(false);
@@ -116,6 +139,19 @@ describe('reloadOnceForChunkError', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('still reloads once for a route that fails while a chunk warm-up is pending', () => {
+    // boot-recovery.js is muted during warm-ups (routePreload.ts); the boundary path is not.
+    const w = window as Window & { __guardentraWarmups?: number };
+    w.__guardentraWarmups = 2;
+    try {
+      const err = new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js');
+      expect(reloadOnceForChunkError(err)).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      delete w.__guardentraWarmups;
+    }
+  });
+
   it('does not reload for other errors', () => {
     expect(reloadOnceForChunkError(new Error('boom'))).toBe(false);
     expect(reload).not.toHaveBeenCalled();
@@ -157,6 +193,46 @@ describe('public/boot-recovery.js', () => {
     expect(boot).toBeLessThan(app);
     expect(src).not.toMatch(/\bon(click|error|load)\s*=/);
     expect(src).not.toMatch(/\beval\(/);
+  });
+
+  it('does not reload or show a notice when a font preload fails', () => {
+    const { reload, fire } = load();
+    const font = document.createElement('link');
+    font.rel = 'preload';
+    font.setAttribute('as', 'font');
+    font.href = 'https://app.example/assets/inter-latin-wght-normal-abc.woff2';
+    fire('error', { target: font });
+    expect(reload).not.toHaveBeenCalled();
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  it('still reloads when a stylesheet or modulepreload link under /assets fails', () => {
+    for (const rel of ['stylesheet', 'modulepreload']) {
+      const { reload, fire } = load();
+      const link = document.createElement('link');
+      link.rel = rel;
+      link.href = 'https://app.example/assets/index-abc.css';
+      fire('error', { target: link });
+      expect(reload).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('ignores load failures while the app is only warming up chunks, and acts again afterwards', () => {
+    const { reload, fire, fakeWindow, store } = load();
+    const failure = { payload: new TypeError('Failed to fetch dynamically imported module: /assets/Login-abc.js') };
+    const link = document.createElement('link');
+    link.rel = 'modulepreload';
+    link.href = 'https://app.example/assets/Login-abc.js';
+    fakeWindow.__guardentraWarmups = 2;
+    fire('vite:preloadError', failure);
+    fire('error', { target: link });
+    expect(reload).not.toHaveBeenCalled();
+    // The one automatic reload was not spent.
+    expect(store.getItem('guardentra_chunk_reload_at')).toBeNull();
+    expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+    fakeWindow.__guardentraWarmups = 0;
+    fire('vite:preloadError', failure);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('reloads once when a hashed /assets script fails, then shows a manual Reload notice', () => {
@@ -259,11 +335,90 @@ describe('public/boot-recovery.js', () => {
       'Missing Firebase Web API key',
       "Unexpected token '<'",
       'Unexpected end of JSON input',
+      'Unexpected end of input',
+      'Invalid or unexpected token',
+      'Unexpected end of script',
+      'Unexpected EOF',
+      'expected expression, got end of script',
+      'unterminated string literal',
+      "Unexpected token '}'",
+      'Invalid regular expression: /(/: Unterminated group',
+      'JSON Parse error: Unexpected EOF',
+      'JSON.parse: unexpected end of data at line 1 column 1 of the JSON data',
     ]) {
       for (const e of [new TypeError(msg), new SyntaxError(msg)]) {
         expect(api.isChunkLoadError(e), `${e.name}: ${msg}`).toBe(isChunkLoadError(e));
       }
     }
+  });
+
+  it('replaces the cached /assets copies before the automatic reload (cut-off file kept as immutable)', async () => {
+    const { fakeWindow, reload, fire } = load();
+    const fetched: Array<{ url: string; cache?: string }> = [];
+    fakeWindow.performance = {
+      getEntriesByType: () => [
+        { name: 'https://app.example/assets/Layout-abc.js' },
+        { name: 'https://app.example/assets/Layout-abc.js' }, // duplicate
+        { name: 'https://app.example/assets/index-abc.css' },
+        { name: 'https://app.example/api/health' }, // not an asset
+        { name: 'https://cdn.example/assets/other.js' }, // other origin
+        { name: 'https://app.example/assets/logo.png' }, // not a script or stylesheet
+      ],
+    };
+    fakeWindow.setTimeout = vi.fn();
+    fakeWindow.fetch = vi.fn((url: string, init?: { cache?: string }) => {
+      fetched.push({ url, cache: init?.cache });
+      return Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(1)) });
+    });
+    fire('unhandledrejection', { reason: new SyntaxError('Unexpected end of input') });
+    // The reload waits for the fresh copies.
+    expect(reload).not.toHaveBeenCalled();
+    expect(fetched).toEqual([
+      { url: '/assets/Layout-abc.js', cache: 'reload' },
+      { url: '/assets/index-abc.css', cache: 'reload' },
+    ]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts one refresh only, however often Reload is asked for, and reloads plainly without fetch', () => {
+    const page = load();
+    const api = page.fakeWindow.__guardentraBootRecovery as { reloadFresh: () => void };
+    page.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
+    page.fakeWindow.setTimeout = vi.fn();
+    page.fakeWindow.fetch = vi.fn(() => new Promise(() => {}));
+    api.reloadFresh();
+    api.reloadFresh();
+    api.reloadFresh();
+    expect(page.fakeWindow.fetch).toHaveBeenCalledTimes(1);
+    expect(page.reload).not.toHaveBeenCalled();
+
+    // No fetch available (very old browser): a plain reload, at once.
+    const plain = load();
+    (plain.fakeWindow.__guardentraBootRecovery as { reloadFresh: () => void }).reloadFresh();
+    expect(plain.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('still reloads when a fresh copy cannot be fetched, and when the fetches hang', async () => {
+    const failing = load();
+    failing.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
+    failing.fakeWindow.setTimeout = vi.fn();
+    failing.fakeWindow.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+    failing.fire('unhandledrejection', { reason: new SyntaxError('Unexpected end of input') });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(failing.reload).toHaveBeenCalledTimes(1);
+
+    const hanging = load();
+    let onTimeout: (() => void) | undefined;
+    hanging.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
+    hanging.fakeWindow.setTimeout = vi.fn((fn: () => void) => { onTimeout = fn; });
+    hanging.fakeWindow.fetch = vi.fn(() => new Promise(() => {}));
+    hanging.fire('unhandledrejection', { reason: new SyntaxError('Unexpected end of input') });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hanging.reload).not.toHaveBeenCalled();
+    onTimeout?.();
+    onTimeout?.();
+    expect(hanging.reload).toHaveBeenCalledTimes(1);
   });
 
   it('ignores errors from non-asset resources (images, third-party scripts)', () => {

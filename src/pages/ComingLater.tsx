@@ -15,8 +15,8 @@ export function ComingLater() {
       </div>
       <h1 className="font-display text-2xl font-bold text-white">Coming later</h1>
       <p className="text-sm text-slate-400">
-        <span className="font-mono text-slate-300">{label}</span> is frozen while we finish the Vendor
-        TPRM spine (directory → assessment wizard → portal). It will return behind a feature flag.
+        <span className="font-mono text-slate-300">{label}</span> is not available yet. We are
+        focusing on vendors, assessments and the vendor portal first.
       </p>
       <div className="flex flex-wrap justify-center gap-2 pt-2">
         <Link

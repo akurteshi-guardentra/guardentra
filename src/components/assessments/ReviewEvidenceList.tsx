@@ -46,11 +46,11 @@ export function ReviewEvidenceList({
             className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-300"
           >
             <span className="inline-flex min-w-0 items-center gap-2">
-              <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <FileText className="h-3.5 w-3.5 shrink-0 text-primary-text" />
               <span className="truncate">{f.fileName || 'Unnamed file'}</span>
               <span
                 className={cn(
-                  'shrink-0 text-[10px] uppercase tracking-wide',
+                  'shrink-0 text-xs uppercase tracking-wide',
                   clean ? 'text-emerald-400' : blocked ? 'text-rose-400' : 'text-slate-500'
                 )}
               >
@@ -60,7 +60,7 @@ export function ReviewEvidenceList({
             {allowDownload && clean && f.storagePath && (
               <button
                 type="button"
-                className="inline-flex shrink-0 items-center gap-1 text-primary hover:underline"
+                className="inline-flex shrink-0 items-center gap-1 text-primary-text hover:underline"
                 onClick={() => {
                   setError('');
                   void fetchOrgEvidenceDownloadUrl({ assessmentId, storagePath: f.storagePath! })

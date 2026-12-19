@@ -459,6 +459,52 @@ async function main() {
     await assertFails(getDoc(doc(db, 'audit_material_intents/server-event')));
   });
 
+  console.log('\nAI evidence review records are server-only (#335):');
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'assessment_ai_reviews/asm-ai-review'), {
+      organizationId: ORG,
+      assessmentId: 'asm-ai-review',
+      reviewId: 'rev-1',
+      findings: [],
+    });
+    await setDoc(doc(ctx.firestore(), 'assessment_ai_reviews/asm-ai-review/versions/rev-0'), {
+      organizationId: ORG,
+      assessmentId: 'asm-ai-review',
+      reviewId: 'rev-0',
+      findings: [],
+    });
+  });
+  const aiReviewPortalDb = testEnv
+    .authenticatedContext('portal-ai-review', { portalAssessmentId: 'asm-ai-review' })
+    .firestore();
+  for (const [who, fs] of [
+    ['org admin', db],
+    ['vendor portal session', aiReviewPortalDb],
+    ['signed-out visitor', testEnv.unauthenticatedContext().firestore()],
+  ]) {
+    await check(`${who} CANNOT read an AI review`, () =>
+      assertFails(getDoc(doc(fs, 'assessment_ai_reviews/asm-ai-review'))),
+    );
+    await check(`${who} CANNOT read an archived AI review`, () =>
+      assertFails(getDoc(doc(fs, 'assessment_ai_reviews/asm-ai-review/versions/rev-0'))),
+    );
+    await check(`${who} CANNOT write an AI review or mark a finding accepted`, () =>
+      assertFails(
+        setDoc(
+          doc(fs, 'assessment_ai_reviews/asm-ai-review'),
+          { organizationId: ORG, findings: [{ id: 'f1', decision: { decision: 'accepted' } }] },
+          { merge: true },
+        ),
+      ),
+    );
+    await check(`${who} CANNOT create an AI review for another assessment`, () =>
+      assertFails(
+        setDoc(doc(fs, 'assessment_ai_reviews/forged'), { organizationId: ORG, findings: [] }),
+      ),
+    );
+  }
+
   console.log('\nP0-1 portal assessment lock (issue #10):');
 
   const ASSESS = 'asm-portal-p0';
@@ -868,6 +914,16 @@ async function main() {
         }),
       ),
     );
+    for (const [field, value] of [
+      ['vendorName', 'Renamed Co'],
+      ['frameworkName', 'Other Framework'],
+      ['dueAt', '2027-01-01T00:00:00.000Z'],
+      ['dueDate', '2027-01-01'],
+    ]) {
+      await check(`org member CANNOT change ${field} after ${outcome}`, () =>
+        assertFails(updateDoc(doc(db, 'assessments', id), { [field]: value })),
+      );
+    }
     await check(`org member CANNOT correction-reopen a ${outcome} assessment`, () =>
       assertFails(
         updateDoc(doc(db, 'assessments', id), {
@@ -919,6 +975,13 @@ async function main() {
         correctionReopenedAt: '2026-08-21T09:00:00.000Z',
         correctionReopenedBy: 'admin@example.com',
         correctionReason: 'Follow-up evidence',
+      }),
+    ),
+  );
+  await check('org member CAN change dueAt after a nonterminal remediate decision', () =>
+    assertSucceeds(
+      updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
+        dueAt: '2027-01-01T00:00:00.000Z',
       }),
     ),
   );
@@ -1859,6 +1922,111 @@ async function main() {
   }).firestore();
   await check('legacy projected portal CAN still save its allowed answer fields', () =>
     assertSucceeds(updateDoc(doc(legacyEditable, 'assessments/legacy-editable'), { answers: { q1: 'Yes' } })),
+  );
+
+  console.log('\nRequester branding is frozen after create (Dec 9 scan finding):');
+
+  const BRANDING = {
+    requesterOrgName: 'Acme Cybersec',
+    requesterLogoUrl: 'https://cdn.example.com/acme-logo.png',
+  };
+  const brandingBase = {
+    organizationId: ORG,
+    vendorId: 'v1',
+    vendorName: 'Branding Co',
+    answers: { q1: 'Yes' },
+    comments: {},
+    evidenceByQuestion: {},
+  };
+  const brandingStates = {
+    'Draft (Not Started, pre-send)': { status: 'Not Started', portalOpen: false },
+    Sent: {
+      status: 'Sent',
+      portalOpen: true,
+      versionLocked: true,
+      questions: [{ id: 'q1', question: 'Do you encrypt data at rest?' }],
+      sentAt: '2026-08-01T00:00:00.000Z',
+    },
+    'approved Completed': {
+      status: 'Completed',
+      portalOpen: false,
+      versionLocked: true,
+      questions: [{ id: 'q1', question: 'Do you encrypt data at rest?' }],
+      sentAt: '2026-08-01T00:00:00.000Z',
+      decisionOutcome: 'approved',
+      decidedAt: '2026-08-20T12:00:00.000Z',
+      decidedBy: 'member-1',
+    },
+  };
+  const roles = { member: memberDb, admin: db };
+
+  for (const [label, state] of Object.entries(brandingStates)) {
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const brandedId = `asm-branding-${slug}`;
+    const unbrandedId = `asm-branding-none-${slug}`;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `assessments/${brandedId}`), { ...brandingBase, ...state, ...BRANDING });
+      await setDoc(doc(ctx.firestore(), `assessments/${unbrandedId}`), { ...brandingBase, ...state });
+    });
+
+    for (const [role, roleDb] of Object.entries(roles)) {
+      await check(`${role} CANNOT change requesterOrgName on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), { requesterOrgName: 'Forged Bank' })),
+      );
+      await check(`${role} CANNOT change requesterLogoUrl on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), {
+          requesterLogoUrl: 'https://attacker.example/logo.png',
+        })),
+      );
+      await check(`${role} CANNOT delete requesterOrgName on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), { requesterOrgName: deleteField() })),
+      );
+      await check(`${role} CANNOT delete requesterLogoUrl on ${label}`, () =>
+        assertFails(updateDoc(doc(roleDb, 'assessments', brandedId), { requesterLogoUrl: deleteField() })),
+      );
+    }
+
+    await check(`member CANNOT add requester branding where none exists on ${label}`, () =>
+      assertFails(updateDoc(doc(memberDb, 'assessments', unbrandedId), { ...BRANDING })),
+    );
+    // After a terminal decision the assessment identity is frozen too (#302), so there
+    // only a save that leaves branding (and identity) unchanged may succeed.
+    const terminal = Boolean(state.decisionOutcome) && state.decisionOutcome !== 'remediate';
+    if (terminal) {
+      await check(`member CANNOT edit vendorName on ${label} (identity frozen, #302)`, () =>
+        assertFails(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
+      );
+      await check(`member CAN save with requester branding unchanged on ${label}`, () =>
+        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { ...BRANDING })),
+      );
+    } else {
+      await check(`member CAN still edit vendorName on ${label}`, () =>
+        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
+      );
+      await check(`member CAN save with requester branding unchanged on ${label}`, () =>
+        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), {
+          vendorName: `Saved ${label}`,
+          ...BRANDING,
+        })),
+      );
+    }
+  }
+
+  const brandingPortalId = 'asm-branding-sent';
+  const brandingPortal = testEnv
+    .authenticatedContext('portal-branding', { portalAssessmentId: brandingPortalId })
+    .firestore();
+  await check('portal session CANNOT change requester branding', () =>
+    assertFails(updateDoc(doc(brandingPortal, 'assessments', brandingPortalId), {
+      requesterOrgName: 'Forged Bank',
+      requesterLogoUrl: 'https://attacker.example/logo.png',
+    })),
+  );
+  await check('member still CANNOT change organizations name', () =>
+    assertFails(updateDoc(doc(memberDb, 'organizations', ORG), { name: 'Forged Bank' })),
+  );
+  await check('member still CANNOT change organizations logoUrl', () =>
+    assertFails(updateDoc(doc(memberDb, 'organizations', ORG), { logoUrl: 'https://attacker.example/logo.png' })),
   );
 
   console.log('\nNo-upload launch switch (system/uploads, Dec 13 launch checklist):');

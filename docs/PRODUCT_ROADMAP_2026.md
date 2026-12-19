@@ -1,5 +1,7 @@
 # Guardentra — Product Roadmap & Sprint Backlog (2026)
 
+> **Historical (July 2026).** Sprints 0–8 shipped in code; Sprint 9 is design only. Phase 2 audit and region features are built but off in production. The current plan and dates live in `docs/KNOWN_ISSUES.md` and the release issue #124.
+
 Companion doc to `docs/PRODUCT_FOCUS.md`, `docs/ARCHITECTURE_FOUNDATION.md`, and `docs/CYNOMI_GAP_NOTES.md`. Those docs lock scope to the Vendor TPRM spine and sketch a phased plan (DB → Auth → Billing → competitive polish). This doc **validates that plan against the actual codebase** (not just the mockups), adds a competitive/AI-differentiation brainstorm and an architectural stability audit those docs don't cover, and turns everything into a sprint-by-sprint backlog.
 
 Source mockups referenced below: `/vendors` directory, Assessment Wizard (steps 1–3), and the vendor-facing Secure Vendor Portal — the same three screens `PRODUCT_FOCUS.md` calls "mockups 1→3."

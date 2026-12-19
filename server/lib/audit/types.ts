@@ -16,6 +16,8 @@ export type AuditEventType =
   | 'assessment.submitted'
   | 'exception.reviewed'
   | 'decision.finalized'
+  | 'ai_review.generated'
+  | 'ai_review.finding_decided'
   | 'report.exported'
   | 'audit.chain_verified'
   | 'audit.chain_verification_failed';

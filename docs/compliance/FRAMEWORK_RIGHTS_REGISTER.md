@@ -23,7 +23,7 @@ Evidence register for provenance and rights **states** of shipped framework-labe
 
 | State | Meaning in this register |
 |---|---|
-| `verified-owned` | Documented GuardEntra ownership attestation or equivalent counsel-approved record **in the approved evidence chain** |
+| `verified-owned` | Documented Guardentra ownership attestation or equivalent counsel-approved record **in the approved evidence chain** |
 | `public-source-derived` | Cited public source + documented derivation path in repo or linked owner record |
 | `licensed` | Executed publisher/license agreement referenced with locator |
 | `permission-pending` | Documented request to publisher/counsel; decision not recorded |
@@ -103,7 +103,7 @@ The table below is the uniform rights profile for all 54 rows. Fourteen keys hav
 | Field | Evidence |
 |---|---|
 | Author/source | Evolved in-repo: `c178137` → `57750d8` → `db30a76` (Atdhe Kurteshi; early commits co-authored with Cursor). Comment: "Real, framework-tagged control bank." **No external paste attribution.** |
-| Wording class | **unknown** (likely GuardEntra-authored plain English; not verified) |
+| Wording class | **unknown** (likely Guardentra-authored plain English; not verified) |
 | Cited source | None |
 | Mapping | Manual `frameworks[]` tags in `questionBank.ts`; cross-framework dedup by shared `controlKey` |
 | Commercial use | Included in subscription SKUs listing framework packs (`Pricing.tsx`) |
@@ -189,7 +189,7 @@ Publication class uses default `featureFlags.ts` reachability at baseline SHA (`
 | C-019 | `src/lib/vendor/frameworkPacks.ts` L121–123 | authenticated-active | “PCI DSS v4.0 questionnaire pack.” | PCI DSS 4.0 | unknown | Pack label | #26 wording |
 | C-020 | `src/lib/vendor/frameworkPacks.ts` L130–132 | authenticated-active | “CIS Controls questionnaire pack.” | CIS Controls | unknown | Pack label | #26 wording |
 | C-021 | `src/lib/vendor/constants.ts` L5–47; `AssessmentWizard.tsx` | authenticated-active | Catalog names/descriptions + per-framework question counts | NIST CSF, SOC 2, ISO 27001, HIPAA, PCI DSS 4.0, CIS Controls | unknown | Wizard tabs Recommended / Industry / All | #26 wording |
-| C-022 | `src/pages/AssessmentWizard.tsx` L564–565 | authenticated-active | “Select frameworks. GuardEntra removes duplicate questions automatically.” | (multi-framework) | unknown | Dedup claim | #26 wording |
+| C-022 | `src/pages/AssessmentWizard.tsx` L564–565 | authenticated-active | “Select frameworks. Guardentra removes duplicate questions automatically.” | (multi-framework) | unknown | Dedup claim | #26 wording |
 | C-023 | `src/pages/AssessmentWizard.tsx` L647–652 | authenticated-active | “Smart dedupe across frameworks” + unique vs source counts | selected frameworks | unknown | Coverage arithmetic | #26 wording |
 | C-023b | `src/pages/AssessmentWizard.tsx` L189 | authenticated-active | “Pick at least one standard framework.” | (generic) | unknown | Implies catalog items are “standard” | #26 wording |
 | C-024 | `src/pages/AssessmentWizard.tsx` L370 | authenticated-active | Invite email: “security assessment (${frameworkName})” | as selected | unknown | Stored as `frameworkName` / `frameworks[]` | #26 wording |

@@ -14,6 +14,14 @@ import {
 import { requireClaimedInviteSeat } from '../middleware/requireClaimedInviteSeat.ts';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth';
+import {
+  handleAiReviewDecision,
+  handleAiReviewGenerate,
+  handleAiReviewGet,
+  liveAiReviewStore,
+  type AiReviewDeps,
+} from '../lib/aiEvidenceReview';
+import { evidenceReviewConfig } from '../lib/aiEvidenceReviewSchema';
 
 const router = Router();
 
@@ -1263,8 +1271,8 @@ router.post('/analyze-emails', async (req, res) => {
 });
 
 /**
- * Evidence-assisted answer proposals for Vendor Portal.
- * Returns suggested Yes/No/Partially/N/A with a citation; vendor must Accept/Edit/Reject.
+ * Evidence-assisted answer suggestions for the vendor portal.
+ * Uses the same model fallback chain as /generate. The vendor must Accept/Edit/Reject.
  */
 router.post('/propose-answers', async (req, res) => {
   const { questions, evidenceFileNames, vendorName, assessmentId: rawAssessmentId } = req.body || {};
@@ -1338,9 +1346,8 @@ Propose answers ONLY when evidence filenames make a Yes/compliant answer plausib
 Return JSON { "proposals": [ { "questionId", "proposedAnswer", "citation", "confidence" (0-1), "sourceFileName" } ] }.
 proposedAnswer must be one of each question's options. citation must mention a file name and brief reason.`;
 
-    const response = await generateGemini({
-      model: 'gemini-2.0-flash',
-      contents: prompt,
+    const response = await generateWithModelFallback({
+      prompt,
       config: { responseMimeType: 'application/json' },
     });
     try {
@@ -1357,5 +1364,41 @@ proposedAnswer must be one of each question's options. citation must mention a f
     return sendMock(res, { proposals: mockProposals });
   }
 });
+
+/**
+ * AI evidence review on the live assessment review screen (#335).
+ *
+ * The handlers read the assessment themselves and check organization membership;
+ * nothing the model reads comes from the request body. Generation shares the
+ * per-organization budget with POST /generate (#291). Reading the stored review
+ * and deciding a finding make no model call, so they only pass the per-user limiter
+ * above. The response schema keeps the model to findings with citations; the server
+ * still checks every quote against the stored answers before anything is saved.
+ */
+function adminDbForAiReview() {
+  if (getApps().length === 0) ensureAdmin();
+  return getAdminDb();
+}
+
+const aiReviewDeps: AiReviewDeps = {
+  ...liveAiReviewStore(adminDbForAiReview),
+  aiAvailable: () => Boolean(hasAIApi),
+  async generate(prompt) {
+    const result = await generateWithModelFallback({ prompt, config: evidenceReviewConfig() });
+    return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
+  },
+  sendUpstreamError: (res, err) => {
+    console.warn('[ai] evidence review failed:', err);
+    return sendAIError(res, err);
+  },
+};
+
+router.get('/assessment-review', (req, res) => handleAiReviewGet(req, res, aiReviewDeps));
+router.post('/assessment-review', resolveGenerateOrganization, aiGenerateOrgLimit, (req, res) =>
+  handleAiReviewGenerate(req, res, aiReviewDeps),
+);
+router.post('/assessment-review-decision', (req, res) =>
+  handleAiReviewDecision(req, res, aiReviewDeps),
+);
 
 export default router;

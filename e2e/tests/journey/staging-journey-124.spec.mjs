@@ -11,6 +11,7 @@ import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
+import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -85,7 +86,7 @@ async function describeStep2(page, totalVendors) {
   try {
     const headings = await page.locator('h1, h2').allInnerTexts();
     // Fixed UI labels only; anything else (for example a greeting with a name) prints as <other>.
-    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load|GuardEntra failed to load)$/;
+    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load|GuardEntra failed to load|Guardentra failed to load)$/;
     parts.push(`headings=${JSON.stringify(headings.slice(0, 5).map((h) => (known.test(h.trim()) ? h.trim() : '<other>')))}`);
   } catch {
     parts.push('headings=unreadable');
@@ -136,6 +137,8 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   let vendorContext;
   let reloginContext;
   let aborted = false;
+  let createdVendorName = '';
+  let reloginPage;
   try {
     ({ expectedSha } = assertJourneyRun({
       target: process.env.E2E_TARGET,
@@ -177,6 +180,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if (/does not provide an export named|ambiguous indirect export|Importing binding name|import not found/i.test(t)) return 'export-mismatch';
       if (/MIME type/i.test(t)) return 'mime';
       if (/dynamically imported module|Importing a module script failed/i.test(t)) return 'dynamic-import';
+      if (/Unexpected end of (?:input|script)|Unexpected EOF|got end of script|Invalid or unexpected token|unterminated (?:string|template|regular expression) literal/i.test(t) && !/JSON/i.test(t)) return 'cut-off-script';
       if (/Unexpected token/i.test(t) && !/JSON/i.test(t)) return 'unexpected-token';
       if (/Failed to load resource/i.test(t)) return 'resource';
       if (/JSON/i.test(t)) return 'json';
@@ -251,6 +255,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       'no organization notice': await page.getByText(/no organization/i).count(),
       'hosted load failure': await page.getByText(/Unable to load vendors from the cloud/).count(),
     };
+    // Evidence that the automatic recovery ran (fixed labels only); the checks below decide PASS.
+    const claimNow = await page.evaluate(() => { try { return sessionStorage.getItem('guardentra_chunk_reload_at'); } catch { return null; } }).catch(() => 'unreadable');
+    if (claimNow !== 'unreadable' && claimNow !== claimBefore) {
+      console.log(`STEP 2 note: automatic reload claimed during step 2; kinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} navigations=${step2Signals.navigations || 0}`);
+    }
     const problems = Object.keys(notHosted).filter((key) => notHosted[key] > 0);
     if (problems.length === 0) {
       mark('2', 'PASS');
@@ -265,6 +274,16 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       ? actionsRun.join('-')
       : new Date().toISOString().replace(/[^0-9]/g, '');
     const vendorName = `E2E Journey ${stamp}`;
+    // Earlier runs (before the journey tidied up after itself, or runs that failed part-way)
+    // can leave the register full. Archive a bounded number of them first.
+    const tidied = await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
+    // Housekeeping must not decide step 3: if it left the register unusable, load it once more.
+    const vendorsHeading = page.getByRole('heading', { name: 'Vendors', exact: true });
+    // After unfinished housekeeping, start step 3 from a freshly loaded register (no open row
+    // menu, banner or filter left behind).
+    if (!tidied || !(await vendorsHeading.isVisible().catch(() => false))) await page.goto('/vendors');
+    await vendorsHeading.waitFor({ timeout: 45_000 });
+    await expect(page.getByText('Total Vendors', { exact: true }).locator('xpath=following-sibling::p[1]')).toHaveText(/^\d+$/, { timeout: 30_000 });
     await page.getByRole('button', { name: 'Add vendor' }).click();
     const form = page.locator('form').filter({ hasText: 'Add Vendor' });
     await form.locator('input[name="name"]').fill(vendorName);
@@ -276,6 +295,8 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     ]);
     const vendor = await vendorCreated.json().catch(() => ({}));
     if (!vendorCreated.ok() || !vendor.vendorId) mark('3', 'FAIL');
+    // Reached only when the vendor exists (mark FAIL throws).
+    createdVendorName = vendorName;
     await expect(form).toBeHidden({ timeout: 30_000 });
     mark('3', 'PASS');
 
@@ -411,7 +432,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await page.getByTitle('Log out').click();
     await page.waitForURL((url) => !/^\/(dashboard|assessments)/.test(url.pathname), { timeout: 30_000 });
     reloginContext = await browser.newContext({ baseURL: target.baseURL });
-    const reloginPage = await reloginContext.newPage();
+    reloginPage = await reloginContext.newPage();
     await signIn(reloginPage);
     await openReview(reloginPage, vendorName);
     await expectRecordedDecision(reloginPage, dueDate);
@@ -428,6 +449,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     aborted = true;
     if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
   } finally {
+    // Archive this run's own vendor so repeated runs do not fill the plan vendor limit.
+    // After a failed run the assessment may still be open; the server then keeps the vendor.
+    // Step 15 signs the first page out; by then the re-login page is the signed-in admin.
+    if (createdVendorName) {
+      await tidyJourneyVendors(reloginPage ?? page, target.baseURL, 'own vendor', { exactName: createdVendorName, max: 1, budgetMs: 60_000 });
+    }
     try {
       await vendorContext?.close();
     } catch {

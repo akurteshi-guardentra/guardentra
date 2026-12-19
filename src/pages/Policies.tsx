@@ -172,7 +172,7 @@ export function Policies() {
           <h1 className="text-2xl font-bold text-white tracking-tight font-display">Policies</h1>
           <div className="flex gap-2">
             <Link to="/policies/draftsman">
-              <Button size="sm" variant="outline" className="h-8 border-primary/30 text-primary hover:bg-primary/10">
+              <Button size="sm" variant="outline" className="h-8 border-primary/30 text-primary-text hover:bg-primary/10">
                 <Zap className="h-4 w-4 mr-2" />
                 AI Draft
               </Button>
@@ -196,7 +196,7 @@ export function Policies() {
         <div className="flex-1 overflow-y-auto space-y-2 pr-2 custom-scrollbar">
           {isLoading ? (
             <div className="flex justify-center py-8">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <Loader2 className="h-6 w-6 animate-spin text-primary-text" />
             </div>
           ) : filteredPolicies.length === 0 ? (
             <div className="text-center py-8 text-slate-500 text-sm">
@@ -222,7 +222,7 @@ export function Policies() {
                     policy.status === 'Draft' ? "bg-amber-500" : "bg-slate-500"
                   )} />
                 </div>
-                <h3 className="text-sm font-bold text-white line-clamp-1 group-hover:text-primary transition-colors">
+                <h3 className="text-sm font-bold text-white line-clamp-1 group-hover:text-primary-text transition-colors">
                   {policy.title}
                 </h3>
                 <div className="flex items-center gap-2 mt-2 text-[10px] text-slate-500 font-mono">
@@ -315,7 +315,7 @@ export function Policies() {
               <p className="max-w-xs">Select a policy from the sidebar to view its content or generate a new one using AI.</p>
               <Button 
                 variant="outline" 
-                className="mt-6 border-primary/30 text-primary hover:bg-primary/10"
+                className="mt-6 border-primary/30 text-primary-text hover:bg-primary/10"
                 onClick={() => setShowCreateModal(true)}
               >
                 <Sparkles className="h-4 w-4 mr-2" />
@@ -336,7 +336,7 @@ export function Policies() {
           >
             <div className="flex items-center gap-3 mb-6">
               <div className="p-2 rounded-lg bg-primary/20 border border-primary/30">
-                <Sparkles className="h-6 w-6 text-primary" />
+                <Sparkles className="h-6 w-6 text-primary-text" />
               </div>
               <h2 className="text-2xl font-bold text-white">AI Policy Generator</h2>
             </div>

@@ -82,7 +82,7 @@ export function AuditSpineCard() {
       );
       if (res.status === 503) {
         setTone('warn');
-        setMessage('Audit spine disabled — export unavailable.');
+        setMessage('The audit trail is not enabled, so export is unavailable.');
         return;
       }
       if (!res.ok) {
@@ -112,8 +112,8 @@ export function AuditSpineCard() {
     <Card className="border-white/10 bg-slate-900/50 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="flex items-center gap-2 text-lg">
-          <ShieldCheck className="h-5 w-5 text-primary" />
-          Audit spine
+          <ShieldCheck className="h-5 w-5 text-primary-text" />
+          Audit trail
         </CardTitle>
         <CardDescription>
           Check that this organization&apos;s tamper-evident audit trail is intact, and export it

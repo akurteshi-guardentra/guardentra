@@ -27,6 +27,17 @@ including backtick template literals, and strips a trailing `\r\n`. A bare `guar
 `guardentra-7f582` string is not a failure: the source names both on purpose. See `lib/bundle.mjs`
 and its unit tests (`npm run test:unit`).
 
+## Page speed
+
+- `perf/lighthouse-check.mjs` loads the home and sign-in pages as a throttled phone and as a desktop
+  (Lighthouse, median of 3) and compares them with `perf/budgets.json`. GET only, no sign-in.
+  On every PR it runs against the build served on the runner and fails over budget (`.github/workflows/perf.yml`).
+  After a release it runs against the released site and reports only (`perf` job in `post-release-qa.yml`).
+  `perf/` is its own package (`cd perf && npm ci`), so Lighthouse is not installed in the jobs that hold staging credentials.
+- `scripts/load-test.mjs` is a small bounded load check: at most 5 users, 60 s and 10 requests/s, redirects not followed.
+  **Staging or loopback only.** Production is refused in code (`lib/perfBudget.mjs`), whatever is passed.
+- The signed-in regression prints how long each page took until its heading was visible (record only).
+
 ## When it runs
 
 - **After every staging promote**: `promote-staging` in `ci.yml` pushes `deploy/staging`, which starts

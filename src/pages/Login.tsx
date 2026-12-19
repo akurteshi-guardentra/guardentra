@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
 import { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } from '../lib/firebase-utils';
@@ -8,7 +8,10 @@ import { ProfileLoadErrorPanel } from '../components/ProfileLoadErrorPanel';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Shield, Loader2, Mail, Lock, User, AlertCircle } from 'lucide-react';
+import { usePageTitle } from '../lib/pageTitle';
+
 export function Login() {
+  usePageTitle('Sign in');
   const { user, profile, loading: authLoading, profileError } = useAuth();
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
@@ -28,7 +31,7 @@ export function Login() {
   if (authLoading || (user && !profile)) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center">
-        <Loader2 className="h-8 w-8 text-indigo-500 animate-spin" />
+        <Loader2 className="h-8 w-8 text-blue-500 animate-spin" />
       </div>
     );
   }
@@ -150,17 +153,17 @@ export function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 relative overflow-hidden">
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-indigo-900/20 rounded-full blur-[120px] pointer-events-none" />
+    <main className="min-h-screen bg-background flex flex-col items-center justify-center p-4 relative overflow-hidden">
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-blue-900/20 rounded-full blur-[120px] pointer-events-none" />
 
-      <div className="glass-panel p-8 rounded-2xl max-w-md w-full text-center relative z-10 border-indigo-500/30">
+      <div className="glass-panel p-8 rounded-2xl max-w-md w-full text-center relative z-10 border-blue-500/30">
         <div className="flex justify-center mb-6">
-          <div className="p-4 bg-indigo-500/20 rounded-2xl border border-indigo-500/30">
-            <Shield className="h-12 w-12 text-indigo-400" />
+          <div className="p-4 bg-blue-500/20 rounded-2xl border border-blue-500/30">
+            <Shield className="h-12 w-12 text-blue-400" aria-hidden="true" />
           </div>
         </div>
         <h1 className="text-3xl font-bold text-white font-display mb-2">Guardentra</h1>
-        <p className="text-slate-400 mb-8">Enterprise Risk & Compliance Intelligence</p>
+        <p className="text-slate-400 mb-8">Third-party risk assessments</p>
 
         {isInIframe && (
           <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-xs text-left flex gap-3">
@@ -176,71 +179,91 @@ export function Login() {
         )}
 
         {error && (
-          <div className="mb-6 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm">{error}</div>
+          <div role="alert" className="mb-6 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-300 text-sm text-left">
+            {error}
+          </div>
         )}
 
         {resetMessage && (
-          <div className="mb-6 p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-400 text-sm">
+          <div role="status" className="mb-6 p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-300 text-sm text-left">
             {resetMessage}
           </div>
         )}
 
-        <form method="post" action="/login" onSubmit={handleSubmit} className="space-y-4 mb-6" autoComplete="on">
+        <form method="post" action="/login" onSubmit={handleSubmit} className="space-y-4 mb-6 text-left" autoComplete="on">
           {isSignUp && (
-            <div className="relative">
-              <User className="absolute left-3 top-3 h-5 w-5 text-slate-400" />
-              <Input
-                type="text"
-                name="name"
-                autoComplete="name"
-                placeholder="Full Name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="pl-10 bg-black/20 border-white/10 text-white"
-                required={isSignUp}
-              />
+            <div>
+              <label htmlFor="login-name" className="mb-1.5 block text-sm font-medium text-slate-200">
+                Full name
+              </label>
+              <div className="relative">
+                <User className="absolute left-3 top-2.5 h-5 w-5 text-slate-400" aria-hidden="true" />
+                <Input
+                  id="login-name"
+                  type="text"
+                  name="name"
+                  autoComplete="name"
+                  placeholder="Full Name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="pl-10 h-10 bg-black/20 border-input text-white"
+                  required={isSignUp}
+                />
+              </div>
             </div>
           )}
-          <div className="relative">
-            <Mail className="absolute left-3 top-3 h-5 w-5 text-slate-400" />
-            <Input
-              type="email"
-              name="username"
-              autoComplete="username"
-              inputMode="email"
-              placeholder="Email Address"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="pl-10 bg-black/20 border-white/10 text-white"
-              required
-            />
+          <div>
+            <label htmlFor="login-email" className="mb-1.5 block text-sm font-medium text-slate-200">
+              Email
+            </label>
+            <div className="relative">
+              <Mail className="absolute left-3 top-2.5 h-5 w-5 text-slate-400" aria-hidden="true" />
+              <Input
+                id="login-email"
+                type="email"
+                name="username"
+                autoComplete="username"
+                inputMode="email"
+                placeholder="Email Address"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="pl-10 h-10 bg-black/20 border-input text-white"
+                required
+              />
+            </div>
           </div>
-          <div className="relative">
-            <Lock className="absolute left-3 top-3 h-5 w-5 text-slate-400" />
-            <Input
-              type="password"
-              name="password"
-              autoComplete={isSignUp ? 'new-password' : 'current-password'}
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="pl-10 bg-black/20 border-white/10 text-white"
-              required
-              minLength={6}
-            />
+          <div>
+            <label htmlFor="login-password" className="mb-1.5 block text-sm font-medium text-slate-200">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="absolute left-3 top-2.5 h-5 w-5 text-slate-400" aria-hidden="true" />
+              <Input
+                id="login-password"
+                type="password"
+                name="password"
+                autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="pl-10 h-10 bg-black/20 border-input text-white"
+                required
+                minLength={6}
+              />
+            </div>
           </div>
           {!isSignUp && (
             <div className="text-right">
               <button
                 type="button"
                 onClick={handleForgotPassword}
-                className="text-xs text-indigo-400 hover:text-indigo-300 font-medium transition-colors"
+                className="text-xs text-blue-400 hover:text-blue-300 font-medium transition-colors"
               >
                 Forgot password?
               </button>
             </div>
           )}
-          <Button type="submit" className="w-full bg-indigo-600 hover:bg-indigo-700 text-white h-11" disabled={isLoading}>
+          <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white h-11" disabled={isLoading}>
             {isLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : isSignUp ? 'Create Account' : 'Sign In'}
           </Button>
         </form>
@@ -250,7 +273,7 @@ export function Login() {
             <div className="w-full border-t border-white/10"></div>
           </div>
           <div className="relative flex justify-center text-sm">
-            <span className="px-2 bg-slate-900 text-slate-500">Or continue with</span>
+            <span className="px-2 bg-card text-slate-400">Or continue with</span>
           </div>
         </div>
 
@@ -290,12 +313,15 @@ export function Login() {
               setError('');
               setResetMessage('');
             }}
-            className="text-indigo-400 hover:text-indigo-300 font-medium transition-colors"
+            className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
           >
             {isSignUp ? 'Sign In' : 'Create one'}
           </button>
         </p>
       </div>
-    </div>
+      <Link to="/" className="relative z-10 mt-6 text-sm text-slate-400 hover:text-white">
+        ← Back to home
+      </Link>
+    </main>
   );
 }

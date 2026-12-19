@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, CheckCircle2, Circle, ClipboardList, Package, Sparkles, Users } from 'lucide-react';
+import { Building2, CheckCircle2, ChevronRight, Circle, ClipboardList, Package, Sparkles, Users } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
@@ -30,13 +30,15 @@ export function SetupChecklist({ items, hidden }: Props) {
     <Card className="border-primary/20 bg-primary/5" data-testid="setup-checklist">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-white">
-          <Sparkles className="h-5 w-5 text-primary" />
+          <Sparkles className="h-5 w-5 text-primary-text" />
           Get started
         </CardTitle>
         <CardDescription>
-          Your GuardEntra workspace is ready. Add your first vendor to begin your third-party risk
-          workflow. You can complete your organization profile and assessment-pack defaults at any
-          time.
+          Your Guardentra workspace is ready.{' '}
+          {primary?.id === 'firstAssessment'
+            ? 'Your first vendor is in. Send them an assessment next.'
+            : 'Add your first vendor to begin your third-party risk workflow.'}{' '}
+          You can complete your organization profile and assessment-pack defaults at any time.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -49,6 +51,18 @@ export function SetupChecklist({ items, hidden }: Props) {
           >
             <Building2 className="mr-2 h-5 w-5" />
             Add your first vendor
+          </Button>
+        )}
+
+        {primary?.id === 'firstAssessment' && (
+          <Button
+            type="button"
+            className="h-12 w-full bg-primary text-base font-semibold text-white hover:bg-primary/90 sm:w-auto"
+            onClick={() => navigate(primary.href)}
+            data-testid="send-first-assessment-cta"
+          >
+            <ClipboardList className="mr-2 h-5 w-5" />
+            Send your first assessment
           </Button>
         )}
 
@@ -72,16 +86,18 @@ export function SetupChecklist({ items, hidden }: Props) {
                   {item.done ? (
                     <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden />
                   ) : (
-                    <Icon className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+                    <Icon className="h-5 w-5 shrink-0 text-primary-text" aria-hidden />
                   )}
                   <span className={cn('text-sm font-medium', item.done && 'line-through')}>
                     {item.label}
                   </span>
                   {item.done ? (
-                    <span className="ml-auto text-[10px] uppercase tracking-widest text-emerald-500">
+                    <span className="ml-auto text-xs uppercase tracking-widest text-emerald-500">
                       Done
                     </span>
-                  ) : null}
+                  ) : (
+                    <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-slate-500" aria-hidden />
+                  )}
                 </button>
               </li>
             );

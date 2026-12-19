@@ -1,3 +1,4 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -16,13 +17,13 @@ const LIVE = [
     name: 'Vendors',
     path: '/vendors',
     icon: Building2,
-    desc: 'Register third parties, set business impact, and track assessment status.',
+    desc: 'Add vendors, set business impact, and track assessment status.',
   },
   {
     name: 'Assessments',
     path: '/assessments',
     icon: ClipboardList,
-    desc: 'Build GuardEntra-authored questionnaires, share the vendor portal link, and review answers.',
+    desc: 'Build Guardentra-authored questionnaires, share the vendor portal link, and review answers.',
   },
   {
     name: 'Audit Lab',
@@ -40,7 +41,7 @@ const LIVE = [
     name: 'Pricing',
     path: '/pricing',
     icon: CreditCard,
-    desc: 'Starter, Growth, and Gov plans for the vendor TPRM spine.',
+    desc: 'Starter, Growth, and Gov plans.',
   },
 ];
 
@@ -50,15 +51,15 @@ export function Documentation() {
       <div className="text-center space-y-4">
         <div className="flex justify-center mb-4">
           <div className="p-4 bg-primary/10 rounded-2xl border border-primary/20">
-            <BookOpen className="h-12 w-12 text-primary" />
+            <BookOpen className="h-12 w-12 text-primary-text" />
           </div>
         </div>
-        <h1 className="text-4xl font-bold text-white tracking-tight font-display">
+        <h1 className={PAGE_TITLE_CLASS}>
           Product guide
         </h1>
-        <p className="text-slate-400 text-lg max-w-2xl mx-auto">
-          Guardentra&apos;s live product is the vendor TPRM spine: vendors → assessments → portal →
-          Audit Lab. Frozen modules (Risks, Policies, Trust Vault, etc.) stay behind Coming later.
+        <p className={`${PAGE_INTRO_CLASS} mx-auto max-w-2xl`}>
+          How to add vendors, send security assessments, review the answers, and check your audit
+          readiness.
         </p>
         <Link
           to="/vendors"
@@ -73,7 +74,7 @@ export function Documentation() {
           <Card key={item.path} className="border-white/10 bg-slate-900/50">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base text-white">
-                <item.icon className="h-5 w-5 text-primary" />
+                <item.icon className="h-5 w-5 text-primary-text" />
                 {item.name}
               </CardTitle>
               <CardDescription>{item.desc}</CardDescription>
@@ -81,7 +82,7 @@ export function Documentation() {
             <CardContent>
               <Link
                 to={item.path}
-                className="text-sm font-medium text-primary underline-offset-2 hover:underline"
+                className="text-sm font-medium text-primary-text underline-offset-2 hover:underline"
               >
                 Go to {item.name} →
               </Link>
@@ -93,7 +94,7 @@ export function Documentation() {
       <Card className="border-white/10 bg-slate-900/40">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-white">
-            <Shield className="h-5 w-5 text-primary" />
+            <Shield className="h-5 w-5 text-primary-text" />
             Vendor portal loop
           </CardTitle>
           <CardDescription>
@@ -103,11 +104,11 @@ export function Documentation() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          <Link to="/assessments/new" className="text-sm text-primary hover:underline">
+          <Link to="/assessments/new" className="text-sm text-primary-text hover:underline">
             Start assessment wizard →
           </Link>
           <span className="text-slate-600">·</span>
-          <Link to="/pricing" className="text-sm text-primary hover:underline">
+          <Link to="/pricing" className="text-sm text-primary-text hover:underline">
             View pricing →
           </Link>
         </CardContent>

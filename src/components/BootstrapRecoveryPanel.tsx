@@ -23,7 +23,7 @@ export function BootstrapRecoveryPanel() {
           <div className="space-y-3">
             <h1 className="text-lg font-semibold tracking-tight">Workspace not ready</h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Your account is signed in, but no organization membership is bound yet. GuardEntra will
+              Your account is signed in, but no organization membership is bound yet. Guardentra will
               not open the product until secure tenant bootstrap completes. Retry after an invite is
               accepted, or sign out and try again.
             </p>
@@ -33,7 +33,7 @@ export function BootstrapRecoveryPanel() {
                 data-testid="bootstrap-recovery-retry"
                 onClick={() => retryProfileLoad()}
                 disabled={loading}
-                className="bg-indigo-600 hover:bg-indigo-500"
+                className="bg-blue-600 hover:bg-blue-500"
               >
                 {loading ? (
                   <>

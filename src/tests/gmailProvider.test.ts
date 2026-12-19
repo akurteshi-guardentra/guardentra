@@ -25,10 +25,10 @@ function decodeRaw(fetcher: { mock: { calls: unknown[][] } }) {
 describe('buildMimeMessage', () => {
   it('builds multipart/alternative with base64 parts and pinned headers', () => {
     const mime = buildMimeMessage({
-      from: 'notifications@example.test', fromName: 'GuardEntra', replyTo: 'support@example.test',
+      from: 'notifications@example.test', fromName: 'Guardentra', replyTo: 'support@example.test',
       to: 'vendor@example.test', subject: 'Prüfung', text: 'plain', html: '<b>html</b>', boundary: 'B',
     });
-    expect(mime).toContain('From: "GuardEntra" <notifications@example.test>\r\n');
+    expect(mime).toContain('From: "Guardentra" <notifications@example.test>\r\n');
     expect(mime).toContain('To: vendor@example.test\r\n');
     expect(mime).toContain('Reply-To: support@example.test\r\n');
     expect(mime).toContain(`Subject: =?UTF-8?B?${Buffer.from('Prüfung').toString('base64')}?=`);

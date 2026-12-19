@@ -58,7 +58,7 @@ describe('Dashboard progressive setup (#67)', () => {
       expect(screen.getByTestId('setup-checklist')).toBeInTheDocument();
     });
     expect(screen.getByTestId('add-first-vendor-cta')).toBeInTheDocument();
-    expect(screen.getByText(/Your GuardEntra workspace is ready/i)).toBeInTheDocument();
+    expect(screen.getByText(/Your Guardentra workspace is ready/i)).toBeInTheDocument();
     expect(screen.queryByText(/Load sample demo data/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Operator Action Center/i)).not.toBeInTheDocument();
   });

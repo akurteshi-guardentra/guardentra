@@ -46,6 +46,7 @@ for (const p of PAGES) {
     const errors = [];
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+    const startedAt = Date.now();
     await page.goto(p.path);
     await expect(page).toHaveURL(new RegExp(p.path.replace(/\//g, '\\/')));
     // Signed-in pages keep Firestore listen/long-poll connections open, so
@@ -53,6 +54,10 @@ for (const p of PAGES) {
     // then give late permission errors a moment to surface.
     await page.waitForLoadState('domcontentloaded');
     await expect(page.locator('h1, h2').first()).toBeVisible({ timeout: 30_000 });
+    // Speed record only (no pass/fail): time until the page heading is on screen.
+    const readyMs = Date.now() - startedAt;
+    test.info().annotations.push({ type: 'ready-ms', description: `${p.path} ${readyMs}` });
+    console.log(`[speed] ${p.id} ${p.path} heading visible after ${readyMs} ms`);
     await page.waitForTimeout(3_000);
     const text = await page.locator('body').innerText();
     expect(text).not.toMatch(/Missing or insufficient permissions/i);

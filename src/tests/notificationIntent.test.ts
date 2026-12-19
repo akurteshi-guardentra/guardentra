@@ -20,7 +20,7 @@ function store(overrides: Partial<NotificationAuthorityStore> = {}): Notificatio
       organizationId: 'org-a',
       vendorId: 'vendor-1',
       vendorName: 'Untrusted snapshot name',
-      frameworkName: 'GuardEntra assessment pack',
+      frameworkName: 'Guardentra assessment pack',
       inviteEmail: 'attacker@example.net',
       dueAt: '2026-10-20T00:00:00.000Z',
       status: 'Pending',

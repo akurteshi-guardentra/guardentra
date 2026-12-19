@@ -284,7 +284,7 @@ export function Incidents() {
                               <div className="p-6 space-y-6">
                                 <div className="flex items-center justify-between">
                                   <div className="flex items-center gap-2">
-                                    <Sparkles className="h-5 w-5 text-primary" />
+                                    <Sparkles className="h-5 w-5 text-primary-text" />
                                     <h3 className="text-lg font-semibold text-white font-display">AI Response Playbook</h3>
                                   </div>
                                   {!incident.playbook && (

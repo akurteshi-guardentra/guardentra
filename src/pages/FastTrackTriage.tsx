@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Sparkles } from 'lucide-react';
@@ -136,7 +137,7 @@ export function FastTrackTriage() {
           recommendation?: typeof recommendation;
         };
         if (!response.ok || !body.recommendation) {
-          throw new Error(body.error || 'Could not save authoritative FastTrack triage.');
+          throw new Error(body.error || 'Could not save the triage. Please try again.');
         }
         acceptedRecommendation = body.recommendation;
       }
@@ -161,12 +162,12 @@ export function FastTrackTriage() {
 
   return (
     <PageShell
-      eyebrow="FastTrack · Triage"
+      eyebrow="Step 2 of 6 · Triage"
       title="Risk triage"
       showFastTrack
       fastTrackStage="triage"
       fastTrackVendorId={vendorId || undefined}
-      description="Answer five relationship questions so Guardentra can recommend Lite, Standard, or Enhanced scope (depth caps 20 / 50 / 100)."
+      description="Answer five questions about this vendor relationship. Guardentra then recommends a Lite, Standard, or Enhanced assessment (up to 20, 50, or 100 questions)."
       className="max-w-4xl"
     >
       <div className="flex items-center gap-3">
@@ -180,14 +181,15 @@ export function FastTrackTriage() {
 
       {(!presetVendorId || !vendorId) && (
         <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Vendor</label>
+          <label htmlFor="triage-vendor" className="text-xs font-bold uppercase tracking-widest text-slate-500">Vendor</label>
           {loading ? (
             <p className="mt-2 text-sm text-slate-500">Loading vendors…</p>
           ) : (
             <select
+              id="triage-vendor"
               value={vendorId}
               onChange={(e) => setVendorId(e.target.value)}
-              className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-black/40 px-4 text-sm text-slate-200"
+              className={cn(SELECT_CLASS, 'mt-2 w-full')}
             >
               <option value="">Select a vendor…</option>
               {vendors.map((v) => (
@@ -234,7 +236,7 @@ export function FastTrackTriage() {
       ) : presetVendorId && !loading && !selected ? null : showingResult && recommendation ? (
         <div className="space-y-5 rounded-2xl border border-white/10 bg-slate-900/50 p-6">
           <div className="flex items-start gap-3">
-            <Sparkles className="mt-0.5 h-5 w-5 text-primary" />
+            <Sparkles className="mt-0.5 h-5 w-5 text-primary-text" />
             <div>
               <h2 className="text-lg font-semibold text-slate-50">
                 Recommended: {recommendation.tier}

@@ -317,7 +317,7 @@ export function LiveAssistant() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-3xl font-bold text-white font-display flex items-center gap-3">
-            <Sparkles className="h-8 w-8 text-primary animate-pulse" />
+            <Sparkles className="h-8 w-8 text-primary-text animate-pulse" />
             Guardentra AI Live
           </h1>
           <p className="text-slate-400 mt-1">Real-time bidirectional GRC intelligence advisor.</p>
@@ -347,14 +347,14 @@ export function LiveAssistant() {
           
           <CardHeader className="border-b border-white/5">
             <CardTitle className="text-sm font-medium text-slate-400 flex items-center gap-2">
-              <Activity className="h-4 w-4 text-primary" />
+              <Activity className="h-4 w-4 text-primary-text" />
               Advisor Stream
             </CardTitle>
           </CardHeader>
           
           <CardContent className="flex-1 p-6 overflow-y-auto font-mono text-sm space-y-4">
             {isProcessing && (
-              <div className="flex items-center gap-2 text-primary animate-pulse text-xs mb-4">
+              <div className="flex items-center gap-2 text-primary-text animate-pulse text-xs mb-4">
                 <Activity className="h-4 w-4" />
                 ANALYZING GRC DATA STACK...
               </div>
@@ -377,7 +377,7 @@ export function LiveAssistant() {
                   </>
                 ) : (
                   <>
-                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                    <Loader2 className="h-8 w-8 animate-spin text-primary-text" />
                     <p>Guardentra AI is listening...</p>
                   </>
                 )}
