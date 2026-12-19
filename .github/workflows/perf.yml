@@ -5,10 +5,11 @@ name: Page speed
 # Nothing here talks to staging or production, deploys, or needs a secret.
 # The hosted check after a release is the `perf` job in post-release-qa.yml.
 
+# Pull requests only, on purpose: promote-staging (ci.yml) treats every check on a
+# release-candidate commit as a gate, and a lab timing must not block a staging rollout.
+
 on:
   pull_request:
-  push:
-    branches: ['release/**']
 
 permissions:
   contents: read

@@ -139,6 +139,19 @@ describe('reloadOnceForChunkError', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('still reloads once for a route that fails while a chunk warm-up is pending', () => {
+    // boot-recovery.js is muted during warm-ups (routePreload.ts); the boundary path is not.
+    const w = window as Window & { __guardentraWarmups?: number };
+    w.__guardentraWarmups = 2;
+    try {
+      const err = new TypeError('Failed to fetch dynamically imported module: /assets/AppAuthenticated-x.js');
+      expect(reloadOnceForChunkError(err)).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      delete w.__guardentraWarmups;
+    }
+  });
+
   it('does not reload for other errors', () => {
     expect(reloadOnceForChunkError(new Error('boom'))).toBe(false);
     expect(reload).not.toHaveBeenCalled();

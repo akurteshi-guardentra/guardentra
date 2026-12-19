@@ -187,8 +187,9 @@
   /**
    * True while the app is only warming up chunks ahead of need (src/lib/routePreload.ts).
    * A failed warm-up changes nothing on screen, so it must not reload the page or
-   * spend the one automatic reload. The route's own import fails again later and
-   * is handled then.
+   * spend the one automatic reload. A route that really needs the same file (later,
+   * or at the same moment) gets the failure through React, and the error boundary
+   * does the guarded reload (reloadOnceForChunkError in src/lib/chunkReload.ts).
    */
   function warmingUp() {
     return Number(root.__guardentraWarmups) > 0;

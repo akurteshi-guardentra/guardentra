@@ -6,8 +6,9 @@ name: Post-release QA
 #            deploy key, and that push starts this workflow from the same tree. The job
 #            waits until staging /api/health serves the pushed SHA, then runs the
 #            read-only smoke suite and the signed-in read-only regression suite.
-#   prod:    manual (workflow_dispatch) after the owner rolls prod. Smoke suite only:
-#            GET requests and signed-out page loads. No sign-in, no writes.
+#   prod:    manual (workflow_dispatch) after the owner rolls prod. Smoke suite, then the
+#            page speed report (about 12 to 16 Lighthouse loads of / and /login). GET
+#            requests and signed-out page loads only. No sign-in, no writes, no load check.
 #
 # Nothing here deploys, writes to Firestore/Storage, or changes cloud settings.
 # The repo is public: traces, videos and signed-in reports are never uploaded, and

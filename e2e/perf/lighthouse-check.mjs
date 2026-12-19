@@ -26,7 +26,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name) => { const i = process.argv.indexOf(name); return i > -1 ? process.argv[i + 1] : undefined; };
 const reportOnly = process.argv.includes('--report');
 const runsArg = Number(arg('--runs') ?? 3);
-if (!Number.isInteger(runsArg) || runsArg < 1) { console.error('--runs must be a whole number from 1 to 5'); process.exit(2); }
+if (!Number.isInteger(runsArg) || runsArg < 1) { console.error('--runs must be a whole number of 1 or more (capped at 5)'); process.exit(2); }
 const runs = Math.min(5, runsArg);
 const out = arg('--out');
 

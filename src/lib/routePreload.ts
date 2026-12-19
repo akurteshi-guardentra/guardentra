@@ -7,9 +7,10 @@
  * A failed warm-up must change nothing for the visitor. While one is pending,
  * `window.__guardentraWarmups` is above zero and public/boot-recovery.js skips its
  * automatic reload (Vite reports every failed import() through `vite:preloadError`,
- * warm-ups included). The lazy route runs the same import again when it is really
- * needed, and that failure goes through the normal recovery
- * (RouteErrorBoundary + src/lib/chunkReload.ts).
+ * warm-ups included). A lazy route that needs the same file, later or at the same
+ * moment, gets the failure through React, and RouteErrorBoundary does the guarded
+ * reload (reloadOnceForChunkError in src/lib/chunkReload.ts), which this flag does
+ * not affect.
  */
 export const loadAppAuthenticated = () => import('../AppAuthenticated');
 export const loadLogin = () => import('../pages/Login');
