@@ -49,7 +49,11 @@ export function validateAssessmentWizard(input: {
 }
 
 export function validateEvidenceFile(file: File): string | null {
-  if (file.size > EVIDENCE_MAX_BYTES) {
+  if (file.size === 0) {
+    return 'This file is empty. Choose a file with content.';
+  }
+  // The server refuses a file of exactly the limit, so refuse it here too.
+  if (file.size >= EVIDENCE_MAX_BYTES) {
     return 'File must be 25MB or smaller.';
   }
   const allowed = EVIDENCE_ALLOWED_TYPES as readonly string[];

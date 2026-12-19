@@ -20,9 +20,13 @@ describe('ReviewEvidenceList (reviewer evidence view)', () => {
   it('shows each file with its backend trust state', () => {
     render(<ReviewEvidenceList assessmentId="a1" items={items} trustMap={map} allowDownload />);
     expect(screen.getByText('soc2.pdf')).toBeTruthy();
-    expect(screen.getByText('Authoritative clean')).toBeTruthy();
-    expect(screen.getByText('Quarantined')).toBeTruthy();
-    expect(screen.getByText('Uploaded')).toBeTruthy();
+    expect(screen.getByText('Virus check passed')).toBeTruthy();
+    expect(screen.getByText('Blocked by the security check')).toBeTruthy();
+    expect(screen.getByText('Being checked for viruses')).toBeTruthy();
+    // A blocked file tells the reviewer what to do next.
+    expect(screen.getByText(/Ask the vendor to upload a different copy/)).toBeTruthy();
+    // No engineer wording.
+    expect(screen.queryByText(/Authoritative|Quarantined|Metadata/)).toBeNull();
   });
   it('offers Open only for the clean file', () => {
     render(<ReviewEvidenceList assessmentId="a1" items={items} trustMap={map} allowDownload />);
