@@ -259,7 +259,7 @@ export function AuditReadiness() {
   }, [profile?.organizationId]);
 
   const frameworkOptions = useMemo(() => {
-    // Only names that resolve to a shipped GuardEntra pack can be scanned; anything else
+    // Only names that resolve to a shipped Guardentra pack can be scanned; anything else
     // would give an empty report (and must never overwrite a compliance row with 0).
     const names = complianceFrameworks
       .map((f) => f.name)
@@ -349,7 +349,7 @@ export function AuditReadiness() {
       let aiNotes = false;
       if (report.metrics.activeVendors > 0) {
         try {
-          const prompt = `Act as a readiness reviewer for a GuardEntra-authored assessment pack labelled ${resolvedFramework}. You are not an auditor of record; do not claim an audit or a compliance determination, and do not invent publisher control IDs.
+          const prompt = `Act as a readiness reviewer for a Guardentra-authored assessment pack labelled ${resolvedFramework}. You are not an auditor of record; do not claim an audit or a compliance determination, and do not invent publisher control IDs.
 The numbers below were computed from the organization's own vendor assessments and are final. Do not change or re-estimate them.
 Facts: ${readinessFactsForAi(report)}
 Write 3-6 short sentences of plain-language readiness notes: what the score means, the biggest third-party risk to fix first, and what to do next.`;
@@ -834,7 +834,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
               <ShieldCheck className="mb-6 h-16 w-16 text-slate-700 opacity-20" />
               <h2 className="mb-2 text-xl font-bold text-white">Audit Readiness Lab</h2>
               <p className="mx-auto mb-8 max-w-xs text-sm">
-                Pick a framework pack, then run a scan. GuardEntra checks every control in the pack
+                Pick a framework pack, then run a scan. Guardentra checks every control in the pack
                 against your vendors' submitted assessment answers, which vendors are still
                 unassessed, and open decisions and remediation tickets.
               </p>

@@ -22,7 +22,7 @@ const LIVE = [
     name: 'Assessments',
     path: '/assessments',
     icon: ClipboardList,
-    desc: 'Build GuardEntra-authored questionnaires, share the vendor portal link, and review answers.',
+    desc: 'Build Guardentra-authored questionnaires, share the vendor portal link, and review answers.',
   },
   {
     name: 'Audit Lab',

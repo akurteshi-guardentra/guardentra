@@ -37,7 +37,7 @@ const steps: GuideStep[] = [
     icon: ListChecks,
     title: '2. Triage the risk',
     description:
-      'Answer five questions about the relationship. GuardEntra recommends how deep the assessment should be: Lite, Standard, or Enhanced.',
+      'Answer five questions about the relationship. Guardentra recommends how deep the assessment should be: Lite, Standard, or Enhanced.',
     where: 'Vendors',
   },
   {
@@ -51,7 +51,7 @@ const steps: GuideStep[] = [
     icon: Send,
     title: '4. The vendor answers',
     description:
-      'Your vendor gets a private link to a questionnaire page. They do not need a GuardEntra account, and you can follow their progress.',
+      'Your vendor gets a private link to a questionnaire page. They do not need a Guardentra account, and you can follow their progress.',
     where: 'Assessments',
   },
   {
@@ -111,7 +111,7 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                 <h2 className="font-display text-xl font-bold text-white">Quick guide</h2>
               </div>
               <p className="text-sm leading-relaxed text-slate-400">
-                GuardEntra takes each vendor from being added to a recorded decision. The step bar at the top of
+                Guardentra takes each vendor from being added to a recorded decision. The step bar at the top of
                 Vendors and Assessments shows where you are.
               </p>
               <Button data-autofocus onClick={onClose} className="w-full border border-white/10 bg-white/5 text-white hover:bg-white/10">

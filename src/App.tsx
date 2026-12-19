@@ -21,7 +21,7 @@ function RouteFallback() {
 function ShellBoundary({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   return (
-    <RouteErrorBoundary label="GuardEntra" resetKey={pathname} backTo={{ to: '/', label: 'Back to home' }}>
+    <RouteErrorBoundary label="Guardentra" resetKey={pathname} backTo={{ to: '/', label: 'Back to home' }}>
       {children}
     </RouteErrorBoundary>
   );

@@ -166,7 +166,7 @@ export function FastTrackTriage() {
       showFastTrack
       fastTrackStage="triage"
       fastTrackVendorId={vendorId || undefined}
-      description="Answer five questions about this vendor relationship. GuardEntra then recommends a Lite, Standard, or Enhanced assessment (up to 20, 50, or 100 questions)."
+      description="Answer five questions about this vendor relationship. Guardentra then recommends a Lite, Standard, or Enhanced assessment (up to 20, 50, or 100 questions)."
       className="max-w-4xl"
     >
       <div className="flex items-center gap-3">

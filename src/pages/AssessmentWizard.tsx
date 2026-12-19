@@ -584,7 +584,7 @@ export function AssessmentWizard() {
                   <div>
                     <h2 className="text-lg font-semibold text-white">Build the right assessment</h2>
                     <p className="text-sm text-slate-400">
-                      Select assessment packs. GuardEntra removes duplicate questions automatically.
+                      Select assessment packs. Guardentra removes duplicate questions automatically.
                     </p>
                   </div>
                 </div>

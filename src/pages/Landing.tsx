@@ -12,7 +12,7 @@ const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo reques
 
 const WORKFLOW = [
   { icon: Building2, title: 'Intake', desc: 'Add vendors and capture key information and an owner.' },
-  { icon: ClipboardList, title: 'Assessment', desc: 'Send a GuardEntra assessment pack and collect the vendor’s answers.' },
+  { icon: ClipboardList, title: 'Assessment', desc: 'Send a Guardentra assessment pack and collect the vendor’s answers.' },
   { icon: Users, title: 'Review', desc: 'Find gaps in the answers and ask the vendor for clarification.' },
   { icon: CheckCircle2, title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
 ];

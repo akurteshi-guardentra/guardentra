@@ -36,7 +36,7 @@
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
 
-  /* GuardEntra status tokens (approved navy / blue / emerald direction).
+  /* Guardentra status tokens (approved navy / blue / emerald direction).
      Words always accompany colour; these never encode meaning alone. */
   --color-surface-raised: hsl(var(--surface-raised));
   --color-success: hsl(var(--success));
@@ -53,7 +53,7 @@
 
 @layer base {
   :root {
-    /* GuardEntra theme: ink/navy surfaces, electric-blue actions, emerald
+    /* Guardentra theme: ink/navy surfaces, electric-blue actions, emerald
        success, restrained red for urgency. Values from the Dec 2026 design
        handoff proposal (THEME_PROPOSAL.css), mapped onto the existing
        semantic variables so components keep their current class names.

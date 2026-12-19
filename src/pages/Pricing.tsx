@@ -88,7 +88,7 @@ export function Pricing() {
     }
     if (!priceId || !stripeConfigured) {
       // Online checkout is not switched on yet: start the plan by email instead.
-      window.location.href = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Start a GuardEntra plan')}`;
+      window.location.href = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Start a Guardentra plan')}`;
       return;
     }
 

@@ -32,7 +32,7 @@ async function signUp(page, name, email) {
 
 test('L1 signup creates a new company workspace with the founder as admin', async ({ page }) => {
   await signUp(page, 'Synthetic Founder', founderEmail);
-  await expect(page.getByText('Your GuardEntra workspace is ready')).toBeVisible();
+  await expect(page.getByText('Your Guardentra workspace is ready')).toBeVisible();
 
   const { uid } = await emulatorSignIn(founderEmail, PASSWORD);
   const profile = await waitForProfile(uid);

@@ -745,7 +745,7 @@ export function VendorPortal() {
                 </p>
                 <p className="mt-4 break-all font-mono text-xs text-slate-400">Ref: {assessmentId}</p>
                 <p className="mt-6 text-sm text-slate-400">
-                  You can close this window or return to GuardEntra. This link stays available as a receipt.
+                  You can close this window or return to Guardentra. This link stays available as a receipt.
                 </p>
                 <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
                   <Button
@@ -769,7 +769,7 @@ export function VendorPortal() {
                   href="/assessments"
                   className="mt-4 inline-block text-sm text-primary-text underline-offset-4 hover:underline"
                 >
-                  Return to GuardEntra
+                  Return to Guardentra
                 </a>
                 <p className="mt-4 text-xs text-slate-400">
                   If review needs more detail, {branding.requesterOrgName} will email you a new
@@ -820,7 +820,7 @@ export function VendorPortal() {
     const ringOffset = ring - (progress / 100) * ring;
     const downloadInstructions = () => {
       const body = [
-        'GuardEntra Vendor Assessment — Instructions',
+        'Guardentra Vendor Assessment — Instructions',
         '',
         `Vendor: ${assessment.vendorName || 'Vendor'}`,
         `Questions: ${questions.length}`,

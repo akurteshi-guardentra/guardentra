@@ -1,6 +1,6 @@
 {
   "name": "Guardentra",
-  "description": "Third-party risk platform with GuardEntra-authored assessment packs aligned to selected security domains.",
+  "description": "Third-party risk platform with Guardentra-authored assessment packs aligned to selected security domains.",
   "requestFramePermissions": [
     "camera",
     "microphone",

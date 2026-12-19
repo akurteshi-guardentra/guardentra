@@ -6,7 +6,7 @@ Disposition record for every customer-facing claim row inventoried in [`FRAMEWOR
 |---|---|
 | GitHub issue | [#26 — Correct unsupported framework claims and define safe product wording](https://github.com/akurteshi-guardentra/guardentra/issues/26) |
 | Depends on | P0-F1 inventory merged at `f0f085d701340747963ef28e46ecd92eb9baf579` (PR #45) |
-| Required baseline | GuardEntra-authored assessment packs aligned to selected security domains. |
+| Required baseline | Guardentra-authored assessment packs aligned to selected security domains. |
 | Rights evidence | All register rows remain **`unknown`**. This PR does not infer publisher permission or legal conclusions. |
 
 ## Disposition vocabulary
@@ -14,7 +14,7 @@ Disposition record for every customer-facing claim row inventoried in [`FRAMEWOR
 | Disposition | Meaning |
 |---|---|
 | `CORRECTED` | User-visible or active-fallback wording was changed to the safe baseline or a qualified equivalent. |
-| `NEUTRAL_LABEL` | Pack/catalog `displayName` or domain label identifying which GuardEntra pack is selected. Not treated as a certification. |
+| `NEUTRAL_LABEL` | Pack/catalog `displayName` or domain label identifying which Guardentra pack is selected. Not treated as a certification. |
 | `KEEP_FEATURE` | Describes shipped product behavior (dedupe, stamps, SKU caps) without official/certified/guaranteed-compliance claims. |
 | `KEEP_PROCESS` | Describes process facts (no auto-download of publisher standards; empty-snapshot rebuild). |
 | `KEEP_STAMPED` | Displays historically stored assessment labels. Existing snapshots were **not** rewritten. |
@@ -60,13 +60,13 @@ Publication-class coverage: public-active **9**, authenticated-active **52**, fr
 | C-011 | authenticated-active | CORRECTED | HIPAA onboarding blurb no longer states a legal obligation. |
 | C-012 | authenticated-active | ESCALATED | Implementation comment qualified as not a rights record. Ownership/license still unknown — owner/counsel. |
 | C-012b | authenticated-active | CORRECTED | “Official packs.” comment replaced with “Shipped packs.” |
-| C-013 | authenticated-active | CORRECTED | NIST CSF 1.1 changelog qualified as GuardEntra-authored labelled pack. **displayName kept** as pack identifier. |
+| C-013 | authenticated-active | CORRECTED | NIST CSF 1.1 changelog qualified as Guardentra-authored labelled pack. **displayName kept** as pack identifier. |
 | C-014 | authenticated-active | CORRECTED | NIST CSF 2.0 changelog qualified. **displayName kept.** |
 | C-015 | authenticated-active | CORRECTED | Removed “Annex A baseline” changelog claim. **displayName kept.** |
 | C-016 | authenticated-active | CORRECTED | ISO 2022 changelog no longer claims official control coverage. **displayName kept.** |
 | C-017 | authenticated-active | CORRECTED | SOC 2 changelog no longer says Type II questionnaire pack. **displayName `SOC 2` kept.** |
 | C-018 | authenticated-active | CORRECTED | HIPAA changelog no longer says Security Rule questionnaire pack. **displayName kept.** |
-| C-019 | authenticated-active | CORRECTED | PCI changelog qualified as GuardEntra-authored labelled pack. **displayName kept.** |
+| C-019 | authenticated-active | CORRECTED | PCI changelog qualified as Guardentra-authored labelled pack. **displayName kept.** |
 | C-020 | authenticated-active | CORRECTED | CIS changelog qualified. **displayName kept.** |
 | C-021 | authenticated-active | NEUTRAL_LABEL | Catalog names/domain descriptions identify packs. Custom row no longer says “standard framework pack.” |
 | C-022 | authenticated-active | CORRECTED | Wizard copy now says “Select assessment packs” and keeps shipped dedup behavior. |
@@ -87,7 +87,7 @@ Publication-class coverage: public-active **9**, authenticated-active **52**, fr
 | C-036 | authenticated-active | CORRECTED | AI review prompt no longer analyzes “against” a framework as an official assessment. |
 | C-037 | authenticated-active | KEEP_STAMPED | Tracker shows stored framework labels. Snapshots not rewritten. |
 | C-038 | authenticated-active | KEEP_STAMPED | Decision-packet export includes stored `frameworksLabel`. Historical wording unchanged. |
-| C-039 | authenticated-active | KEEP_FEATURE | Triage options describe the *customer’s* stated obligations, not GuardEntra certification. |
+| C-039 | authenticated-active | KEEP_FEATURE | Triage options describe the *customer’s* stated obligations, not Guardentra certification. |
 | C-040 | authenticated-active | KEEP_FEATURE | Fast-track recommends shipped pack IDs only. |
 | C-041 | authenticated-active | CORRECTED | Audit Lab fallback list and selected-framework state use current shipped pack display names. Empty-compliance tenants cannot initialize, scan, or persist NYDFS Part 500. Existing tenant compliance names are still listed when present. |
 | C-042 | authenticated-active | CORRECTED | AI prompt is a readiness reviewer, not a “strict regulatory auditor.” |
@@ -95,7 +95,7 @@ Publication-class coverage: public-active **9**, authenticated-active **52**, fr
 | C-044 | authenticated-active | CORRECTED | “Official Auditor Opinion” / “AI Auditor” replaced with readiness notes / estimate. |
 | C-045 | authenticated-active | CORRECTED | Pricing SKU copy now says assessment pack(s). Still a plan cap, not a rights claim. |
 | C-046 | authenticated-active | CORRECTED | Growth plan blurb now “assessment packs.” |
-| C-047 | authenticated-active | CORRECTED | `/docs` copy uses GuardEntra-authored questionnaires and readiness estimates. |
+| C-047 | authenticated-active | CORRECTED | `/docs` copy uses Guardentra-authored questionnaires and readiness estimates. |
 | C-048 | authenticated-active | CORRECTED | Dashboard quick-start no longer implies framework certification tracking. |
 | C-049 | authenticated-active | CORRECTED | UserGuide Draftsman no longer claims ISO/SOC 2 cross-reference. |
 | C-050 | frozen | KEEP_GATED | `/compliance` default `COMPLIANCE=false`. Rights unknown. |
