@@ -693,6 +693,10 @@ service cloud.firestore {
           ]);
     }
 
+    function orgPreservesRequesterBranding() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requesterOrgName','requesterLogoUrl']);
+    }
+
     // Portal writes require portalOpen=true (P0-1 closes portal on submit). Under Review
     // stays read-only until org remediate or a nonterminal correction reopen.
     // A terminal outcome is not writable even if the lifecycle fields were reopened.
@@ -721,6 +725,7 @@ service cloud.firestore {
           && orgPreservesFinalDecision()
           && orgPreservesTerminalSubmission()
           && orgPreservesEvidenceTrust()
+          && orgPreservesRequesterBranding()
           && evidenceReferencesAllowed()
           && orgDeniesClientDecisionWrites()
           && orgDeniesClientMaterialTransitionWrites()
