@@ -129,7 +129,7 @@ export function IdentityAccess() {
                 strokeWidth="8" 
                 strokeDasharray="283"
                 strokeDashoffset={283 - (283 * (identities.length ? identities.reduce((acc, d) => acc + d.deviceHealth, 0) / identities.length : 0)) / 100}
-                className="text-primary"
+                className="text-primary-text"
                 strokeLinecap="round"
                 transform="rotate(-90 50 50)"
               />
@@ -189,7 +189,7 @@ export function IdentityAccess() {
           {filteredDevices.map((device) => (
             <div key={device.id} className="grid grid-cols-12 p-5 items-center hover:bg-white/[0.01] transition-colors group">
               <div className="col-span-4 flex items-center gap-4">
-                <div className="w-10 h-10 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-bold">
+                <div className="w-10 h-10 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary-text font-bold">
                   {device.name?.charAt(0) || '?'}
                 </div>
                 <div>
@@ -244,7 +244,7 @@ export function IdentityAccess() {
           <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-slate-400">
             Guardentra Intelligence Engine: Monitoring Fleet Integrity ... 
           </span>
-          <span className="text-[10px] font-mono text-primary animate-pulse">
+          <span className="text-[10px] font-mono text-primary-text animate-pulse">
             [VERIFYING FILEVAULT] [VERIFYING CROWDSTRIKE] [CHECKING WIPEOUT CAPABILITIES]
           </span>
         </div>

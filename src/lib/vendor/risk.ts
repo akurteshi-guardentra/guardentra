@@ -71,6 +71,9 @@ export function assessmentStatusClasses(status: string): string {
   if (s.includes('progress')) return 'bg-sky-500/10 text-sky-400 border-sky-500/20';
   if (s.includes('due') && !s.includes('over')) return 'bg-orange-500/10 text-orange-400 border-orange-500/20';
   if (s.includes('overdue')) return 'bg-rose-500/10 text-rose-400 border-rose-500/20';
-  if (s.includes('review') || s.includes('sent')) return 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20';
+  // Under review = the reviewer owns the next step; Sent = waiting on the vendor.
+  // Distinct colours, and the status word is always shown next to them.
+  if (s.includes('review')) return 'bg-indigo-500/10 text-indigo-300 border-indigo-400/30';
+  if (s.includes('sent')) return 'bg-slate-500/10 text-slate-300 border-slate-400/30';
   return 'bg-white/5 text-slate-400 border-white/10';
 }

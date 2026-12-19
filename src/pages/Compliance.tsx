@@ -169,7 +169,7 @@ export function Compliance() {
         </div>
         <div className="flex gap-3">
           <Button variant="outline" className="border-white/10 text-slate-300 hover:bg-white/5" onClick={() => setShowLibrary(!showLibrary)}>
-            <Sparkles className="mr-2 h-4 w-4 text-primary" />
+            <Sparkles className="mr-2 h-4 w-4 text-primary-text" />
             Framework Library
           </Button>
           <Button className="bg-primary hover:bg-primary/90 text-white" onClick={handleAddFramework}>
@@ -191,7 +191,7 @@ export function Compliance() {
               <CardHeader className="flex flex-row items-center justify-between">
                 <div>
                   <CardTitle className="text-white flex items-center gap-2">
-                    <ShieldCheck className="h-5 w-5 text-primary" />
+                    <ShieldCheck className="h-5 w-5 text-primary-text" />
                     AI Framework Library
                   </CardTitle>
                   <CardDescription className="text-slate-400">Select a framework to automatically build control mappings and questionnaires.</CardDescription>
@@ -290,14 +290,14 @@ export function Compliance() {
                   <div className="bg-black/20 rounded-xl border border-white/5 p-4 space-y-4">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-2">
-                        <Sparkles className="h-3 w-3 text-primary" />
+                        <Sparkles className="h-3 w-3 text-primary-text" />
                         AI Gap Analysis
                       </h4>
                       {!framework.gapAnalysis && (
                         <Button 
                           size="sm" 
                           variant="ghost" 
-                          className="h-7 text-xs text-primary hover:text-primary hover:bg-primary/10"
+                          className="h-7 text-xs text-primary-text hover:text-primary-text hover:bg-primary/10"
                           onClick={() => handleRunGapAnalysis(framework)}
                           disabled={isAnalyzing === framework.id}
                         >
@@ -330,7 +330,7 @@ export function Compliance() {
                           <div className="space-y-1.5">
                             {framework.gapAnalysis.recommended_actions.slice(0, 2).map((action: any, i: number) => (
                               <div key={i} className="flex items-start gap-2 text-[11px] text-slate-400 group">
-                                <ChevronRight className="h-3 w-3 mt-0.5 text-primary shrink-0" />
+                                <ChevronRight className="h-3 w-3 mt-0.5 text-primary-text shrink-0" />
                                 <span>{action.action}</span>
                               </div>
                             ))}
@@ -349,7 +349,7 @@ export function Compliance() {
                       <Clock className="mr-1.5 h-3.5 w-3.5" />
                       Next Audit: {framework.nextAudit}
                     </div>
-                    <Button variant="link" className="h-auto p-0 text-primary hover:text-primary/80 text-xs">View Controls</Button>
+                    <Button variant="link" className="h-auto p-0 text-primary-text hover:text-primary-text/80 text-xs">View Controls</Button>
                   </div>
                 </CardContent>
               </Card>

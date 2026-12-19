@@ -1,10 +1,26 @@
 import React, { useEffect } from 'react';
-import { Shield, Zap, Globe, ArrowRight, CheckCircle2, Scale } from 'lucide-react';
-import { Button } from '../components/ui/button';
+import { Shield, ArrowRight, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
+
+
+/** Request a demo goes to the support inbox; sign-in is a separate link. */
+const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo request')}`;
+
+const WORKFLOW = [
+  { icon: Building2, title: 'Intake', desc: 'Add vendors and capture key information and an owner.' },
+  { icon: ClipboardList, title: 'Assessment', desc: 'Send a GuardEntra assessment pack and collect the vendor’s answers.' },
+  { icon: Users, title: 'Review', desc: 'Find gaps in the answers and ask the vendor for clarification.' },
+  { icon: CheckCircle2, title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
+];
+
+const PILLARS = [
+  { icon: ListChecks, title: 'One vendor workflow', desc: 'Keep every vendor, assessment and next review date in one place.' },
+  { icon: ClipboardCheck, title: 'Answers in context', desc: 'Review each answer next to its question and the gaps found.' },
+  { icon: Users, title: 'People make decisions', desc: 'A reviewer records every outcome. Nothing is approved automatically.' },
+];
 
 export function Landing() {
   const navigate = useNavigate();
@@ -36,263 +52,178 @@ export function Landing() {
   }, [navigate]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white overflow-hidden selection:bg-indigo-500/30">
-      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-indigo-600/10 rounded-full blur-[120px]" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-purple-600/10 rounded-full blur-[120px]" />
-        <div className="absolute inset-0 opacity-[0.035] bg-[repeating-linear-gradient(0deg,transparent,transparent_2px,rgba(255,255,255,0.4)_2px,rgba(255,255,255,0.4)_3px)]" />
+    <div className="min-h-screen bg-background text-white overflow-hidden selection:bg-blue-500/30">
+      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none" aria-hidden="true">
+        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-600/10 rounded-full blur-[120px]" />
+        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-emerald-600/10 rounded-full blur-[120px]" />
       </div>
 
-      <header className="relative z-50 container mx-auto px-6 py-8 flex justify-between items-center bg-transparent">
+      <header className="relative z-50 container mx-auto px-6 py-6 flex flex-wrap justify-between items-center gap-4">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-indigo-500/20 rounded-lg border border-indigo-500/30">
-            <Shield className="h-6 w-6 text-indigo-400 shadow-[0_0_15px_rgba(129,140,248,0.5)]" />
+          <div className="p-2 bg-blue-500/15 rounded-lg border border-blue-500/30">
+            <Shield className="h-6 w-6 text-blue-400" aria-hidden="true" />
           </div>
           <span className="text-2xl font-bold font-display tracking-tight">Guardentra</span>
         </div>
-        <nav className="hidden lg:flex items-center gap-10 text-sm font-semibold text-slate-400">
-          <a href="#features" className="hover:text-white transition-all hover:tracking-widest">
-            Platform
+        <nav aria-label="Homepage" className="hidden lg:flex items-center gap-10 text-sm font-medium text-slate-300">
+          <a href="#workflow" className="hover:text-white">
+            How it works
           </a>
-          <a href="#solutions" className="hover:text-white transition-all hover:tracking-widest">
-            Insurance Core
+          <a href="#packs" className="hover:text-white">
+            Assessment packs
           </a>
-          <a href="#security" className="hover:text-white transition-all hover:tracking-widest">
-            Audits
+          <a href={SUPPORT_MAILTO} className="hover:text-white">
+            Contact
           </a>
         </nav>
-        <div className="flex items-center gap-4">
-          <Link to="/login">
-            <Button variant="ghost" className="text-slate-300 hover:text-white hover:bg-white/5 font-semibold">
-              Sign In
-            </Button>
+        <div className="flex items-center gap-3">
+          <Link
+            to="/login"
+            className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
+          >
+            Sign in
           </Link>
-          <Link to="/login">
-            <Button className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 h-12 border-glow rounded-xl font-bold shadow-lg shadow-indigo-600/20">
-              Request Demo
-            </Button>
-          </Link>
+          <a
+            href={DEMO_MAILTO}
+            className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+          >
+            Request a demo
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </a>
         </div>
       </header>
 
-      <main className="relative z-10 pt-24 pb-32">
+      <main className="relative z-10 pt-16 pb-24 md:pt-24">
         <section className="container mx-auto px-6 text-center">
           <div className="animate-landing-fade">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-[10px] font-bold uppercase tracking-[0.3em] mb-10 shadow-[0_0_20px_rgba(99,102,241,0.1)]">
-              <Zap className="h-3.5 w-3.5 fill-current animate-pulse" />
-              The Sovereign GRC Layer for Insurance
-            </div>
-            <h1 className="text-7xl md:text-[7rem] font-bold font-display tracking-tighter mb-8 leading-[0.85] text-white">
-              Risk <span className="text-slate-500">is the business.</span>
+            <p className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-300 text-xs font-semibold uppercase tracking-[0.2em] mb-8">
+              Third-party risk reviews
+            </p>
+            <h1 className="text-5xl sm:text-6xl md:text-8xl font-bold font-display tracking-tight mb-8 leading-[0.95] text-white">
+              Vendor risk.
               <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-purple-300 to-indigo-300 animate-gradient-x">
-                Control it with AI.
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-emerald-300">
+                Clear decisions.
               </span>
             </h1>
-            <p className="max-w-4xl mx-auto text-lg md:text-xl text-slate-300 mb-14 leading-relaxed font-light">
-              Guardentra is a third-party risk platform helping organizations assess vendors,
-              identify questionnaire gaps, and strengthen supply-chain resilience. {SAFE_PACK_BASELINE}
+            <p className="max-w-3xl mx-auto text-lg md:text-xl text-slate-300 mb-12 leading-relaxed">
+              Guardentra is a third-party risk platform helping organizations assess vendors, identify questionnaire
+              gaps, and keep people accountable for each decision. {SAFE_PACK_BASELINE}
             </p>
-            <div className="flex flex-col sm:flex-row justify-center items-center gap-6">
-              <Link to="/login">
-                <Button className="h-20 px-12 text-xl bg-indigo-600 text-white hover:bg-indigo-500 rounded-3xl font-bold border-glow shadow-2xl shadow-indigo-600/30 group">
-                  Deploy Instance
-                  <ArrowRight className="h-6 w-6 ml-3 group-hover:translate-x-2 transition-transform" />
-                </Button>
-              </Link>
-              <div className="flex items-center gap-4 text-slate-500 text-sm font-medium">
-                <div className="flex -space-x-2">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="w-8 h-8 rounded-full border-2 border-slate-950 bg-slate-800" />
-                  ))}
-                </div>
-                Trusted by 40+ Risk Heads
-              </div>
+            <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
+              <a
+                href={DEMO_MAILTO}
+                className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
+              >
+                Request a demo
+                <ArrowRight className="h-5 w-5" aria-hidden="true" />
+              </a>
+              <a
+                href="#workflow"
+                className="inline-flex h-14 items-center rounded-xl border border-white/20 px-8 text-lg font-semibold text-slate-100 hover:bg-white/5"
+              >
+                See how it works
+              </a>
             </div>
           </div>
 
-          <div
-            id="security"
-            className="mt-28 py-10 border-y border-white/5 bg-white/[0.01] animate-landing-fade-delay"
-          >
-            <p className="text-[10px] uppercase font-bold tracking-[0.4em] text-slate-600 mb-4">
-              Assessment pack domains
-            </p>
-            <p className="max-w-2xl mx-auto text-xs text-slate-500 mb-8">{SAFE_PACK_BASELINE}</p>
-            <div className="flex flex-wrap justify-center items-center gap-12 md:gap-24 opacity-30 grayscale hover:grayscale-0 transition-all duration-700">
-              {PUBLIC_PACK_DOMAIN_LABELS.map((label) => (
-                <div key={label} className="font-display font-black text-2xl tracking-tighter uppercase">
-                  {label}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-32 relative max-w-6xl mx-auto">
-            <div className="absolute inset-0 bg-indigo-500/20 blur-[150px] pointer-events-none rounded-full scale-75" />
-            <div className="glass-panel border-white/10 rounded-[3rem] p-6 pb-0 overflow-hidden shadow-[0_0_100px_rgba(0,0,0,0.5)]">
-              <div className="flex items-center gap-2 mb-6 px-4">
-                <div className="w-3 h-3 rounded-full bg-rose-500/50" />
-                <div className="w-3 h-3 rounded-full bg-amber-500/50" />
-                <div className="w-3 h-3 rounded-full bg-emerald-500/50" />
-                <div className="ml-4 h-6 w-full max-w-md bg-white/5 rounded-lg border border-white/5" />
-              </div>
+          <figure className="mt-20 relative max-w-6xl mx-auto animate-landing-fade-delay">
+            <div className="rounded-2xl border border-white/10 bg-card/80 p-2 shadow-[0_24px_80px_-24px_rgba(0,0,0,0.8)]">
               <img
-                src="https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&q=60&w=1200"
-                alt="Guardentra Dashboard"
-                width={1200}
-                height={675}
+                src="/landing/vendor-queue-preview.webp"
+                alt="Guardentra vendor list showing each vendor's risk level, assessment status, owner and next review date"
+                width={1120}
+                height={673}
                 loading="lazy"
                 decoding="async"
-                className="rounded-t-[2.5rem] w-full opacity-90 border-t border-x border-white/10 shadow-2xl"
+                className="w-full rounded-xl"
               />
             </div>
-          </div>
+            <figcaption className="mt-3 text-right text-xs text-slate-400">
+              Product preview · sample data
+            </figcaption>
+          </figure>
         </section>
 
-        <section id="solutions" className="container mx-auto px-6 py-40">
-          <div className="text-center mb-24">
-            <h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
-              Built for the <span className="text-indigo-400">Sovereign Insurer</span>
-            </h2>
-            <p className="text-slate-500 max-w-2xl mx-auto text-lg leading-relaxed">
-              Generic GRC tools fail in highly regulated environments. Guardentra was built from the ground up to handle
-              insurance-specific complexities.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-            <div className="space-y-8">
-              {[
-                {
-                  t: 'Vendor assessment questionnaires',
-                  d: `${SAFE_PACK_BASELINE} Questionnaires collect vendor answers; they do not certify compliance or map to unpublished regulatory catalogs.`,
-                },
-                {
-                  t: 'Dynamic Third-Party Ledger',
-                  d: 'Move beyond Excel. AI-driven vendor scoring that understands insurance data sensitivity.',
-                },
-                {
-                  t: 'Continuous Board Readiness',
-                  d: 'Live metrics and value-at-risk (VaR) reporting designed for BoD and Regulatory presentations.',
-                },
-              ].map((item, i) => (
-                <div key={i} className="flex gap-6 group">
-                  <div className="flex-shrink-0 w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center group-hover:bg-indigo-500 group-hover:text-white transition-all duration-500">
-                    <CheckCircle2 className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <h4 className="text-xl font-bold text-white mb-2">{item.t}</h4>
-                    <p className="text-slate-400 text-sm leading-relaxed">{item.d}</p>
-                  </div>
+        <section id="workflow" className="container mx-auto px-6 py-28">
+          <h2 className="text-3xl md:text-5xl font-bold mb-4 tracking-tight text-center">
+            From vendor intake to <span className="text-emerald-300">an accountable decision.</span>
+          </h2>
+          <p className="text-slate-400 max-w-2xl mx-auto text-center text-lg mb-16">
+            One workflow for every vendor review, with a person responsible for the outcome.
+          </p>
+          <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {WORKFLOW.map((step, i) => (
+              <li key={step.title} className="rounded-2xl border border-white/10 bg-card/70 p-6">
+                <div className="mb-5 flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
+                    <step.icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="text-sm font-semibold text-slate-400">Step {i + 1}</span>
                 </div>
-              ))}
-            </div>
-            <div className="glass-panel p-10 rounded-[3rem] border-white/10 relative overflow-hidden group">
-              <div className="absolute top-0 right-0 p-8 opacity-5 group-hover:opacity-10 transition-opacity">
-                <Scale className="h-48 w-48 text-indigo-400" />
-              </div>
-              <div className="relative z-10">
-                <div className="text-indigo-400 font-mono text-xs mb-4">RELIANCE REPORT // Q2 2026</div>
-                <h3 className="text-2xl font-bold mb-6">
-                  &quot;Guardentra has transformed our audit cycle from a 6-month manual grind to a continuous,
-                  board-ready dashboard.&quot;
-                </h3>
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-slate-800" />
-                  <div>
-                    <div className="font-bold text-white uppercase tracking-wider text-xs">CISO, Global Tier-1 Carrier</div>
-                    <div className="text-[10px] text-slate-500 font-mono mt-1 underline decoration-indigo-500/50">
-                      VERIFIED USER
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+                <h3 className="text-xl font-bold mb-2">{step.title}</h3>
+                <p className="text-sm text-slate-300 leading-relaxed">{step.desc}</p>
+              </li>
+            ))}
+          </ol>
         </section>
 
-        <section id="features" className="container mx-auto px-6 pb-40">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            {[
-              {
-                icon: <Shield className="h-6 w-6 text-indigo-400" />,
-                title: 'Critical Infrastructure Risk',
-                desc: 'Identify and defend against physical, logical, and cryptographic threats targeting critical utility grids, aerospace partners, and sovereign networks.',
-              },
-              {
-                icon: <Globe className="h-6 w-6 text-purple-400" />,
-                title: 'Supply Chain Resilience',
-                desc: 'Track deep sub-tier vendor dependencies in real-time. Detect single points of failure, microelectronics bottlenecks, and international export vulnerabilities.',
-              },
-              {
-                icon: <Scale className="h-6 w-6 text-emerald-400" />,
-                title: 'Operational vendor review',
-                desc: 'Collect vendor answers about operational practices using GuardEntra-authored questionnaires. This is not a regulatory filing or enforcement product.',
-              },
-            ].map((feature, i) => (
-              <div
-                key={i}
-                className="glass-panel p-10 rounded-[2.5rem] border-white/5 hover:border-indigo-500/30 transition-all duration-700 group cursor-default"
-              >
-                <div className="p-4 bg-white/5 rounded-2xl w-fit mb-8 group-hover:bg-indigo-500/20 group-hover:scale-110 transition-all duration-500">
-                  {feature.icon}
-                </div>
-                <h3 className="text-2xl font-bold mb-4 tracking-tight">{feature.title}</h3>
-                <p className="text-slate-400 leading-relaxed text-sm">{feature.desc}</p>
+        <section className="container mx-auto px-6 pb-28">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {PILLARS.map((item) => (
+              <div key={item.title} className="rounded-2xl border border-white/10 bg-card/70 p-8">
+                <item.icon className="h-7 w-7 text-blue-400 mb-6" aria-hidden="true" />
+                <h3 className="text-2xl font-bold mb-3 tracking-tight">{item.title}</h3>
+                <p className="text-slate-300 leading-relaxed text-sm">{item.desc}</p>
               </div>
             ))}
           </div>
         </section>
 
-        <section className="border-y border-white/5 bg-white/[0.02] py-20">
-          <div className="container mx-auto px-6">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-12 text-center">
-              <div>
-                <div className="text-4xl font-bold mb-2">92%</div>
-                <div className="text-xs text-slate-500 uppercase tracking-widest font-bold">Audit Speedup</div>
-              </div>
-              <div>
-                <div className="text-4xl font-bold mb-2">10k+</div>
-                <div className="text-xs text-slate-500 uppercase tracking-widest font-bold">Risks Mitigated</div>
-              </div>
-              <div>
-                <div className="text-4xl font-bold mb-2">24/7</div>
-                <div className="text-xs text-slate-500 uppercase tracking-widest font-bold">Live Monitoring</div>
-              </div>
-              <div>
-                <div className="text-4xl font-bold mb-2">100%</div>
-                <div className="text-xs text-slate-500 uppercase tracking-widest font-bold">Data Sovereignty</div>
-              </div>
-            </div>
+        <section id="packs" className="border-y border-white/5 bg-white/[0.02] py-16">
+          <div className="container mx-auto px-6 text-center">
+            <h2 className="text-sm uppercase font-semibold tracking-[0.25em] text-slate-400 mb-4">
+              Assessment pack domains
+            </h2>
+            <p className="max-w-2xl mx-auto text-sm text-slate-400 mb-8">
+              {SAFE_PACK_BASELINE} Questionnaires collect vendor answers; they do not certify compliance or map to
+              unpublished regulatory catalogs.
+            </p>
+            <ul className="flex flex-wrap justify-center items-center gap-x-12 gap-y-4">
+              {PUBLIC_PACK_DOMAIN_LABELS.map((label) => (
+                <li key={label} className="font-display font-bold text-xl tracking-tight uppercase text-slate-300">
+                  {label}
+                </li>
+              ))}
+            </ul>
           </div>
         </section>
 
-        <section className="container mx-auto px-6 py-32 text-center">
-          <div className="glass-panel p-16 rounded-[3rem] border-indigo-500/20 relative overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-indigo-600/10 to-transparent pointer-events-none" />
-            <h2 className="text-4xl md:text-6xl font-bold mb-8 relative z-10">
-              Stop checking boxes. <br />
-              Start managing risk.
+        <section className="container mx-auto px-6 py-28 text-center">
+          <div className="rounded-3xl border border-blue-500/20 bg-card/70 px-6 py-16">
+            <h2 className="text-3xl md:text-5xl font-bold mb-6">
+              See how a vendor review runs from intake to decision.
             </h2>
-            <p className="text-slate-400 mb-12 max-w-xl mx-auto relative z-10 tracking-wide">
-              Join 200+ insurance carriers and MGAs who have moved their compliance program into the future.
+            <p className="text-slate-300 mb-10 max-w-xl mx-auto">
+              Tell us about your vendor reviews and we will walk you through the workflow.
             </p>
-            <Link to="/login" className="relative z-10">
-              <Button className="h-16 px-12 text-lg bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-bold border-glow">
-                Create Your Free Instance
-              </Button>
-            </Link>
+            <a
+              href={DEMO_MAILTO}
+              className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              Request a demo
+              <ArrowRight className="h-5 w-5" aria-hidden="true" />
+            </a>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-white/5 py-12">
-        <div className="container mx-auto px-6 text-center text-slate-600 text-sm space-y-2">
-          <p>© 2026 Guardentra Assurance Technologies. All Rights Reserved.</p>
+      <footer className="border-t border-white/5 py-10">
+        <div className="container mx-auto px-6 text-center text-slate-400 text-sm space-y-2">
+          <p>© 2026 Guardentra. All rights reserved.</p>
           <p>
             Support:{' '}
-            <a href={SUPPORT_MAILTO} className="text-slate-500 underline-offset-2 hover:text-slate-400 hover:underline">
+            <a href={SUPPORT_MAILTO} className="text-slate-300 underline-offset-2 hover:text-white hover:underline">
               {SUPPORT_EMAIL}
             </a>
           </p>

@@ -275,7 +275,7 @@ export function Connectors() {
                     <Button 
                       variant="ghost" 
                       size="sm" 
-                      className="h-8 w-8 p-0 text-slate-400 hover:text-primary"
+                      className="h-8 w-8 p-0 text-slate-400 hover:text-primary-text"
                       onClick={() => runAIScan(connector)}
                       disabled={isScanning === connector.id}
                     >
@@ -338,7 +338,7 @@ export function Connectors() {
                               </div>
                               <p className="text-xs text-slate-400 italic">"{result.evidence}"</p>
                               <div className="pt-2 flex items-start gap-2">
-                                <AlertCircle className="h-3 w-3 text-primary mt-0.5 shrink-0" />
+                                <AlertCircle className="h-3 w-3 text-primary-text mt-0.5 shrink-0" />
                                 <p className="text-[11px] text-slate-300 leading-relaxed">{result.recommendation}</p>
                               </div>
                             </div>

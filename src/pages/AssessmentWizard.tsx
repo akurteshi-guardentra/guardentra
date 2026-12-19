@@ -468,7 +468,7 @@ export function AssessmentWizard() {
         </div>
       }
     >
-      <Link to="/vendors" className="text-sm text-primary hover:underline">
+      <Link to="/vendors" className="text-sm text-primary-text hover:underline">
         ← Back to Vendors
       </Link>
 
@@ -510,14 +510,14 @@ export function AssessmentWizard() {
                           {v.name.slice(0, 2).toUpperCase()}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-medium">{v.name}</span>
-                        {active && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                        {active && <Check className="h-4 w-4 shrink-0 text-primary-text" />}
                       </button>
                     );
                   })}
                 {!vendorsLoading && filtered.length === 0 && (
                   <div className="space-y-2 px-2 py-3 text-sm text-slate-400">
                     <p>No vendors found.</p>
-                    <Link to="/vendors" className="text-primary hover:underline">
+                    <Link to="/vendors" className="text-primary-text hover:underline">
                       Add a vendor first →
                     </Link>
                   </div>
@@ -531,7 +531,7 @@ export function AssessmentWizard() {
                 <div className="rounded-xl border border-primary/30 bg-primary/10 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-widest text-primary">Selected vendor</p>
+                      <p className="text-xs font-bold uppercase tracking-widest text-primary-text">Selected vendor</p>
                       <h2 className="mt-1 text-lg font-semibold text-white">{selected.name}</h2>
                       <p className="text-sm text-slate-400">{selected.category || 'Uncategorized'}</p>
                       {activeTier && (
@@ -651,7 +651,7 @@ export function AssessmentWizard() {
                           />
                         </div>
                         <p className="mt-1 text-sm text-slate-400">{f.description}</p>
-                        <p className="mt-2 text-xs text-primary">
+                        <p className="mt-2 text-xs text-primary-text">
                           {f.questionCount ? `${f.questionCount} questions` : 'Coming later'}
                         </p>
                       </button>

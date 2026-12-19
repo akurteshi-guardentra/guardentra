@@ -100,7 +100,7 @@ export function TrustVault() {
                 <div className="flex-1 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-slate-300 font-mono flex items-center overflow-hidden whitespace-nowrap">
                   {publicUrl}
                 </div>
-                <Button variant="ghost" size="icon" onClick={copyToClipboard} className="shrink-0 text-primary">
+                <Button variant="ghost" size="icon" onClick={copyToClipboard} className="shrink-0 text-primary-text">
                   {copied ? <CheckCircle2 className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                 </Button>
               </div>
@@ -135,7 +135,7 @@ export function TrustVault() {
              <div className="h-32 bg-gradient-to-r from-indigo-900 to-purple-900 relative">
                 <div className="absolute -bottom-8 left-8 p-1 rounded-2xl bg-slate-950 border border-white/10">
                    <div className="w-16 h-16 rounded-xl bg-primary/20 flex items-center justify-center">
-                      <Shield className="h-8 w-8 text-primary" />
+                      <Shield className="h-8 w-8 text-primary-text" />
                    </div>
                 </div>
              </div>
@@ -149,7 +149,7 @@ export function TrustVault() {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   {loadingRealData ? (
                     <div className="col-span-4 flex justify-center py-8">
-                       <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                       <Loader2 className="h-6 w-6 animate-spin text-primary-text" />
                     </div>
                   ) : (
                     realStats.map((stat, i) => (
@@ -183,7 +183,7 @@ export function TrustVault() {
                       {documents.map((doc, i) => (
                         <div key={i} className="flex items-center justify-between p-3 rounded-lg hover:bg-white/5 transition-colors cursor-pointer group">
                            <div className="flex items-center gap-3">
-                              <FileText className="h-4 w-4 text-slate-400 group-hover:text-primary" />
+                              <FileText className="h-4 w-4 text-slate-400 group-hover:text-primary-text" />
                               <span className="text-sm text-slate-300">{doc.name}</span>
                            </div>
                            <div className="text-[10px] text-slate-600 font-mono">

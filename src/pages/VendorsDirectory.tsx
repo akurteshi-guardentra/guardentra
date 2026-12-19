@@ -745,7 +745,7 @@ export function VendorsDirectory() {
             </p>
             <Link
               to="/pricing"
-              className="text-xs font-semibold uppercase tracking-wide text-primary hover:underline"
+              className="text-xs font-semibold uppercase tracking-wide text-primary-text hover:underline"
             >
               {planMeter.vendorCount >= planMeter.vendorCap ? 'Upgrade plan' : 'View plans'}
             </Link>

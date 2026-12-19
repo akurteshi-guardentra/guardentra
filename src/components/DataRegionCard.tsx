@@ -68,7 +68,7 @@ export function DataRegionCard() {
     <Card className="border-white/10 bg-slate-900/50 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="flex items-center gap-2 text-lg">
-          <Globe className="h-5 w-5 text-primary" />
+          <Globe className="h-5 w-5 text-primary-text" />
           Data region
         </CardTitle>
         <CardDescription>
