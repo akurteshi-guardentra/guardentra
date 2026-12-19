@@ -77,6 +77,7 @@ export const FREE_PLAN_STARTS_AT = '2026-12-23T00:00:00.000Z';
 /**
  * When Free begins, in epoch ms. On the local emulator stack (VITE_USE_LOCAL_EMULATORS=1)
  * every workspace counts as new, so the limit can be exercised on any date.
+ * A hosted build cannot run with it: src/lib/localEmulatorGuard.ts refuses this flag outside Vite dev.
  */
 export function freePlanStartsAtMs(): number {
   if (import.meta.env?.VITE_USE_LOCAL_EMULATORS === '1') return 0;

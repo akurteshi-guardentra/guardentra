@@ -55,6 +55,7 @@ export const FREE_PLAN_STARTS_AT = '2026-12-23T00:00:00.000Z';
 /**
  * When Free begins, in epoch ms. On the local emulator stack (GUARDENTRA_LOCAL_DEMO=1)
  * every workspace counts as new, so the limit can be exercised on any date.
+ * A hosted build cannot run with it: server/loadEnv.ts refuses to start with this flag outside the isolated local demo.
  */
 export function freePlanStartsAtMs(): number {
   if (process.env.GUARDENTRA_LOCAL_DEMO === '1') return 0;

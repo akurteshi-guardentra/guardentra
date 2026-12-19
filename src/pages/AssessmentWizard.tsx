@@ -637,7 +637,7 @@ export function AssessmentWizard() {
                           </p>
                           <p className="mt-1 text-xs text-slate-400">{pack.description}</p>
                           <p className="mt-2 text-xs text-primary-text">
-                            {buyerPackQuestionCount(pack, packDefaults)} unique questions
+                            Up to {buyerPackQuestionCount(pack, packDefaults)} unique questions
                           </p>
                         </button>
                       );

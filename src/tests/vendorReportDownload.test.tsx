@@ -192,7 +192,10 @@ describe('PDF vendor report download from the review panel', () => {
     );
     renderPage();
     const button = await openReview();
+    // Two clicks before any re-render: the second must be ignored.
     fireEvent.click(button);
+    fireEvent.click(button);
+    expect(downloadVendorReportPdf).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(button).toBeDisabled());
     expect(button).toHaveTextContent('Preparing PDF…');
     expect(button).toHaveAttribute('aria-busy', 'true');

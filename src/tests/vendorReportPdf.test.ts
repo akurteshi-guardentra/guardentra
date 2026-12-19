@@ -145,7 +145,7 @@ describe('vendor report content rules', () => {
   it('counts answered questions and marks unanswered ones', () => {
     const blocks = buildVendorReportModel(base);
     expect(facts(blocks)['Questions answered']).toBe('3 of 4');
-    expect(facts(blocks)['Open exceptions']).toBe('1');
+    expect(facts(blocks)['Exceptions flagged']).toBe('1');
     const text = allText(blocks);
     expect(text).toContain(UNANSWERED_LABEL);
     expect(text).toContain('AES-256, KMS');
@@ -173,6 +173,10 @@ describe('vendor report content rules', () => {
       const own = allText(buildVendorReportModel({ ...input, answers: [], exceptions: [] }));
       expect(own).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
     }
+  });
+
+  it('prints an unknown outcome as text, including object property names', () => {
+    expect(facts(buildVendorReportModel({ ...decided, outcome: 'constructor' })).Outcome).toBe('constructor');
   });
 
   it('handles an assessment with no questions and no exceptions', () => {
@@ -294,6 +298,12 @@ describe('vendor report PDF file', () => {
     });
     const text = pdfText(bytes).replace(/\s/g, '');
     expect(text).toContain(REPORT_REPLACED_NOTICE.replace(/\s/g, ''));
+    // A long question beside the unprintable answer must not hide it.
+    const beside = await buildVendorReportPdf({
+      ...decided,
+      answers: [{ category: 'Access Control', question: 'q '.repeat(2600), answer: '東京' }],
+    });
+    expect(pdfText(beside).replace(/\s/g, '')).toContain(REPORT_REPLACED_NOTICE.replace(/\s/g, ''));
     // The scope note stays last.
     expect(text.indexOf('couldnotbeprinted')).toBeLessThan(text.indexOf('notanauditopinion'));
     expect(text.indexOf('notanauditopinion')).toBeGreaterThan(0);

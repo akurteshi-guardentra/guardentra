@@ -54,7 +54,7 @@ export const REPORT_DRAFT_NOTICE =
   'DRAFT. No decision has been recorded for this assessment. This report is not an approval, rejection or remediation decision. A decision exists only once a reviewer records it in Guardentra.';
 
 export const REPORT_SCOPE_NOTE =
-  "This report records the vendor's own answers and the reviewer's recorded decision. It is not an audit opinion and does not establish compliance with any standard.";
+  "This report records the vendor's own answers and, once one is recorded, the reviewer's decision. It is not an audit opinion and does not establish compliance with any standard.";
 
 export const UNANSWERED_LABEL = 'Not answered';
 
@@ -109,7 +109,14 @@ export function buildVendorReportModel(input: VendorReportPdfInput): ReportBlock
   const summary: [string, string][] = [
     ['Vendor', vendorName],
     ['Assessment packs', clean(input.frameworksLabel) || '-'],
-    ['Outcome', recorded ? OUTCOME_LABELS[outcome] || outcome : NO_DECISION_RECORDED_LABEL],
+    [
+      'Outcome',
+      recorded
+        ? Object.prototype.hasOwnProperty.call(OUTCOME_LABELS, outcome)
+          ? OUTCOME_LABELS[outcome]
+          : outcome
+        : NO_DECISION_RECORDED_LABEL,
+    ],
   ];
   if (recorded && outcome === 'approved' && input.approvalBasis === 'answers_only') {
     summary.push(['Approval basis', ANSWERS_ONLY_PACKET_LABEL]);
@@ -122,7 +129,7 @@ export function buildVendorReportModel(input: VendorReportPdfInput): ReportBlock
   if (clean(input.dueAt)) summary.push(['Due', formatPacketDay(input.dueAt)]);
   if (clean(input.submittedAt)) summary.push(['Submitted', formatPacketDay(input.submittedAt)]);
   summary.push(['Questions answered', `${answeredCount} of ${answers.length}`]);
-  summary.push(['Open exceptions', String(input.exceptions.length)]);
+  summary.push(['Exceptions flagged', String(input.exceptions.length)]);
   summary.push(['Assessment ID', clean(input.assessmentId) || '-']);
   blocks.push({ kind: 'facts', rows: summary });
 
@@ -189,7 +196,7 @@ export function buildVendorReportModel(input: VendorReportPdfInput): ReportBlock
       columns: [
         { label: 'Question', width: 0.52 },
         { label: 'Answer', width: 0.36 },
-        { label: 'Evidence', width: 0.12 },
+        { label: 'Files attached', width: 0.12 },
       ],
       rows,
       empty: 'No questions in this section.',
@@ -335,8 +342,8 @@ export async function renderVendorReportPdf(
   // Say so in the report when text could not be printed as written.
   for (const b of blocks) {
     if (b.kind === 'title') safe(`${b.text}${b.subtitle}`);
-    else if (b.kind === 'facts') b.rows.forEach((r) => safe(r.join('')));
-    else if (b.kind === 'table') b.rows.forEach((r) => safe(r.join('')));
+    // Cell by cell: each cell is cut to the print limit on its own when drawn.
+    else if (b.kind === 'facts' || b.kind === 'table') b.rows.forEach((r) => r.forEach((cell) => safe(cell)));
     else safe(b.text);
   }
   if (replaced) {
@@ -397,8 +404,8 @@ export async function renderVendorReportPdf(
       });
       y -= 10;
     } else if (block.kind === 'heading') {
-      // Keep a heading with at least the start of what follows it.
-      ensure(60);
+      // Keep a heading with at least the start of the table that follows it.
+      ensure(100);
       y -= 8;
       drawLines(wrap(block.text, CONTENT_WIDTH, bold, 12), MARGIN, bold, 12, navy);
       y -= 2;

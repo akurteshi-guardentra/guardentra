@@ -19,8 +19,8 @@ const plans = [
     features: [
       `Up to ${PLANS.starter.vendorCap} vendors`,
       `${PLANS.starter.seatCap} seats`,
-      'Vendor questionnaire portal + evidence',
-      'Audit Lab (1 assessment pack)',
+      'Everything in Free',
+      'Audit Lab',
       'Vendor register export (Markdown)',
     ],
     priceId: {
@@ -37,7 +37,8 @@ const plans = [
     features: [
       `Up to ${PLANS.growth.vendorCap} vendors`,
       `${PLANS.growth.seatCap} seats`,
-      'Multi-pack questionnaires + bulk CSV',
+      'Everything in Starter',
+      'Bulk vendor import (CSV)',
     ],
     priceId: {
       monthly: import.meta.env.VITE_STRIPE_PRICE_GROWTH_MONTHLY || '',
