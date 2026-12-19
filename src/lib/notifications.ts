@@ -11,7 +11,7 @@ export interface NotificationIntentInput {
 }
 
 /**
- * Requests a server-authorized GuardEntra notification.
+ * Requests a server-authorized Guardentra notification.
  * The client never supplies recipient or message content; /api/notify/mail derives
  * those from tenant-bound Firestore objects after verifying the authenticated user.
  * A successful response proves only that the mail queue accepted/deduplicated the

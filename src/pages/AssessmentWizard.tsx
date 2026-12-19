@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
@@ -30,6 +31,12 @@ import {
   applyTierQuestionCap,
 } from '../lib/vendor/frameworkPacks';
 import { loadOrgFrameworkPackDefaults } from '../lib/vendor/orgFrameworkPacks';
+import {
+  US_BUYER_PACKS,
+  buyerPackForFrameworks,
+  buyerPackQuestionCount,
+  getBuyerPack,
+} from '../lib/vendor/buyerPacks';
 import { useOrgVendors } from '../lib/vendor/useOrgVendors';
 import { createLocalAssessment } from '../lib/vendor/localAssessmentStore';
 import {
@@ -58,7 +65,14 @@ export function AssessmentWizard() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const presetVendorId = params.get('vendorId') || '';
-  const presetFrameworks = parseFrameworksParam(params.get('frameworks'));
+  // ?pack=us_healthcare starts from a US buyer pack; an explicit ?frameworks= list wins.
+  const presetBuyerPack = getBuyerPack(params.get('pack'));
+  const explicitFrameworks = parseFrameworksParam(params.get('frameworks'));
+  const presetFrameworks = explicitFrameworks.length
+    ? explicitFrameworks
+    : presetBuyerPack
+      ? [...presetBuyerPack.frameworks]
+      : [];
   const presetTier = params.get('tier');
   const [packDefaults, setPackDefaults] = useState<Partial<Record<FrameworkId, string>>>({});
   const [activeTier, setActiveTier] = useState<string | null>(
@@ -428,7 +442,7 @@ export function AssessmentWizard() {
 
   return (
     <PageShell
-      eyebrow="FastTrack · Build & send"
+      eyebrow="Step 3 of 6 · Build & send"
       title="New assessment"
       showFastTrack
       fastTrackStage="wizard"
@@ -437,11 +451,11 @@ export function AssessmentWizard() {
         <>
           Pick frameworks, preview the questionnaire, then send with a due date and reminders.
           {vendorMode === 'local' ? (
-            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-300">
               Local vendors
             </span>
           ) : vendorMode === 'unavailable' ? (
-            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-300">
+            <span className="ml-2 inline-flex rounded-full border border-rose-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-rose-300">
               Cloud vendors unavailable
             </span>
           ) : null}
@@ -506,7 +520,7 @@ export function AssessmentWizard() {
                           active ? 'bg-primary/20 text-white' : 'text-slate-300 hover:bg-white/5'
                         )}
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-[10px] font-semibold">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white/10 text-xs font-semibold">
                           {v.name.slice(0, 2).toUpperCase()}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-medium">{v.name}</span>
@@ -536,7 +550,7 @@ export function AssessmentWizard() {
                       <p className="text-sm text-slate-400">{selected.category || 'Uncategorized'}</p>
                       {activeTier && (
                         <p className="mt-2 text-xs text-emerald-300/90">
-                          FastTrack <span className="font-semibold">{activeTier}</span> scope
+                          Recommended <span className="font-semibold">{activeTier}</span> scope
                           (max {activeTier === 'Lite' ? 20 : activeTier === 'Standard' ? 50 : 100}{' '}
                           unique questions)
                           {' · '}
@@ -584,9 +598,55 @@ export function AssessmentWizard() {
                   <div>
                     <h2 className="text-lg font-semibold text-white">Build the right assessment</h2>
                     <p className="text-sm text-slate-400">
-                      Select assessment packs. GuardEntra removes duplicate questions automatically.
+                      Select assessment packs. Guardentra removes duplicate questions automatically.
                     </p>
                   </div>
+                </div>
+
+                <div
+                  className="mt-4"
+                  role="group"
+                  aria-labelledby="us-buyer-packs-label"
+                  data-testid="us-buyer-packs"
+                >
+                  <p
+                    id="us-buyer-packs-label"
+                    className="text-xs font-semibold uppercase tracking-wide text-slate-400"
+                  >
+                    US buyer packs
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                    {US_BUYER_PACKS.map((pack) => {
+                      const active = buyerPackForFrameworks(frameworks)?.id === pack.id;
+                      return (
+                        <button
+                          key={pack.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setFrameworks([...pack.frameworks])}
+                          className={cn(
+                            'rounded-xl border p-3 text-left',
+                            active
+                              ? 'border-primary bg-primary/15'
+                              : 'border-white/10 bg-black/20 hover:bg-white/5'
+                          )}
+                        >
+                          <p className="flex items-center justify-between gap-2 font-medium text-white">
+                            {pack.name}
+                            {active ? <Check className="h-4 w-4 shrink-0" aria-hidden /> : null}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-400">{pack.description}</p>
+                          <p className="mt-2 text-xs text-primary-text">
+                            Up to {buyerPackQuestionCount(pack, packDefaults)} unique questions
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-xs text-slate-400">
+                    A buyer pack selects Guardentra-authored assessment packs for you. You can
+                    still add or remove packs below.
+                  </p>
                 </div>
 
                 <div className="mt-4 flex flex-wrap gap-1 border-b border-white/5 pb-px">
@@ -666,7 +726,7 @@ export function AssessmentWizard() {
             <div className="flex items-start gap-3">
               <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" />
               <div className="text-sm">
-                <p className="font-medium text-sky-100">Smart dedupe across frameworks</p>
+                <p className="font-medium text-sky-100">Duplicate questions removed</p>
                 <p className="text-slate-400">
                   Estimated unique set: <strong className="text-white">{uniqueQuestions}</strong> questions
                   {activeTier && uncappedQuestions.length > uniqueQuestions
@@ -812,7 +872,7 @@ export function AssessmentWizard() {
               <select
                 value={reminderId}
                 onChange={(e) => setReminderId(e.target.value as ReminderScheduleId)}
-                className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-black/40 px-4 text-sm text-slate-200"
+                className={cn(SELECT_CLASS, 'mt-2 w-full')}
               >
                 {REMINDER_SCHEDULES.map((s) => (
                   <option key={s.id} value={s.id}>

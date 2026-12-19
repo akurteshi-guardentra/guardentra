@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
@@ -8,7 +8,11 @@ import { ProfileLoadErrorPanel } from '../components/ProfileLoadErrorPanel';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Shield, Loader2, Mail, Lock, User, AlertCircle } from 'lucide-react';
+import { usePageTitle } from '../lib/pageTitle';
+import { isGoogleSignInReady, warmGoogleSignIn, whenGoogleSignInReady } from '../lib/googleSignInWarmup';
+
 export function Login() {
+  usePageTitle('Sign in');
   const { user, profile, loading: authLoading, profileError } = useAuth();
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
@@ -18,6 +22,24 @@ export function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
   const isInIframe = window.self !== window.top;
+
+  // Phones and Safari only allow the Google popup when it opens straight from
+  // the tap, which needs Google's sign-in frame loaded beforehand. Load it in
+  // the background once the form is the thing on screen.
+  // Until it has loaded (three seconds at most) only the Google button waits;
+  // the email form is usable at once.
+  const showsSignInForm = !authLoading && !user;
+  const [googleReady, setGoogleReady] = useState(() => isGoogleSignInReady());
+  useEffect(() => {
+    if (!showsSignInForm) return;
+    let active = true;
+    void whenGoogleSignInReady().then(() => {
+      if (active) setGoogleReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [showsSignInForm]);
 
   if (user && profileError && !profile) {
     return <ProfileLoadErrorPanel />;
@@ -113,11 +135,18 @@ export function Login() {
   const handleGoogleSignIn = async () => {
     setError('');
     setIsLoading(true);
+    // Read before the attempt: the attempt itself finishes loading the frame.
+    const wasReady = isGoogleSignInReady();
     try {
       await signInWithGoogle();
     } catch (err: any) {
       console.error('Google Auth Error:', err);
-      if (err.message?.includes('popup') || err.code?.includes('popup')) {
+      if (err?.code === 'auth/popup-blocked' && !wasReady) {
+        // The browser refused the popup because Google sign-in had not finished
+        // loading. It is loading now; a second tap opens it.
+        warmGoogleSignIn();
+        setError('Google sign-in was still getting ready. Tap Google again.');
+      } else if (err.message?.includes('popup') || err.code?.includes('popup')) {
         setError('Login popup blocked. Please allow popups for this site, or open the app in a new tab.');
       } else {
         setError(err?.message || 'Google Sign-In failed. Please try again.');
@@ -150,7 +179,7 @@ export function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4 relative overflow-hidden">
+    <main className="min-h-screen bg-background flex flex-col items-center justify-center p-4 relative overflow-hidden">
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-blue-900/20 rounded-full blur-[120px] pointer-events-none" />
 
       <div className="glass-panel p-8 rounded-2xl max-w-md w-full text-center relative z-10 border-blue-500/30">
@@ -160,7 +189,7 @@ export function Login() {
           </div>
         </div>
         <h1 className="text-3xl font-bold text-white font-display mb-2">Guardentra</h1>
-        <p className="text-slate-400 mb-8">Enterprise Risk & Compliance Intelligence</p>
+        <p className="text-slate-400 mb-8">Third-party risk assessments</p>
 
         {isInIframe && (
           <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-xs text-left flex gap-3">
@@ -277,7 +306,10 @@ export function Login() {
         <Button
           type="button"
           onClick={handleGoogleSignIn}
-          disabled={isLoading}
+          onPointerDown={() => warmGoogleSignIn()}
+          onFocus={() => warmGoogleSignIn()}
+          disabled={isLoading || !googleReady}
+          aria-busy={!googleReady}
           className="w-full bg-white text-black hover:bg-slate-200 h-11 text-base font-medium mb-6"
         >
           <svg className="w-5 h-5 mr-2" viewBox="0 0 24 24">
@@ -319,6 +351,6 @@ export function Login() {
       <Link to="/" className="relative z-10 mt-6 text-sm text-slate-400 hover:text-white">
         ← Back to home
       </Link>
-    </div>
+    </main>
   );
 }

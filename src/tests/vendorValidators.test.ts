@@ -35,7 +35,7 @@ describe('vendor validators', () => {
 
   it('rejects custom-only framework selection', () => {
     expect(validateAssessmentWizard({ vendorId: 'v1', frameworks: ['custom'] })).toBe(
-      "Custom questionnaires aren't available yet — select at least one GuardEntra assessment pack."
+      "Custom questionnaires aren't available yet — select at least one Guardentra assessment pack."
     );
     expect(
       validateAssessmentWizard({ vendorId: 'v1', frameworks: ['custom', 'soc2'] })

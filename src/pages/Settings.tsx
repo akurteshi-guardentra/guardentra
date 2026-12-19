@@ -1,3 +1,5 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useState } from 'react';
 import {
   Settings as SettingsIcon,
@@ -76,7 +78,7 @@ function TeamMembersCard() {
       <CardHeader className="border-b border-white/5">
         <CardTitle className="text-lg flex items-center gap-2">
           <Users className="h-5 w-5 text-primary-text" />
-          Team Members
+          Team members
         </CardTitle>
         <CardDescription>
           {isAdmin
@@ -91,6 +93,7 @@ function TeamMembersCard() {
               <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
               <Input
                 type="email"
+                aria-label="Teammate email"
                 placeholder="teammate@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -98,9 +101,10 @@ function TeamMembersCard() {
               />
             </div>
             <select
+              aria-label="Role for the invited teammate"
               value={role}
               onChange={(e) => setRole(e.target.value as OrgInviteRole)}
-              className="bg-slate-950 border border-white/10 rounded-xl h-10 px-3 text-sm text-slate-300 [&>option]:bg-slate-950 [&>option]:text-white"
+              className={SELECT_CLASS}
             >
               <option value="member">Member</option>
               <option value="admin">Admin</option>
@@ -156,27 +160,73 @@ function TeamMembersCard() {
   );
 }
 
+const SECTIONS = [
+  { id: 'organization', label: 'Organization profile' },
+  { id: 'plan', label: 'Subscription plan' },
+  { id: 'frameworks', label: 'Framework versions' },
+  { id: 'data-region', label: 'Data region' },
+  { id: 'audit-trail', label: 'Audit trail' },
+  { id: 'team', label: 'Team members' },
+  { id: 'support', label: 'Product support' },
+] as const;
+
+function Section({ id, children }: { id: (typeof SECTIONS)[number]['id']; children: React.ReactNode }) {
+  const label = SECTIONS.find((s) => s.id === id)!.label;
+  return (
+    <section id={id} aria-label={label} tabIndex={-1} className="scroll-mt-20">
+      {children}
+    </section>
+  );
+}
+
+function goToSection(e: React.MouseEvent<HTMLAnchorElement>, id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  e.preventDefault();
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  el.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  el.focus({ preventScroll: true });
+  window.history.replaceState(window.history.state, '', `#${id}`);
+}
+
 export function Settings() {
   return (
     <div className="mx-auto max-w-5xl space-y-8 animate-in fade-in duration-700">
       <div>
-        <h1 className="text-4xl font-bold text-white tracking-tight font-display mb-2 flex items-center gap-3">
-          <SettingsIcon className="h-10 w-10 text-primary-text" />
+        <h1 className={`${PAGE_TITLE_CLASS} mb-2 flex items-center gap-3`}>
+          <SettingsIcon className="h-8 w-8 text-primary-text" aria-hidden="true" />
           Settings
         </h1>
-        <p className="text-slate-400 text-lg">
+        <p className={PAGE_INTRO_CLASS}>
           Company brand, subscription plan, team access, and product support.
         </p>
       </div>
 
-      <div className="space-y-6 max-w-3xl">
-        <OrgBrandingCard />
-        <PlanUsageCard />
-        <FrameworkPacksCard />
-        <DataRegionCard />
-        <AuditSpineCard />
-        <TeamMembersCard />
+      <div className="max-w-3xl">
+      <nav aria-label="Settings sections" className="mb-6">
+        <ul className="flex flex-wrap gap-2">
+          {SECTIONS.map((s) => (
+            <li key={s.id}>
+              <a
+                href={`#${s.id}`}
+                onClick={(e) => goToSection(e, s.id)}
+                className="inline-flex min-h-10 items-center rounded-md border border-white/10 px-3 text-sm text-slate-300 hover:bg-white/5 hover:text-white"
+              >
+                {s.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="space-y-6">
+        <Section id="organization"><OrgBrandingCard /></Section>
+        <Section id="plan"><PlanUsageCard /></Section>
+        <Section id="frameworks"><FrameworkPacksCard /></Section>
+        <Section id="data-region"><DataRegionCard /></Section>
+        <Section id="audit-trail"><AuditSpineCard /></Section>
+        <Section id="team"><TeamMembersCard /></Section>
 
+        <Section id="support">
         <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
           <CardHeader className="border-b border-white/5">
             <CardTitle className="text-lg flex items-center gap-2">
@@ -198,13 +248,15 @@ export function Settings() {
             </p>
           </CardContent>
         </Card>
+        </Section>
 
         <Card className="bg-slate-900/20 border-dashed border-white/10">
-          <CardContent className="p-5 text-xs text-slate-500 leading-relaxed">
+          <CardContent className="p-5 text-xs text-slate-400 leading-relaxed">
             Coming in a later release: multi-factor authentication, notification preferences and
             storage quotas.
           </CardContent>
         </Card>
+      </div>
       </div>
     </div>
   );

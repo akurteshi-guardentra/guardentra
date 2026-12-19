@@ -175,7 +175,7 @@ describe('Audit Lab readiness engine', () => {
     expect(r.packId).toBeNull();
     expect(r.controlCoverage).toEqual([]);
     expect(r.readinessScore).toBe(0);
-    expect(r.redFlags[0]).toMatch(/not a shipped GuardEntra assessment pack/);
+    expect(r.redFlags[0]).toMatch(/not a shipped Guardentra assessment pack/);
   });
 
   it('keeps AI facts free of vendor names, answer text and contact data', () => {

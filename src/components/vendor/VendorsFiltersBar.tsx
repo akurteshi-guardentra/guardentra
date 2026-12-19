@@ -3,7 +3,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
 import { VENDOR_CATEGORIES, RISK_LEVELS } from '../../lib/vendor/constants';
-import { SELECT_CLASS } from './AddVendorDialog';
+import { SELECT_CLASS } from '../ui/select';
 
 type VendorsFiltersBarProps = {
   search: string;

@@ -12,10 +12,10 @@ export const HOSTED_ASSESSMENT_SAVE_FAILED =
   'Unable to save this assessment to the cloud. It was not saved. Check your connection and try again.';
 
 export const HOSTED_VENDOR_LOAD_FAILED =
-  'Unable to load vendors from the cloud. Local browser storage is not used as a substitute on hosted GuardEntra.';
+  'Unable to load vendors from the cloud. Local browser storage is not used as a substitute on hosted Guardentra.';
 
 export const HOSTED_ASSESSMENT_LOAD_FAILED =
-  'Unable to load assessments from the cloud. Local browser storage is not used as a substitute on hosted GuardEntra.';
+  'Unable to load assessments from the cloud. Local browser storage is not used as a substitute on hosted Guardentra.';
 
 /**
  * Local/demo vendor+assessment persistence is for non-hosted development/demo

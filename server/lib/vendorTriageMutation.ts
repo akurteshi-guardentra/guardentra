@@ -326,6 +326,6 @@ export async function handleOrgVendorTriage(
       return;
     }
     console.error('[vendor-triage] failed', err);
-    res.status(500).json({ error: 'Could not save FastTrack triage.' });
+    res.status(500).json({ error: 'Could not save the triage. Please try again.' });
   }
 }

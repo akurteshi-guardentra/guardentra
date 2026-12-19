@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../ui/select';
 import React from 'react';
 import { ANSWERS_ONLY_LABEL } from '../../lib/uploadsSwitch';
 import {
@@ -33,6 +34,7 @@ import type { StoredAssessment } from '../../lib/vendor/localAssessmentStore';
 import { hasTerminalOrgDecision, recordedDecisionOutcome } from '../../lib/vendor/assessmentLifecycle';
 import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
+import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 
 function frameworkLabel(a: StoredAssessment): string {
@@ -73,6 +75,22 @@ function formatAssessmentAnswer(value: string | string[] | undefined): string {
   return value || 'No Answer';
 }
 
+/**
+ * The vendor's own comment on an answer. With uploads off this is where vendors
+ * describe their evidence, and it is what AI findings quote, so the reviewer
+ * must be able to read it next to the answer.
+ */
+function VendorComment({ text }: { text?: string }) {
+  const comment = typeof text === 'string' ? text.trim() : '';
+  if (!comment) return null;
+  return (
+    <div className="mt-2 rounded-lg border border-white/5 bg-white/[0.02] p-3">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Vendor comment</p>
+      <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-300">{comment}</p>
+    </div>
+  );
+}
+
 export type AssessmentReviewPanelProps = {
   assessment: StoredAssessment;
   reviewAnalysis: { summary: string; rating: string; recommendation: string } | null;
@@ -105,6 +123,10 @@ export type AssessmentReviewPanelProps = {
   onArchiveEmpty: () => void;
   onDecide: (outcome: DecisionOutcome) => void;
   onDownloadDecisionPacket?: () => void;
+  /** Saves the full assessment report (answers, exceptions, decision) as a PDF file. */
+  onDownloadVendorReport?: () => void;
+  /** True while the PDF is being built; the button is disabled meanwhile. */
+  vendorReportBusy?: boolean;
   /** Display name for who recorded the decision; falls back to the stored value. */
   decidedByLabel?: string;
   /** Private reviewer fields are incomplete until the overlay listen is ready. */
@@ -146,6 +168,8 @@ export function AssessmentReviewPanel({
   onArchiveEmpty,
   onDecide,
   onDownloadDecisionPacket,
+  onDownloadVendorReport,
+  vendorReportBusy = false,
   decidedByLabel,
   reviewerFields = 'ready',
 }: AssessmentReviewPanelProps) {
@@ -195,6 +219,22 @@ export function AssessmentReviewPanel({
         <div className="custom-scrollbar flex-1 overflow-y-auto p-4 sm:p-8">
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
             <div className="space-y-8 lg:col-span-2">
+              {!hasEmptyQuestionSnapshot(reviewAssessment) && (
+                <AiEvidenceReviewCard
+                  assessment={reviewAssessment}
+                  isLocal={isLocal}
+                  onAddToNotes={(text) => {
+                    const fresh = text
+                      .split('\n')
+                      .filter((line) => line && !decisionNotes.includes(line))
+                      .join('\n');
+                    if (!fresh) return;
+                    onDecisionNotesChange(
+                      decisionNotes.trim() ? `${decisionNotes.trimEnd()}\n${fresh}` : fresh,
+                    );
+                  }}
+                />
+              )}
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">
                   {hasEmptyQuestionSnapshot(reviewAssessment)
@@ -350,6 +390,7 @@ export function AssessmentReviewPanel({
                                 {exceptionReasonsLabel(ex.reasons, ex.evidenceStatus)}
                               </p>
                             </div>
+                            <VendorComment text={reviewAssessment.comments?.[ex.id]} />
                             <ReviewEvidenceList
                               assessmentId={reviewAssessment.id}
                               items={reviewAssessment.evidenceByQuestion?.[ex.id]}
@@ -359,7 +400,7 @@ export function AssessmentReviewPanel({
                             <div className="mt-2 flex items-center gap-2">
                               <Badge
                                 variant="outline"
-                                className="border-white/10 px-1.5 py-0 text-[11px] text-slate-400"
+                                className="border-white/10 px-1.5 py-0 text-xs text-slate-400"
                               >
                                 {ex.category}
                               </Badge>
@@ -391,6 +432,7 @@ export function AssessmentReviewPanel({
                                 : 'No response provided.'}
                             </p>
                           </div>
+                          {q.id && <VendorComment text={reviewAssessment.comments?.[q.id]} />}
                           {q.id && (
                             <ReviewEvidenceList
                               assessmentId={reviewAssessment.id}
@@ -403,7 +445,7 @@ export function AssessmentReviewPanel({
                             <div className="mt-2 flex items-center gap-2">
                               <Badge
                                 variant="outline"
-                                className="border-white/10 px-1.5 py-0 text-[11px] text-slate-400"
+                                className="border-white/10 px-1.5 py-0 text-xs text-slate-400"
                               >
                                 {q.category}
                               </Badge>
@@ -424,7 +466,7 @@ export function AssessmentReviewPanel({
               <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">AI suggestion</h3>
               <Card className="overflow-hidden border-blue-500/20 bg-blue-500/5">
                 <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center gap-2 text-sm font-bold text-blue-300">
+                  <CardTitle as="h4" className="flex items-center gap-2 text-sm font-bold text-blue-300">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
                     Automated scoring
                   </CardTitle>
@@ -495,6 +537,8 @@ export function AssessmentReviewPanel({
                   assessment={reviewAssessment}
                   onDecide={onDecide}
                   onDownloadDecisionPacket={onDownloadDecisionPacket}
+                  onDownloadVendorReport={onDownloadVendorReport}
+                  vendorReportBusy={vendorReportBusy}
                   decidedByLabel={decidedByLabel}
                   reviewerFields={reviewerFields}
                   approvalNotice={approvalNotice}
@@ -524,11 +568,15 @@ function formatDecisionDate(iso?: string | null): string {
 function RecordedDecision({
   assessment,
   onDownloadDecisionPacket,
+  onDownloadVendorReport,
+  vendorReportBusy,
   decidedByLabel,
   reviewerFields = 'ready',
 }: {
   assessment: StoredAssessment;
   onDownloadDecisionPacket?: () => void;
+  onDownloadVendorReport?: () => void;
+  vendorReportBusy?: boolean;
   decidedByLabel?: string;
   reviewerFields?: 'loading' | 'ready' | 'error';
 }) {
@@ -573,6 +621,18 @@ function RecordedDecision({
       <p className="mb-3 text-xs text-slate-400">
         This decision is final. Send a new assessment to re-review this vendor.
       </p>
+      {onDownloadVendorReport && (
+        <Button
+          type="button"
+          className="mb-2 w-full bg-primary text-white hover:bg-primary/90"
+          onClick={onDownloadVendorReport}
+          disabled={vendorReportBusy}
+          aria-busy={vendorReportBusy || undefined}
+          data-testid="download-vendor-report"
+        >
+          {vendorReportBusy ? 'Preparing PDF…' : 'Download PDF report'}
+        </Button>
+      )}
       {onDownloadDecisionPacket && (
         <Button
           type="button"
@@ -602,6 +662,8 @@ function AssessmentDecisionBar({
   assessment,
   onDecide,
   onDownloadDecisionPacket,
+  onDownloadVendorReport,
+  vendorReportBusy,
   decidedByLabel,
   reviewerFields,
   approvalNotice,
@@ -620,6 +682,8 @@ function AssessmentDecisionBar({
   assessment: StoredAssessment;
   onDecide: (outcome: DecisionOutcome) => void;
   onDownloadDecisionPacket?: () => void;
+  onDownloadVendorReport?: () => void;
+  vendorReportBusy?: boolean;
   decidedByLabel?: string;
   reviewerFields?: 'loading' | 'ready' | 'error';
   approvalNotice?: string;
@@ -629,6 +693,8 @@ function AssessmentDecisionBar({
       <RecordedDecision
         assessment={assessment}
         onDownloadDecisionPacket={onDownloadDecisionPacket}
+        onDownloadVendorReport={onDownloadVendorReport}
+        vendorReportBusy={vendorReportBusy}
         decidedByLabel={decidedByLabel}
         reviewerFields={reviewerFields}
       />
@@ -702,7 +768,7 @@ function AssessmentDecisionBar({
         <select
           value={residualRiskLevel}
           onChange={(e) => onResidualRiskLevelChange(e.target.value as RiskLevel)}
-          className="mt-1 h-10 w-full rounded-lg border border-input bg-slate-950 px-2 text-sm text-white"
+          className={cn(SELECT_CLASS, 'mt-1 w-full')}
         >
           {(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => (
             <option key={level} value={level}>{level}</option>
@@ -777,6 +843,23 @@ function AssessmentDecisionBar({
             {recordedDecisionOutcome(assessment)
               ? 'Download decision PDF'
               : 'Download draft summary (no decision yet)'}
+          </Button>
+        )}
+        {onDownloadVendorReport && (
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full border-white/10 text-slate-200"
+            onClick={onDownloadVendorReport}
+            disabled={vendorReportBusy}
+            aria-busy={vendorReportBusy || undefined}
+            data-testid="download-vendor-report"
+          >
+            {vendorReportBusy
+              ? 'Preparing PDF…'
+              : recordedDecisionOutcome(assessment)
+                ? 'Download PDF report'
+                : 'Download draft PDF report (no decision yet)'}
           </Button>
         )}
         {assessment.status !== 'Under Review' && progressOf(assessment) <= 0 && (

@@ -459,6 +459,52 @@ async function main() {
     await assertFails(getDoc(doc(db, 'audit_material_intents/server-event')));
   });
 
+  console.log('\nAI evidence review records are server-only (#335):');
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'assessment_ai_reviews/asm-ai-review'), {
+      organizationId: ORG,
+      assessmentId: 'asm-ai-review',
+      reviewId: 'rev-1',
+      findings: [],
+    });
+    await setDoc(doc(ctx.firestore(), 'assessment_ai_reviews/asm-ai-review/versions/rev-0'), {
+      organizationId: ORG,
+      assessmentId: 'asm-ai-review',
+      reviewId: 'rev-0',
+      findings: [],
+    });
+  });
+  const aiReviewPortalDb = testEnv
+    .authenticatedContext('portal-ai-review', { portalAssessmentId: 'asm-ai-review' })
+    .firestore();
+  for (const [who, fs] of [
+    ['org admin', db],
+    ['vendor portal session', aiReviewPortalDb],
+    ['signed-out visitor', testEnv.unauthenticatedContext().firestore()],
+  ]) {
+    await check(`${who} CANNOT read an AI review`, () =>
+      assertFails(getDoc(doc(fs, 'assessment_ai_reviews/asm-ai-review'))),
+    );
+    await check(`${who} CANNOT read an archived AI review`, () =>
+      assertFails(getDoc(doc(fs, 'assessment_ai_reviews/asm-ai-review/versions/rev-0'))),
+    );
+    await check(`${who} CANNOT write an AI review or mark a finding accepted`, () =>
+      assertFails(
+        setDoc(
+          doc(fs, 'assessment_ai_reviews/asm-ai-review'),
+          { organizationId: ORG, findings: [{ id: 'f1', decision: { decision: 'accepted' } }] },
+          { merge: true },
+        ),
+      ),
+    );
+    await check(`${who} CANNOT create an AI review for another assessment`, () =>
+      assertFails(
+        setDoc(doc(fs, 'assessment_ai_reviews/forged'), { organizationId: ORG, findings: [] }),
+      ),
+    );
+  }
+
   console.log('\nP0-1 portal assessment lock (issue #10):');
 
   const ASSESS = 'asm-portal-p0';

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
+import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import {
   emulatorSignIn,
   getDocFields,
@@ -32,7 +33,7 @@ async function signUp(page, name, email) {
 
 test('L1 signup creates a new company workspace with the founder as admin', async ({ page }) => {
   await signUp(page, 'Synthetic Founder', founderEmail);
-  await expect(page.getByText('Your GuardEntra workspace is ready')).toBeVisible();
+  await expect(page.getByText('Your Guardentra workspace is ready')).toBeVisible();
 
   const { uid } = await emulatorSignIn(founderEmail, PASSWORD);
   const profile = await waitForProfile(uid);
@@ -113,6 +114,45 @@ test('L3 the vendor plan limit is shown and enforced by the server', async ({ pa
   await page.goto('/vendors');
   await expect(page.getByText(/limit reached/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Upgrade plan' })).toBeVisible();
+});
+
+test('L4 the journey housekeeping archives only synthetic journey vendors and frees their seats', async ({ page }) => {
+  expect(founderOrgId, 'L1 must run first').not.toBe('');
+  const { idToken } = await emulatorSignIn(founderEmail, PASSWORD);
+  // L3 left the counter at the limit; put it back to the one real vendor.
+  await setIntegerFields(`organizations/${founderOrgId}`, { vendorCount: 1 });
+  const names = ['E2E Journey 9001-1', 'E2E Journey 9002-1', 'E2E Journey 9003-1'];
+  for (const name of names) {
+    const made = await page.request.post('/api/org/vendor-create', {
+      headers: { Authorization: `Bearer ${idToken}` },
+      data: { name, category: 'SaaS', criticality: 'Medium', source: 'create' },
+    });
+    expect(made.status(), await made.text()).toBe(200);
+  }
+  const count = async () => (await getDocFields(`organizations/${founderOrgId}`))?.vendorCount;
+  await expect.poll(count).toBe(4);
+
+  await signInAs(page, founderEmail);
+  // One named vendor (what a run does for its own vendor at the end).
+  expect(await archiveJourneyVendors(page, target.baseURL, { exactName: names[2], max: 1 })).toEqual({ archived: 1, kept: 0 });
+  await expect.poll(count).toBe(3);
+  // Leftovers from earlier runs, bounded.
+  expect(await archiveJourneyVendors(page, target.baseURL, { max: 1 })).toEqual({ archived: 1, kept: 0 });
+  expect(await archiveJourneyVendors(page, target.baseURL, { max: 12 })).toEqual({ archived: 1, kept: 0 });
+  await expect.poll(count).toBe(1);
+  // Nothing left to do, and a vendor that is not a journey vendor is refused and untouched.
+  expect(await archiveJourneyVendors(page, target.baseURL, { max: 12 })).toEqual({ archived: 0, kept: 0 });
+  await expect(archiveJourneyVendors(page, target.baseURL, { exactName: `Synthetic Vendor ${run}`, max: 1 })).rejects.toThrow();
+  await expect(archiveJourneyVendors(page, target.baseURL, { exactName: 'E2E Journey Acme', max: 1 })).rejects.toThrow();
+  await page.getByPlaceholder('Search vendors...').fill('');
+  await expect(page.getByRole('button', { name: `More actions for Synthetic Vendor ${run}`, exact: true })).toBeVisible();
+  // The register is still usable for the journey's next step straight after housekeeping.
+  await expect(page.getByRole('button', { name: 'Add vendor' })).toBeEnabled();
+});
+
+test('L5 the journey housekeeping gives up quietly on a signed-out page', async ({ page }) => {
+  test.setTimeout(120_000);
+  expect(await tidyJourneyVendors(page, target.baseURL, 'signed out', { max: 1 })).toBeNull();
 });
 
 async function signInAs(page, email) {
