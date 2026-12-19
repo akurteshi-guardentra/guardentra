@@ -145,13 +145,26 @@ describe('Express upgrade: real createApp() over HTTP', () => {
   });
 
   it('keeps SPA fallback, asset caching and traversal containment', () => {
-    for (const name of ['spa root', 'spa deep link', 'missing asset', 'encoded traversal', 'double-encoded traversal']) {
+    for (const name of ['spa root', 'spa deep link', 'assets-prefixed spa route', 'double-encoded traversal']) {
       expect(get(name).status, name).toBe(200);
       expect(get(name).headers['cache-control'], name).toBe('no-cache');
       expect(get(name).body, name).toBe('<!doctype html><div id="root"></div>');
     }
+    // A missing hashed asset (e.g. the other revision's chunk during a rollout)
+    // must be a plain 404, never index.html served under a .js URL.
+    // Traversal attempts under /assets stay contained the same way.
+    for (const name of ['missing asset', 'encoded traversal']) {
+      expect(get(name).status, name).toBe(404);
+      expect(get(name).headers['cache-control'], name).toBe('no-store');
+      expect(get(name).headers['content-type'], name).toBe('text/plain; charset=utf-8');
+      expect(get(name).body, name).toBe('Not found');
+    }
     expect(get('hashed asset').headers['cache-control']).toBe('public, max-age=31536000, immutable');
     expect(get('hashed asset').body).toBe('console.log("asset")');
+    // The boot recovery script must always be revalidated and served as JavaScript.
+    expect(get('boot script').status).toBe(200);
+    expect(get('boot script').headers['cache-control']).toBe('no-cache');
+    expect(get('boot script').headers['content-type']).toMatch(/javascript/);
   });
 });
 

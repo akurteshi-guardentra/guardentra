@@ -22,6 +22,7 @@ import { startAssessmentReminderWorker } from "./server/lib/reminders/worker.ts"
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
 import { apiNotFound, applyEdgeSecurity } from "./server/middleware/edgeSecurity.ts";
+import { mountSpaStatic } from "./server/lib/spaStatic.ts";
 
 /** Cloud Run / Firebase App Hosting: always prefer process.env.PORT, fallback 8080. */
 export function resolvePort(): number {
@@ -87,33 +88,7 @@ export async function createApp() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
-    // Vite hashed assets under /assets — cache forever; index.html stays no-cache below.
-    app.use(
-      "/assets",
-      express.static(path.join(distPath, "assets"), {
-        maxAge: "1y",
-        immutable: true,
-        setHeaders(res) {
-          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-        },
-      })
-    );
-    app.use(
-      express.static(distPath, {
-        setHeaders(res, filePath) {
-          if (filePath.endsWith("index.html")) {
-            res.setHeader("Cache-Control", "no-cache");
-          }
-        },
-      })
-    );
-    const sendIndex = (_req: express.Request, res: express.Response) => {
-      res.setHeader("Cache-Control", "no-cache");
-      res.sendFile(path.join(distPath, "index.html"));
-    };
-    app.get("/", sendIndex);
-    app.get("*all", sendIndex);
+    mountSpaStatic(app, path.join(process.cwd(), "dist"));
   }
 
   return app;
