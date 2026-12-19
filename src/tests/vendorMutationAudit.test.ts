@@ -93,6 +93,38 @@ describe('#160 vendor create durable audit coupling', () => {
     expect(a).toMatch(/^vendor_[a-f0-9]{40}$/);
   });
 
+  it('creates a vendor in an org that has no vendorCount yet (counter starts at 0)', async () => {
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': { vendorCap: 2, planId: 'starter' },
+    });
+    const result = await createVendorWithDurableAudit({
+      db,
+      organizationId: 'org1',
+      actorId: 'user1',
+      ownerName: 'Owner One',
+      vendor,
+      nowIso: '2026-10-07T15:00:00.000Z',
+    });
+    expect(result.deduplicated).toBe(false);
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
+  });
+
+  it('refuses create when vendorCount is present but invalid', async () => {
+    const { db } = fakeFirestore({
+      'organizations/org1': { vendorCount: -1, vendorCap: 2, planId: 'starter' },
+    });
+    await expect(
+      createVendorWithDurableAudit({
+        db,
+        organizationId: 'org1',
+        actorId: 'user1',
+        ownerName: 'Owner One',
+        vendor,
+        nowIso: '2026-10-07T15:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ code: 'vendor_count_inconsistent' });
+  });
+
   it('commits vendor, vendorCount and one pending audit journal entry atomically', async () => {
     const { db, rows, key } = fakeFirestore({
       'organizations/org1': {

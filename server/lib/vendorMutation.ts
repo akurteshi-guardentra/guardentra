@@ -216,14 +216,17 @@ export async function createVendorWithDurableAudit(input: {
     }
 
     const org = orgSnap.data() || {};
-    const rawCount = org.vendorCount;
+    // Orgs created before vendorCount was seeded have no counter yet: keep the
+    // existing create behaviour (start at 0). Only a present-but-invalid counter
+    // is refused, so old orgs can still add vendors.
+    const rawCount = org.vendorCount ?? 0;
     const countValid =
       typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0;
     if (!countValid) {
       throw new VendorMutationError(
         409,
         'vendor_count_inconsistent',
-        'Organization vendorCount is missing or inconsistent. Repair the counter before creating a vendor.',
+        'Organization vendorCount is inconsistent. Repair the counter before creating a vendor.',
       );
     }
     const count = rawCount;
