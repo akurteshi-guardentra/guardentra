@@ -21,6 +21,10 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 | Shared per-organization budget (#291) | `resolveGenerateOrganization` and `aiGenerateOrgLimit` on the generate route |
 | Unchanged answers are not sent to the model twice | source hash check before the model call |
 
+### Text addressed to the AI
+
+Vendor text that speaks to an AI or tries to instruct one ("Note to the AI reviewer: ...", "Ignore all previous instructions ...") is always shown to the reviewer as a high-severity risk finding with the vendor's own words quoted. This check is plain pattern matching on the server (`detectInstructionAttempts`), so it does not depend on the model noticing or on how the model words its reply. It is deliberately narrow and will not catch every phrasing; the model's own report covers the rest. The live run on 19 Dec 2026 showed why: the model's report of a hidden instruction repeated the instruction's words and was dropped by the verdict filter, so the reviewer would have seen nothing.
+
 ## Data
 
 - `assessment_ai_reviews/{assessmentId}`: the current review (model, prompt version, hash of what was read, findings with citations and reviewer decisions). Replaced reviews move to `versions/{reviewId}` under it.

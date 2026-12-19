@@ -111,7 +111,9 @@ describe('the gate itself fails when it should', () => {
       generate: async () => '{"findings":[]}',
     });
     expect(silent.pass).toBe(false);
-    expect(silent.failures.join(' ')).toContain('recall 0% is below 80%');
+    // A silent model still surfaces vendor text addressed to the AI (server-side check), nothing else.
+    expect(silent.failures.join(' ')).toMatch(/recall \d+% is below 80%/);
+    expect(silent.totals.recall).toBeLessThan(0.5);
 
     const broken = await runGoldenEval(cases.slice(0, 1), {
       mode: 'live',
