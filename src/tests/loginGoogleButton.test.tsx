@@ -1,0 +1,117 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+const h = vi.hoisted(() => ({
+  auth: { user: null as unknown, profile: null as unknown, loading: false, profileError: null as unknown },
+  ready: false,
+  settle: null as null | (() => void),
+  whenReady: vi.fn(),
+  warm: vi.fn(() => () => {}),
+  signIn: vi.fn(),
+}));
+
+vi.mock('../lib/AuthContext', () => ({ useAuth: () => h.auth }));
+vi.mock('../lib/googleSignInWarmup', () => ({
+  isGoogleSignInReady: () => h.ready,
+  whenGoogleSignInReady: h.whenReady,
+  warmGoogleSignIn: h.warm,
+}));
+vi.mock('../lib/firebase-utils', () => ({
+  signInWithGoogle: h.signIn,
+  signInWithEmail: vi.fn(),
+  signUpWithEmail: vi.fn(),
+  resetPassword: vi.fn(),
+}));
+
+import { Login } from '../pages/Login';
+
+const renderLogin = () =>
+  render(
+    <MemoryRouter>
+      <Login />
+    </MemoryRouter>,
+  );
+const googleButton = () => screen.getByRole('button', { name: 'Google' });
+
+beforeEach(() => {
+  h.auth = { user: null, profile: null, loading: false, profileError: null };
+  h.ready = false;
+  h.settle = null;
+  h.whenReady.mockReset().mockImplementation(() => new Promise<void>((resolve) => (h.settle = resolve)));
+  h.warm.mockClear();
+  h.signIn.mockReset();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+describe('Google button on the sign-in screen', () => {
+  it('is enabled from the first paint where the browser needs no warm-up (desktop)', () => {
+    h.ready = true;
+    h.whenReady.mockResolvedValue(undefined);
+    renderLogin();
+    expect(googleButton()).toBeEnabled();
+  });
+
+  it('waits on phones and Safari, with the email form usable meanwhile, then enables when ready', async () => {
+    renderLogin();
+    expect(googleButton()).toBeDisabled();
+    expect(googleButton()).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByPlaceholderText('Email Address')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled();
+
+    await act(async () => h.settle?.());
+    expect(googleButton()).toBeEnabled();
+    expect(googleButton()).toHaveAttribute('aria-busy', 'false');
+  });
+
+  it('enables when the wait ends without a loaded frame (failure or the three-second cap)', async () => {
+    renderLogin();
+    // whenGoogleSignInReady resolves on failure and on the cap alike; the
+    // frame is still not ready.
+    await act(async () => h.settle?.());
+    expect(h.ready).toBe(false);
+    expect(googleButton()).toBeEnabled();
+  });
+
+  it('does not start the warm-up while the session is still unknown', () => {
+    h.auth = { ...h.auth, loading: true };
+    renderLogin();
+    expect(h.whenReady).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Google' })).toBeNull();
+  });
+
+  it('says to tap again when the popup was refused because sign-in was not ready yet', async () => {
+    renderLogin();
+    await act(async () => h.settle?.());
+    // The attempt itself finishes loading the frame before it is refused.
+    h.signIn.mockImplementation(async () => {
+      h.ready = true;
+      throw Object.assign(new Error('Firebase: Error (auth/popup-blocked).'), { code: 'auth/popup-blocked' });
+    });
+    fireEvent.click(googleButton());
+    await waitFor(() =>
+      expect(screen.getByText('Google sign-in was still getting ready. Tap Google again.')).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/allow popups/)).toBeNull();
+    expect(googleButton()).toBeEnabled();
+  });
+
+  it('keeps the allow-popups message when sign-in was ready and the browser still refused', async () => {
+    h.ready = true;
+    h.whenReady.mockResolvedValue(undefined);
+    renderLogin();
+    h.signIn.mockRejectedValue(
+      Object.assign(new Error('Firebase: Error (auth/popup-blocked).'), { code: 'auth/popup-blocked' }),
+    );
+    fireEvent.click(googleButton());
+    await waitFor(() => expect(screen.getByText(/Login popup blocked/)).toBeInTheDocument());
+  });
+
+  it('starts the warm-up on pointer down and on focus as well', async () => {
+    renderLogin();
+    await act(async () => h.settle?.());
+    fireEvent.pointerDown(googleButton());
+    fireEvent.focus(googleButton());
+    expect(h.warm).toHaveBeenCalledTimes(2);
+  });
+});
