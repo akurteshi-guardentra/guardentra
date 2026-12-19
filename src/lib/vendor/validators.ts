@@ -54,7 +54,7 @@ export function validateEvidenceFile(file: File): string | null {
   }
   // The server refuses a file of exactly the limit, so refuse it here too.
   if (file.size >= EVIDENCE_MAX_BYTES) {
-    return 'File must be 25MB or smaller.';
+    return 'File must be smaller than 25MB.';
   }
   const allowed = EVIDENCE_ALLOWED_TYPES as readonly string[];
   const byExt = /\.(pdf|docx?|xlsx?|png|jpe?g)$/i.test(file.name);

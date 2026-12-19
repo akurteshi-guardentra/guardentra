@@ -16,6 +16,8 @@ export type EvidenceStatusCopy = {
   tone: EvidenceStatusTone;
   /** A second line with the next step; absent when there is nothing to do. */
   help?: string;
+  /** True only while a check is actually running. */
+  busy?: boolean;
 };
 
 type DisplayState = EvidenceState | 'missing' | 'unknown' | 'malformed';
@@ -25,16 +27,26 @@ export function evidenceStatusCopy(state: DisplayState, audience: EvidenceStatus
   switch (state) {
     case 'clean':
       return { label: 'Virus check passed', tone: 'ok' };
-    case 'uploaded':
-    case 'validation_pending':
-    case 'validated':
     case 'scan_pending':
       return {
         label: 'Being checked for viruses',
         tone: 'wait',
+        busy: true,
         help: vendor
           ? 'You can keep answering. The check usually takes less than a minute.'
           : 'The file can be opened once the check has passed.',
+      };
+    case 'uploaded':
+    case 'validation_pending':
+    case 'validated':
+      // Not handed to the scanner yet (or, for an old file, never): no check is
+      // running, so nothing here says one is.
+      return {
+        label: 'Waiting for the virus check',
+        tone: 'wait',
+        help: vendor
+          ? 'You can keep answering. If this does not change after a few minutes, remove the file and upload it again.'
+          : 'There is no check result for this file yet, so it cannot be opened.',
       };
     case 'quarantined':
       return {
@@ -77,7 +89,7 @@ export const EVIDENCE_TONE_TEXT_CLASS: Record<EvidenceStatusTone, string> = {
 export const AI_NEEDS_CHECKED_FILE =
   'An AI suggestion needs at least one file on this question that has passed the virus check. Upload a file, or wait for the check to finish.';
 
-const KNOWN_FILE_MESSAGES = [/must be \d+ ?MB or smaller/i, /^Allowed types/i, /is empty/i, /not available yet/i];
+const KNOWN_FILE_MESSAGES = [/must be .{0,20}\d+ ?MB/i, /^Allowed types/i, /is empty/i, /not available yet/i];
 
 /**
  * What a vendor sees when an upload fails. A message written for people (size,

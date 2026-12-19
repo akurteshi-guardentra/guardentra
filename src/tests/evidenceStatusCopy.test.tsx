@@ -11,6 +11,7 @@ import { EVIDENCE_STATES, type EvidenceState } from '../lib/vendor/evidenceTrust
 import { validateEvidenceFile } from '../lib/vendor/validators';
 import { EVIDENCE_MAX_BYTES } from '../lib/vendor/constants';
 import { PortalEvidenceFiles } from '../components/portal/PortalEvidenceFiles';
+import { uploadEvidenceBatch } from '../lib/vendor/evidenceBatch';
 
 const NOT_YET_CHECKED: EvidenceState[] = ['uploaded', 'validation_pending', 'validated', 'scan_pending'];
 const ENGINEER_WORDS = /authoritative|metadata|quarantin|malformed|validated|scan_|trust map/i;
@@ -37,6 +38,16 @@ describe('file status wording', () => {
     expect(evidenceStatusCopy('clean', 'vendor')).toEqual({ label: 'Virus check passed', tone: 'ok' });
   });
 
+  it('says a check is running only when the file is with the scanner', () => {
+    expect(evidenceStatusCopy('scan_pending', 'vendor')).toMatchObject({ label: 'Being checked for viruses', busy: true });
+    for (const state of ['uploaded', 'validation_pending', 'validated'] as const) {
+      const copy = evidenceStatusCopy(state, 'reviewer');
+      expect(copy.label).toBe('Waiting for the virus check');
+      expect(copy.busy).toBeUndefined();
+      expect(copy.help).toMatch(/no check result/);
+    }
+  });
+
   it('gives a next step for every file that is not usable', () => {
     for (const state of ['quarantined', 'scan_failed', 'unknown', 'missing', 'malformed'] as const) {
       expect(evidenceStatusCopy(state, 'vendor').help).toMatch(/upload/i);
@@ -49,7 +60,8 @@ describe('file status wording', () => {
 
 describe('upload errors shown to vendors', () => {
   it('passes through messages written for people', () => {
-    expect(uploadErrorForPeople(new Error('File must be 25MB or smaller.'))).toBe('File must be 25MB or smaller.');
+    expect(uploadErrorForPeople(new Error('File must be smaller than 25MB.'))).toBe('File must be smaller than 25MB.');
+    expect(uploadErrorForPeople(new Error('Vendor attachments must be 20MB or smaller.'))).toMatch(/20MB/);
     expect(uploadErrorForPeople(new Error('Allowed types: PDF, DOCX, XLSX, PNG, JPG.'))).toMatch(/^Allowed types/);
     expect(uploadErrorForPeople(new Error('This file is empty. Choose a file with content.'))).toMatch(/empty/);
   });
@@ -109,7 +121,7 @@ describe('PortalEvidenceFiles', () => {
     expect(screen.getByText('Being checked for viruses')).toBeInTheDocument();
     expect(screen.getByText('Blocked by the security check')).toBeInTheDocument();
     expect(screen.getByText(/Remove it and upload a different copy/)).toBeInTheDocument();
-    expect(screen.getByTestId('portal-evidence-files')).toHaveAttribute('aria-live', 'polite');
+    expect(screen.getByRole('status', { name: 'bad.pdf: Blocked by the security check' })).toBeInTheDocument();
   });
 
   it('removes and opens the file the vendor picked', () => {
@@ -124,10 +136,85 @@ describe('PortalEvidenceFiles', () => {
     expect(onOpen).toHaveBeenCalledWith(files[0]);
   });
 
-  it('offers no remove button while uploads are off', () => {
+  it('while uploads are off: no remove button and no advice the vendor cannot follow', () => {
     render(
       <PortalEvidenceFiles files={files} stateOf={(f) => states[f.storagePath]} canRemove={false} onOpen={() => {}} onRemove={() => {}} />,
     );
     expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
+    expect(screen.getByText('Blocked by the security check')).toBeInTheDocument();
+    expect(screen.queryByText(/Remove it|upload/i)).toBeNull();
+  });
+
+  it('renders nothing without files', () => {
+    const { container } = render(
+      <PortalEvidenceFiles files={[]} stateOf={() => 'clean'} canRemove onOpen={() => {}} onRemove={() => {}} />,
+    );
+    expect(container.innerHTML).toBe('');
+  });
+});
+
+describe('uploadEvidenceBatch (several files at once)', () => {
+  const mk = (name: string) => new File(['x'], name, { type: 'application/pdf' });
+
+  it('keeps every file: each add reads the list as it is then, not as it was at the start', async () => {
+    let list: string[] = ['existing.pdf'];
+    const commits: string[][] = [];
+    const result = await uploadEvidenceBatch<string>({
+      files: [mk('a.pdf'), mk('b.pdf'), mk('c.pdf')],
+      uploadOne: async (file) => file.name,
+      getList: () => list,
+      commitList: (next) => {
+        list = next;
+        commits.push(next);
+      },
+      describeError: () => 'failed',
+    });
+    expect(list).toEqual(['existing.pdf', 'a.pdf', 'b.pdf', 'c.pdf']);
+    expect(commits[commits.length - 1]).toEqual(['existing.pdf', 'a.pdf', 'b.pdf', 'c.pdf']);
+    expect(result).toEqual({ added: ['a.pdf', 'b.pdf', 'c.pdf'], failures: [] });
+  });
+
+  it('picks up a change made to the list while a file was uploading', async () => {
+    let list: string[] = [];
+    await uploadEvidenceBatch<string>({
+      files: [mk('a.pdf'), mk('b.pdf')],
+      uploadOne: async (file) => {
+        if (file.name === 'b.pdf') list = list.filter((x) => x !== 'a.pdf'); // vendor removed a.pdf meanwhile
+        return file.name;
+      },
+      getList: () => list,
+      commitList: (next) => {
+        list = next;
+      },
+      describeError: () => 'failed',
+    });
+    expect(list).toEqual(['b.pdf']);
+  });
+
+  it('one refused file does not stop the others, and is reported by name', async () => {
+    let list: string[] = [];
+    const result = await uploadEvidenceBatch<string>({
+      files: [mk('a.pdf'), mk('bad.exe'), mk('c.pdf')],
+      uploadOne: async (file) => {
+        if (file.name === 'bad.exe') throw new Error('Allowed types: PDF, DOCX, XLSX, PNG, JPG.');
+        return file.name;
+      },
+      getList: () => list,
+      commitList: (next) => {
+        list = next;
+      },
+      describeError: uploadErrorForPeople,
+    });
+    expect(list).toEqual(['a.pdf', 'c.pdf']);
+    expect(result.failures).toEqual(['bad.exe: Allowed types: PDF, DOCX, XLSX, PNG, JPG.']);
+  });
+});
+
+describe('portal wiring for a batch', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../pages/VendorPortal.tsx'), 'utf8');
+  it('reads the file list, answers and comments from refs when a file finishes', () => {
+    expect(source).toContain('getList: () => evidenceRef.current[question.id] || []');
+    expect(source).toContain('scheduleSave(answersRef.current, commentsRef.current, next)');
+    expect(source).toContain('evidenceRef.current = next;');
   });
 });

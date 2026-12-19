@@ -22,7 +22,9 @@ describe('ReviewEvidenceList (reviewer evidence view)', () => {
     expect(screen.getByText('soc2.pdf')).toBeTruthy();
     expect(screen.getByText('Virus check passed')).toBeTruthy();
     expect(screen.getByText('Blocked by the security check')).toBeTruthy();
-    expect(screen.getByText('Being checked for viruses')).toBeTruthy();
+    // No backend record for this file: nothing claims a check is running.
+    expect(screen.getByText('Waiting for the virus check')).toBeTruthy();
+    expect(screen.getByText(/no check result for this file yet/)).toBeTruthy();
     // A blocked file tells the reviewer what to do next.
     expect(screen.getByText(/Ask the vendor to upload a different copy/)).toBeTruthy();
     // No engineer wording.

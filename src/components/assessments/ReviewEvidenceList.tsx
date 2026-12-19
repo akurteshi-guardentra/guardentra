@@ -50,7 +50,7 @@ export function ReviewEvidenceList({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <FileText className="h-3.5 w-3.5 shrink-0 text-primary-text" />
+                <FileText className="h-3.5 w-3.5 shrink-0 text-primary-text" aria-hidden="true" />
                 <span className="min-w-0 truncate">{f.fileName || 'Unnamed file'}</span>
                 <span className={cn('shrink-0 font-medium', EVIDENCE_TONE_TEXT_CLASS[status.tone])}>{status.label}</span>
               </span>

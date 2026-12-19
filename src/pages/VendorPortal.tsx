@@ -35,12 +35,14 @@ import { uploadPortalEvidence, requestPortalEvidenceValidate, fetchPortalEvidenc
 import { UPLOADS_OFF_NOTICE, portalDraftWrite } from '../lib/uploadsSwitch';
 import { AI_NEEDS_CHECKED_FILE, uploadErrorForPeople } from '../lib/vendor/evidenceStatusCopy';
 import { PortalEvidenceFiles } from '../components/portal/PortalEvidenceFiles';
+import { uploadEvidenceBatch } from '../lib/vendor/evidenceBatch';
 import {
   hasPendingEvidenceScan,
   portalEvidenceDisplayState,
   trustedEvidenceFileNames,
   type EvidenceState,
   type EvidenceTrustMap,
+  EVIDENCE_STATES,
 } from '../lib/vendor/evidenceTrust';
 import { syncVendorAfterAssessmentProgress } from '../lib/vendor/syncVendorAssessment';
 import { assessmentDueDay, formatDueDay } from '../lib/vendor/dueDate';
@@ -105,6 +107,13 @@ export function VendorPortal() {
   const [answers, setAnswers] = useState<AnswersMap>({});
   const [comments, setComments] = useState<CommentsMap>({});
   const [evidence, setEvidence] = useState<EvidenceMap>({});
+  // Latest values for work that outlives one render (a batch of uploads).
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  const evidenceRef = useRef(evidence);
+  evidenceRef.current = evidence;
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
   // survives a reload (#124 acceptance finding 1).
@@ -134,6 +143,19 @@ export function VendorPortal() {
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  // A file dropped beside the box (or while one is uploading) must not make the
+  // browser open it and replace the page, which would lose unsaved answers.
+  useEffect(() => {
+    const keepPage = (e: DragEvent) => {
+      if (Array.from(e.dataTransfer?.types || []).includes('Files')) e.preventDefault();
+    };
+    window.addEventListener('dragover', keepPage);
+    window.addEventListener('drop', keepPage);
+    return () => {
+      window.removeEventListener('dragover', keepPage);
+      window.removeEventListener('drop', keepPage);
+    };
+  }, []);
   const [proposing, setProposing] = useState(false);
   const [proposals, setProposals] = useState<Record<string, AnswerProposal>>({});
   const [attestations, setAttestations] = useState<PortalAttestations>({
@@ -445,15 +467,14 @@ export function VendorPortal() {
     scheduleSave(answers, next, evidence);
   };
 
-  // Several files (picked or dropped) go up one after another.
-  const handleFiles = async (files: FileList | File[] | null | undefined) => {
-    for (const file of Array.from(files || [])) {
-      await handleUpload(file);
-    }
-  };
-
-  const handleUpload = async (file: File) => {
-    if (!currentQuestion || !assessmentId) return;
+  // Several files (picked or dropped) go up one after another. The question is
+  // fixed when the batch starts; answers, comments and the file list are read
+  // from refs at the moment each file finishes, so a file never replaces the
+  // one before it and typing during the batch is not lost from the draft.
+  const handleFiles = async (picked: FileList | File[] | null | undefined) => {
+    const files = Array.from(picked || []);
+    const question = currentQuestion;
+    if (!files.length || !question || !assessmentId || uploading) return;
     if (!uploadsOn) {
       setUploadError(UPLOADS_OFF_NOTICE);
       return;
@@ -461,53 +482,54 @@ export function VendorPortal() {
     setUploadError('');
     setUploading(true);
     try {
-      const uploaded = await uploadPortalEvidence({
-        orgId: assessment?.organizationId || '',
-        vendorId: assessment?.vendorId || assessmentId,
-        assessmentId,
-        file,
-        questionId: currentQuestion.id,
+      const { failures } = await uploadEvidenceBatch<UploadedEvidence>({
+        files,
+        getList: () => evidenceRef.current[question.id] || [],
+        describeError: uploadErrorForPeople,
+        uploadOne: async (file) => {
+          const uploaded = await uploadPortalEvidence({
+            orgId: assessment?.organizationId || '',
+            vendorId: assessment?.vendorId || assessmentId,
+            assessmentId,
+            file,
+            questionId: question.id,
+          });
+          let displayState: EvidenceState = 'uploaded';
+          try {
+            const validated = await requestPortalEvidenceValidate({
+              assessmentId,
+              storagePath: uploaded.storagePath,
+            });
+            if ((EVIDENCE_STATES as readonly string[]).includes(validated.state)) {
+              displayState = validated.state as EvidenceState;
+            }
+          } catch {
+            displayState = 'validation_pending';
+          }
+          setTrustHints((prev) => ({ ...prev, [uploaded.storagePath]: displayState }));
+          return uploaded;
+        },
+        commitList: (list, uploaded) => {
+          const next = { ...evidenceRef.current, [question.id]: list };
+          evidenceRef.current = next;
+          setEvidence(next);
+          scheduleSave(answersRef.current, commentsRef.current, next);
+          if (assessment?.organizationId) {
+            portalAudit.enqueue({
+              tenantId: assessment.organizationId,
+              eventType: 'evidence.uploaded',
+              objectType: 'assessment',
+              objectId: assessmentId,
+              payload: {
+                questionId: question.id,
+                fileName: uploaded.fileName,
+                contentType: uploaded.contentType,
+              },
+            });
+          }
+        },
       });
-      let displayState: EvidenceState = 'uploaded';
-      try {
-        const validated = await requestPortalEvidenceValidate({
-          assessmentId,
-          storagePath: uploaded.storagePath,
-        });
-        if (
-          validated.state === 'uploaded' ||
-          validated.state === 'validation_pending' ||
-          validated.state === 'validated' ||
-          validated.state === 'scan_pending' ||
-          validated.state === 'quarantined' ||
-          validated.state === 'scan_failed' ||
-          validated.state === 'clean'
-        ) {
-          displayState = validated.state;
-        }
-      } catch {
-        displayState = 'validation_pending';
-      }
-      const list = [...(evidence[currentQuestion.id] || []), uploaded];
-      const next = { ...evidence, [currentQuestion.id]: list };
-      setEvidence(next);
-      setTrustHints((prev) => ({ ...prev, [uploaded.storagePath]: displayState }));
-      scheduleSave(answers, comments, next);
-      if (assessment?.organizationId) {
-        portalAudit.enqueue({
-          tenantId: assessment.organizationId,
-          eventType: 'evidence.uploaded',
-          objectType: 'assessment',
-          objectId: assessmentId,
-          payload: {
-            questionId: currentQuestion.id,
-            fileName: uploaded.fileName,
-            contentType: uploaded.contentType,
-          },
-        });
-      }
-    } catch (err: any) {
-      setUploadError(uploadErrorForPeople(err));
+      if (failures.length) setUploadError(failures.join(' '));
     } finally {
       setUploading(false);
     }
@@ -1121,29 +1143,35 @@ export function VendorPortal() {
                     void handleFiles(picked);
                   }}
                 />
-                <button
-                  type="button"
-                  disabled={uploading}
+                <div
                   data-testid="portal-upload-drop"
-                  onClick={() => fileInputRef.current?.click()}
                   onDragOver={(e) => {
                     e.preventDefault();
                     if (!uploading) setDragOver(true);
                   }}
-                  onDragLeave={() => setDragOver(false)}
+                  onDragLeave={(e) => {
+                    // Moving onto the icon or text inside the box is not leaving it.
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+                  }}
                   onDrop={(e) => {
                     e.preventDefault();
                     setDragOver(false);
-                    if (!uploading) void handleFiles(e.dataTransfer?.files);
+                    void handleFiles(e.dataTransfer?.files);
                   }}
+                >
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
                   className={cn(
                     'mt-2 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-black/20 px-4 py-8 text-sm text-slate-400 hover:border-primary/40 hover:bg-white/5',
                     dragOver ? 'border-primary bg-white/5 text-slate-200' : 'border-white/15',
                   )}
                 >
                   {uploading ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Upload className="h-5 w-5 text-primary-text" aria-hidden="true" />}
-                  {uploading ? 'Uploading…' : dragOver ? 'Drop the file to upload it' : 'Choose files, or drag them here'}
+                  {uploading ? 'Uploading…' : dragOver ? 'Drop to upload' : 'Choose files, or drag them here'}
                 </button>
+                </div>
                   </>
                 ) : (
                   <p

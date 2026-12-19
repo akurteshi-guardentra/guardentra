@@ -8,8 +8,9 @@ type PortalFile = { fileName: string; storagePath: string };
 
 /**
  * The vendor's uploaded files for one question: name, check status in plain
- * words, the next step when a file is blocked, and a remove button. Status
- * changes are announced to screen readers.
+ * words, the next step when a file is blocked, and a remove button. The next
+ * step is shown only while the vendor can act on it (uploads on). Renders
+ * nothing without files.
  */
 export function PortalEvidenceFiles<F extends PortalFile>({
   files,
@@ -24,8 +25,9 @@ export function PortalEvidenceFiles<F extends PortalFile>({
   onOpen: (file: F) => void;
   onRemove: (file: F) => void;
 }) {
+  if (!files.length) return null;
   return (
-    <ul className="mt-2 space-y-2" aria-live="polite" data-testid="portal-evidence-files">
+    <ul className="mt-2 space-y-2" data-testid="portal-evidence-files">
       {files.map((f) => {
         const status = evidenceStatusCopy(stateOf(f), 'vendor');
         return (
@@ -47,9 +49,11 @@ export function PortalEvidenceFiles<F extends PortalFile>({
                   {f.fileName}
                 </button>
                 <span
+                  role="status"
+                  aria-label={`${f.fileName}: ${status.label}`}
                   className={cn('inline-flex shrink-0 items-center gap-1 font-medium', EVIDENCE_TONE_TEXT_CLASS[status.tone])}
                 >
-                  {status.tone === 'wait' && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                  {status.busy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
                   {status.label}
                 </span>
               </span>
@@ -64,7 +68,7 @@ export function PortalEvidenceFiles<F extends PortalFile>({
                 </button>
               )}
             </div>
-            {status.help && status.tone !== 'ok' && <p className="mt-1 text-slate-400">{status.help}</p>}
+            {canRemove && status.help && status.tone !== 'ok' && <p className="mt-1 text-slate-400">{status.help}</p>}
           </li>
         );
       })}
