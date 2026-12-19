@@ -25,6 +25,19 @@ param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$
     $cmp = Invoke-RestMethod -Uri "https://api.github.com/repos/akurteshi-guardentra/guardentra/compare/$($receipt.sourceSha)...$ReleaseSha" -TimeoutSec 60
     if ($cmp.status -ne 'ahead') { throw "Package commit $($receipt.sourceSha) is not an ancestor of the release (compare=$($cmp.status)). Re-run 02 with the release SHA. Nothing changed." }
     $workerFiles = @($cmp.files | Where-Object { $_.filename -match '^(server/mailWorker|server/lib/mailWorker/|server/lib/mailQueue\.ts|scripts/prepare-mail-worker-package\.mjs|package(-lock)?\.json$)' } | ForEach-Object { $_.filename })
+    if ($workerFiles -contains 'package.json') {
+      # The packager reads only the build:mail-worker* scripts and overrides from package.json
+      # (dependencies come from package-lock.json, checked above). Another script line changing
+      # (a38be38 -> a6035a9 added test:browser-local) does not change the package.
+      $raw = 'https://raw.githubusercontent.com/akurteshi-guardentra/guardentra'
+      $old = Invoke-RestMethod -Uri "$raw/$($receipt.sourceSha)/package.json" -TimeoutSec 60
+      $new = Invoke-RestMethod -Uri "$raw/$ReleaseSha/package.json" -TimeoutSec 60
+      $sig = { param($j) ConvertTo-Json -Depth 20 -Compress @($j.scripts.'build:mail-worker', $j.scripts.'build:mail-worker-gmail', $j.overrides, $j.dependencies, $j.devDependencies) }
+      if ((& $sig $old) -eq (& $sig $new)) {
+        '   package.json changed only outside the mail build scripts, overrides and dependencies.'
+        $workerFiles = @($workerFiles | Where-Object { $_ -ne 'package.json' })
+      }
+    }
     if ($workerFiles.Count -gt 0 -or @($cmp.files).Count -ge 300) { throw "Worker inputs changed since the package commit ($($workerFiles -join ', ')). Re-run 02 with the release SHA. Nothing changed." }
     "   Package built from $($receipt.sourceSha.Substring(0,7)); no worker input changed up to $($ReleaseSha.Substring(0,7))."
   }
