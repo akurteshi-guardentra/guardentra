@@ -7,6 +7,17 @@
 # Identifiers verified from Firebase web app "GuardEntra Production Web".
 # VITE_FIREBASE_API_KEY remains a Secret Manager reference.
 
+# Direct VPC egress (production) so the server can reach the private ClamAV VM
+# guardentra-prod-clamav-01 (10.128.0.2, us-central1, no external IP). Only RFC 1918
+# traffic uses the VPC; Google APIs and the internet keep the default path.
+# Merged over runConfig in apphosting.yaml (cpu/memory/instances stay as set there).
+runConfig:
+  vpcAccess:
+    egress: PRIVATE_RANGES_ONLY
+    networkInterfaces:
+      - network: default
+        subnetwork: default
+
 env:
   - variable: APP_ENV
     value: production
@@ -69,20 +80,68 @@ env:
     availability:
       - BUILD
 
-  # Authoritative evidence scanner — enable after ClamAV + secret exist (docs/EVIDENCE_SCANNER.md).
-  # - variable: EVIDENCE_SCANNER_ENABLED
-  #   value: "true"
-  #   availability:
-  #     - RUNTIME
-  # - variable: EVIDENCE_SCANNER_SECRET
-  #   secret: EVIDENCE_SCANNER_SECRET
-  #   availability:
-  #     - RUNTIME
-  # - variable: CLAMAV_HOST
-  #   value: clamav.internal
-  #   availability:
-  #     - RUNTIME
-  # - variable: CLAMAV_PORT
-  #   value: "3310"
-  #   availability:
-  #     - RUNTIME
+  # Authoritative evidence scanner, production (#73; docs/EVIDENCE_SCANNER.md).
+  # Infra built by ops 01-03 and 04-VERIFY passed on 2026-12-19: VM
+  # guardentra-prod-clamav-01 at 10.128.0.2:3310, firewall allows tcp:3310 only from
+  # the default subnets, queue evidence-malware-scan created PAUSED, task SA with no
+  # project roles. This file is not live until a prod rollout, which is owner-gated
+  # (scanner A4) and must be followed by resuming the queue.
+  # Rollback: pause the queue (uploads stay scan_pending, fail-closed), or roll back to
+  # the previous prod build.
+  - variable: EVIDENCE_SCANNER_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: EVIDENCE_SCANNER_SECRET
+    secret: EVIDENCE_SCANNER_SECRET
+    availability:
+      - RUNTIME
+
+  - variable: CLAMAV_HOST
+    value: "10.128.0.2"
+    availability:
+      - RUNTIME
+
+  - variable: CLAMAV_PORT
+    value: "3310"
+    availability:
+      - RUNTIME
+
+  # Durable Cloud Tasks delivery. TARGET_URL and AUDIENCE must match exactly for OIDC
+  # verification. They use the backend's hosted.app URL rather than guardentra.com so
+  # a custom-domain change cannot break audience matching.
+  - variable: EVIDENCE_SCANNER_DELIVERY
+    value: cloud_tasks
+    availability:
+      - RUNTIME
+
+  - variable: EVIDENCE_SCANNER_TASK_PROJECT
+    value: guardentra-prod
+    availability:
+      - RUNTIME
+
+  - variable: EVIDENCE_SCANNER_TASK_LOCATION
+    value: us-central1
+    availability:
+      - RUNTIME
+
+  - variable: EVIDENCE_SCANNER_TASK_QUEUE
+    value: evidence-malware-scan
+    availability:
+      - RUNTIME
+
+  - variable: EVIDENCE_SCANNER_TASK_TARGET_URL
+    value: https://guardentra-prod--guardentra-prod.us-central1.hosted.app/api/internal/evidence-scan-task
+    availability:
+      - RUNTIME
+
+  - variable: EVIDENCE_SCANNER_TASK_AUDIENCE
+    value: https://guardentra-prod--guardentra-prod.us-central1.hosted.app/api/internal/evidence-scan-task
+    availability:
+      - RUNTIME
+
+  - variable: EVIDENCE_SCANNER_TASK_SERVICE_ACCOUNT
+    value: evidence-scan-task@guardentra-prod.iam.gserviceaccount.com
+    availability:
+      - RUNTIME
