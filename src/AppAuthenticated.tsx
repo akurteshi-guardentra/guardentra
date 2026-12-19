@@ -5,6 +5,7 @@ import { isProfileBootstrapped } from './lib/bootstrapGate';
 import { BootstrapRecoveryPanel } from './components/BootstrapRecoveryPanel';
 import { ProfileLoadErrorPanel } from './components/ProfileLoadErrorPanel';
 import { ComingLater } from './pages/ComingLater';
+import { NotFound } from './pages/NotFound';
 import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
 import { isFeatureEnabled, type FeatureKey } from './lib/featureFlags';
 import { LocalSyntheticBanner } from './components/LocalSyntheticBanner';
@@ -268,7 +269,7 @@ export default function AppAuthenticated() {
                         }
                       />
                       <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="*" element={<NotFound />} />
                     </Routes>
                   </Suspense>
                   </ViewBoundary>

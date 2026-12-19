@@ -1,5 +1,6 @@
 import React from 'react';
 import { assessmentDueDay } from '../../lib/vendor/dueDate';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { Link } from 'react-router-dom';
 import {
   Plus,
@@ -162,6 +163,8 @@ export function AssessmentTrackerTable({
   onReview,
   onCreateNew,
 }: AssessmentTrackerTableProps) {
+  // One layout at a time: a card list on phones, the table from the md breakpoint up.
+  const isPhone = useMediaQuery('(max-width: 767px)');
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-white/5 p-4">
@@ -197,7 +200,113 @@ export function AssessmentTrackerTable({
         </span>
       </div>
 
-      <div className="max-h-[min(70vh,40rem)] overflow-auto">
+      {isPhone ? (
+        <ul className="divide-y divide-white/5" aria-label="Assessments" data-testid="assessment-cards">
+          {loading && (
+            <li className="px-4 py-10 text-center text-slate-400">
+              <Loader2 className="mx-auto mb-2 h-6 w-6 animate-spin" aria-hidden="true" />
+              Loading assessments…
+            </li>
+          )}
+          {!loading && filtered.length === 0 && (
+            <li className="px-4 py-10 text-center">
+              <p className="mb-4 text-sm text-slate-400">
+                {assessmentsCount > 0
+                  ? 'No assessments match this filter.'
+                  : 'No assessments yet. Start with risk triage to pick the scope, then send the questionnaire.'}
+              </p>
+              <Button className="bg-primary text-white hover:bg-primary/90" onClick={onCreateNew}>
+                <Plus className="mr-2 h-4 w-4" />
+                New assessment
+              </Button>
+            </li>
+          )}
+          {!loading &&
+            filtered.map((a) => (
+              <li key={a.id} className="space-y-3 px-4 py-4">
+                <div className="min-w-0">
+                  <Link
+                    to={`/vendors/${a.vendorId}/impact`}
+                    className="block break-words text-base font-medium text-slate-100 hover:text-primary-text hover:underline"
+                  >
+                    {a.vendorName || 'Vendor'}
+                  </Link>
+                  <p className="mt-0.5 break-words text-sm text-slate-400">{frameworkLabel(a)}</p>
+                  {hasEmptyQuestionSnapshot(a) && a.status !== 'Completed' && (
+                    <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-amber-300">
+                      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                      Empty questionnaire
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-400">
+                  <span
+                    className={cn(
+                      'inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                      assessmentStatusClasses(rowStatus(a))
+                    )}
+                  >
+                    <span className="sr-only">Assessment status: </span>
+                    {rowStatus(a)}
+                  </span>
+                  {decisionLabel(a) && (
+                    <span className={cn('font-medium', decisionLabel(a)!.className)}>
+                      <span className="sr-only">Decision: </span>
+                      {decisionLabel(a)!.label}
+                    </span>
+                  )}
+                  <span className="tabular-nums">{progressOf(a)}% answered</span>
+                  <span className="whitespace-nowrap">Due {dueLabel(a)}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    className="h-11 bg-primary px-4 text-white hover:bg-primary/90"
+                    onClick={() => void onReview(a)}
+                  >
+                    <ClipboardCheck className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    Review
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-11 border-white/10 px-3"
+                    disabled={isLocalAssessment(a)}
+                    onClick={() => void onOpenPortalLink(a)}
+                    aria-label={`Open vendor portal for ${a.vendorName || 'vendor'} in a new tab`}
+                  >
+                    <ExternalLink className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    Portal
+                  </Button>
+                  {a.status !== 'Completed' && a.status !== 'Under Review' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-11 border-white/10 px-3"
+                      disabled={reminderState[a.id] === 'sending' || isLocalAssessment(a)}
+                      onClick={() => void onSendReminder(a)}
+                      aria-label={`Send reminder to ${a.vendorName || 'vendor'}`}
+                    >
+                      {reminderState[a.id] === 'sending' ? (
+                        <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : reminderState[a.id] === 'sent' ? (
+                        <CheckCircle2 className="mr-1.5 h-4 w-4 text-emerald-400" aria-hidden="true" />
+                      ) : (
+                        <Mail className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                      )}
+                      {reminderState[a.id] === 'sent'
+                        ? 'Reminder sent'
+                        : reminderState[a.id] === 'error'
+                          ? 'Could not send'
+                          : 'Remind'}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+        </ul>
+      ) : (
+      <div className="relative max-h-[min(70vh,40rem)] overflow-auto">
         <table className="w-full text-left text-sm text-slate-200">
           <thead className="sticky top-0 z-10 border-b border-white/5 bg-background">
             <tr>
@@ -387,6 +496,7 @@ export function AssessmentTrackerTable({
           </tbody>
         </table>
       </div>
+      )}
     </>
   );
 }

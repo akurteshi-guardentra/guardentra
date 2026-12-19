@@ -77,6 +77,11 @@ test('A2 signed-in pages have no serious accessibility violations and distinct t
     await expectAccessible(page, path);
   }
 
+  // An unknown address says so instead of silently showing the dashboard.
+  await page.goto('/no-such-page');
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  await expectAccessible(page, 'page not found');
+
   await page.goto('/vendors');
   await page.getByRole('button', { name: 'Add vendor' }).first().click();
   await expect(page.getByLabel('Name', { exact: true })).toBeVisible();
@@ -125,5 +130,29 @@ test('A3 phone navigation drawer keeps hidden content out of reach', async ({ br
   await expect.poll(() => inert(NAV)).toBe(true);
   expect(await inert('main')).toBe(false);
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeFocused();
+  await context.close();
+});
+
+test('A4 phone Assessments shows cards and does not scroll sideways', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  for (const path of ['/assessments', '/vendors', '/dashboard', '/settings']) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await page.waitForTimeout(800);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `${path} sideways overflow in px`).toBeLessThanOrEqual(1);
+  }
+  await page.goto('/assessments');
+  await expect(page.getByTestId('assessment-cards')).toBeVisible();
+  await expect(page.locator('table')).toHaveCount(0);
+  await expectAccessible(page, 'phone assessments');
   await context.close();
 });
