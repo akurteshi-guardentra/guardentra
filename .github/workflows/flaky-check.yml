@@ -1,0 +1,105 @@
+name: Flaky check
+
+# Repeat-run gate for every pull request into the RC (and main). It re-runs the tests
+# the change can affect several times and fails when any of them gives different
+# results across runs (flaky) or fails every time. See docs/release/PER_CHANGE_QA.md.
+#
+#   unit:    Vitest tests related to the changed files, 5 runs (runs 2-5 shuffled with
+#            a fixed seed); the whole suite 3 times when a shared config, test setup or
+#            the lockfile changes. Jest 3 runs and e2e/lib unit tests 5 runs when touched.
+#   browser: the emulator-only Playwright flows (e2e/tests/local), 3 fresh runs, when
+#            the app, rules or that harness changes.
+#
+# GitHub-hosted runners only (public repo: no billing). Local emulators and demo
+# projects only: no cloud project, no secrets, no deploys, no artifact uploads.
+
+on:
+  pull_request:
+    branches: [main, 'release/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flaky-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      vitest: ${{ steps.plan.outputs.vitest }}
+      jest: ${{ steps.plan.outputs.jest }}
+      e2e_unit: ${{ steps.plan.outputs.e2e_unit }}
+      browser: ${{ steps.plan.outputs.browser }}
+    steps:
+      # The pull_request checkout is the merge commit; its first parent is the base tip,
+      # so HEAD^1..HEAD is exactly what the PR changes once merged.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: plan
+        run: node scripts/flaky-check.mjs plan --base HEAD^1 --head HEAD
+
+  unit:
+    needs: plan
+    if: needs.plan.outputs.vitest != 'none' || needs.plan.outputs.jest == 'true' || needs.plan.outputs.e2e_unit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+
+      - name: Vitest repeated runs
+        if: needs.plan.outputs.vitest != 'none'
+        run: node scripts/flaky-check.mjs vitest --base HEAD^1 --head HEAD --runs 5 --full-runs 3
+
+      - name: Jest repeated runs
+        if: ${{ !cancelled() && needs.plan.outputs.jest == 'true' }}
+        run: node scripts/flaky-check.mjs jest --runs 3
+
+      - name: e2e/lib unit tests repeated runs
+        if: ${{ !cancelled() && needs.plan.outputs.e2e_unit == 'true' }}
+        run: node scripts/flaky-check.mjs e2e-unit --runs 5
+
+  # Pinned with post-release-qa.yml: Playwright 1.56.1 cannot install browsers on 26.04.
+  browser:
+    needs: plan
+    if: needs.plan.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Emulator browser flows repeated runs
+        run: node scripts/flaky-check.mjs browser --runs 3

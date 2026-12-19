@@ -29,6 +29,9 @@ and its unit tests (`npm run test:unit`).
 
 ## When it runs
 
+These suites are stages 4-7 of the [per-change QA path](../docs/release/PER_CHANGE_QA.md). The emulator flows in `tests/local` also run 3 times on every PR that touches the app, in `flaky-check.yml`.
+
+
 - **After every staging promote**: `promote-staging` in `ci.yml` pushes `deploy/staging`, which starts
   `.github/workflows/post-release-qa.yml`. It waits for staging `/api/health` to report the pushed SHA
   (up to 45 min), then runs smoke and regression. Results are in the run's summary.
