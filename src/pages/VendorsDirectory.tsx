@@ -55,7 +55,7 @@ import {
 } from '../lib/vendor/localVendorStore';
 import { useOrgAssessments } from '../lib/vendor/useOrgAssessments';
 import { authHeaders } from '../lib/authHeaders';
-import { DEFAULT_VENDOR_CAP, getPlan } from '../lib/plans';
+import { vendorEntitlementFromOrgData } from '../lib/plans';
 
 export function VendorsDirectory() {
   const { user, profile } = useAuth();
@@ -153,13 +153,12 @@ export function VendorsDirectory() {
       .then((snap) => {
         if (cancelled) return;
         const data = snap.data() || {};
-        const vendorCap =
-          typeof data.vendorCap === 'number' ? data.vendorCap : DEFAULT_VENDOR_CAP;
+        const entitlement = vendorEntitlementFromOrgData(data);
         const vendorCount = typeof data.vendorCount === 'number' ? data.vendorCount : 0;
         setPlanMeter({
-          planName: getPlan(data.planId).name,
+          planName: entitlement.name,
           vendorCount,
-          vendorCap,
+          vendorCap: entitlement.vendorCap,
         });
         setPlanMeterError(null);
       })
@@ -350,14 +349,12 @@ export function VendorsDirectory() {
       const snap = await getDoc(doc(db, 'organizations', orgId));
       if (snap.exists()) {
         const data = snap.data() || {};
-        const vendorCap =
-          typeof data.vendorCap === 'number' ? data.vendorCap : DEFAULT_VENDOR_CAP;
+        const entitlement = vendorEntitlementFromOrgData(data);
         const vendorCount = typeof data.vendorCount === 'number' ? data.vendorCount : 0;
-        const plan = getPlan(typeof data.planId === 'string' ? data.planId : undefined);
         setPlanMeter({
-          planName: plan.name,
+          planName: entitlement.name,
           vendorCount,
-          vendorCap,
+          vendorCap: entitlement.vendorCap,
         });
       }
     } catch (err) {

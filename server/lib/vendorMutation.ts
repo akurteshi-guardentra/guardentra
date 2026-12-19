@@ -9,7 +9,7 @@ import {
   materialAuditEventId,
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
-import { getPlan } from './plans.ts';
+import { effectiveVendorEntitlement, type VendorEntitlement } from './plans.ts';
 
 const RISK_LEVELS = new Set(['Critical', 'High', 'Medium', 'Low']);
 
@@ -98,6 +98,31 @@ function keepExisting<T>(existing: unknown, incoming: T): T | string {
   return typeof existing === 'string' && existing.trim() ? existing : incoming;
 }
 
+/**
+ * Vendor limit for this org right now (Free plan or the stored plan caps).
+ * The org document's Firestore create time is set by the service, so a client
+ * cannot backdate a new workspace to escape the Free limit.
+ */
+function orgVendorEntitlement(orgSnap: {
+  data(): Record<string, unknown> | undefined;
+  createTime?: { toMillis(): number } | null;
+}): VendorEntitlement {
+  const org = orgSnap.data() || {};
+  let createdAtMs: number | null = null;
+  try {
+    const ms = orgSnap.createTime?.toMillis();
+    createdAtMs = typeof ms === 'number' && Number.isFinite(ms) ? ms : null;
+  } catch {
+    createdAtMs = null;
+  }
+  return effectiveVendorEntitlement({
+    planId: org.planId,
+    vendorCap: org.vendorCap,
+    subscriptionStatus: org.subscriptionStatus,
+    createdAtMs,
+  });
+}
+
 export async function createVendorWithDurableAudit(input: {
   db: Firestore;
   organizationId: string;
@@ -148,13 +173,13 @@ export async function createVendorWithDurableAudit(input: {
             'Organization vendorCount is missing or inconsistent. Repair the counter before restoring a vendor.',
           );
         }
-        const plan = getPlan(org.planId);
-        const cap = typeof org.vendorCap === 'number' ? org.vendorCap : plan.vendorCap;
+        const entitlement = orgVendorEntitlement(orgSnap);
+        const cap = entitlement.vendorCap;
         if (rawCount >= cap) {
           throw new VendorMutationError(
             409,
             'vendor_cap_reached',
-            `Vendor limit reached (${cap} on ${plan.name}). Upgrade your plan to add more vendors.`,
+            `Vendor limit reached (${cap} on ${entitlement.name}). Upgrade your plan to add more vendors.`,
           );
         }
 
@@ -230,13 +255,13 @@ export async function createVendorWithDurableAudit(input: {
       );
     }
     const count = rawCount;
-    const plan = getPlan(org.planId);
-    const cap = typeof org.vendorCap === 'number' ? org.vendorCap : plan.vendorCap;
+    const entitlement = orgVendorEntitlement(orgSnap);
+    const cap = entitlement.vendorCap;
     if (count >= cap) {
       throw new VendorMutationError(
         409,
         'vendor_cap_reached',
-        `Vendor limit reached (${cap} on ${plan.name}). Upgrade your plan to add more vendors.`,
+        `Vendor limit reached (${cap} on ${entitlement.name}). Upgrade your plan to add more vendors.`,
       );
     }
 

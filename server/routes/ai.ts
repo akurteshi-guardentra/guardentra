@@ -14,6 +14,14 @@ import {
 import { requireClaimedInviteSeat } from '../middleware/requireClaimedInviteSeat.ts';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth';
+import {
+  handleAiReviewDecision,
+  handleAiReviewGenerate,
+  handleAiReviewGet,
+  liveAiReviewStore,
+  type AiReviewDeps,
+} from '../lib/aiEvidenceReview';
+import { evidenceReviewConfig } from '../lib/aiEvidenceReviewSchema';
 
 const router = Router();
 
@@ -1356,5 +1364,41 @@ proposedAnswer must be one of each question's options. citation must mention a f
     return sendMock(res, { proposals: mockProposals });
   }
 });
+
+/**
+ * AI evidence review on the live assessment review screen (#335).
+ *
+ * The handlers read the assessment themselves and check organization membership;
+ * nothing the model reads comes from the request body. Generation shares the
+ * per-organization budget with POST /generate (#291). Reading the stored review
+ * and deciding a finding make no model call, so they only pass the per-user limiter
+ * above. The response schema keeps the model to findings with citations; the server
+ * still checks every quote against the stored answers before anything is saved.
+ */
+function adminDbForAiReview() {
+  if (getApps().length === 0) ensureAdmin();
+  return getAdminDb();
+}
+
+const aiReviewDeps: AiReviewDeps = {
+  ...liveAiReviewStore(adminDbForAiReview),
+  aiAvailable: () => Boolean(hasAIApi),
+  async generate(prompt) {
+    const result = await generateWithModelFallback({ prompt, config: evidenceReviewConfig() });
+    return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
+  },
+  sendUpstreamError: (res, err) => {
+    console.warn('[ai] evidence review failed:', err);
+    return sendAIError(res, err);
+  },
+};
+
+router.get('/assessment-review', (req, res) => handleAiReviewGet(req, res, aiReviewDeps));
+router.post('/assessment-review', resolveGenerateOrganization, aiGenerateOrgLimit, (req, res) =>
+  handleAiReviewGenerate(req, res, aiReviewDeps),
+);
+router.post('/assessment-review-decision', (req, res) =>
+  handleAiReviewDecision(req, res, aiReviewDeps),
+);
 
 export default router;
