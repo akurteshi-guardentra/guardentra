@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import {
   effectiveEvidenceState,
-  evidenceStateLabel,
   isTrustedState,
   type EvidenceItem,
   type EvidenceTrustMap,
 } from '../../lib/vendor/evidenceTrust';
 import { fetchOrgEvidenceDownloadUrl } from '../../lib/vendor/evidenceUpload';
+import { EVIDENCE_TONE_TEXT_CLASS, evidenceStatusCopy } from '../../lib/vendor/evidenceStatusCopy';
 import { cn } from '../../lib/utils';
 
 /**
@@ -39,39 +39,38 @@ export function ReviewEvidenceList({
       {files.map((f, i) => {
         const state = effectiveEvidenceState(f, trustMap);
         const clean = isTrustedState(state);
-        const blocked = state === 'quarantined' || state === 'scan_failed';
+        const status = evidenceStatusCopy(state, 'reviewer');
         return (
           <div
             key={f.storagePath || `${f.fileName}-${i}`}
-            className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-300"
-          >
-            <span className="inline-flex min-w-0 items-center gap-2">
-              <FileText className="h-3.5 w-3.5 shrink-0 text-primary-text" />
-              <span className="truncate">{f.fileName || 'Unnamed file'}</span>
-              <span
-                className={cn(
-                  'shrink-0 text-xs uppercase tracking-wide',
-                  clean ? 'text-emerald-400' : blocked ? 'text-rose-400' : 'text-slate-500'
-                )}
-              >
-                {evidenceStateLabel(state)}
-              </span>
-            </span>
-            {allowDownload && clean && f.storagePath && (
-              <button
-                type="button"
-                className="inline-flex shrink-0 items-center gap-1 text-primary-text hover:underline"
-                onClick={() => {
-                  setError('');
-                  void fetchOrgEvidenceDownloadUrl({ assessmentId, storagePath: f.storagePath! })
-                    .then((url) => window.open(url, '_blank', 'noopener,noreferrer'))
-                    .catch((err: Error) => setError(err.message || 'Evidence download was not authorized.'));
-                }}
-              >
-                <Download className="h-3 w-3" />
-                Open
-              </button>
+            className={cn(
+              'rounded-lg border px-3 py-1.5 text-xs text-slate-300',
+              status.tone === 'blocked' ? 'border-rose-500/40 bg-rose-500/5' : 'border-white/10',
             )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-primary-text" aria-hidden="true" />
+                <span className="min-w-0 truncate">{f.fileName || 'Unnamed file'}</span>
+                <span className={cn('shrink-0 font-medium', EVIDENCE_TONE_TEXT_CLASS[status.tone])}>{status.label}</span>
+              </span>
+              {allowDownload && clean && f.storagePath && (
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 items-center gap-1 text-primary-text hover:underline"
+                  onClick={() => {
+                    setError('');
+                    void fetchOrgEvidenceDownloadUrl({ assessmentId, storagePath: f.storagePath! })
+                      .then((url) => window.open(url, '_blank', 'noopener,noreferrer'))
+                      .catch((err: Error) => setError(err.message || 'Evidence download was not authorized.'));
+                  }}
+                >
+                  <Download className="h-3 w-3" />
+                  Open
+                </button>
+              )}
+            </div>
+            {status.help && status.tone !== 'ok' && <p className="mt-1 text-slate-400">{status.help}</p>}
           </div>
         );
       })}
