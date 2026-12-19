@@ -252,6 +252,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       'no organization notice': await page.getByText(/no organization/i).count(),
       'hosted load failure': await page.getByText(/Unable to load vendors from the cloud/).count(),
     };
+    // Evidence that the automatic recovery ran (fixed labels only); the checks below decide PASS.
+    const claimNow = await page.evaluate(() => { try { return sessionStorage.getItem('guardentra_chunk_reload_at'); } catch { return null; } }).catch(() => 'unreadable');
+    if (claimNow !== 'unreadable' && claimNow !== claimBefore) {
+      console.log(`STEP 2 note: automatic reload claimed during step 2; kinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} navigations=${step2Signals.navigations || 0}`);
+    }
     const problems = Object.keys(notHosted).filter((key) => notHosted[key] > 0);
     if (problems.length === 0) {
       mark('2', 'PASS');

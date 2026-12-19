@@ -82,6 +82,24 @@ export function reloadOnceForChunkError(error: unknown): boolean {
   if (reloadStarted || isReloadInFlight()) return true;
   if (!claimChunkReload(sessionStore())) return false;
   reloadStarted = true;
-  window.location.reload();
+  reloadFresh();
   return true;
+}
+
+/**
+ * Reloads after replacing the browser's cached /assets copies (see reloadFresh in
+ * public/boot-recovery.js): a plain reload would reuse a broken "immutable" copy.
+ */
+export function reloadFresh(): void {
+  try {
+    const api = (window as unknown as { __guardentraBootRecovery?: { reloadFresh?: () => void } })
+      .__guardentraBootRecovery;
+    if (typeof api?.reloadFresh === 'function') {
+      api.reloadFresh();
+      return;
+    }
+  } catch {
+    // fall through to a plain reload
+  }
+  window.location.reload();
 }

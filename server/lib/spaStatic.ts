@@ -16,6 +16,13 @@ export function mountSpaStatic(app: express.Express, distPath: string): void {
     express.static(path.join(distPath, 'assets'), {
       maxAge: '1y',
       immutable: true,
+      // No Last-Modified and no byte ranges: with them a browser keeps a download that
+      // was cut off and later tries to complete it with a range request. Behind a
+      // compressing proxy the two halves need not match, and the stitched file is
+      // broken yet cached as immutable (staging, 19 Dec 2026). Without them a cut-off
+      // download is simply dropped and fetched again in full.
+      lastModified: false,
+      acceptRanges: false,
       setHeaders(res) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       },
