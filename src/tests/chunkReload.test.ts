@@ -42,6 +42,21 @@ describe('isChunkLoadError', () => {
     expect(isChunkLoadError(new SyntaxError("Unexpected token '<'"))).toBe(true);
   });
 
+  it('treats a script file that arrived cut off as a stale chunk (staging, 19 Dec 2026)', () => {
+    for (const msg of [
+      'Unexpected end of input', // Chrome
+      'Invalid or unexpected token', // Chrome, cut inside a string
+      'Unexpected end of script', // Safari
+      'Unexpected EOF', // Safari
+      'expected expression, got end of script', // Firefox
+      'unterminated string literal', // Firefox
+    ]) {
+      expect(isChunkLoadError(new SyntaxError(msg)), msg).toBe(true);
+      // Only as a SyntaxError: the same words in another error are not a module parse failure.
+      expect(isChunkLoadError(new Error(msg)), `Error: ${msg}`).toBe(false);
+    }
+  });
+
   it('does not treat JSON or regex syntax errors as stale chunks', () => {
     expect(isChunkLoadError(new SyntaxError('Unexpected token \'<\', "<!doctype "... is not valid JSON'))).toBe(false);
     expect(isChunkLoadError(new SyntaxError('Unexpected end of JSON input'))).toBe(false);
@@ -259,6 +274,14 @@ describe('public/boot-recovery.js', () => {
       'Missing Firebase Web API key',
       "Unexpected token '<'",
       'Unexpected end of JSON input',
+      'Unexpected end of input',
+      'Invalid or unexpected token',
+      'Unexpected end of script',
+      'Unexpected EOF',
+      'expected expression, got end of script',
+      'unterminated string literal',
+      "Unexpected token '}'",
+      'Invalid regular expression: /(/: Unterminated group',
     ]) {
       for (const e of [new TypeError(msg), new SyntaxError(msg)]) {
         expect(api.isChunkLoadError(e), `${e.name}: ${msg}`).toBe(isChunkLoadError(e));

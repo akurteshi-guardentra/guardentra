@@ -15,6 +15,7 @@
   var KEY = 'guardentra_chunk_reload_at';
   var RELOAD_WINDOW_MS = 5 * 60 * 1000;
   var CHUNK_ERROR_RE = /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|does not provide an export named|ambiguous indirect export|Importing binding name|import not found: \S/i;
+  var CUT_OFF_MODULE_RE = /Unexpected end of (?:input|script)|Unexpected EOF|got end of script|Invalid or unexpected token|unterminated (?:string|template|regular expression) literal/i;
   // Set once this page has started an automatic reload, so the other failures
   // from the same stale load neither show the notice nor a second reload.
   var reloading = false;
@@ -52,7 +53,9 @@
     // A module that cannot be parsed (e.g. HTML or another revision's file under a
     // chunk URL) fails with "SyntaxError: Unexpected token '<'". JSON parse errors are
     // app/API errors and stay out.
-    return /SyntaxError/.test(text) && /Unexpected token '?</.test(text) && !/JSON/i.test(text);
+    if (!/SyntaxError/.test(text) || /JSON/i.test(text)) return false;
+    // A script file that arrived cut off fails to parse with one of the CUT_OFF phrases.
+    return /Unexpected token '?</.test(text) || CUT_OFF_MODULE_RE.test(text);
   }
 
   function isAppAsset(target) {
