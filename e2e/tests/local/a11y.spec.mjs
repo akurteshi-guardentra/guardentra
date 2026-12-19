@@ -103,22 +103,27 @@ test('A3 phone navigation drawer keeps hidden content out of reach', async ({ br
   await page.getByRole('button', { name: 'Sign In' }).click();
   await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
 
+  // "inert" takes a subtree out of the tab order and the accessibility tree.
+  const nav = page.getByRole('navigation', { name: 'Main navigation', includeHidden: true });
+  await expect(nav).toBeAttached();
+  const inert = (selector) => page.evaluate((sel) => Boolean(document.querySelector(sel)?.closest('[inert]')), selector);
+  const NAV = 'nav[aria-label="Main navigation"]';
+
   // Closed drawer: its links are not reachable; the page is.
-  const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await expect(nav).toBeHidden();
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect.poll(() => inert(NAV)).toBe(true);
+  expect(await inert('main')).toBe(false);
 
   // Open drawer: focus moves into it and the page behind is inert.
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await expect(nav).toBeVisible();
   await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused();
-  expect(await page.evaluate(() => Boolean(document.querySelector('main')?.closest('[inert]')))).toBe(true);
+  expect(await inert(NAV)).toBe(false);
+  expect(await inert('main')).toBe(true);
   await expectAccessible(page, 'phone drawer');
 
   // Escape closes it and returns focus to the menu button.
   await page.keyboard.press('Escape');
-  await expect(nav).toBeHidden();
-  expect(await page.evaluate(() => Boolean(document.querySelector('main')?.closest('[inert]')))).toBe(false);
+  await expect.poll(() => inert(NAV)).toBe(true);
+  expect(await inert('main')).toBe(false);
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeFocused();
   await context.close();
 });
