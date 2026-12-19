@@ -15,6 +15,7 @@ import {
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
+import { assessmentStatusClasses } from '../../lib/vendor/risk';
 import { cn } from '../../lib/utils';
 import {
   deriveStatusFromAssessments,
@@ -198,24 +199,24 @@ export function AssessmentTrackerTable({
 
       <div className="max-h-[min(70vh,40rem)] overflow-auto">
         <table className="w-full text-left text-sm text-slate-200">
-          <thead className="sticky top-0 z-10 border-b border-white/5 bg-slate-950">
+          <thead className="sticky top-0 z-10 border-b border-white/5 bg-background">
             <tr>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Vendor
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Framework
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Status
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Progress
               </th>
-              <th className="px-4 py-3 text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Due / Timeline
               </th>
-              <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-widest text-slate-500">
+              <th scope="col" className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-400">
                 Actions
               </th>
             </tr>
@@ -251,7 +252,7 @@ export function AssessmentTrackerTable({
                       <div className="min-w-0">
                         <Link
                           to={`/vendors/${a.vendorId}/impact`}
-                          className="block truncate text-sm font-medium text-slate-100 hover:text-primary hover:underline"
+                          className="block truncate text-sm font-medium text-slate-100 hover:text-primary-text hover:underline"
                           title={a.vendorName || 'Vendor'}
                         >
                           {a.vendorName || 'Vendor'}
@@ -269,7 +270,7 @@ export function AssessmentTrackerTable({
                   <td className="px-4 py-3">
                     <Badge
                       variant="outline"
-                      className="border-indigo-500/20 font-mono text-[10px] uppercase tracking-tighter text-indigo-400"
+                      className="border-blue-500/25 text-xs font-medium text-blue-300"
                     >
                       {frameworkLabel(a)}
                     </Badge>
@@ -277,31 +278,21 @@ export function AssessmentTrackerTable({
                   <td className="px-4 py-3">
                     <span
                       className={cn(
-                        'rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider',
-                        rowStatus(a) === 'Sent'
-                          ? 'bg-amber-500/10 text-amber-400'
-                          : rowStatus(a) === 'In Progress'
-                            ? 'bg-blue-500/10 text-blue-400'
-                            : rowStatus(a) === 'Under Review'
-                              ? 'bg-indigo-500/10 text-indigo-400'
-                              : rowStatus(a) === 'Completed'
-                                ? 'bg-emerald-500/10 text-emerald-400'
-                                : rowStatus(a) === 'Overdue'
-                                  ? 'bg-rose-500/10 text-rose-400'
-                                  : rowStatus(a) === 'Due Soon'
-                                    ? 'bg-orange-500/10 text-orange-400'
-                                    : 'bg-slate-500/10 text-slate-400'
+                        'inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                        assessmentStatusClasses(rowStatus(a))
                       )}
                     >
+                      <span className="sr-only">Assessment status: </span>
                       {rowStatus(a)}
                     </span>
                     {decisionLabel(a) && (
                       <p
                         className={cn(
-                          'mt-1 text-[10px] font-semibold uppercase tracking-wide',
+                          'mt-1 text-xs font-medium',
                           decisionLabel(a)!.className
                         )}
                       >
+                        <span className="sr-only">Decision: </span>
                         {decisionLabel(a)!.label}
                       </p>
                     )}
@@ -311,14 +302,14 @@ export function AssessmentTrackerTable({
                       <div className="h-1.5 max-w-[60px] flex-1 overflow-hidden rounded-full bg-white/5">
                         <div className="h-full bg-primary" style={{ width: `${progressOf(a)}%` }} />
                       </div>
-                      <span className="font-mono text-xs tabular-nums text-slate-500">
+                      <span className="text-xs tabular-nums text-slate-400">
                         {progressOf(a)}%
                       </span>
                     </div>
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                    <div className="italic">Due {dueLabel(a)}</div>
-                    <div className="mt-0.5 text-[10px] not-italic text-slate-600">
+                  <td className="px-4 py-3 text-xs text-slate-400">
+                    <div className="whitespace-nowrap">Due {dueLabel(a)}</div>
+                    <div className="mt-0.5 text-xs text-slate-400">
                       {lifecycleDatesLabel(a)}
                     </div>
                   </td>
@@ -331,7 +322,7 @@ export function AssessmentTrackerTable({
                           'h-8 w-8 p-0 transition-colors',
                           isLocalAssessment(a)
                             ? 'cursor-not-allowed text-slate-600'
-                            : 'text-slate-400 hover:text-primary'
+                            : 'text-slate-400 hover:text-primary-text'
                         )}
                         disabled={isLocalAssessment(a)}
                         onClick={() => void onOpenPortalLink(a)}
@@ -340,8 +331,9 @@ export function AssessmentTrackerTable({
                             ? 'Portal link available after cloud sync'
                             : 'Open Vendor Portal in new tab'
                         }
+                        aria-label={`Open vendor portal for ${a.vendorName || 'vendor'} in a new tab`}
                       >
-                        <ExternalLink className="h-4 w-4" />
+                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
                       </Button>
                       {a.status !== 'Completed' && a.status !== 'Under Review' && (
                         <Button
@@ -353,7 +345,7 @@ export function AssessmentTrackerTable({
                               ? 'text-emerald-400'
                               : reminderState[a.id] === 'error' || isLocalAssessment(a)
                                 ? 'text-rose-400/70'
-                                : 'text-slate-400 hover:text-primary'
+                                : 'text-slate-400 hover:text-primary-text'
                           )}
                           disabled={reminderState[a.id] === 'sending' || isLocalAssessment(a)}
                           onClick={() => void onSendReminder(a)}
@@ -366,6 +358,7 @@ export function AssessmentTrackerTable({
                                   ? 'Could not send — check vendor has a contact email'
                                   : 'Send Reminder'
                           }
+                          aria-label={`Send reminder to ${a.vendorName || 'vendor'}`}
                         >
                           {reminderState[a.id] === 'sending' ? (
                             <Loader2 className="h-4 w-4 animate-spin" />

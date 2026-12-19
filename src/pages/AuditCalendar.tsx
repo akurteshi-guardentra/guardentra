@@ -129,7 +129,7 @@ export function AuditCalendar() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div>
           <h1 className="text-4xl font-bold text-white tracking-tight font-display flex items-center gap-4">
-            <CalendarDays className="h-10 w-10 text-primary" />
+            <CalendarDays className="h-10 w-10 text-primary-text" />
             Audit & GRC Calendar
           </h1>
           <p className="text-slate-400 mt-2 text-lg">
@@ -180,7 +180,7 @@ export function AuditCalendar() {
                   )}>
                     <span className={cn(
                       "text-sm font-mono font-bold transition-colors",
-                      isToday ? "text-primary" : "text-slate-600 group-hover:text-slate-400"
+                      isToday ? "text-primary-text" : "text-slate-600 group-hover:text-slate-400"
                     )}>
                       {day < 10 ? `0${day}` : day}
                     </span>
@@ -216,7 +216,7 @@ export function AuditCalendar() {
         <div className="lg:col-span-4 space-y-6">
           <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl h-full flex flex-col">
             <CardHeader className="border-b border-white/5">
-              <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary flex items-center gap-2">
+              <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary-text flex items-center gap-2">
                 <Sparkles className="h-4 w-4" />
                 Strategic Timeline
               </CardTitle>
@@ -271,7 +271,7 @@ export function AuditCalendar() {
             className="glass-panel max-w-md w-full p-8 rounded-2xl border border-white/10 relative"
           >
             <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 rounded-lg bg-primary/20 border border-primary/30 text-primary">
+              <div className="p-2 rounded-lg bg-primary/20 border border-primary/30 text-primary-text">
                 <CalendarIcon className="h-6 w-6" />
               </div>
               <h2 className="text-2xl font-bold text-white font-display uppercase tracking-tight">Schedule Milestone</h2>

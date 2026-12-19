@@ -56,7 +56,7 @@ export function ProfileLoadErrorPanel() {
                   void retry();
                 }}
                 disabled={loading}
-                className="bg-indigo-600 hover:bg-indigo-500"
+                className="bg-blue-600 hover:bg-blue-500"
               >
                 {loading ? (
                   <>

@@ -153,7 +153,7 @@ export function ExecutiveReports() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div>
           <h1 className="text-4xl font-bold text-white tracking-tight font-display flex items-center gap-4">
-            <Crown className="h-10 w-10 text-primary" />
+            <Crown className="h-10 w-10 text-primary-text" />
             Executive Reporting Suite
           </h1>
           <p className="text-slate-400 mt-2 text-lg">
@@ -220,7 +220,7 @@ export function ExecutiveReports() {
                       </span>
                       <ChevronRight className={cn(
                         "h-4 w-4 transition-transform",
-                        selectedReport?.id === report.id ? "translate-x-0 text-primary" : "-translate-x-2 opacity-0 group-hover:opacity-100 group-hover:translate-x-0"
+                        selectedReport?.id === report.id ? "translate-x-0 text-primary-text" : "-translate-x-2 opacity-0 group-hover:opacity-100 group-hover:translate-x-0"
                       )} />
                     </div>
                     <p className="font-semibold text-white truncate">{report.title}</p>
@@ -320,7 +320,7 @@ export function ExecutiveReports() {
                     <TrendingUp className="h-32 w-32" />
                   </div>
                   <CardHeader>
-                    <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary flex items-center gap-2">
+                    <CardTitle className="text-sm font-bold uppercase tracking-widest text-primary-text flex items-center gap-2">
                       <ArrowRight className="h-4 w-4" />
                       Critical Deployment Initiatives
                     </CardTitle>

@@ -75,12 +75,12 @@ function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; sub
             className="h-full w-full object-contain"
           />
         ) : (
-          <Shield className="h-5 w-5 text-primary" />
+          <Shield className="h-5 w-5 text-primary-text" aria-hidden="true" />
         )}
       </div>
       <div>
         <p className="font-semibold text-white">{branding.requesterOrgName}</p>
-        <p className="text-xs text-slate-500">{subtitle || 'Vendor security assessment'}</p>
+        <p className="text-xs text-slate-400">{subtitle || 'Vendor security assessment'}</p>
       </div>
     </div>
   );
@@ -688,9 +688,9 @@ export function VendorPortal() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center">
-        <Loader2 className="h-8 w-8 text-primary animate-spin mb-3" />
-        <p className="text-sm text-slate-500">Loading secure questionnaire…</p>
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center" role="status">
+        <Loader2 className="h-8 w-8 text-primary-text animate-spin mb-3" aria-hidden="true" />
+        <p className="text-sm text-slate-400">Loading secure questionnaire…</p>
       </div>
     );
   }
@@ -722,15 +722,15 @@ export function VendorPortal() {
     };
 
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col">
+      <div className="min-h-screen bg-background flex flex-col">
         <header className="border-b border-white/5 bg-black/40 px-6 py-4">
           <div className="mx-auto flex max-w-lg items-center justify-between gap-4">
             <PortalBrandMark branding={branding} subtitle="Vendor assessment portal" />
-            <p className="text-[10px] uppercase tracking-widest text-slate-600">Powered by Guardentra</p>
+            <p className="shrink-0 text-xs text-slate-400">Powered by Guardentra</p>
           </div>
         </header>
         <div className="flex flex-1 items-center justify-center p-6">
-          <div className="max-w-lg w-full rounded-2xl border border-white/10 bg-slate-900/50 p-8 text-center">
+          <div className="max-w-lg w-full rounded-2xl border border-white/10 bg-card p-8 text-center">
             {isSuccess ? (
               <>
                 <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/10">
@@ -741,7 +741,7 @@ export function VendorPortal() {
                   Thank you. Your responses were sent to{' '}
                   <span className="text-slate-200">{branding.requesterOrgName}</span> for review.
                 </p>
-                <p className="mt-4 font-mono text-xs text-slate-400">Ref: {assessmentId}</p>
+                <p className="mt-4 break-all font-mono text-xs text-slate-400">Ref: {assessmentId}</p>
                 <p className="mt-6 text-sm text-slate-400">
                   You can close this window or return to GuardEntra. This link stays available as a receipt.
                 </p>
@@ -765,11 +765,11 @@ export function VendorPortal() {
                 </div>
                 <a
                   href="/assessments"
-                  className="mt-4 inline-block text-sm text-primary underline-offset-4 hover:underline"
+                  className="mt-4 inline-block text-sm text-primary-text underline-offset-4 hover:underline"
                 >
                   Return to GuardEntra
                 </a>
-                <p className="mt-4 text-xs text-slate-500">
+                <p className="mt-4 text-xs text-slate-400">
                   If review needs more detail, {branding.requesterOrgName} will email you a new
                   link.
                 </p>
@@ -797,8 +797,8 @@ export function VendorPortal() {
 
   if (!questions.length) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
-        <div className="max-w-lg w-full rounded-2xl border border-white/10 bg-slate-900/50 p-8 text-center">
+      <div className="min-h-screen bg-background flex items-center justify-center p-6">
+        <div className="max-w-lg w-full rounded-2xl border border-white/10 bg-card p-8 text-center">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/10">
             <AlertTriangle className="h-7 w-7 text-amber-400" />
           </div>
@@ -840,20 +840,20 @@ export function VendorPortal() {
       URL.revokeObjectURL(url);
     };
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="min-h-screen bg-background text-slate-100">
         <header className="border-b border-white/5 bg-black/40 backdrop-blur-xl px-6 py-4">
           <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
             <PortalBrandMark branding={branding} subtitle="Encrypted vendor questionnaire" />
-            <p className="text-[10px] uppercase tracking-widest text-slate-600">Powered by Guardentra</p>
+            <p className="shrink-0 text-xs text-slate-400">Powered by Guardentra</p>
           </div>
         </header>
         <main className="mx-auto max-w-5xl p-6 lg:p-10">
-          <div className="grid gap-6 rounded-2xl border border-white/10 bg-slate-900/50 p-8 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="grid gap-6 rounded-2xl border border-white/10 bg-card p-8 lg:grid-cols-[1fr_auto] lg:items-center">
             <div>
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-slate-400">
                 Security assessment from {branding.requesterOrgName}
               </p>
-              <h1 className="mt-2 font-display text-3xl font-bold text-white text-glow">
+              <h1 className="mt-2 font-display text-2xl font-bold text-white sm:text-3xl">
                 {assessment.vendorName || 'Vendor'} questionnaire
               </h1>
               <p className="mt-2 text-sm text-slate-400">
@@ -862,13 +862,13 @@ export function VendorPortal() {
                   ? ` (deduplicated from ${assessment.sourceQuestionCount} source questions)`
                   : ''}
               </p>
-              <div className="mt-6 flex flex-wrap gap-6 text-sm text-slate-400">
+              <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-400">
                 <span>
                   Due: <strong className="text-slate-200">{dueLabel}</strong>
                 </span>
-                <span>Est. 25–35 minutes</span>
+                <span>Save and return anytime</span>
                 <span className="inline-flex items-center gap-1">
-                  <Lock className="h-3.5 w-3.5" /> Responses encrypted in transit
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" /> Responses encrypted in transit
                 </span>
               </div>
               <div className="mt-8 flex flex-wrap gap-3">
@@ -885,9 +885,10 @@ export function VendorPortal() {
                   Download instructions
                 </Button>
               </div>
-              <p className="mt-3 text-xs text-slate-500">
-                Save and return anytime · {uploadsOn ? 'Upload supporting evidence' : 'Describe your evidence in the comments'} · This is FastTrack step 4
-                (vendor completion)
+              <p className="mt-3 text-xs text-slate-400">
+                {uploadsOn
+                  ? 'You can upload supporting evidence with each answer.'
+                  : 'Describe your evidence in the comment box for each answer.'}
               </p>
             </div>
             <div className="flex flex-col items-center justify-center">
@@ -904,12 +905,12 @@ export function VendorPortal() {
                     strokeLinecap="round"
                     strokeDasharray={ring}
                     strokeDashoffset={ringOffset}
-                    className="text-primary transition-all"
+                    className="text-primary-text transition-all"
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
                   <span className="text-2xl font-bold tabular-nums text-white">{progress}%</span>
-                  <span className="text-[10px] uppercase tracking-widest text-slate-500">Progress</span>
+                  <span className="text-xs text-slate-400">complete</span>
                 </div>
               </div>
             </div>
@@ -930,8 +931,8 @@ export function VendorPortal() {
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-40 border-b border-white/5 bg-black/40 backdrop-blur-xl">
+    <div className="min-h-screen bg-background text-slate-100">
+      <header className="sticky top-0 z-40 border-b border-white/5 bg-background/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <div className="min-w-0">
             <PortalBrandMark
@@ -941,18 +942,25 @@ export function VendorPortal() {
           </div>
           <div className="flex items-center gap-4">
             <div className="hidden w-40 shrink-0 sm:block">
-              <div className="mb-1 flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                <span>Progress</span>
+              <div className="mb-1 flex justify-between text-xs font-medium text-slate-400">
+                <span id="portal-progress-label">Progress</span>
                 <span>{progress}%</span>
               </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-1.5 overflow-hidden rounded-full bg-white/10"
+                role="progressbar"
+                aria-labelledby="portal-progress-label"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress}
+              >
                 <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
               </div>
             </div>
             <span
               className={cn(
                 'flex h-10 w-36 shrink-0 items-center justify-end text-right text-xs tabular-nums sm:w-52',
-                saveState === 'error' ? 'text-rose-400' : 'text-slate-500'
+                saveState === 'error' ? 'text-rose-300' : 'text-slate-400'
               )}
               aria-live="polite"
             >
@@ -961,7 +969,7 @@ export function VendorPortal() {
               {saveState === 'error' && 'Save failed — retrying on next change'}
               {(saveState === 'idle' || (saveState === 'saving' && !showSavingLabel)) && (
                 <span className="inline-flex items-center gap-1 opacity-70">
-                  <Save className="h-3 w-3" />
+                  <Save className="h-3 w-3" aria-hidden="true" />
                   Autosaved
                 </span>
               )}
@@ -971,8 +979,11 @@ export function VendorPortal() {
       </header>
 
       <div className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-[240px_1fr] lg:p-6">
-        <aside className="h-fit space-y-1 rounded-xl border border-white/5 bg-slate-900/50 p-3">
-          <p className="px-2 pb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">Categories</p>
+        <aside
+          className="h-fit space-y-1 rounded-xl border border-white/5 bg-card p-3 max-lg:flex max-lg:gap-2 max-lg:space-y-0 max-lg:overflow-x-auto"
+          aria-label="Question categories"
+        >
+          <p className="px-2 pb-2 text-xs font-semibold text-slate-400 max-lg:sr-only">Categories</p>
           {QUESTION_CATEGORIES.map((cat) => {
             const stats = catStats[cat];
             if (!stats.total) return null;
@@ -986,25 +997,26 @@ export function VendorPortal() {
                   setActiveCategory(cat);
                   setQuestionIndex(0);
                 }}
+                aria-current={activeCategory === cat ? 'true' : undefined}
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm',
+                  'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap',
                   activeCategory === cat
                     ? 'border border-primary/30 bg-primary/15 text-white'
                     : 'text-slate-300 hover:bg-white/5'
                 )}
               >
                 {done ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
                 ) : inProgress ? (
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
                 ) : (
-                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
                 )}
-                <span className="min-w-0 flex-1 truncate">{cat}</span>
+                <span className="min-w-0 flex-1 truncate max-lg:flex-none">{cat}</span>
                 <span
                   className={cn(
-                    'shrink-0 text-[10px] font-medium uppercase',
-                    done ? 'text-emerald-400' : inProgress ? 'text-sky-400' : 'text-slate-500'
+                    'shrink-0 text-xs font-medium max-lg:sr-only',
+                    done ? 'text-emerald-300' : inProgress ? 'text-sky-300' : 'text-slate-400'
                   )}
                 >
                   {done ? 'Complete' : inProgress ? 'In progress' : 'Not started'}
@@ -1016,18 +1028,18 @@ export function VendorPortal() {
 
         <main className="space-y-4">
           {currentQuestion && (
-            <div className="rounded-xl border border-white/5 bg-slate-900/50 p-6">
+            <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
                   {currentQuestion.category}
                 </p>
                 <p className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs font-medium tabular-nums text-slate-300">
                   Question {Math.max(1, globalIndex + 1)} of {questions.length}
                 </p>
               </div>
-              <h2 className="text-xl font-semibold leading-snug text-white">{currentQuestion.question}</h2>
+              <h2 id="portal-question" className="text-lg font-semibold leading-snug text-white sm:text-xl">{currentQuestion.question}</h2>
 
-              <div className="mt-6 grid gap-2 sm:grid-cols-2">
+              <div className="mt-6 grid gap-2 sm:grid-cols-2" role="group" aria-labelledby="portal-question">
                 {currentQuestion.options.map((option) => {
                   const isMulti = currentQuestion.type === 'multiple_choice';
                   const currentValue = answers[currentQuestion.id];
@@ -1044,8 +1056,9 @@ export function VendorPortal() {
                           ? toggleMultiChoice(currentQuestion.id, option)
                           : setAnswer(currentQuestion.id, option)
                       }
+                      aria-pressed={selected}
                       className={cn(
-                        'flex items-center gap-2 rounded-xl border px-4 py-3 text-left text-sm font-medium transition',
+                        'flex min-h-[48px] items-center gap-2 rounded-xl border px-4 py-3 text-left text-sm font-medium transition',
                         selected
                           ? isNo
                             ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
@@ -1055,9 +1068,9 @@ export function VendorPortal() {
                     >
                       {isMulti &&
                         (selected ? (
-                          <CheckSquare className="h-4 w-4 shrink-0" />
+                          <CheckSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
                         ) : (
-                          <Square className="h-4 w-4 shrink-0" />
+                          <Square className="h-4 w-4 shrink-0" aria-hidden="true" />
                         ))}
                       {option}
                     </button>
@@ -1066,11 +1079,12 @@ export function VendorPortal() {
               </div>
 
               <div className="mt-6">
-                <label className="text-xs font-medium text-slate-400">
+                <label htmlFor="portal-comment" className="text-sm font-medium text-slate-300">
                   Add context for your response (optional)
                 </label>
                 <textarea
-                  className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-primary"
+                  id="portal-comment"
+                  className="mt-1 w-full rounded-xl border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
                   rows={3}
                   value={comments[currentQuestion.id] || ''}
                   onChange={(e) => setComment(currentQuestion.id, e.target.value)}
@@ -1080,10 +1094,10 @@ export function VendorPortal() {
               </div>
 
               <div className="mt-6">
-                <p className="text-xs font-medium text-slate-400">Supporting evidence (optional)</p>
+                <p className="text-sm font-medium text-slate-300">Supporting evidence (optional)</p>
                 {uploadsOn ? (
                   <>
-                <p className="text-xs text-slate-500">PDF, DOCX, XLSX, PNG, JPG · max 25MB</p>
+                <p className="text-xs text-slate-400">PDF, DOCX, XLSX, PNG, JPG · max 25MB</p>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1101,13 +1115,13 @@ export function VendorPortal() {
                   onClick={() => fileInputRef.current?.click()}
                   className="mt-2 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-black/20 px-4 py-8 text-sm text-slate-400 hover:border-primary/40 hover:bg-white/5"
                 >
-                  {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5 text-primary" />}
+                  {uploading ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Upload className="h-5 w-5 text-primary-text" aria-hidden="true" />}
                   {uploading ? 'Uploading…' : 'Click to upload or drag and drop'}
                 </button>
                   </>
                 ) : (
                   <p
-                    className="mt-2 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-xs text-slate-400"
+                    className="mt-2 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-slate-300"
                     data-testid="portal-uploads-off"
                   >
                     {UPLOADS_OFF_NOTICE}
@@ -1119,10 +1133,10 @@ export function VendorPortal() {
                     className="mt-2 flex items-center justify-between rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300"
                   >
                     <span className="inline-flex items-center gap-2 truncate">
-                      <FileText className="h-3.5 w-3.5 text-primary" />
+                      <FileText className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
                       <button
                         type="button"
-                        className="truncate text-left text-primary hover:underline"
+                        className="truncate text-left text-primary-text hover:underline"
                         onClick={() => {
                           if (!assessmentId || !f.storagePath) return;
                           void fetchPortalEvidenceDownloadUrl({
@@ -1137,7 +1151,7 @@ export function VendorPortal() {
                       >
                         {f.fileName}
                       </button>
-                      <span className="shrink-0 text-[10px] uppercase tracking-wide text-slate-500">
+                      <span className="shrink-0 text-xs text-slate-400">
                         {evidenceStateLabel(
                           portalEvidenceDisplayState(f.storagePath, trustMap, trustHints[f.storagePath])
                         )}
@@ -1146,6 +1160,7 @@ export function VendorPortal() {
                     {uploadsOn && (
                     <button
                       type="button"
+                      aria-label={`Remove ${f.fileName}`}
                       className="text-slate-400 hover:text-rose-400"
                       onClick={() => {
                         const list = (evidence[currentQuestion.id] || []).filter(
@@ -1156,28 +1171,29 @@ export function VendorPortal() {
                         scheduleSave(answers, comments, next);
                       }}
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                     )}
                   </div>
                 ))}
-                {uploadError && <p className="mt-2 text-sm text-rose-400">{uploadError}</p>}
+                {(uploadsOn || (evidence[currentQuestion.id] || []).length > 0) && (
                 <button
                   type="button"
                   disabled={proposing || !(evidence[currentQuestion.id] || []).length}
                   onClick={() => void proposeFromEvidence()}
-                  className="mt-3 text-xs font-medium text-primary hover:underline disabled:text-slate-600"
+                  className="mt-3 text-xs font-medium text-primary-text hover:underline disabled:text-slate-500 disabled:no-underline"
                 >
                   {proposing ? 'Suggesting from evidence…' : 'AI suggestion from uploaded evidence'}
                 </button>
+                )}
                 {proposals[currentQuestion.id]?.status === 'proposed' && (
-                  <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-100">
+                  <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-100" role="status">
                     <p className="font-medium">AI suggestion (not counted until confirmed)</p>
                     <p className="mt-1">
                       Answer: <span className="text-white">{String(proposals[currentQuestion.id].proposedAnswer)}</span>
                     </p>
                     {proposals[currentQuestion.id].citation && (
-                      <p className="mt-1 text-sky-200/80">{proposals[currentQuestion.id].citation}</p>
+                      <p className="mt-1 text-sky-200">{proposals[currentQuestion.id].citation}</p>
                     )}
                     <div className="mt-2 flex flex-wrap gap-2">
                       <Button
@@ -1208,7 +1224,7 @@ export function VendorPortal() {
                   <label className="flex items-start gap-2 text-sm text-slate-300">
                     <input
                       type="checkbox"
-                      className="mt-1"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
                       checked={attestations.accuracy}
                       onChange={(e) =>
                         setAttestations((a) => ({ ...a, accuracy: e.target.checked }))
@@ -1219,7 +1235,7 @@ export function VendorPortal() {
                   <label className="flex items-start gap-2 text-sm text-slate-300">
                     <input
                       type="checkbox"
-                      className="mt-1"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
                       checked={attestations.authority}
                       onChange={(e) =>
                         setAttestations((a) => ({ ...a, authority: e.target.checked }))
@@ -1227,18 +1243,30 @@ export function VendorPortal() {
                     />
                     I attest that I am authorized to respond on behalf of this vendor.
                   </label>
-                  <label className="block text-sm text-slate-400">
+                  <label className="block text-sm text-slate-300">
                     Full name
                     <input
                       value={attestedByName}
                       onChange={(e) => setAttestedByName(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm text-white"
+                      autoComplete="name"
+                      className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
                       placeholder="Your name"
                     />
                   </label>
                 </div>
               )}
 
+              {uploadError && (
+                <p className="mt-6 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100" role="alert">
+                  {uploadError}
+                </p>
+              )}
+              {globalIndex >= questions.length - 1 &&
+                (!attestationsComplete(attestations) || !attestedByName.trim()) && (
+                  <p className="mt-4 text-xs text-slate-400" id="portal-submit-hint">
+                    To submit, tick both attestations and enter your full name.
+                  </p>
+                )}
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
                 <Button
                   variant="outline"
@@ -1272,6 +1300,11 @@ export function VendorPortal() {
                   {globalIndex >= questions.length - 1 ? (
                     <Button
                       className="bg-emerald-600 text-white hover:bg-emerald-500"
+                      aria-describedby={
+                        !attestationsComplete(attestations) || !attestedByName.trim()
+                          ? 'portal-submit-hint'
+                          : undefined
+                      }
                       disabled={
                         isSubmitting ||
                         !attestationsComplete(attestations) ||

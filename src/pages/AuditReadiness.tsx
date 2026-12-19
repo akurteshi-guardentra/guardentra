@@ -453,7 +453,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
             disabled={isScanning}
             aria-label="Run readiness scan"
             title="Run readiness scan"
-            className="rounded-full border border-primary/30 bg-primary/20 text-primary hover:bg-primary/30"
+            className="rounded-full border border-primary/30 bg-primary/20 text-primary-text hover:bg-primary/30"
           >
             {isScanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </Button>
@@ -669,7 +669,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                   )}
                   <div className="rounded-2xl border border-white/5 bg-white/5 p-6 lg:col-span-2">
                     <h3 className="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-500">
-                      <Scale className="h-4 w-4 text-primary" />
+                      <Scale className="h-4 w-4 text-primary-text" />
                       Readiness notes
                     </h3>
                     <div className="prose prose-invert prose-sm max-w-none italic leading-relaxed text-slate-300">

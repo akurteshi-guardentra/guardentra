@@ -366,7 +366,7 @@ export function RiskManagement() {
         <div className="flex gap-3">
           <Button 
             variant="outline" 
-            className="border-primary/50 text-primary hover:bg-primary/10"
+            className="border-primary/50 text-primary-text hover:bg-primary/10"
             onClick={handleAutoDetect}
             disabled={isDetecting}
           >
@@ -549,7 +549,7 @@ export function RiskManagement() {
                                 <div className="p-6">
                                   <div className="flex items-start gap-4">
                                     <div className="p-3 bg-primary/10 rounded-lg border border-primary/20">
-                                      <ShieldAlert className="h-6 w-6 text-primary" />
+                                      <ShieldAlert className="h-6 w-6 text-primary-text" />
                                     </div>
                                     <div className="flex-1">
                                       <div className="flex items-center justify-between mb-4">
@@ -557,7 +557,7 @@ export function RiskManagement() {
                                         {!risk.mitigation && (
                                           <Button 
                                             size="sm" 
-                                            className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/30"
+                                            className="bg-primary/20 hover:bg-primary/30 text-primary-text border border-primary/30"
                                             onClick={(e) => { e.stopPropagation(); handleGenerateMitigation(risk); }}
                                             disabled={isGeneratingMitigation === risk.id}
                                           >
@@ -612,7 +612,7 @@ export function RiskManagement() {
           >
             <div className="p-6 border-b border-white/10">
               <h2 className="text-xl font-semibold text-white flex items-center">
-                <Sparkles className="mr-2 h-5 w-5 text-primary" />
+                <Sparkles className="mr-2 h-5 w-5 text-primary-text" />
                 AI Detected Risks
               </h2>
               <p className="text-sm text-slate-400 mt-1">Select the risks you want to add to your register.</p>

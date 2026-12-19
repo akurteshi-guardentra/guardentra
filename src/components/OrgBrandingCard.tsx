@@ -115,7 +115,7 @@ export function OrgBrandingCard() {
     <Card className="border-white/10 bg-slate-900/50 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="flex items-center gap-2 text-lg">
-          <Building2 className="h-5 w-5 text-primary" />
+          <Building2 className="h-5 w-5 text-primary-text" />
           Organization profile
         </CardTitle>
         <CardDescription>

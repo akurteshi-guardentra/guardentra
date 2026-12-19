@@ -205,7 +205,7 @@ export function SystemHealth() {
                   "p-2 rounded-lg",
                   check.status === 'passed' ? "bg-emerald-500/10 text-emerald-400" :
                   check.status === 'failed' ? "bg-rose-500/10 text-rose-400" :
-                  check.status === 'running' ? "bg-primary/10 text-primary" : "bg-white/5 text-slate-500"
+                  check.status === 'running' ? "bg-primary/10 text-primary-text" : "bg-white/5 text-slate-500"
                 )}>
                   {check.id === 'auth' && < Globe className="h-5 w-5" />}
                   {check.id === 'firestore' && < Database className="h-5 w-5" />}
@@ -220,7 +220,7 @@ export function SystemHealth() {
               </div>
               <div className="text-right">
                 {check.status === 'running' ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                  <Loader2 className="h-4 w-4 animate-spin text-primary-text" />
                 ) : check.status === 'passed' ? (
                   <div className="flex flex-col items-end">
                     <CheckCircle2 className="h-5 w-5 text-emerald-500" />
@@ -236,7 +236,7 @@ export function SystemHealth() {
           ))}
 
           <div className="p-6 rounded-2xl bg-primary/5 border border-primary/10 mt-8 relative overflow-hidden">
-            <TestTube2 className="absolute top-[-10px] right-[-10px] h-24 w-24 text-primary/10 -rotate-12" />
+            <TestTube2 className="absolute top-[-10px] right-[-10px] h-24 w-24 text-primary-text/10 -rotate-12" />
             <h4 className="text-sm font-bold text-white mb-2">Test Manager Note</h4>
             <p className="text-xs text-slate-400 leading-relaxed max-w-md">
               Automation is configured to track breaking changes in Firestore rules and Gemini API response schemas. 
