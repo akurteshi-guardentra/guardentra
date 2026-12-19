@@ -7,10 +7,22 @@ import { loadAppAuthenticated, preload, routesToPreload } from './lib/routePrelo
 
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
 const AppAuthenticated = lazy(loadAppAuthenticated);
+const PublicPricing = lazy(() => import('./pages/PublicPricing').then((m) => ({ default: m.PublicPricing })));
 
 // Start the downloads this visit needs before React renders (see routePreload.ts).
 if (typeof window !== 'undefined') {
   preload(routesToPreload(window.location.pathname, hasPersistedFirebaseSession()));
+}
+
+/**
+ * Pricing is public. A visitor with no saved session gets the static page (no
+ * Firebase); anyone who may be signed in gets the in-app Pricing page as before.
+ * This sits on the catch-all route so the signed-in app still sees the full path.
+ */
+function AppOrPublicPage() {
+  const { pathname } = useLocation();
+  const isPricing = pathname === '/pricing' || pathname === '/pricing/';
+  return isPricing && !hasPersistedFirebaseSession() ? <PublicPricing /> : <AppAuthenticated />;
 }
 
 function RouteFallback() {
@@ -48,7 +60,7 @@ function App() {
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<Landing />} />
-              <Route path="*" element={<AppAuthenticated />} />
+              <Route path="*" element={<AppOrPublicPage />} />
             </Routes>
           </Suspense>
         </ShellBoundary>

@@ -39,6 +39,8 @@ export function routesToPreload(pathname: string, hasSession: boolean): PreloadT
     return hasSession ? ['app', 'layout', 'dashboard'] : [];
   }
   if (pathname.startsWith('/portal/')) return ['app', 'portal'];
+  // Public pricing page: static for a signed-out visitor, so warm nothing (no Firebase).
+  if (!hasSession && (pathname === '/pricing' || pathname === '/pricing/')) return [];
   // Signed-out visitors to any app path end at the sign-in page.
   if (!hasSession) return ['app', 'login'];
   if (pathname === '/login' || pathname === '/dashboard') return ['app', 'layout', 'dashboard'];
