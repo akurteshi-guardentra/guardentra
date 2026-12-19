@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { DemoProvider } from './lib/DemoContext';
+import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
 
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
 const AppAuthenticated = lazy(() => import('./AppAuthenticated'));
@@ -16,6 +17,16 @@ function RouteFallback() {
   );
 }
 
+/** App-wide boundary; clears a shown error when the user navigates elsewhere. */
+function ShellBoundary({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return (
+    <RouteErrorBoundary label="GuardEntra" resetKey={pathname} backTo={{ to: '/', label: 'Back to home' }}>
+      {children}
+    </RouteErrorBoundary>
+  );
+}
+
 /**
  * Public shell: Landing has no Firebase / Auth / Login UI in the entry graph.
  * All authenticated routes (and /login, /portal) load AppAuthenticated on demand.
@@ -24,12 +35,16 @@ function App() {
   return (
     <DemoProvider>
       <Router>
-        <Suspense fallback={<RouteFallback />}>
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="*" element={<AppAuthenticated />} />
-          </Routes>
-        </Suspense>
+        {/* Top-level boundary: if the app shell chunk itself fails to load (stale
+            chunk during a rollout), reload once instead of leaving a blank page. */}
+        <ShellBoundary>
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="*" element={<AppAuthenticated />} />
+            </Routes>
+          </Suspense>
+        </ShellBoundary>
       </Router>
     </DemoProvider>
   );

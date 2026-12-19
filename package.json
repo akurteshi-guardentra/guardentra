@@ -26,6 +26,7 @@
     "phase2:spine-prove": "node scripts/phase2-spine-prove.mjs",
     "phase2:live-prove": "tsx scripts/phase2-live-prove.ts",
     "test:e2e-gate": "node scripts/e2e-fasttrack-gate.mjs",
+    "test:browser-local": "firebase emulators:exec --only auth,firestore --project demo-guardentra-local \"node scripts/run-local-browser-tests.mjs\"",
     "test:firestore-rules": "firebase emulators:exec --only firestore --project demo-guardentra-firestore-rules \"node src/tests/firestore.rules.test.mjs\"",
     "start": "node dist/server.cjs",
     "preview": "vite preview"
