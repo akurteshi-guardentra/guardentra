@@ -40,7 +40,13 @@ Write-Host "Gates OK. Prod serves $($curName -replace '.*/builds/','') @ $($pf.c
 $typed = Read-Host "Type guardentra-prod to build and roll out $($ReleaseSha.Substring(0,7)) to production"
 if ($typed -ne $Proj) { throw 'Not confirmed. Nothing changed.' }
 $T0 = (Get-Date).ToUniversalTime()
-npx --yes firebase-tools@14 apphosting:rollouts:create guardentra-prod --project $Proj --git_commit $ReleaseSha --force
+# Fresh firebase-tools in its own %TEMP% folder (a broken npx cache crashed the 19 Dec first try).
+$fb = Join-Path $env:TEMP ("gentra-fbtools-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+npm install --prefix $fb --no-audit --no-fund --loglevel=error firebase-tools@14
+if ($LASTEXITCODE -ne 0) { throw 'Installing firebase-tools failed. Nothing changed.' }
+& (Join-Path $fb 'node_modules\.bin\firebase.cmd') --version
+if ($LASTEXITCODE -ne 0) { throw 'firebase-tools does not start. Nothing changed.' }
+& (Join-Path $fb 'node_modules\.bin\firebase.cmd') apphosting:rollouts:create guardentra-prod --project $Proj --git_commit $ReleaseSha --force
 if ($LASTEXITCODE -ne 0) { throw 'Rollout command failed. Prod should still serve the old build: check App Hosting > Rollouts, then re-run 00-PREFLIGHT.' }
 
 Write-Host 'Waiting for guardentra.com to serve the candidate (up to 20 min)...'
