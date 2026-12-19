@@ -34,6 +34,7 @@ import type { StoredAssessment } from '../../lib/vendor/localAssessmentStore';
 import { hasTerminalOrgDecision, recordedDecisionOutcome } from '../../lib/vendor/assessmentLifecycle';
 import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
+import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 
 function frameworkLabel(a: StoredAssessment): string {
@@ -72,6 +73,22 @@ function shortDate(iso?: string): string {
 function formatAssessmentAnswer(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value.length ? value.join(', ') : 'No Answer';
   return value || 'No Answer';
+}
+
+/**
+ * The vendor's own comment on an answer. With uploads off this is where vendors
+ * describe their evidence, and it is what AI findings quote, so the reviewer
+ * must be able to read it next to the answer.
+ */
+function VendorComment({ text }: { text?: string }) {
+  const comment = typeof text === 'string' ? text.trim() : '';
+  if (!comment) return null;
+  return (
+    <div className="mt-2 rounded-lg border border-white/5 bg-white/[0.02] p-3">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Vendor comment</p>
+      <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-300">{comment}</p>
+    </div>
+  );
 }
 
 export type AssessmentReviewPanelProps = {
@@ -196,6 +213,22 @@ export function AssessmentReviewPanel({
         <div className="custom-scrollbar flex-1 overflow-y-auto p-4 sm:p-8">
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
             <div className="space-y-8 lg:col-span-2">
+              {!hasEmptyQuestionSnapshot(reviewAssessment) && (
+                <AiEvidenceReviewCard
+                  assessment={reviewAssessment}
+                  isLocal={isLocal}
+                  onAddToNotes={(text) => {
+                    const fresh = text
+                      .split('\n')
+                      .filter((line) => line && !decisionNotes.includes(line))
+                      .join('\n');
+                    if (!fresh) return;
+                    onDecisionNotesChange(
+                      decisionNotes.trim() ? `${decisionNotes.trimEnd()}\n${fresh}` : fresh,
+                    );
+                  }}
+                />
+              )}
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">
                   {hasEmptyQuestionSnapshot(reviewAssessment)
@@ -351,6 +384,7 @@ export function AssessmentReviewPanel({
                                 {exceptionReasonsLabel(ex.reasons, ex.evidenceStatus)}
                               </p>
                             </div>
+                            <VendorComment text={reviewAssessment.comments?.[ex.id]} />
                             <ReviewEvidenceList
                               assessmentId={reviewAssessment.id}
                               items={reviewAssessment.evidenceByQuestion?.[ex.id]}
@@ -392,6 +426,7 @@ export function AssessmentReviewPanel({
                                 : 'No response provided.'}
                             </p>
                           </div>
+                          {q.id && <VendorComment text={reviewAssessment.comments?.[q.id]} />}
                           {q.id && (
                             <ReviewEvidenceList
                               assessmentId={reviewAssessment.id}
