@@ -41,7 +41,8 @@ describe('hashed /assets responses cannot be resumed from a cut-off download', (
     expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
     const etag = res.headers.get('etag');
     // Express static ETags are weak, so they are not a strong validator either.
-    if (etag) expect(etag.startsWith('W/')).toBe(true);
+    expect(etag).toBeTruthy();
+    expect(String(etag).startsWith('W/')).toBe(true);
   });
 
   it('answers a range request with the whole file, never a partial one', async () => {

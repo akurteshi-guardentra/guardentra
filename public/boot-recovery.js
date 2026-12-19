@@ -14,7 +14,10 @@
   'use strict';
   var KEY = 'guardentra_chunk_reload_at';
   var RELOAD_WINDOW_MS = 5 * 60 * 1000;
-  var REFRESH_TIMEOUT_MS = 8000;
+  // Keep below RELOAD_STALL_MS (10 s) in src/components/spine/RouteErrorBoundary.tsx.
+  var REFRESH_TIMEOUT_MS = 5000;
+  // True while reloadFresh is fetching: repeated clicks must not start another batch.
+  var refreshing = false;
   var CHUNK_ERROR_RE = /ChunkLoadError|Loading chunk|Loading CSS chunk|dynamically imported module|Importing a module script failed|Unable to preload CSS|does not provide an export named|ambiguous indirect export|Importing binding name|import not found: \S/i;
   var CUT_OFF_MODULE_RE = /Unexpected end of (?:input|script)|Unexpected EOF|got end of script|Invalid or unexpected token|unterminated (?:string|template|regular expression) literal/i;
   // Set once this page has started an automatic reload, so the other failures
@@ -86,7 +89,7 @@
     btn.type = 'button';
     btn.textContent = 'Reload page';
     btn.style.cssText = 'padding:6px 14px;border-radius:6px;border:0;background:#6366f1;color:#fff;cursor:pointer';
-    btn.addEventListener('click', function () { reloadFresh(); });
+    btn.addEventListener('click', function () { btn.disabled = true; btn.textContent = 'Reloading...'; reloadFresh(); });
     box.appendChild(text);
     box.appendChild(btn);
     doc.body.appendChild(box);
@@ -129,9 +132,12 @@
    * /assets files. A plain reload reuses an "immutable" cached file even when that
    * copy is broken (a download cut off mid-way, seen on staging 19 Dec 2026), so the
    * same failure would repeat. fetch(cache: 'reload') downloads each file again and
-   * overwrites the cached copy. Falls back to a plain reload, and never waits long.
+   * overwrites the browser's copy (defence in depth: it cannot repair a copy that a
+   * proxy in front of the server holds). Falls back to a plain reload, never waits long.
    */
   function reloadFresh() {
+    if (refreshing) return;
+    refreshing = true;
     var urls = [];
     try { urls = assetUrls(); } catch (_e) { urls = []; }
     if (!urls.length || typeof root.fetch !== 'function') { root.location.reload(); return; }

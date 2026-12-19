@@ -328,6 +328,24 @@ describe('public/boot-recovery.js', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('starts one refresh only, however often Reload is asked for, and reloads plainly without fetch', () => {
+    const page = load();
+    const api = page.fakeWindow.__guardentraBootRecovery as { reloadFresh: () => void };
+    page.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
+    page.fakeWindow.setTimeout = vi.fn();
+    page.fakeWindow.fetch = vi.fn(() => new Promise(() => {}));
+    api.reloadFresh();
+    api.reloadFresh();
+    api.reloadFresh();
+    expect(page.fakeWindow.fetch).toHaveBeenCalledTimes(1);
+    expect(page.reload).not.toHaveBeenCalled();
+
+    // No fetch available (very old browser): a plain reload, at once.
+    const plain = load();
+    (plain.fakeWindow.__guardentraBootRecovery as { reloadFresh: () => void }).reloadFresh();
+    expect(plain.reload).toHaveBeenCalledTimes(1);
+  });
+
   it('still reloads when a fresh copy cannot be fetched, and when the fetches hang', async () => {
     const failing = load();
     failing.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
