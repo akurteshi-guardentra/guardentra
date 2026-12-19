@@ -339,6 +339,75 @@ describe('public/boot-recovery.js', () => {
     }
   });
 
+  it('replaces the cached /assets copies before the automatic reload (cut-off file kept as immutable)', async () => {
+    const { fakeWindow, reload, fire } = load();
+    const fetched: Array<{ url: string; cache?: string }> = [];
+    fakeWindow.performance = {
+      getEntriesByType: () => [
+        { name: 'https://app.example/assets/Layout-abc.js' },
+        { name: 'https://app.example/assets/Layout-abc.js' }, // duplicate
+        { name: 'https://app.example/assets/index-abc.css' },
+        { name: 'https://app.example/api/health' }, // not an asset
+        { name: 'https://cdn.example/assets/other.js' }, // other origin
+        { name: 'https://app.example/assets/logo.png' }, // not a script or stylesheet
+      ],
+    };
+    fakeWindow.setTimeout = vi.fn();
+    fakeWindow.fetch = vi.fn((url: string, init?: { cache?: string }) => {
+      fetched.push({ url, cache: init?.cache });
+      return Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(1)) });
+    });
+    fire('unhandledrejection', { reason: new SyntaxError('Unexpected end of input') });
+    // The reload waits for the fresh copies.
+    expect(reload).not.toHaveBeenCalled();
+    expect(fetched).toEqual([
+      { url: '/assets/Layout-abc.js', cache: 'reload' },
+      { url: '/assets/index-abc.css', cache: 'reload' },
+    ]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts one refresh only, however often Reload is asked for, and reloads plainly without fetch', () => {
+    const page = load();
+    const api = page.fakeWindow.__guardentraBootRecovery as { reloadFresh: () => void };
+    page.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
+    page.fakeWindow.setTimeout = vi.fn();
+    page.fakeWindow.fetch = vi.fn(() => new Promise(() => {}));
+    api.reloadFresh();
+    api.reloadFresh();
+    api.reloadFresh();
+    expect(page.fakeWindow.fetch).toHaveBeenCalledTimes(1);
+    expect(page.reload).not.toHaveBeenCalled();
+
+    // No fetch available (very old browser): a plain reload, at once.
+    const plain = load();
+    (plain.fakeWindow.__guardentraBootRecovery as { reloadFresh: () => void }).reloadFresh();
+    expect(plain.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('still reloads when a fresh copy cannot be fetched, and when the fetches hang', async () => {
+    const failing = load();
+    failing.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
+    failing.fakeWindow.setTimeout = vi.fn();
+    failing.fakeWindow.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+    failing.fire('unhandledrejection', { reason: new SyntaxError('Unexpected end of input') });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(failing.reload).toHaveBeenCalledTimes(1);
+
+    const hanging = load();
+    let onTimeout: (() => void) | undefined;
+    hanging.fakeWindow.performance = { getEntriesByType: () => [{ name: 'https://app.example/assets/a-1.js' }] };
+    hanging.fakeWindow.setTimeout = vi.fn((fn: () => void) => { onTimeout = fn; });
+    hanging.fakeWindow.fetch = vi.fn(() => new Promise(() => {}));
+    hanging.fire('unhandledrejection', { reason: new SyntaxError('Unexpected end of input') });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hanging.reload).not.toHaveBeenCalled();
+    onTimeout?.();
+    onTimeout?.();
+    expect(hanging.reload).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores errors from non-asset resources (images, third-party scripts)', () => {
     const { reload, fire } = load();
     const img = document.createElement('img');

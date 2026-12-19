@@ -83,6 +83,9 @@ describe('mountSpaStatic with precompressed assets', () => {
     expect(r.headers.vary).toMatch(/Accept-Encoding/i);
     expect(zlib.brotliDecompressSync(r.body).toString()).toBe(BIG_JS);
     expect(r.body.length).toBeLessThan(BIG_JS.length / 4);
+    // Same rule as the plain files (#331): nothing that lets a browser resume a cut-off download.
+    expect(r.headers['last-modified']).toBeUndefined();
+    expect(r.headers['accept-ranges']).toBeUndefined();
   });
 
   it('sends gzip when brotli is not accepted', async () => {
