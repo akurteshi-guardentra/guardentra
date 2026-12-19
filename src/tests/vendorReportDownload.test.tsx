@@ -185,6 +185,36 @@ describe('PDF vendor report download from the review panel', () => {
     expect(screen.getByText(/Reviewer record unavailable/)).toBeInTheDocument();
   });
 
+  it('builds one PDF at a time and shows that it is working', async () => {
+    let finish: (name: string) => void = () => undefined;
+    vi.mocked(downloadVendorReportPdf).mockImplementation(
+      () => new Promise<string>((resolve) => (finish = resolve)),
+    );
+    renderPage();
+    const button = await openReview();
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button).toHaveTextContent('Preparing PDF…');
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(button);
+    expect(downloadVendorReportPdf).toHaveBeenCalledTimes(1);
+    expect(emitAuditBestEffort).not.toHaveBeenCalled();
+
+    finish('report.pdf');
+    await waitFor(() => expect(button).not.toBeDisabled());
+    expect(button).toHaveTextContent('Download PDF report');
+    expect(emitAuditBestEffort).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the report, not the decision packet, when the reviewer record is not ready', async () => {
+    state.reviewOverlay = 'error';
+    renderPage();
+    fireEvent.click(await openReview());
+    expect(
+      screen.getByText('Reviewer record unavailable. The PDF report was not exported.'),
+    ).toBeInTheDocument();
+  });
+
   it('reports a failed export and does not record it as exported', async () => {
     vi.mocked(downloadVendorReportPdf).mockRejectedValue(new Error('chunk failed'));
     renderPage();
@@ -193,5 +223,7 @@ describe('PDF vendor report download from the review panel', () => {
       await screen.findByText('Could not create the PDF report. chunk failed'),
     ).toBeInTheDocument();
     expect(emitAuditBestEffort).not.toHaveBeenCalled();
+    // The button is usable again after a failure.
+    await waitFor(() => expect(screen.getByTestId('download-vendor-report')).not.toBeDisabled());
   });
 });

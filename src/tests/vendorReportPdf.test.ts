@@ -4,7 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import {
   REPORT_DRAFT_NOTICE,
+  REPORT_REPLACED_NOTICE,
   REPORT_SCOPE_NOTE,
+  REPORT_TEXT_LIMIT,
+  REPORT_TRUNCATED_MARK,
+  limitReportText,
   UNANSWERED_LABEL,
   buildVendorReportModel,
   buildVendorReportPdf,
@@ -195,6 +199,27 @@ describe('vendor report text helpers', () => {
     }
   });
 
+  it('splits a very long unbroken word in linear time', () => {
+    const measure = (s: string) => s.length * 5;
+    const started = Date.now();
+    const lines = wrapText('A'.repeat(200_000), 100, measure);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(lines).toHaveLength(10_000);
+    expect(lines.every((l) => l.length === 20)).toBe(true);
+    // Variable widths: every line still fits.
+    const wide = (s: string) => [...s].reduce((n, c) => n + (c === 'W' ? 9 : 3), 0);
+    for (const line of wrapText('WiWiiWWWiiii'.repeat(300), 50, wide)) {
+      expect(wide(line)).toBeLessThanOrEqual(50);
+      expect(line.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('shortens text past the print limit and says so', () => {
+    expect(limitReportText('short')).toBe('short');
+    const long = limitReportText('x'.repeat(REPORT_TEXT_LIMIT + 1));
+    expect(long).toBe(`${'x'.repeat(REPORT_TEXT_LIMIT)}${REPORT_TRUNCATED_MARK}`);
+  });
+
   it('builds a safe file name', () => {
     expect(vendorReportFileName('Acme Cloud, Inc.', '2026-12-21T10:30:00.000Z')).toBe(
       'guardentra-vendor-report-acme-cloud-inc-2026-12-21.pdf',
@@ -245,6 +270,33 @@ describe('vendor report PDF file', () => {
     for (const page of doc.getPages()) {
       expect(page.getSize()).toEqual({ width: 612, height: 792 });
     }
+  });
+
+  it('renders a 50,000-character unbroken answer quickly and marks it shortened', async () => {
+    const started = Date.now();
+    const bytes = await buildVendorReportPdf({
+      ...base,
+      answers: [{ category: 'Access Control', question: 'Paste', answer: 'k'.repeat(50_000) }],
+    });
+    expect(Date.now() - started).toBeLessThan(3000);
+    // Wrapped lines lose their joining space, so compare without whitespace.
+    const text = pdfText(bytes).replace(/\s/g, '');
+    expect(text).toContain(REPORT_TRUNCATED_MARK.replace(/\s/g, ''));
+    expect((text.match(/k/g) || []).length).toBeLessThan(REPORT_TEXT_LIMIT + 200);
+  });
+
+  it('says in the report when characters could not be printed', async () => {
+    const clean = pdfText(await buildVendorReportPdf(decided)).replace(/\s/g, '');
+    expect(clean).not.toContain('couldnotbeprinted');
+    const bytes = await buildVendorReportPdf({
+      ...decided,
+      answers: [{ category: 'Access Control', question: 'Name?', answer: '東京 セキュリティ' }],
+    });
+    const text = pdfText(bytes).replace(/\s/g, '');
+    expect(text).toContain(REPORT_REPLACED_NOTICE.replace(/\s/g, ''));
+    // The scope note stays last.
+    expect(text.indexOf('couldnotbeprinted')).toBeLessThan(text.indexOf('notanauditopinion'));
+    expect(text.indexOf('notanauditopinion')).toBeGreaterThan(0);
   });
 
   it('survives hostile and non-Latin input', async () => {

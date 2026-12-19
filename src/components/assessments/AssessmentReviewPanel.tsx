@@ -108,6 +108,8 @@ export type AssessmentReviewPanelProps = {
   onDownloadDecisionPacket?: () => void;
   /** Saves the full assessment report (answers, exceptions, decision) as a PDF file. */
   onDownloadVendorReport?: () => void;
+  /** True while the PDF is being built; the button is disabled meanwhile. */
+  vendorReportBusy?: boolean;
   /** Display name for who recorded the decision; falls back to the stored value. */
   decidedByLabel?: string;
   /** Private reviewer fields are incomplete until the overlay listen is ready. */
@@ -150,6 +152,7 @@ export function AssessmentReviewPanel({
   onDecide,
   onDownloadDecisionPacket,
   onDownloadVendorReport,
+  vendorReportBusy = false,
   decidedByLabel,
   reviewerFields = 'ready',
 }: AssessmentReviewPanelProps) {
@@ -500,6 +503,7 @@ export function AssessmentReviewPanel({
                   onDecide={onDecide}
                   onDownloadDecisionPacket={onDownloadDecisionPacket}
                   onDownloadVendorReport={onDownloadVendorReport}
+                  vendorReportBusy={vendorReportBusy}
                   decidedByLabel={decidedByLabel}
                   reviewerFields={reviewerFields}
                   approvalNotice={approvalNotice}
@@ -530,12 +534,14 @@ function RecordedDecision({
   assessment,
   onDownloadDecisionPacket,
   onDownloadVendorReport,
+  vendorReportBusy,
   decidedByLabel,
   reviewerFields = 'ready',
 }: {
   assessment: StoredAssessment;
   onDownloadDecisionPacket?: () => void;
   onDownloadVendorReport?: () => void;
+  vendorReportBusy?: boolean;
   decidedByLabel?: string;
   reviewerFields?: 'loading' | 'ready' | 'error';
 }) {
@@ -585,9 +591,11 @@ function RecordedDecision({
           type="button"
           className="mb-2 w-full bg-primary text-white hover:bg-primary/90"
           onClick={onDownloadVendorReport}
+          disabled={vendorReportBusy}
+          aria-busy={vendorReportBusy || undefined}
           data-testid="download-vendor-report"
         >
-          Download PDF report
+          {vendorReportBusy ? 'Preparing PDF…' : 'Download PDF report'}
         </Button>
       )}
       {onDownloadDecisionPacket && (
@@ -620,6 +628,7 @@ function AssessmentDecisionBar({
   onDecide,
   onDownloadDecisionPacket,
   onDownloadVendorReport,
+  vendorReportBusy,
   decidedByLabel,
   reviewerFields,
   approvalNotice,
@@ -639,6 +648,7 @@ function AssessmentDecisionBar({
   onDecide: (outcome: DecisionOutcome) => void;
   onDownloadDecisionPacket?: () => void;
   onDownloadVendorReport?: () => void;
+  vendorReportBusy?: boolean;
   decidedByLabel?: string;
   reviewerFields?: 'loading' | 'ready' | 'error';
   approvalNotice?: string;
@@ -649,6 +659,7 @@ function AssessmentDecisionBar({
         assessment={assessment}
         onDownloadDecisionPacket={onDownloadDecisionPacket}
         onDownloadVendorReport={onDownloadVendorReport}
+        vendorReportBusy={vendorReportBusy}
         decidedByLabel={decidedByLabel}
         reviewerFields={reviewerFields}
       />
@@ -805,11 +816,15 @@ function AssessmentDecisionBar({
             variant="outline"
             className="w-full border-white/10 text-slate-200"
             onClick={onDownloadVendorReport}
+            disabled={vendorReportBusy}
+            aria-busy={vendorReportBusy || undefined}
             data-testid="download-vendor-report"
           >
-            {recordedDecisionOutcome(assessment)
-              ? 'Download PDF report'
-              : 'Download draft PDF report (no decision yet)'}
+            {vendorReportBusy
+              ? 'Preparing PDF…'
+              : recordedDecisionOutcome(assessment)
+                ? 'Download PDF report'
+                : 'Download draft PDF report (no decision yet)'}
           </Button>
         )}
         {assessment.status !== 'Under Review' && progressOf(assessment) <= 0 && (

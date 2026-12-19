@@ -23,19 +23,19 @@ export const US_BUYER_PACKS: BuyerPack[] = [
   {
     id: 'us_baseline',
     name: 'US baseline',
-    description: 'Most software and service vendors. SOC 2 and NIST CSF 2.0 question sets.',
+    description: 'Most software and service vendors. Guardentra SOC 2 and NIST CSF 2.0 packs.',
     frameworks: ['soc2', 'nist_csf_2'],
   },
   {
     id: 'us_healthcare',
     name: 'US healthcare',
-    description: 'Vendors that handle protected health information. Adds the HIPAA question set.',
+    description: 'Vendors that handle protected health information. Adds the Guardentra HIPAA pack.',
     frameworks: ['soc2', 'nist_csf_2', 'hipaa'],
   },
   {
     id: 'us_payments',
     name: 'US payments',
-    description: 'Vendors that store, process or transmit card data. Adds the PCI DSS 4.0 question set.',
+    description: 'Vendors that store, process or transmit card data. Adds the Guardentra PCI DSS 4.0 pack.',
     frameworks: ['soc2', 'nist_csf_2', 'pci_dss_4'],
   },
 ];

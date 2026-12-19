@@ -257,6 +257,21 @@ export function toPdfSafeText(value: string, supported: (codePoint: number) => b
   return out;
 }
 
+/** No line holds more characters than this, so measuring a prefix is bounded work. */
+const MEASURE_WINDOW = 400;
+
+/** Longest text printed in one table cell or paragraph; the rest is cut with a marker. */
+export const REPORT_TEXT_LIMIT = 5000;
+export const REPORT_TRUNCATED_MARK = ' [shortened: see the assessment in Guardentra for the full text]';
+export const REPORT_REPLACED_NOTICE =
+  'Some characters could not be printed in this PDF and appear as "?". See the assessment in Guardentra for the original text.';
+
+export function limitReportText(value: string): string {
+  return value.length > REPORT_TEXT_LIMIT
+    ? `${value.slice(0, REPORT_TEXT_LIMIT)}${REPORT_TRUNCATED_MARK}`
+    : value;
+}
+
 /** Greedy word wrap; words wider than the line are split. */
 export function wrapText(
   text: string,
@@ -278,9 +293,13 @@ export function wrapText(
         continue;
       }
       if (line) lines.push(line);
-      while (measure(word) > maxWidth && word.length > 1) {
-        let cut = word.length - 1;
-        while (cut > 1 && measure(word.slice(0, cut)) > maxWidth) cut -= 1;
+      // Split a word wider than the line. The cut is estimated from the average
+      // character width and then nudged, so the cost stays linear in the length.
+      while (word.length > 1 && measure(word.slice(0, MEASURE_WINDOW)) > maxWidth) {
+        const sample = word.slice(0, MEASURE_WINDOW);
+        let cut = Math.max(1, Math.min(sample.length - 1, Math.floor((maxWidth / measure(sample)) * sample.length)));
+        while (cut > 1 && measure(sample.slice(0, cut)) > maxWidth) cut -= 1;
+        while (cut < sample.length - 1 && measure(sample.slice(0, cut + 1)) <= maxWidth) cut += 1;
         lines.push(word.slice(0, cut));
         word = word.slice(cut);
       }
@@ -304,7 +323,30 @@ export async function renderVendorReportPdf(
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const charset = new Set(regular.getCharacterSet());
-  const safe = (s: string) => toPdfSafeText(s, (cp) => charset.has(cp));
+  let replaced = false;
+  const safe = (s: string) => {
+    const out = toPdfSafeText(limitReportText(s), (cp) => {
+      const ok = charset.has(cp);
+      if (!ok) replaced = true;
+      return ok;
+    });
+    return out;
+  };
+  // Say so in the report when text could not be printed as written.
+  for (const b of blocks) {
+    if (b.kind === 'title') safe(`${b.text}${b.subtitle}`);
+    else if (b.kind === 'facts') b.rows.forEach((r) => safe(r.join('')));
+    else if (b.kind === 'table') b.rows.forEach((r) => safe(r.join('')));
+    else safe(b.text);
+  }
+  if (replaced) {
+    const last = blocks[blocks.length - 1];
+    const notice: ReportBlock = { kind: 'notice', tone: 'info', text: REPORT_REPLACED_NOTICE };
+    blocks =
+      last && last.kind === 'notice'
+        ? [...blocks.slice(0, -1), notice, last]
+        : [...blocks, notice];
+  }
 
   const ink = rgb(0.07, 0.09, 0.15);
   const muted = rgb(0.36, 0.4, 0.47);
@@ -404,7 +446,9 @@ export async function renderVendorReportPdf(
       const pad = 5;
       const widths = block.columns.map((c) => c.width * CONTENT_WIDTH);
       const drawHeader = () => {
-        ensure(lineHeight + pad * 2 + lineHeight);
+        // Room for the header and a first row of up to three lines, so a header
+        // is never left alone at the foot of a page.
+        ensure(lineHeight + pad * 2 + 3 * lineHeight + pad * 2);
         page.drawRectangle({
           x: MARGIN,
           y: y - (lineHeight + pad * 2),

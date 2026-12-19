@@ -603,8 +603,16 @@ export function AssessmentWizard() {
                   </div>
                 </div>
 
-                <div className="mt-4" data-testid="us-buyer-packs">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                <div
+                  className="mt-4"
+                  role="group"
+                  aria-labelledby="us-buyer-packs-label"
+                  data-testid="us-buyer-packs"
+                >
+                  <p
+                    id="us-buyer-packs-label"
+                    className="text-xs font-semibold uppercase tracking-wide text-slate-400"
+                  >
                     US buyer packs
                   </p>
                   <div className="mt-2 grid gap-2 sm:grid-cols-3">
@@ -623,7 +631,10 @@ export function AssessmentWizard() {
                               : 'border-white/10 bg-black/20 hover:bg-white/5'
                           )}
                         >
-                          <p className="font-medium text-white">{pack.name}</p>
+                          <p className="flex items-center justify-between gap-2 font-medium text-white">
+                            {pack.name}
+                            {active ? <Check className="h-4 w-4 shrink-0" aria-hidden /> : null}
+                          </p>
                           <p className="mt-1 text-xs text-slate-400">{pack.description}</p>
                           <p className="mt-2 text-xs text-primary-text">
                             {buyerPackQuestionCount(pack, packDefaults)} unique questions

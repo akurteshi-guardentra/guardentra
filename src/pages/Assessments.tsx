@@ -158,6 +158,8 @@ export function Assessments() {
   >([]);
   const [orgPackDefaults, setOrgPackDefaults] = useState<FrameworkPackDefaults>({});
   const [toast, setToast] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const reportBusyRef = useRef(false);
   const [reviewAnalysis, setReviewAnalysis] = useState<{
     summary: string;
     rating: string;
@@ -434,6 +436,9 @@ export function Assessments() {
    */
   const exportReviewRecord = (kind: 'packet' | 'report') => {
     if (!reviewAssessment) return;
+    // One PDF at a time: a second click must not start a second file or audit event.
+    if (kind === 'report' && reportBusyRef.current) return;
+    const exportName = kind === 'report' ? 'PDF report' : 'complete decision packet';
     const current = sameOrgReviewRecord(assessments, reviewId, orgId);
     if (!current) {
       setToast({
@@ -451,8 +456,8 @@ export function Assessments() {
           tone: 'err',
           text:
             reviewOverlay === 'error'
-              ? 'Reviewer record unavailable. The complete decision packet was not exported.'
-              : 'Reviewer record is still loading. The complete decision packet was not exported.',
+              ? `Reviewer record unavailable. The ${exportName} was not exported.`
+              : `Reviewer record is still loading. The ${exportName} was not exported.`,
         });
         return;
       }
@@ -509,6 +514,12 @@ export function Assessments() {
           question?: string;
           category?: string;
         }[];
+        reportBusyRef.current = true;
+        setReportBusy(true);
+        const done = () => {
+          reportBusyRef.current = false;
+          setReportBusy(false);
+        };
         downloadVendorReportPdf({
           ...packet,
           requesterOrgName: current.requesterOrgName || undefined,
@@ -530,11 +541,13 @@ export function Assessments() {
           }),
         }).then(
           () => {
+            done();
             // Recorded only once the file exists: a failed export is not an export.
             recordExport(recorded ? 'vendor_report_pdf' : 'vendor_report_pdf_draft');
             setToast({ tone: 'ok', text: 'PDF report downloaded.' });
           },
           (err: unknown) => {
+            done();
             setToast({
               tone: 'err',
               text:
@@ -549,7 +562,14 @@ export function Assessments() {
       openDecisionPacketForPrint(packet);
       recordExport(recorded ? 'decision_packet' : 'pre_decision_summary');
     } catch (err: any) {
-      setToast({ tone: 'err', text: err?.message || 'Could not open decision packet.' });
+      reportBusyRef.current = false;
+      setReportBusy(false);
+      setToast({
+        tone: 'err',
+        text:
+          err?.message ||
+          (kind === 'report' ? 'Could not create the PDF report.' : 'Could not open decision packet.'),
+      });
     }
   };
 
@@ -990,6 +1010,7 @@ export function Assessments() {
             reviewerFields={mode === 'local' ? 'ready' : reviewOverlay}
             onDownloadDecisionPacket={() => exportReviewRecord('packet')}
             onDownloadVendorReport={() => exportReviewRecord('report')}
+            vendorReportBusy={reportBusy}
           />
         </Suspense>
       )}

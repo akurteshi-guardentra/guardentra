@@ -45,9 +45,28 @@ export function planCaps(planId: unknown): { vendorCap: number; seatCap: number;
  * org document, so nothing that exists today loses capacity.
  */
 export const FREE_PLAN = { id: 'free', name: 'Free', vendorCap: 5 } as const;
-export const FREE_PLAN_STARTS_AT = '2026-12-19T22:00:00.000Z';
+/**
+ * Deliberately a fixed time that is not before the production release of this
+ * change: a workspace created earlier was shown Starter capacity and keeps it.
+ * If the release moves past this time, move this constant with it (both copies).
+ */
+export const FREE_PLAN_STARTS_AT = '2026-12-23T00:00:00.000Z';
 
-/** Stripe statuses that keep paid capacity. Anything else falls back to Free. */
+/**
+ * When Free begins, in epoch ms. On the local emulator stack (GUARDENTRA_LOCAL_DEMO=1)
+ * every workspace counts as new, so the limit can be exercised on any date.
+ */
+export function freePlanStartsAtMs(): number {
+  if (process.env.GUARDENTRA_LOCAL_DEMO === '1') return 0;
+  return Date.parse(FREE_PLAN_STARTS_AT);
+}
+
+/**
+ * Stripe statuses that keep paid capacity. Anything else falls back to Free.
+ * Narrower on purpose than the webhook's "inactive" list (server/routes/stripe.ts
+ * keeps the plan id for `incomplete` and `paused`): a Starter subscription that is
+ * not being paid gets Free capacity. Keep the two lists in mind together.
+ */
 export function isPaidSubscriptionStatus(status: unknown): boolean {
   return status === 'active' || status === 'trialing' || status === 'past_due';
 }
@@ -72,13 +91,15 @@ export function effectiveVendorEntitlement(org: {
   vendorCap?: unknown;
   subscriptionStatus?: unknown;
   createdAtMs?: number | null;
+  /** Defaults to freePlanStartsAtMs(); tests pass a fixed value. */
+  startsAtMs?: number;
 }): VendorEntitlement {
   const plan = getPlan(org.planId);
   const storedCap =
     typeof org.vendorCap === 'number' && Number.isFinite(org.vendorCap)
       ? org.vendorCap
       : plan.vendorCap;
-  const startsAt = Date.parse(FREE_PLAN_STARTS_AT);
+  const startsAt = typeof org.startsAtMs === 'number' ? org.startsAtMs : freePlanStartsAtMs();
   const isNew =
     typeof org.createdAtMs === 'number' &&
     Number.isFinite(org.createdAtMs) &&

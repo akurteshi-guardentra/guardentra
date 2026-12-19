@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as serverPlans from '../../server/lib/plans';
 import * as clientPlans from '../lib/plans';
 import {
@@ -175,6 +175,42 @@ describe('Free plan: effective vendor limit', () => {
     ).toMatchObject({ tier: 'starter', vendorCap: 25 });
     expect(clientPlans.vendorEntitlementFromOrgData({ ...starterOrg }).vendorCap).toBe(25);
     expect(clientPlans.vendorEntitlementFromOrgData(null).vendorCap).toBe(25);
+  });
+});
+
+describe('Free plan: when it starts', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('starts at the fixed release time on hosted environments, same in browser and server', () => {
+    expect(serverPlans.freePlanStartsAtMs()).toBe(Date.parse(serverPlans.FREE_PLAN_STARTS_AT));
+    expect(clientPlans.freePlanStartsAtMs()).toBe(Date.parse(clientPlans.FREE_PLAN_STARTS_AT));
+    expect(Number.isFinite(serverPlans.freePlanStartsAtMs())).toBe(true);
+  });
+
+  it('treats every workspace as new on the local emulator stack only', () => {
+    const old = { ...starterOrg, createdAtMs: Date.parse('2026-01-01T00:00:00.000Z') };
+    expect(serverPlans.effectiveVendorEntitlement(old).vendorCap).toBe(25);
+    expect(clientPlans.effectiveVendorEntitlement(old).vendorCap).toBe(25);
+
+    vi.stubEnv('GUARDENTRA_LOCAL_DEMO', '1');
+    vi.stubEnv('VITE_USE_LOCAL_EMULATORS', '1');
+    expect(serverPlans.effectiveVendorEntitlement(old).vendorCap).toBe(5);
+    expect(clientPlans.effectiveVendorEntitlement(old).vendorCap).toBe(5);
+    // Still never without a known creation time.
+    expect(serverPlans.effectiveVendorEntitlement({ ...starterOrg, createdAtMs: null }).vendorCap).toBe(25);
+
+    vi.stubEnv('GUARDENTRA_LOCAL_DEMO', 'true');
+    vi.stubEnv('VITE_USE_LOCAL_EMULATORS', '0');
+    expect(serverPlans.effectiveVendorEntitlement(old).vendorCap).toBe(25);
+    expect(clientPlans.effectiveVendorEntitlement(old).vendorCap).toBe(25);
+  });
+
+  it('accepts an explicit start time', () => {
+    const org = { ...starterOrg, createdAtMs: 1_000 };
+    expect(serverPlans.effectiveVendorEntitlement({ ...org, startsAtMs: 1_000 }).free).toBe(true);
+    expect(serverPlans.effectiveVendorEntitlement({ ...org, startsAtMs: 1_001 }).free).toBe(false);
   });
 });
 
