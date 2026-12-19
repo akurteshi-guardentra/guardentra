@@ -242,7 +242,7 @@ describe('server.ts wiring contract', () => {
     const firstGet = src.indexOf('app.get("/api/health"');
     const notFound = src.indexOf('app.use("/api", apiNotFound)');
     const lastApi = src.lastIndexOf('app.use("/api/');
-    const spa = src.indexOf('app.get("*all"');
+    const spa = src.indexOf('mountSpaStatic(app');
     const vite = src.indexOf('vite.middlewares');
     expect(edge).toBeGreaterThan(-1);
     expect(edge).toBeLessThan(firstApi);
