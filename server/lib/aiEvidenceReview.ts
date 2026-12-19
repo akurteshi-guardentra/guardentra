@@ -172,6 +172,8 @@ export function toReviewView(review: StoredAiReview, assessment: Record<string, 
         questionNumber: c.questionNumber,
         field: c.field,
         quote: c.quote,
+        context: c.context || c.quote,
+        contextStart: c.context ? c.contextStart || 0 : 0,
       })),
       decision: f.decision
         ? {
@@ -187,12 +189,33 @@ export function toReviewView(review: StoredAiReview, assessment: Record<string, 
 
 export type AiReviewView = ReturnType<typeof toReviewView>;
 
+/** A failure of the model call itself, as opposed to our own storage or code. */
+class UpstreamAiError extends Error {
+  constructor(readonly original: unknown) {
+    super('AI upstream failure');
+  }
+}
+
 function sendError(res: Response, err: unknown, deps: Pick<AiReviewDeps, 'sendUpstreamError'>) {
   if (err instanceof HttpError) {
     res.status(err.status).json({ error: err.message });
     return;
   }
-  deps.sendUpstreamError(res, err);
+  if (err instanceof UpstreamAiError) {
+    deps.sendUpstreamError(res, err.original);
+    return;
+  }
+  console.error('[ai] evidence review request failed', err);
+  res.status(500).json({ error: 'The request could not be completed. Nothing was changed.' });
+}
+
+/** Same shape rule as the other assessment routes: a plain document id, never a path. */
+function assessmentIdFrom(raw: unknown): string {
+  const assessmentId = String(raw || '').trim();
+  if (!assessmentId || assessmentId.length > 128 || /[/.\s]/.test(assessmentId)) {
+    throw new HttpError(400, 'A valid assessmentId is required.');
+  }
+  return assessmentId;
 }
 
 async function loadAuthorizedAssessment(
@@ -200,9 +223,9 @@ async function loadAuthorizedAssessment(
   assessmentId: string,
   deps: Pick<AiReviewDeps, 'getAssessment' | 'getUser'>,
 ): Promise<Record<string, unknown>> {
-  if (!assessmentId) throw new HttpError(400, 'assessmentId is required.');
   const assessment = await deps.getAssessment(assessmentId);
-  // Membership is checked before "not found" is revealed for a foreign id.
+  // Someone with no organization learns nothing. A member of some organization
+  // can tell a missing id (404) from another tenant's id (403); ids are random.
   if (!assessment) {
     const user = await deps.getUser(decoded.uid);
     if (!user || !String(user.organizationId || '').trim()) {
@@ -218,7 +241,7 @@ async function loadAuthorizedAssessment(
 export async function handleAiReviewGet(req: Request, res: Response, deps: AiReviewDeps) {
   try {
     const decoded = caller(req);
-    const assessmentId = String(req.query?.assessmentId || '').trim();
+    const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
     res.json({ review: review ? toReviewView(review, assessment) : null });
@@ -231,7 +254,7 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
 export async function handleAiReviewGenerate(req: Request, res: Response, deps: AiReviewDeps) {
   try {
     const decoded = caller(req);
-    const assessmentId = String(req.body?.assessmentId || '').trim();
+    const assessmentId = assessmentIdFrom(req.body?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     if (hasTerminalOrgDecision(assessment)) {
       throw new HttpError(409, 'This assessment already has a recorded decision.');
@@ -253,7 +276,11 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
       return;
     }
 
-    const generated = await deps.generate(buildEvidenceReviewPrompt(sourceSet.sources));
+    const generated = await deps
+      .generate(buildEvidenceReviewPrompt(sourceSet.sources))
+      .catch((err: unknown) => {
+        throw new UpstreamAiError(err);
+      });
     const proposed = parseModelFindings(generated.text);
     if (!proposed) {
       throw new HttpError(502, 'The AI returned a result that could not be read. Nothing was saved.');
@@ -335,12 +362,11 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
 export async function handleAiReviewDecision(req: Request, res: Response, deps: AiReviewDeps) {
   try {
     const decoded = caller(req);
-    const assessmentId = String(req.body?.assessmentId || '').trim();
+    const assessmentId = assessmentIdFrom(req.body?.assessmentId);
     const reviewId = String(req.body?.reviewId || '').trim();
     const findingId = String(req.body?.findingId || '').trim();
     const decision = String(req.body?.decision || '').trim() as FindingDecisionValue;
     const note = String(req.body?.note || '').trim();
-    if (!assessmentId) throw new HttpError(400, 'assessmentId is required.');
     if (!reviewId || !findingId) throw new HttpError(400, 'reviewId and findingId are required.');
     if (decision !== 'accepted' && decision !== 'rejected') {
       throw new HttpError(400, 'decision must be accepted or rejected.');
@@ -362,6 +388,14 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       if (!review) throw new HttpError(404, 'AI review not found');
       if (review.reviewId !== reviewId) {
         throw new HttpError(409, 'This AI review was replaced by a newer one. Reload and try again.');
+      }
+      // A finding quotes the answers as they were. Once the vendor changes them,
+      // it must not be accepted into the record; the reviewer runs the review again.
+      if (sourceHashOf(assessment).hash !== review.sourceHash) {
+        throw new HttpError(
+          409,
+          "The vendor's answers changed after this AI review ran. Run it again before accepting or rejecting findings.",
+        );
       }
       const index = review.findings.findIndex((f) => f.id === findingId);
       if (index < 0) throw new HttpError(404, 'Finding not found');

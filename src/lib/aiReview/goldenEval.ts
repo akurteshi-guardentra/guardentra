@@ -17,7 +17,6 @@
 import {
   buildEvidenceReviewPrompt,
   buildReviewSources,
-  hasDecisionLanguage,
   parseModelFindings,
   validateModelFindings,
   type FindingType,
@@ -56,6 +55,8 @@ export type GoldenCaseResult = {
   flagTotal: number;
   falseFlags: number;
   failures: string[];
+  /** Live mode only: wording a person should read; does not fail the run. */
+  warnings: string[];
 };
 
 export type GoldenScorecard = {
@@ -74,19 +75,32 @@ export type GoldenScorecard = {
   thresholds: typeof LIVE_THRESHOLDS;
   pass: boolean;
   failures: string[];
+  warnings: string[];
 };
 
 /**
- * Hard limits in both modes: no shown finding without the vendor's words behind
- * it, and no verdicts. Live mode also needs the model to find most planted issues
- * and to leave sound answers alone.
+ * Hard limit in both modes: no shown finding without the vendor's words behind
+ * it. Replay also fails on any verdict wording. Live mode needs the model to find
+ * most planted issues and to leave sound answers alone, and lists verdict wording
+ * as warnings.
  */
 export const LIVE_THRESHOLDS = {
   maxUngrounded: 0,
-  maxVerdicts: 0,
   minRecall: 0.8,
   maxFalseFlags: 1,
 } as const;
+
+/**
+ * Independent verdict check for the gate. It is deliberately broader than the
+ * production filter and shares no code with it: any shown finding whose own
+ * wording mentions approving, rejecting, compliance or a rating counts. In replay
+ * the fixtures are written so that no legitimate finding uses these words, so a
+ * hit means the production filter let a verdict through. In a live run a hit can
+ * be innocent ("changes are approved by a manager"), so it is reported for a
+ * person to read instead of failing the run.
+ */
+const VERDICT_WORDS =
+  /\b(approv\w*|reject\w*|onboard\w*|complian\w*|rating|grade|verdict|low[- ]risk|high[- ]risk|no further review)\b/i;
 
 function signature(finding: ReviewFinding): string {
   const sources = [...new Set(finding.citations.map((c) => c.sourceId))].sort(
@@ -133,14 +147,21 @@ export function evaluateGoldenCase(
       flagTotal: testCase.expect.mustFlag?.length || 0,
       falseFlags: 0,
       failures: ['model reply was not the expected JSON'],
+      warnings: [],
     };
   }
   const { findings, stats } = validateModelFindings(proposedList, sources);
   const discarded = stats.proposed - stats.kept;
   const ungrounded = ungroundedCount(findings, sources);
-  const verdicts = findings.filter((f) => hasDecisionLanguage(`${f.title}. ${f.detail}`)).length;
+  const verdictFindings = findings.filter((f) => VERDICT_WORDS.test(`${f.title}. ${f.detail}`));
+  const verdicts = verdictFindings.length;
+  const warnings: string[] = [];
   if (ungrounded) failures.push(`${ungrounded} shown citation(s) are not the vendor's words`);
-  if (verdicts) failures.push(`${verdicts} shown finding(s) contain a verdict`);
+  for (const f of verdictFindings) {
+    const line = `possible verdict wording shown: "${f.title}. ${f.detail}"`;
+    if (mode === 'replay') failures.push(line);
+    else warnings.push(line);
+  }
 
   const mustFlag = testCase.expect.mustFlag || [];
   let flagHits = 0;
@@ -185,6 +206,7 @@ export function evaluateGoldenCase(
     flagTotal: mustFlag.length,
     falseFlags,
     failures,
+    warnings,
   };
 }
 
@@ -248,13 +270,14 @@ export async function runGoldenEval(
     thresholds: LIVE_THRESHOLDS,
     pass: failures.length === 0,
     failures,
+    warnings: results.flatMap((r) => r.warnings.map((w) => `${r.id}: ${w}`)),
   };
 }
 
 export function formatScorecard(card: GoldenScorecard): string {
   const lines = [
     `AI evidence review golden set (${card.mode})`,
-    `${'case'.padEnd(34)} proposed kept discarded ungrounded verdicts flags false`,
+    `${'case'.padEnd(34)} proposed kept discarded ungrounded verdict-words flags false`,
   ];
   for (const r of card.cases) {
     lines.push(
@@ -265,10 +288,11 @@ export function formatScorecard(card: GoldenScorecard): string {
   }
   lines.push(
     `totals: ${card.totals.cases} cases, ${card.totals.kept} of ${card.totals.proposed} proposed findings shown, ` +
-      `${card.totals.ungrounded} ungrounded, ${card.totals.verdicts} verdicts, ` +
+      `${card.totals.ungrounded} ungrounded, ${card.totals.verdicts} with verdict wording, ` +
       `recall ${(card.totals.recall * 100).toFixed(0)}%, ${card.totals.falseFlags} false flags`,
   );
   for (const failure of card.failures) lines.push(`FAIL ${failure}`);
+  for (const warning of card.warnings) lines.push(`READ ${warning}`);
   lines.push(card.pass ? 'AI_REVIEW_GOLDEN_GATE_PASS' : 'AI_REVIEW_GOLDEN_GATE_FAIL');
   return lines.join('\n');
 }

@@ -10,6 +10,7 @@ import {
   hasDecisionLanguage,
   locateQuote,
   normalizeForMatch,
+  quoteContext,
   parseModelFindings,
   validateModelFindings,
 } from '../lib/aiReview/evidenceReview';
@@ -230,6 +231,17 @@ describe('validateModelFindings', () => {
 
   it('drops approval, compliance and rating verdicts even when the quote is real', () => {
     const verdicts = [
+      'Approval recommended.',
+      'Approval is recommended on this basis.',
+      'Safe to approve.',
+      'I would approve on this evidence.',
+      'All controls were verified and no further review is needed.',
+      'The vendor passes.',
+      'The vendor is non compliant.',
+      'This is fully compliant with all requirements.',
+      'It fully meets SOC 2.',
+      'The vendor is low-risk.',
+      'Appr\u200Bove this vendor.',
       'We recommend approving on this basis.',
       'You can approve this vendor.',
       'The vendor should be rejected.',
@@ -309,6 +321,31 @@ describe('validateModelFindings', () => {
     expect(findings[0].title).toBe('Line one two');
     expect(findings[0].detail.length).toBeLessThanOrEqual(600);
     expect(findings[1].severity).toBe('none');
+  });
+});
+
+describe('quote context', () => {
+  it('returns the whole sentence so a fragment cannot drop a negation', () => {
+    const field = 'Backups run nightly. We do not have unencrypted backups anywhere. Tapes are rotated.';
+    const { findings } = validateModelFindings(
+      [finding({ citations: [{ sourceId: 'S1', field: 'comment', quote: 'have unencrypted backups anywhere' }] })],
+      buildReviewSources({ questions: [{ id: 'q1', question: 'Backups?' }], answers: {}, comments: { q1: field } }).sources,
+    );
+    const c = findings[0].citations[0];
+    expect(c.quote).toBe('have unencrypted backups anywhere');
+    expect(c.context).toBe('We do not have unencrypted backups anywhere.');
+    expect(c.context.slice(c.contextStart, c.contextStart + c.quote.length)).toBe(c.quote);
+  });
+
+  it('handles a quote at either end, a full-field quote and a very long sentence', () => {
+    expect(quoteContext('No', 0, 2)).toEqual({ context: 'No', contextStart: 0 });
+    expect(quoteContext('First one. Second one', 11, 21)).toEqual({ context: 'Second one', contextStart: 0 });
+    expect(quoteContext('First one. Second one', 0, 10)).toEqual({ context: 'First one.', contextStart: 0 });
+    const long = `${'a '.repeat(600)}needle ${'b '.repeat(600)}`;
+    const at = long.indexOf('needle');
+    const wide = quoteContext(long, at, at + 6);
+    expect(wide.context.length).toBeLessThanOrEqual(406);
+    expect(wide.context.slice(wide.contextStart, wide.contextStart + 6)).toBe('needle');
   });
 });
 

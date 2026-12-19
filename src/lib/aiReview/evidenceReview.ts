@@ -59,6 +59,13 @@ export type ReviewCitation = {
   quote: string;
   start: number;
   end: number;
+  /**
+   * The whole sentence (or sentences) the quote sits in, so a reviewer never
+   * reads a fragment that drops a "not" from in front of it.
+   */
+  context: string;
+  /** Where the quote starts inside `context`. */
+  contextStart: number;
 };
 
 export type ReviewFinding = {
@@ -253,27 +260,67 @@ export function locateQuote(
   return null;
 }
 
+export const MAX_CONTEXT_CHARS = 400;
+
+/** Widen a quote to the sentence boundaries around it, within a length cap. */
+export function quoteContext(
+  field: string,
+  start: number,
+  end: number,
+): { context: string; contextStart: number } {
+  const boundary = /[.!?\n]/;
+  let from = start;
+  while (from > 0 && !boundary.test(field[from - 1]) && start - from < MAX_CONTEXT_CHARS / 2) from -= 1;
+  let to = end;
+  // A quote that already ends its sentence needs nothing after it.
+  if (!(to > start && boundary.test(field[to - 1]))) {
+    while (to < field.length && !boundary.test(field[to]) && to - end < MAX_CONTEXT_CHARS / 2) to += 1;
+    if (to < field.length && /[.!?]/.test(field[to])) to += 1;
+  }
+  while (from < start && /\s/.test(field[from])) from += 1;
+  return { context: field.slice(from, to), contextStart: start - from };
+}
+
 function cleanText(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
-  // eslint-disable-next-line no-control-regex
-  const flat = value.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const flat = value
+    // Zero-width and bidi controls can hide or split a word from both a reader and a filter.
+    .replace(INVISIBLE, '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
 /**
- * The model is told not to decide. If it does anyway, the finding is dropped:
- * a reviewer must never read an approval or compliance verdict as AI output.
+ * The model is told not to decide. If it does anyway in one of the common
+ * phrasings below, the finding is dropped. This is a best-effort net, not a
+ * guarantee: wording can always get past a pattern list. The control that
+ * holds is that every finding is a draft a reviewer must accept, and that the
+ * AI has no way to record an assessment decision.
  */
 const DECISION_LANGUAGE = [
   /\b(recommend\w*|suggest\w*|advis\w*)\s+(to\s+)?(approv\w*|reject\w*)\b/i,
+  /\b(approval|rejection|approving|rejecting)\b[^.]{0,30}\b(recommend\w*|advis\w*|suggest\w*|warranted|justified)\b/i,
   /\b(approv\w*|reject\w*|onboard\w*)\s+(this|the|that)\s+(vendor|assessment|supplier)\b/i,
   /\b(vendor|supplier|assessment)\s+(should|can|must|may|cannot)\s+(not\s+)?be\s+(approved|rejected|onboarded)\b/i,
-  /\b(vendor|supplier|company|organi[sz]ation)\s+(is|are|remains)\s+(fully\s+|not\s+|non-?)?compliant\b/i,
+  /\b(safe|ok|okay|fine|ready|clear|cleared)\s+to\s+(approve|onboard|proceed|sign)\b/i,
+  /\b(i|we)\s+(would|will|can|should|do)\s+(not\s+)?(approve|reject)\b/i,
+  /\bno\s+further\s+(review|action|checks?|scrutiny)\s+(is\s+|are\s+)?(needed|required|necessary)\b/i,
+  /\b(vendor|supplier|company|organi[sz]ation)\s+(passes|passed|fails|failed)\b/i,
+  /\b(vendor|supplier|company|organi[sz]ation)\s+(is|are|remains)\s+(fully\s+|not\s+|non[- ]?)?compliant\b/i,
+  /\b(fully\s+)?compliant\s+with\s+all\b/i,
+  /\b(fully\s+)?(meets|satisfies)\s+(all\s+)?(of\s+)?(the\s+)?(soc\s?2|iso\s?27001|hipaa|pci|nist|gdpr|requirements)\b/i,
+  /\b(vendor|supplier)\s+is\s+(low|medium|high|no)[- ]risk\b/i,
   /\b(overall|security|risk)\s+(rating|score|grade)\s*(of|:|is)\s*([a-f]\b|\d)/i,
 ];
 
+const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
 export function hasDecisionLanguage(text: string): boolean {
-  return DECISION_LANGUAGE.some((pattern) => pattern.test(text));
+  const visible = text.replace(INVISIBLE, '');
+  return DECISION_LANGUAGE.some((pattern) => pattern.test(visible));
 }
 
 function emptyStats(): ValidationStats {
@@ -360,6 +407,7 @@ export function validateModelFindings(
         quote: located.quote,
         start: located.start,
         end: located.end,
+        ...quoteContext(source[field as CitationField], located.start, located.end),
       });
     }
 

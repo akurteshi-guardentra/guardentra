@@ -201,6 +201,38 @@ describe('who may use it', () => {
     expect((await get(w, admin, '')).statusCode).toBe(400);
   });
 
+  it('refuses an id that is not a plain document id before touching storage', async () => {
+    const w = world();
+    const touched = vi.fn(async () => null);
+    for (const id of ['a/b', 'a/b/c', '..', 'a b', 'x'.repeat(129)]) {
+      const d = deps(w, { getAssessment: touched, getReview: touched as any });
+      const read = mockRes();
+      await handleAiReviewGet(request(admin, {}, { assessmentId: id }), read, d);
+      expect(read.statusCode).toBe(400);
+      expect((await generate(w, admin, { assessmentId: id }, d)).statusCode).toBe(400);
+      const decided = mockRes();
+      await handleAiReviewDecision(
+        request(admin, { assessmentId: id, reviewId: 'r', findingId: 'f1', decision: 'accepted' }),
+        decided,
+        d,
+      );
+      expect(decided.statusCode).toBe(400);
+    }
+    expect(touched).not.toHaveBeenCalled();
+  });
+
+  it('reports a storage failure as a plain server error, not as an AI failure', async () => {
+    const w = world();
+    const res = await generate(w, admin, { assessmentId: 'a1' }, deps(w, {
+      transact: async () => {
+        throw new Error('firestore unavailable');
+      },
+    }));
+    expect(res.statusCode).toBe(500);
+    expect(res.body.error).not.toMatch(/AI/);
+    expect(w.reviews).toEqual({});
+  });
+
   it('never returns a stored review that belongs to another organization or assessment', async () => {
     const w = world();
     await generate(w);
@@ -234,7 +266,17 @@ describe('generation', () => {
       id: 'f1',
       type: 'risk',
       decision: null,
-      citations: [{ sourceId: 'S2', questionId: 'q2', questionNumber: 2, field: 'comment', quote: 'Contractors sign in with passwords' }],
+      citations: [
+        {
+          sourceId: 'S2',
+          questionId: 'q2',
+          questionNumber: 2,
+          field: 'comment',
+          quote: 'Contractors sign in with passwords',
+          context: SECRET_COMMENT,
+          contextStart: 0,
+        },
+      ],
     });
     expect(res.body.review.discarded).toBe(1);
     expect(res.body.review).toMatchObject({ stale: false, locked: false, model: 'gemini-test', promptVersion: AI_REVIEW_PROMPT_VERSION });
@@ -288,6 +330,11 @@ describe('generation', () => {
     await decide(w, { assessmentId: 'a1', reviewId: 'rev-1', findingId: 'f1', decision: 'accepted' });
     w.assessments.a1 = { ...w.assessments.a1, answers: { q1: 'No', q2: 'Partially' } };
     expect((await get(w)).body.review.stale).toBe(true);
+    // A finding that quotes the old answers can no longer be decided.
+    const late = await decide(w, { assessmentId: 'a1', reviewId: 'rev-1', findingId: 'f1', decision: 'rejected' });
+    expect(late.statusCode).toBe(409);
+    expect(w.reviews.a1.findings[0].decision?.decision).toBe('accepted');
+    expect(w.audits.filter((a) => a.eventType === 'ai_review.finding_decided')).toHaveLength(1);
     const res = await generate(w);
     expect(res.body.reused).toBe(false);
     expect(res.body.review.reviewId).toBe('rev-2');

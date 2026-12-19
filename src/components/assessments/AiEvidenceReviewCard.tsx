@@ -22,6 +22,9 @@ type Citation = {
   questionNumber: number;
   field: 'answer' | 'comment';
   quote: string;
+  /** The full sentence around the quote; `contextStart` is where the quote begins in it. */
+  context?: string;
+  contextStart?: number;
 };
 
 type FindingDecision = {
@@ -87,11 +90,28 @@ export function acceptedFindingsAsNotes(findings: AiReviewFindingView[]): string
       const severity = SEVERITY_LABEL[f.severity];
       const tag = severity ? `${TYPE_LABEL[f.type]}, ${severity.toLowerCase()}` : TYPE_LABEL[f.type];
       const cites = f.citations
-        .map((c) => `Q${c.questionNumber} ${c.field}: "${shortQuote(c.quote)}"`)
+        .map((c) => `Q${c.questionNumber} ${c.field}: "${shortQuote(c.context || c.quote, 240)}"`)
         .join('; ');
       return `- [${tag}] ${f.title}. ${f.detail} (${cites})`;
     })
     .join('\n');
+}
+
+/** The vendor's sentence with the cited words marked, so a fragment is never read alone. */
+function CitedText({ citation }: { citation: Citation }) {
+  const context = citation.context || citation.quote;
+  const at = citation.context ? citation.contextStart || 0 : 0;
+  const before = context.slice(0, at);
+  const cited = context.slice(at, at + citation.quote.length);
+  const after = context.slice(at + citation.quote.length);
+  if (cited !== citation.quote) return <q className="text-slate-100">{citation.quote}</q>;
+  return (
+    <q className="text-slate-300">
+      {before}
+      <mark className="rounded-sm bg-blue-400/20 px-0.5 text-slate-50">{cited}</mark>
+      {after}
+    </q>
+  );
 }
 
 async function readError(response: Response, fallback: string): Promise<string> {
@@ -220,6 +240,8 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
   if (!review && decided) return null;
 
   const locked = decided || Boolean(review?.locked);
+  // Findings quote the answers as they were; after a change they cannot be decided.
+  const frozen = locked || Boolean(review?.stale);
   const findings = review?.findings || [];
   const accepted = findings.filter((f) => f.decision?.decision === 'accepted').length;
   const rejected = findings.filter((f) => f.decision?.decision === 'rejected').length;
@@ -283,7 +305,8 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
         <div className="mt-4 space-y-3">
           {review.stale && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
-              The vendor&apos;s answers changed after this review ran.
+              The vendor&apos;s answers changed after this review ran, so these findings can no longer
+              be accepted or rejected.
               {canRun ? ' Run it again to review the current answers. This replaces the draft below.' : ''}
             </p>
           )}
@@ -301,7 +324,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
             {review.discarded > 0
               ? ` · ${review.discarded} AI suggestion${
                   review.discarded === 1 ? ' was' : 's were'
-                } discarded because the quote was not in the vendor's answers`
+                } discarded by the checks (for example, a quote that is not in the vendor's answers)`
               : ''}
           </p>
 
@@ -347,7 +370,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
                       >
                         <Quote className="mt-0.5 h-3 w-3 shrink-0 text-blue-300" aria-hidden="true" />
                         <span>
-                          <q className="text-slate-100">{c.quote}</q>
+                          <CitedText citation={c} />
                           <span className="text-slate-400">
                             {' '}
                             Question {c.questionNumber}, vendor {c.field}
@@ -357,7 +380,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
                     ))}
                   </ul>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {!locked && (
+                    {!frozen && (
                       <>
                         <Button
                           size="sm"
@@ -398,7 +421,9 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
                           ? `${state === 'accepted' ? 'Accepted' : 'Rejected'} by ${finding.decision.decidedByName}`
                           : locked
                             ? 'Not reviewed before the decision was recorded'
-                            : 'AI draft, not reviewed'}
+                            : review.stale
+                              ? 'AI draft, not reviewed (answers changed since)'
+                              : 'AI draft, not reviewed'}
                     </span>
                   </div>
                 </li>
@@ -406,7 +431,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
             })}
           </ul>
 
-          {!locked && onAddToNotes && accepted > 0 && (
+          {!frozen && onAddToNotes && accepted > 0 && (
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 size="sm"

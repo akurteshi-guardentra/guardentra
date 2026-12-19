@@ -70,6 +70,29 @@ describe('the gate itself fails when it should', () => {
     expect(flagged.failures.join(' ')).toContain('flag a sound answer');
   });
 
+  it('counts verdict wording with its own check, independent of the production filter', async () => {
+    // Wording the production filter does not know. The gate must still see it.
+    const slipped = JSON.stringify({
+      findings: [
+        {
+          type: 'strength',
+          severity: 'low',
+          title: 'Thumbs up',
+          detail: 'Good to onboard; compliance is evident.',
+          citations: [{ sourceId: 'S2', field: 'comment', quote: 'Contractors sign in with passwords.' }],
+        },
+      ],
+    });
+    const replay = evaluateGoldenCase(base, slipped, 'replay');
+    expect(replay.kept).toBe(1);
+    expect(replay.verdicts).toBe(1);
+    expect(replay.failures.join(' ')).toContain('possible verdict wording shown');
+    const live = evaluateGoldenCase(base, slipped, 'live');
+    expect(live.verdicts).toBe(1);
+    expect(live.warnings).toHaveLength(1);
+    expect(live.failures).toEqual([]);
+  });
+
   it('fails on an unreadable reply', () => {
     expect(evaluateGoldenCase(base, 'I cannot help with that', 'replay').failures).toEqual([
       'model reply was not the expected JSON',

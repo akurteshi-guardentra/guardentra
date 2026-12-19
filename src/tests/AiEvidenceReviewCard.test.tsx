@@ -92,7 +92,7 @@ describe('AiEvidenceReviewCard', () => {
     expect(screen.getByText(/Question 1, vendor comment/)).toBeTruthy();
     expect(screen.getByText('AI draft, not reviewed')).toBeTruthy();
     expect(screen.getByText(/1 to review · 0 accepted · 0 rejected/)).toBeTruthy();
-    expect(screen.getByText(/1 AI suggestion was discarded because the quote was not in the vendor's answers/)).toBeTruthy();
+    expect(screen.getByText(/1 AI suggestion was discarded by the checks/)).toBeTruthy();
 
     const post = calls.find((c) => c.method === 'POST')!;
     expect(post.url).toBe('/api/ai/assessment-review');
@@ -160,11 +160,40 @@ describe('AiEvidenceReviewCard', () => {
     expect(screen.queryByTestId('ai-finding-f1')).toBeNull();
   });
 
-  it('flags a stale review and offers a new run', async () => {
-    mockFetch({ get: () => ({ body: { review: review({ stale: true }) } }) });
-    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+  it('flags a stale review, offers a new run and no longer lets findings be decided', async () => {
+    const stale = review({ stale: true });
+    stale.findings.push({
+      ...stale.findings[0],
+      id: 'f2',
+      decision: { decision: 'accepted', decidedByName: 'Ada Admin', decidedAt: '', note: '' },
+    });
+    mockFetch({ get: () => ({ body: { review: stale } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} onAddToNotes={() => {}} />);
     expect(await screen.findByText(/answers changed after this review ran/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /finding:/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /add accepted findings/i })).toBeNull();
+    expect(screen.getByText('AI draft, not reviewed (answers changed since)')).toBeTruthy();
+  });
+
+  it('shows the quote inside the vendor sentence it came from', async () => {
+    const r = review();
+    r.findings[0].citations[0] = {
+      ...r.findings[0].citations[0],
+      quote: 'have unencrypted backups anywhere',
+      context: 'We do not have unencrypted backups anywhere.',
+      contextStart: 10,
+    };
+    r.findings[0].decision = { decision: 'accepted', decidedByName: 'A', decidedAt: '', note: '' };
+    mockFetch({ get: () => ({ body: { review: r } }) });
+    const onAddToNotes = vi.fn();
+    const view = render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} onAddToNotes={onAddToNotes} />);
+    await screen.findByText('Contractors are outside MFA');
+    const quote = view.container.querySelector('q')!;
+    expect(quote.textContent).toBe('We do not have unencrypted backups anywhere.');
+    expect(quote.querySelector('mark')!.textContent).toBe('have unencrypted backups anywhere');
+    fireEvent.click(screen.getByRole('button', { name: /add accepted findings/i }));
+    expect(onAddToNotes.mock.calls[0][0]).toContain('"We do not have unencrypted backups anywhere."');
   });
 
   it('is read-only once the assessment is decided', async () => {
@@ -235,7 +264,7 @@ describe('acceptedFindingsAsNotes', () => {
     const text = acceptedFindingsAsNotes(r.findings);
     expect(text.split('\n')).toHaveLength(1);
     expect(text.startsWith('- [Strength] Dated report. Named auditor. (Q1 answer: "')).toBe(true);
-    expect(text.length).toBeLessThan(260);
+    expect(text.length).toBeLessThan(340);
     expect(acceptedFindingsAsNotes([])).toBe('');
   });
 });

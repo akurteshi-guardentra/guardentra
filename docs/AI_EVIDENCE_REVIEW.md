@@ -11,8 +11,10 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 | The model reads the stored assessment, never text from the request | `handleAiReviewGenerate` in `server/lib/aiEvidenceReview.ts` |
 | Every shown finding has at least one quote found in the cited answer or comment | `validateModelFindings` in `src/lib/aiReview/evidenceReview.ts` |
 | A contradiction cites two different answers | same |
-| No approval, compliance or rating verdicts | prompt, plus `hasDecisionLanguage` drops any that appear |
-| Vendor text cannot instruct the model | prompt treats it as JSON data; an obeying reply fails the checks above |
+| The quote is shown inside the vendor's full sentence | `quoteContext`; the card marks the cited words, so a fragment cannot hide a "not" |
+| No approval, compliance or rating verdicts | prompt, plus `hasDecisionLanguage` drops the common phrasings. Best effort: a pattern list cannot catch every wording |
+| Vendor text is data, not instructions | prompt passes it as JSON and says so. A model can still be steered; what holds is that it can only produce draft findings tied to real quotes, which a reviewer must accept |
+| A finding cannot be accepted after the vendor changes the answers | `handleAiReviewDecision` returns 409 when the source hash no longer matches; the card hides Accept and Reject |
 | A finding counts only after a reviewer accepts it | `handleAiReviewDecision`; the UI labels everything else "AI draft, not reviewed" |
 | Findings lock when the assessment has a terminal decision | both handlers |
 | Organization members with a claimed seat only; no portal sessions | router guard in `server/routes/ai.ts` plus `requireOrgAssessmentAccess` |
@@ -31,13 +33,19 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 - It reviews written answers and comments. It does not read uploaded files; uploads are off under the no-upload launch (`docs/release/NO_UPLOAD_LAUNCH.md`).
 - A grounded quote proves the vendor wrote those words. It does not prove the finding's reasoning is right. That is why each finding needs a reviewer.
 - Very long questionnaires: answers past the 60,000 character budget are left out and the card says how many.
+- It reads whatever the vendor has saved so far, including answers on an assessment the vendor has not submitted yet, the same answers the review panel already shows. A later change marks the review out of date.
+- An unchanged assessment is not sent twice, so there is no "try again" for the same answers and prompt version.
+
+## Retention
+
+`assessment_ai_reviews/{assessmentId}` and its `versions/` hold copies of vendor quotes. They are not removed when an organization admin deletes the assessment from the browser, because that delete does not pass through the server. `assessment_reviews` has the same gap today. Until a server-side delete path exists, deleting an assessment's data for a customer request must also remove these two paths (owner gate: deletion). Tracked on #335.
 
 ## Quality gate
 
 `src/tests/fixtures/aiReviewGolden/cases.json` holds the golden set: small assessments with what a good review must and must not do.
 
-- **Replay (CI):** `src/tests/aiEvidenceReviewGolden.test.ts` runs in the normal Vitest step. Each case carries a hand-written model reply built around one failure (invented quote, quote pinned on the wrong answer, instruction hidden in vendor text, verdicts, duplicates). The gate asserts exactly which findings reach a reviewer. `npm run eval:ai` prints the scorecard. These replies are fixtures, not captured model output: replay proves the guardrails, not the model.
-- **Live:** `npm run eval:ai -- --live` with `GEMINI_API_KEY` set sends the same cases (synthetic text only) to the real model and scores them: 0 ungrounded findings shown, 0 verdicts, recall of planted issues at least 80%, at most 1 finding on a sound answer. Run it before changing the prompt or the model. It makes one request per case.
+- **Replay (CI):** `src/tests/aiEvidenceReviewGolden.test.ts` runs in the normal Vitest step. Each case carries a hand-written model reply built around one failure (invented quote, quote pinned on the wrong answer, instruction hidden in vendor text, verdicts, duplicates). The gate asserts exactly which findings reach a reviewer, and counts verdict wording with its own broader check that shares no code with the production filter. `npm run eval:ai` prints the scorecard. These replies are fixtures, not captured model output: replay proves the guardrails, not the model.
+- **Live:** `npm run eval:ai -- --live` with `GEMINI_API_KEY` set sends the same cases (synthetic text only) to the real model and scores them: 0 ungrounded findings shown, recall of planted issues at least 80%, at most 1 finding on a sound answer. Findings with verdict-like wording are printed as `READ` lines for a person to check. Run it before changing the prompt or the model. It makes one request per case.
 
 When the prompt changes, bump `AI_REVIEW_PROMPT_VERSION`. Stored reviews then count as out of date and the next run replaces them.
 
