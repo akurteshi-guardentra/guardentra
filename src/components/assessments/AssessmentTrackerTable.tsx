@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../ui/select';
 import React from 'react';
 import { assessmentDueDay } from '../../lib/vendor/dueDate';
 import { useMediaQuery } from '../../lib/useMediaQuery';
@@ -25,8 +26,6 @@ import {
 import { FRAMEWORK_CATALOG } from '../../lib/vendor/constants';
 import { hasEmptyQuestionSnapshot } from '../../lib/vendor/emptyAssessmentRecovery';
 
-const SELECT_CLASS =
-  'h-9 rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-white [&>option]:bg-slate-950 [&>option]:text-white';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {

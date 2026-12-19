@@ -1,3 +1,4 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -53,10 +54,10 @@ export function Documentation() {
             <BookOpen className="h-12 w-12 text-primary-text" />
           </div>
         </div>
-        <h1 className="text-4xl font-bold text-white tracking-tight font-display">
+        <h1 className={PAGE_TITLE_CLASS}>
           Product guide
         </h1>
-        <p className="text-slate-400 text-lg max-w-2xl mx-auto">
+        <p className={`${PAGE_INTRO_CLASS} mx-auto max-w-2xl`}>
           How to add vendors, send security assessments, review the answers, and check your audit
           readiness.
         </p>

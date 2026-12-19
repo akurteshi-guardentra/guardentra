@@ -1,3 +1,5 @@
+import { cn } from '../lib/utils';
+import { SELECT_CLASS } from './ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Loader2, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
@@ -234,7 +236,7 @@ export function FrameworkPacksCard() {
                       disabled={!isAdmin}
                       value={selected}
                       onChange={(e) => setDraft((d) => ({ ...d, [fw]: e.target.value }))}
-                      className="flex-1 bg-black/40 border border-white/10 rounded-xl h-11 px-4 text-sm text-slate-300 [&>option]:bg-slate-950 [&>option]:text-white"
+                      className={cn(SELECT_CLASS, 'flex-1')}
                     >
                       {packs.map((p) => (
                         <option key={p.packId} value={p.packId}>

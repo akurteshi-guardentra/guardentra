@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../ui/select';
 import React from 'react';
 import { ANSWERS_ONLY_LABEL } from '../../lib/uploadsSwitch';
 import {
@@ -702,7 +703,7 @@ function AssessmentDecisionBar({
         <select
           value={residualRiskLevel}
           onChange={(e) => onResidualRiskLevelChange(e.target.value as RiskLevel)}
-          className="mt-1 h-10 w-full rounded-lg border border-input bg-slate-950 px-2 text-sm text-white"
+          className={cn(SELECT_CLASS, 'mt-1 w-full')}
         >
           {(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => (
             <option key={level} value={level}>{level}</option>

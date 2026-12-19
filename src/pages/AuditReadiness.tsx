@@ -1,3 +1,5 @@
+import { PAGE_TITLE_CLASS } from '../components/ui/typography';
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { Suspense, useState, useEffect, useMemo } from 'react';
 import {
   collection,
@@ -446,7 +448,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
     <div className="flex flex-col gap-6 animate-in fade-in duration-700 lg:h-[calc(100vh-8rem)] lg:flex-row">
       <div className="flex w-full flex-col gap-4 lg:w-80">
         <div className="flex items-center justify-between">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-white">Audit Lab</h1>
+          <h1 className={PAGE_TITLE_CLASS}>Audit Lab</h1>
           <Button
             size="sm"
             onClick={() => runAuditScan(selectedFramework)}
@@ -467,7 +469,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
             id="audit-lab-framework"
             value={selectedFramework}
             onChange={(e) => setSelectedFramework(e.target.value)}
-            className="h-9 w-full rounded-lg border border-white/10 bg-slate-950 px-3 text-sm text-white [&>option]:bg-slate-950 [&>option]:text-white"
+            className={cn(SELECT_CLASS, 'w-full')}
           >
             {frameworkOptions.map((name) => (
               <option key={name} value={name}>

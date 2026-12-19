@@ -1,3 +1,5 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useState } from 'react';
 import {
   Settings as SettingsIcon,
@@ -102,7 +104,7 @@ function TeamMembersCard() {
               aria-label="Role for the invited teammate"
               value={role}
               onChange={(e) => setRole(e.target.value as OrgInviteRole)}
-              className="bg-slate-950 border border-white/10 rounded-xl h-10 px-3 text-sm text-slate-300 [&>option]:bg-slate-950 [&>option]:text-white"
+              className={SELECT_CLASS}
             >
               <option value="member">Member</option>
               <option value="admin">Admin</option>
@@ -191,11 +193,11 @@ export function Settings() {
   return (
     <div className="mx-auto max-w-5xl space-y-8 animate-in fade-in duration-700">
       <div>
-        <h1 className="text-4xl font-bold text-white tracking-tight font-display mb-2 flex items-center gap-3">
-          <SettingsIcon className="h-10 w-10 text-primary-text" aria-hidden="true" />
+        <h1 className={`${PAGE_TITLE_CLASS} mb-2 flex items-center gap-3`}>
+          <SettingsIcon className="h-8 w-8 text-primary-text" aria-hidden="true" />
           Settings
         </h1>
-        <p className="text-slate-400 text-lg">
+        <p className={PAGE_INTRO_CLASS}>
           Company brand, subscription plan, team access, and product support.
         </p>
       </div>

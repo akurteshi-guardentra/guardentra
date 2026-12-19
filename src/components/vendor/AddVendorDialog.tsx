@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../ui/select';
 import React, { useRef } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -5,8 +6,6 @@ import { cn } from '../../lib/utils';
 import { VENDOR_CATEGORIES, RISK_LEVELS } from '../../lib/vendor/constants';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 
-export const SELECT_CLASS =
-  'h-9 rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-white [&>option]:bg-slate-950 [&>option]:text-white';
 
 type AddVendorDialogProps = {
   formError: string;

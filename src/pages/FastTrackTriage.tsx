@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Sparkles } from 'lucide-react';
@@ -188,7 +189,7 @@ export function FastTrackTriage() {
               id="triage-vendor"
               value={vendorId}
               onChange={(e) => setVendorId(e.target.value)}
-              className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-black/40 px-4 text-sm text-slate-200"
+              className={cn(SELECT_CLASS, 'mt-2 w-full')}
             >
               <option value="">Select a vendor…</option>
               {vendors.map((v) => (

@@ -1,3 +1,4 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
@@ -14,7 +15,9 @@ import {
 } from '../lib/setupProgress';
 import { parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
 import { dashboardGreeting } from '../lib/greeting';
-import { deriveAttentionItems, type AttentionItem } from '../lib/dashboardAttention';
+import { deriveDashboardOverview, overviewHeadline, type DashboardOverview } from '../lib/dashboardOverview';
+import { assessmentStatusClasses, riskBandClasses } from '../lib/vendor/risk';
+import { cn } from '../lib/utils';
 
 const ATTENTION_LIMIT = 5;
 
@@ -27,8 +30,21 @@ type DashStats = {
   readinessSample: boolean;
   pendingTeammateInviteCount: number;
   org: OrgSetupSnapshot | null;
-  attention: AttentionItem[];
+  overview: DashboardOverview;
 };
+
+const EMPTY_OVERVIEW: DashboardOverview = {
+  attention: [],
+  reviewCount: 0,
+  overdueCount: 0,
+  pipeline: [],
+  pipelineTotal: 0,
+  risk: [],
+};
+
+function rowsOf(docs: { id: string; data?: () => unknown }[]) {
+  return docs.map((d) => ({ ...(typeof d.data === 'function' ? (d.data() as Record<string, unknown>) : {}), id: d.id }));
+}
 
 export function Dashboard() {
   const navigate = useNavigate();
@@ -42,7 +58,7 @@ export function Dashboard() {
     readinessSample: false,
     pendingTeammateInviteCount: 0,
     org: null,
-    attention: [],
+    overview: EMPTY_OVERVIEW,
   });
   const [loadingStats, setLoadingStats] = useState(true);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -104,8 +120,9 @@ export function Dashboard() {
             readinessSample,
             pendingTeammateInviteCount: invitesSnap.size,
             org: orgData,
-            attention: deriveAttentionItems(
-              assessSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })),
+            overview: deriveDashboardOverview(
+              rowsOf(assessSnap.docs),
+              rowsOf(vendorsSnap.docs),
               new Date().toISOString().slice(0, 10),
             ),
           });
@@ -158,6 +175,11 @@ export function Dashboard() {
   const completedLabel = countUnavailable
     ? 'Completed count unavailable'
     : `${stats.completedAssessments} completed`;
+  const overview = stats.overview;
+  const hasWork = !countUnavailable && stats.assessmentCount > 0;
+  const headline = overviewHeadline(overview);
+  // A new workspace sees setup first; once assessments exist the overview leads.
+  const showChecklistFirst = stats.assessmentCount === 0;
   const readinessDisplay =
     countUnavailable || stats.readinessScore == null ? '—' : `${stats.readinessScore}%`;
 
@@ -165,10 +187,10 @@ export function Dashboard() {
     <div className="mx-auto max-w-6xl space-y-8 animate-in fade-in duration-500">
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-white">
+          <h1 className={PAGE_TITLE_CLASS}>
             {dashboardGreeting(firstName, user?.metadata)}
           </h1>
-          <p className="mt-1 text-slate-400">
+          <p className={`${PAGE_INTRO_CLASS} mt-1`}>
             Your vendors, their security assessments, and your audit readiness in one place.
           </p>
         </div>
@@ -209,55 +231,29 @@ export function Dashboard() {
         </div>
       )}
 
-      <SetupChecklist items={checklist} hidden={checklistComplete || countUnavailable} />
+      {showChecklistFirst && <SetupChecklist items={checklist} hidden={checklistComplete || countUnavailable} />}
 
-      {!countUnavailable && stats.assessmentCount > 0 && (
-        <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-attention">
-          <CardHeader>
-            <CardTitle className="text-base text-white">Needs your attention</CardTitle>
-            <CardDescription>Answers waiting for your review and questionnaires past their due date.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {stats.attention.length === 0 ? (
-              <p className="flex items-center gap-2 text-sm text-slate-300">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-                Nothing is waiting on you right now.
-              </p>
-            ) : (
-              <>
-                <ul className="divide-y divide-white/5">
-                  {stats.attention.slice(0, ATTENTION_LIMIT).map((item) => (
-                    <li key={item.id}>
-                      <Link
-                        to={item.href}
-                        className="group flex items-center gap-3 rounded-lg px-2 py-3 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
-                      >
-                        {item.kind === 'review' ? (
-                          <ClipboardCheck className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
-                        ) : (
-                          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
-                        )}
-                        <span className="min-w-0 flex-1">
-                          <span className="block break-words text-sm font-medium text-white">{item.vendorName}</span>
-                          <span className="block text-sm text-slate-400">{item.detail}</span>
-                        </span>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 group-hover:text-white" aria-hidden="true" />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-                {stats.attention.length > ATTENTION_LIMIT && (
-                  <Link to="/assessments" className="mt-3 inline-block text-sm text-primary-text hover:underline">
-                    Open Assessments to see the rest
-                  </Link>
-                )}
-              </>
-            )}
-          </CardContent>
-        </Card>
+      {hasWork && (
+        <p
+          data-testid="dashboard-status"
+          role="status"
+          className={cn(
+            'flex items-start gap-2 rounded-lg border px-4 py-3 text-sm',
+            headline.tone === 'clear'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
+              : 'border-amber-500/30 bg-amber-500/10 text-amber-100',
+          )}
+        >
+          {headline.tone === 'clear' ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+          ) : (
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+          )}
+          <span className="first-letter:uppercase">{headline.text}</span>
+        </p>
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
         <StatTile
           to="/vendors"
           label="Vendors"
@@ -273,15 +269,151 @@ export function Dashboard() {
           caption={completedLabel}
         />
         <StatTile
-          to="/audit-readiness"
-          label="Audit readiness"
-          value={readinessDisplay}
-          valueTestId="dashboard-readiness"
-          caption={readinessMetricCaption(stats.readinessSample ? 'sample' : '')}
-          captionTestId={stats.readinessSample ? 'dashboard-readiness-sample' : undefined}
+          to="/assessments"
+          label="Ready for review"
+          value={countUnavailable ? '—' : String(overview.reviewCount)}
+          valueTestId="dashboard-review-count"
+          caption="Answers are in"
+          tone={!countUnavailable && overview.reviewCount > 0 ? 'action' : undefined}
         />
+        <StatTile
+          to="/assessments"
+          label="Overdue"
+          value={countUnavailable ? '—' : String(overview.overdueCount)}
+          valueTestId="dashboard-overdue-count"
+          caption="Past the due date"
+          tone={!countUnavailable && overview.overdueCount > 0 ? 'action' : undefined}
+        />
+        <div className="col-span-2 lg:col-span-1">
+          <StatTile
+            to="/audit-readiness"
+            label="Audit readiness"
+            value={readinessDisplay}
+            valueTestId="dashboard-readiness"
+            caption={readinessMetricCaption(stats.readinessSample ? 'sample' : '')}
+            captionTestId={stats.readinessSample ? 'dashboard-readiness-sample' : undefined}
+          />
+        </div>
       </div>
+
+      {hasWork && (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Card className="border-white/10 bg-slate-900/40 lg:col-span-2 lg:self-start" data-testid="dashboard-attention">
+            <CardHeader>
+              <CardTitle className="text-base text-white">Needs your attention</CardTitle>
+              <CardDescription>Answers waiting for your review and questionnaires past their due date.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {overview.attention.length === 0 ? (
+                <p className="flex items-center gap-2 text-sm text-slate-300">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                  Nothing is waiting on you right now.
+                </p>
+              ) : (
+                <>
+                  <ul className="divide-y divide-white/5">
+                    {overview.attention.slice(0, ATTENTION_LIMIT).map((item) => (
+                      <li key={item.id}>
+                        <Link
+                          to={item.href}
+                          className="group flex min-h-14 items-center gap-3 rounded-md px-2 py-3 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
+                        >
+                          {item.kind === 'review' ? (
+                            <ClipboardCheck className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+                          ) : (
+                            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="block break-words text-sm font-medium text-white">{item.vendorName}</span>
+                            <span className="block text-sm text-slate-400">{item.detail}</span>
+                          </span>
+                          <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 group-hover:text-white" aria-hidden="true" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  {overview.attention.length > ATTENTION_LIMIT && (
+                    <Link to="/assessments" className="mt-3 inline-block text-sm text-primary-text hover:underline">
+                      Open Assessments to see the rest
+                    </Link>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+
+          <div className="space-y-4">
+            <BreakdownCard
+              title="Assessment progress"
+              testId="dashboard-pipeline"
+              to="/assessments"
+              linkLabel="Open Assessments"
+              total={overview.pipelineTotal}
+              rows={overview.pipeline.map((p) => ({ ...p, className: assessmentStatusClasses(p.label) }))}
+            />
+            {overview.risk.length > 0 && (
+              <BreakdownCard
+                title="Vendors by risk level"
+                testId="dashboard-risk"
+                to="/vendors"
+                linkLabel="Open Vendors"
+                total={overview.risk.reduce((n, r) => n + r.count, 0)}
+                rows={overview.risk.map((r) => ({ ...r, className: riskBandClasses(r.label) }))}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {!showChecklistFirst && <SetupChecklist items={checklist} hidden={checklistComplete || countUnavailable} />}
     </div>
+  );
+}
+
+function BreakdownCard({
+  title,
+  testId,
+  to,
+  linkLabel,
+  total,
+  rows,
+}: {
+  title: string;
+  testId: string;
+  to: string;
+  linkLabel: string;
+  total: number;
+  rows: { label: string; count: number; className: string }[];
+}) {
+  return (
+    <Card className="border-white/10 bg-slate-900/40" data-testid={testId}>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base text-white">{title}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <ul className="space-y-2.5">
+          {rows.map((row) => (
+            <li key={row.label}>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span className={cn('inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium', row.className)}>
+                  {row.label}
+                </span>
+                <span className="font-mono tabular-nums text-slate-200">{row.count}</span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/5" aria-hidden="true">
+                <div
+                  className="h-full rounded-full bg-slate-400/70"
+                  style={{ width: `${total > 0 ? Math.max(4, Math.round((row.count / total) * 100)) : 0}%` }}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+        <Link to={to} className="inline-block text-sm text-primary-text hover:underline">
+          {linkLabel}
+        </Link>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -292,6 +424,7 @@ function StatTile({
   caption,
   valueTestId,
   captionTestId,
+  tone,
 }: {
   to: string;
   label: string;
@@ -299,19 +432,30 @@ function StatTile({
   caption: string;
   valueTestId: string;
   captionTestId?: string;
+  /** "action" marks a number the team should act on. */
+  tone?: 'action';
 }) {
   return (
     <Link
       to={to}
       className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
     >
-      <Card className="h-full border-white/10 bg-slate-900/50 transition-colors group-hover:border-primary/40">
+      <Card
+        className={cn(
+          'h-full bg-slate-900/50 transition-colors group-hover:border-primary/40',
+          tone === 'action' ? 'border-amber-500/40' : 'border-white/10',
+        )}
+      >
         <CardHeader className="pb-2">
           <CardDescription className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-400">
             {label}
             <ChevronRight className="h-4 w-4 text-slate-500 transition-colors group-hover:text-white" aria-hidden="true" />
           </CardDescription>
-          <CardTitle as="p" className="font-mono text-3xl text-white" data-testid={valueTestId}>
+          <CardTitle
+            as="p"
+            className={cn('font-mono text-3xl', tone === 'action' ? 'text-amber-300' : 'text-white')}
+            data-testid={valueTestId}
+          >
             {value}
           </CardTitle>
         </CardHeader>

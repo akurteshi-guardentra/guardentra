@@ -1,3 +1,4 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../ui/typography';
 import React from 'react';
 import { cn } from '../../lib/utils';
 import { FastTrackStageBar, type FastTrackStageId } from './FastTrackStageBar';
@@ -34,8 +35,8 @@ export function PageShell({
           {eyebrow ? (
             <p className="text-xs font-bold uppercase tracking-[0.24em] text-primary-text/80">{eyebrow}</p>
           ) : null}
-          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-50 md:text-4xl">{title}</h1>
-          {description ? <div className="text-sm leading-6 text-slate-400">{description}</div> : null}
+          <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
+          {description ? <div className={PAGE_INTRO_CLASS}>{description}</div> : null}
         </div>
         {actions ? <div className="flex flex-wrap gap-2 lg:justify-end">{actions}</div> : null}
       </header>

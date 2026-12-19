@@ -1,3 +1,4 @@
+import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Sparkles, Loader2, AlertCircle } from 'lucide-react';
@@ -121,8 +122,8 @@ export function Pricing() {
       )}
 
       <div className="text-center space-y-4">
-        <h1 className="text-4xl font-bold tracking-tight text-white font-display">{t('pricing.title')}</h1>
-        <p className="text-lg text-slate-400 max-w-2xl mx-auto">
+        <h1 className={PAGE_TITLE_CLASS}>{t('pricing.title')}</h1>
+        <p className={`${PAGE_INTRO_CLASS} mx-auto max-w-2xl`}>
           {t('pricing.subtitle')}
         </p>
         {!stripeConfigured && (

@@ -1,3 +1,4 @@
+import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
@@ -812,7 +813,7 @@ export function AssessmentWizard() {
               <select
                 value={reminderId}
                 onChange={(e) => setReminderId(e.target.value as ReminderScheduleId)}
-                className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-black/40 px-4 text-sm text-slate-200"
+                className={cn(SELECT_CLASS, 'mt-2 w-full')}
               >
                 {REMINDER_SCHEDULES.map((s) => (
                   <option key={s.id} value={s.id}>
