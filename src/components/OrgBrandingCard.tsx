@@ -100,7 +100,12 @@ export function OrgBrandingCard() {
       });
       setMessage('Organization profile saved.');
     } catch (err: any) {
-      setMessage(err?.message || 'Could not save organization profile.');
+      console.error('Save organization profile failed:', err);
+      setMessage(
+        err?.code === 'permission-denied'
+          ? 'Only an admin of this organization can change the profile.'
+          : 'Could not save the organization profile. Check your connection and try again.'
+      );
     } finally {
       setSaving(false);
     }

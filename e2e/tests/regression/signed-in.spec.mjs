@@ -37,6 +37,7 @@ const PAGES = [
   { id: 'R3', path: '/assessments' },
   { id: 'R4', path: '/assessments/triage' },
   { id: 'R5', path: '/settings' },
+  { id: 'R6', path: '/audit-readiness' },
 ];
 
 for (const p of PAGES) {
@@ -60,3 +61,27 @@ for (const p of PAGES) {
     await page.close();
   });
 }
+
+// Audit Lab: open the Remediation tab and an existing report, if any. Read-only: it never
+// presses the scan button (that writes an audit_readiness report) or a ticket button.
+test('R7 Audit Lab remediation tab and latest report load with no errors', async () => {
+  const page = await shared.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  await page.goto('/audit-readiness');
+  await expect(page.getByRole('heading', { name: 'Audit Lab' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('combobox')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Remediation', exact: true }).click();
+  await page.waitForTimeout(3_000);
+  let text = await page.locator('body').innerText();
+  expect(text).not.toMatch(/Missing or insufficient permissions|requires an index|Something went wrong/i);
+
+  await page.getByRole('button', { name: 'Assessments', exact: true }).click();
+  await page.waitForTimeout(1_500);
+  text = await page.locator('body').innerText();
+  expect(text).toMatch(/Readiness Report|Start Readiness Scan/);
+  expect(realErrors(errors)).toEqual([]);
+  await page.close();
+});
