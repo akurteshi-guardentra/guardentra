@@ -258,13 +258,24 @@ Owner-authorized workstream #73. State on 2026-12-19:
 | Item | Value / status |
 |------|----------------|
 | ClamAV VM | `guardentra-prod-clamav-01`, us-central1-a, internal IP `10.128.0.2`, no external IP; clamd on tcp:3310 via a `clamav-daemon.socket` drop-in |
-| Firewall | allow tcp:3310 (p800) only from the `default` subnets of the backend region and us-central1; deny tcp:3310 (p900) from the rest of the VPC |
+| Firewall | allow tcp:3310 (p800) only from the us-central1 `default` subnet (10.128.0.0/20, shared by the VM and the app's Direct VPC egress); deny tcp:3310 (p900) from the rest of the VPC. clamd has no authentication, so any VM placed in that subnet could reach it: residual risk, a dedicated subnet is a later option |
 | Cloud Tasks | queue `evidence-malware-scan` (us-central1), created **PAUSED** |
 | Task SA | `evidence-scan-task@guardentra-prod.iam.gserviceaccount.com`, no project roles |
 | Secret | `EVIDENCE_SCANNER_SECRET` (Secret Manager reference only) |
 | Read-only verify | ops `04-VERIFY` passed: clean file passes, EICAR caught, 25 MB scan 19.2 s (limit 20 s, tight on e2-micro) |
 | App config | `apphosting.prod.yaml` / `apphosting.production.yaml`: Direct VPC egress + scanner variables; static gate `config_ready` |
 | Rollout | **NOT DONE.** Owner-gated (scanner A4, with the uploads decision): roll out, read back revision/env/vpcAccess, run a connectivity test from the app subnet to `10.128.0.2:3310`, then resume the queue |
+
+Before the A4 rollout, read back:
+
+- the runtime SA's grants from ops `03` (enqueuer on the queue, actAs on the task SA,
+  accessor on the secret), and that the secret value is at least 16 characters
+  (otherwise the startup assertion fails and the revision crash-loops);
+- free IPs in the us-central1 `default` subnet for Direct VPC egress;
+- queue dispatch limits. The queue was created with 5 concurrent dispatches, but a
+  25 MB scan took 19.2 s on the e2-micro, so lower `maxConcurrentDispatches` to 1-2
+  (or size the VM up with a spend OK) before resuming;
+- on the VM: `ss -ltnp 'sport = :3310'` shows one listener and clamd answers `PING`.
 
 `config_ready` is not live proof. Record LIVE VERIFIED only after the A4 rollout,
 readback and a hosted clean/EICAR run.

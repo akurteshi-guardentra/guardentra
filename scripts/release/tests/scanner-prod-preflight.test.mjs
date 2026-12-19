@@ -26,10 +26,11 @@ for (const file of PROD_FILES) {
       env.get('EVIDENCE_SCANNER_TASK_SERVICE_ACCOUNT').value,
       'evidence-scan-task@guardentra-prod.iam.gserviceaccount.com',
     );
-    assert.equal(
-      env.get('EVIDENCE_SCANNER_TASK_TARGET_URL').value,
-      'https://guardentra-prod--guardentra-prod.us-central1.hosted.app/api/internal/evidence-scan-task',
-    );
+    assert.equal(env.get('EVIDENCE_SCANNER_TASK_PROJECT').value, 'guardentra-prod');
+    const taskUrl =
+      'https://guardentra-prod--guardentra-prod.us-central1.hosted.app/api/internal/evidence-scan-task';
+    assert.equal(env.get('EVIDENCE_SCANNER_TASK_TARGET_URL').value, taskUrl);
+    assert.equal(env.get('EVIDENCE_SCANNER_TASK_AUDIENCE').value, taskUrl);
   });
 }
 
