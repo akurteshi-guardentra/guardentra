@@ -50,6 +50,8 @@ describe('isChunkLoadError', () => {
       'Unexpected EOF', // Safari
       'expected expression, got end of script', // Firefox
       'unterminated string literal', // Firefox
+      'Unterminated template literal', // Chrome, cut inside a template
+      'unterminated regular expression literal', // Firefox
     ]) {
       expect(isChunkLoadError(new SyntaxError(msg)), msg).toBe(true);
       // Only as a SyntaxError: the same words in another error are not a module parse failure.
@@ -64,7 +66,13 @@ describe('isChunkLoadError', () => {
     expect(isChunkLoadError(new SyntaxError('Unexpected token < in JSON at position 0'))).toBe(false);
     expect(isChunkLoadError(new SyntaxError("JSON Parse error: Unrecognized token '<'"))).toBe(false);
     expect(isChunkLoadError(new SyntaxError('JSON.parse: unexpected character at line 1 column 1 of the JSON data'))).toBe(false);
-    // Only HTML-looking module bodies, not any parse error (e.g. eval of bad code).
+    // Cut-off JSON (an API response) is never a stale chunk.
+    expect(isChunkLoadError(new SyntaxError('JSON Parse error: Unexpected EOF'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('JSON.parse: unexpected end of data at line 1 column 1 of the JSON data'))).toBe(false);
+    expect(isChunkLoadError(new SyntaxError('JSON Parse error: Unterminated string'))).toBe(false);
+    // A DOMException SyntaxError (invalid selector) is an app bug, not a load failure.
+    expect(isChunkLoadError({ name: 'SyntaxError', message: "Failed to execute 'querySelector' on 'Document': 'a[' is not a valid selector." })).toBe(false);
+    // Only HTML-looking or cut-off module bodies, not any parse error (e.g. eval of bad code).
     expect(isChunkLoadError(new SyntaxError("Unexpected token '}'"))).toBe(false);
     // Generic sentences are not module link errors.
     expect(isChunkLoadError(new Error('Vendor import not found'))).toBe(false);
@@ -282,6 +290,8 @@ describe('public/boot-recovery.js', () => {
       'unterminated string literal',
       "Unexpected token '}'",
       'Invalid regular expression: /(/: Unterminated group',
+      'JSON Parse error: Unexpected EOF',
+      'JSON.parse: unexpected end of data at line 1 column 1 of the JSON data',
     ]) {
       for (const e of [new TypeError(msg), new SyntaxError(msg)]) {
         expect(api.isChunkLoadError(e), `${e.name}: ${msg}`).toBe(isChunkLoadError(e));
