@@ -138,6 +138,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   let reloginContext;
   let aborted = false;
   let createdVendorName = '';
+  let reloginPage;
   try {
     ({ expectedSha } = assertJourneyRun({
       target: process.env.E2E_TARGET,
@@ -275,8 +276,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     const vendorName = `E2E Journey ${stamp}`;
     // Earlier runs (before the journey tidied up after itself, or runs that failed part-way)
     // can leave the register full. Archive a bounded number of them first.
-    await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12 });
-    await page.getByRole('heading', { name: 'Vendors', exact: true }).waitFor({ timeout: 45_000 });
+    await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
+    // Housekeeping must not decide step 3: if it left the register unusable, load it once more.
+    const vendorsHeading = page.getByRole('heading', { name: 'Vendors', exact: true });
+    if (!(await vendorsHeading.isVisible().catch(() => false))) await page.goto('/vendors');
+    await vendorsHeading.waitFor({ timeout: 45_000 });
     await page.getByRole('button', { name: 'Add vendor' }).click();
     const form = page.locator('form').filter({ hasText: 'Add Vendor' });
     await form.locator('input[name="name"]').fill(vendorName);
@@ -288,6 +292,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     ]);
     const vendor = await vendorCreated.json().catch(() => ({}));
     if (!vendorCreated.ok() || !vendor.vendorId) mark('3', 'FAIL');
+    // Reached only when the vendor exists (mark FAIL throws).
     createdVendorName = vendorName;
     await expect(form).toBeHidden({ timeout: 30_000 });
     mark('3', 'PASS');
@@ -424,7 +429,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await page.getByTitle('Log out').click();
     await page.waitForURL((url) => !/^\/(dashboard|assessments)/.test(url.pathname), { timeout: 30_000 });
     reloginContext = await browser.newContext({ baseURL: target.baseURL });
-    const reloginPage = await reloginContext.newPage();
+    reloginPage = await reloginContext.newPage();
     await signIn(reloginPage);
     await openReview(reloginPage, vendorName);
     await expectRecordedDecision(reloginPage, dueDate);
@@ -443,8 +448,9 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   } finally {
     // Archive this run's own vendor so repeated runs do not fill the plan vendor limit.
     // After a failed run the assessment may still be open; the server then keeps the vendor.
+    // Step 15 signs the first page out; by then the re-login page is the signed-in admin.
     if (createdVendorName) {
-      await tidyJourneyVendors(page, target.baseURL, 'own vendor', { exactName: createdVendorName, max: 1 });
+      await tidyJourneyVendors(reloginPage ?? page, target.baseURL, 'own vendor', { exactName: createdVendorName, max: 1, budgetMs: 60_000 });
     }
     try {
       await vendorContext?.close();

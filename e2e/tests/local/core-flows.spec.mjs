@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
-import { archiveJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
+import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import {
   emulatorSignIn,
   getDocFields,
@@ -143,8 +143,16 @@ test('L4 the journey housekeeping archives only synthetic journey vendors and fr
   // Nothing left to do, and a vendor that is not a journey vendor is refused and untouched.
   expect(await archiveJourneyVendors(page, target.baseURL, { max: 12 })).toEqual({ archived: 0, kept: 0 });
   await expect(archiveJourneyVendors(page, target.baseURL, { exactName: `Synthetic Vendor ${run}`, max: 1 })).rejects.toThrow();
+  await expect(archiveJourneyVendors(page, target.baseURL, { exactName: 'E2E Journey Acme', max: 1 })).rejects.toThrow();
   await page.getByPlaceholder('Search vendors...').fill('');
   await expect(page.getByRole('button', { name: `More actions for Synthetic Vendor ${run}`, exact: true })).toBeVisible();
+  // The register is still usable for the journey's next step straight after housekeeping.
+  await expect(page.getByRole('button', { name: 'Add vendor' })).toBeEnabled();
+});
+
+test('L5 the journey housekeeping gives up quietly on a signed-out page', async ({ page }) => {
+  test.setTimeout(120_000);
+  expect(await tidyJourneyVendors(page, target.baseURL, 'signed out', { max: 1 })).toBeNull();
 });
 
 async function signInAs(page, email) {
