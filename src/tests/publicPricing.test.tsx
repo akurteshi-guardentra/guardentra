@@ -1,0 +1,51 @@
+import React from 'react';
+import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { PublicPricing } from '../pages/PublicPricing';
+import { PLANS } from '../lib/plans';
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <PublicPricing />
+    </MemoryRouter>,
+  );
+}
+
+describe('public pricing page', () => {
+  it('shows the monthly prices and plan limits without signing in', () => {
+    renderPage();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Published prices');
+    expect(screen.getByText('$149')).toBeInTheDocument();
+    expect(screen.getByText('$399')).toBeInTheDocument();
+    expect(screen.getByText(`Up to ${PLANS.starter.vendorCap} vendors`)).toBeInTheDocument();
+    expect(screen.getByText(`Up to ${PLANS.growth.vendorCap} vendors`)).toBeInTheDocument();
+  });
+
+  it('switches to annual prices (10 x monthly)', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('switch', { name: 'Bill annually' }));
+    expect(screen.getByText('$1,490')).toBeInTheDocument();
+    expect(screen.getByText('$3,990')).toBeInTheDocument();
+  });
+
+  it('starts plans by email and never offers a checkout that is not switched on', () => {
+    renderPage();
+    const start = screen.getAllByRole('link', { name: 'Email us to start' });
+    expect(start).toHaveLength(2);
+    for (const link of start) expect(link.getAttribute('href')).toMatch(/^mailto:/);
+    expect(screen.getByRole('link', { name: 'Contact sales' }).getAttribute('href')).toMatch(/^mailto:/);
+    expect(screen.queryByRole('button', { name: /subscribe/i })).toBeNull();
+    for (const link of screen.getAllByRole('link', { name: 'Sign in' })) expect(link).toHaveAttribute('href', '/login');
+  });
+
+  it('keeps Firebase out of the public page (no auth context import)', () => {
+    for (const file of ['../pages/PublicPricing.tsx', '../components/pricing/PlanGrid.tsx', '../components/public/PublicChrome.tsx', '../lib/pricingPlans.ts']) {
+      const source = readFileSync(path.resolve(__dirname, file), 'utf8');
+      expect(source).not.toMatch(/AuthContext|firebase/);
+    }
+  });
+});

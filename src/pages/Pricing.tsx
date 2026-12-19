@@ -1,71 +1,12 @@
 import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, Sparkles, Loader2, AlertCircle } from 'lucide-react';
+import { Loader2, AlertCircle } from 'lucide-react';
 import { Button } from '@/src/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/src/components/ui/card';
 import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
-import { PLANS } from '../lib/plans';
-
-// Caps/labels from src/lib/plans.ts (ARCHITECTURE_FOUNDATION.md §4).
-const plans = [
-  {
-    id: 'starter' as const,
-    name: PLANS.starter.name,
-    description: PLANS.starter.description,
-    price: { monthly: 149, annual: 1490 },
-    features: [
-      `Up to ${PLANS.starter.vendorCap} vendors`,
-      `${PLANS.starter.seatCap} seats`,
-      'Vendor questionnaire portal + evidence',
-      'Audit Lab (1 assessment pack)',
-      'Vendor register export (Markdown)',
-    ],
-    priceId: {
-      monthly: import.meta.env.VITE_STRIPE_PRICE_STARTER_MONTHLY || '',
-      annually: import.meta.env.VITE_STRIPE_PRICE_STARTER_ANNUAL || '',
-    },
-  },
-  {
-    id: 'growth' as const,
-    name: PLANS.growth.name,
-    description: PLANS.growth.description,
-    price: { monthly: 399, annual: 3990 },
-    popular: true,
-    features: [
-      `Up to ${PLANS.growth.vendorCap} vendors`,
-      `${PLANS.growth.seatCap} seats`,
-      'Multi-pack questionnaires + bulk CSV',
-    ],
-    priceId: {
-      monthly: import.meta.env.VITE_STRIPE_PRICE_GROWTH_MONTHLY || '',
-      annually: import.meta.env.VITE_STRIPE_PRICE_GROWTH_ANNUAL || '',
-    },
-  },
-  {
-    id: 'gov' as const,
-    name: PLANS.gov.name,
-    description: PLANS.gov.description,
-    price: { monthly: 'Custom' as const, annual: 'Custom' as const },
-    features: [
-      'Higher/unlimited vendors',
-      'SSO / SAML (planned)',
-      'Dedicated staging environment (planned)',
-      'BAA / DPA process (planned)',
-      'Negotiated add-on modules',
-    ],
-    priceId: {
-      monthly: 'contact_sales',
-      annually: 'contact_sales',
-    },
-  },
-];
-
-function formatPrice(value: number | 'Custom'): string {
-  return typeof value === 'number' ? value.toLocaleString('en-US') : value;
-}
+import { PlanGrid } from '../components/pricing/PlanGrid';
 
 export function Pricing() {
   const { t } = useTranslation();
@@ -155,77 +96,32 @@ export function Pricing() {
         </div>
       </div>
 
-      <div className="grid md:grid-cols-3 gap-8 mt-12">
-        {plans.map((plan) => (
-          <div key={plan.id} className="relative">
-            {plan.popular && (
-              <div className="absolute -top-4 left-0 right-0 flex justify-center z-10">
-                <span className="bg-gradient-to-r from-blue-500 to-emerald-500 text-white text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1 shadow-[0_0_15px_rgba(37,99,235,0.5)]">
-                  <Sparkles className="h-3 w-3" /> Most Popular
-                </span>
-              </div>
-            )}
-            <Card className={`h-full flex flex-col relative overflow-hidden ${plan.popular ? 'border-blue-500/50 shadow-[0_0_30px_rgba(37,99,235,0.15)] bg-blue-950/20' : ''}`}>
-              {plan.popular && (
-                <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl -mr-16 -mt-16 pointer-events-none" />
+      <PlanGrid
+        isAnnual={isAnnual}
+        renderAction={(plan) => {
+          const priceId = isAnnual ? plan.priceId.annually : plan.priceId.monthly;
+          const checkoutDisabled = plan.id !== 'gov' && hasActiveSubscription;
+          return (
+            <Button
+              className={`w-full ${plan.popular ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-white/5 hover:bg-white/10 text-white border border-white/10'} ${checkoutDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+              onClick={() => handleSubscribe(priceId)}
+              disabled={loadingPlan === priceId || hasActiveSubscription}
+            >
+              {loadingPlan === priceId ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : hasActiveSubscription ? (
+                t('pricing.current_plan')
+              ) : plan.id === 'gov' ? (
+                'Contact sales'
+              ) : !stripeConfigured || !priceId ? (
+                'Email us to start'
+              ) : (
+                t('pricing.subscribe')
               )}
-              <CardHeader>
-                <CardTitle className="text-xl text-white">{plan.name}</CardTitle>
-                <CardDescription className="h-10">{plan.description}</CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1">
-                <div className="mb-6">
-                  <span className="text-4xl font-bold text-white">
-                    {typeof plan.price.monthly === 'number' ? '$' : ''}
-                    {formatPrice(isAnnual ? plan.price.annual : plan.price.monthly)}
-                  </span>
-                  {typeof plan.price.monthly === 'number' && (
-                    <span className="text-slate-400 ml-2">/{isAnnual ? 'year' : 'month'}</span>
-                  )}
-                </div>
-                <ul className="space-y-3">
-                  {plan.features.map((feature, i) => (
-                    <li key={i} className="flex items-start gap-3 text-sm text-slate-300">
-                      <CheckCircle2 className="h-5 w-5 text-primary-text shrink-0" />
-                      <span>{feature}</span>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-              <CardFooter>
-                {(() => {
-                  const priceId = isAnnual ? plan.priceId.annually : plan.priceId.monthly;
-                  const checkoutDisabled =
-                    plan.id !== 'gov' &&
-                    hasActiveSubscription;
-                  return (
-                    <Button
-                      className={`w-full ${plan.popular ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-white/5 hover:bg-white/10 text-white border border-white/10'} ${checkoutDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-                      onClick={() => handleSubscribe(priceId)}
-                      disabled={
-                        loadingPlan === priceId ||
-                        hasActiveSubscription
-                      }
-                    >
-                      {loadingPlan === priceId ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : hasActiveSubscription ? (
-                        t('pricing.current_plan')
-                      ) : plan.id === 'gov' ? (
-                        'Contact sales'
-                      ) : !stripeConfigured || !priceId ? (
-                        'Email us to start'
-                      ) : (
-                        t('pricing.subscribe')
-                      )}
-                    </Button>
-                  );
-                })()}
-              </CardFooter>
-            </Card>
-          </div>
-        ))}
-      </div>
+            </Button>
+          );
+        }}
+      />
     </div>
   );
 }

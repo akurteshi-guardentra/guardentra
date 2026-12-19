@@ -1,0 +1,63 @@
+import React from 'react';
+import { CheckCircle2, Sparkles } from 'lucide-react';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../ui/card';
+import { PRICING_PLANS, formatPrice, type PricingPlan } from '../../lib/pricingPlans';
+
+/**
+ * The plan cards, shared by the signed-in Pricing page and the public one.
+ * Presentation only: the caller supplies each plan's button.
+ */
+export function PlanGrid({
+  isAnnual,
+  renderAction,
+}: {
+  isAnnual: boolean;
+  renderAction: (plan: PricingPlan) => React.ReactNode;
+}) {
+  return (
+    <div className="mt-12 grid gap-8 md:grid-cols-3">
+      {PRICING_PLANS.map((plan) => {
+        const popular = 'popular' in plan && plan.popular;
+        return (
+          <div key={plan.id} className="relative">
+            {popular && (
+              <div className="absolute -top-4 left-0 right-0 z-10 flex justify-center">
+                <span className="flex items-center gap-1 rounded-full bg-gradient-to-r from-blue-500 to-emerald-500 px-3 py-1 text-xs font-bold text-white shadow-[0_0_15px_rgba(37,99,235,0.5)]">
+                  <Sparkles className="h-3 w-3" aria-hidden="true" /> Most Popular
+                </span>
+              </div>
+            )}
+            <Card
+              className={`relative flex h-full flex-col overflow-hidden ${popular ? 'border-blue-500/50 bg-blue-950/20 shadow-[0_0_30px_rgba(37,99,235,0.15)]' : ''}`}
+            >
+              <CardHeader>
+                <CardTitle className="text-xl text-white">{plan.name}</CardTitle>
+                <CardDescription className="min-h-10">{plan.description}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex-1">
+                <div className="mb-6">
+                  <span className="text-4xl font-bold text-white">
+                    {typeof plan.price.monthly === 'number' ? '$' : ''}
+                    {formatPrice(isAnnual ? plan.price.annual : plan.price.monthly)}
+                  </span>
+                  {typeof plan.price.monthly === 'number' && (
+                    <span className="ml-2 text-slate-400">/{isAnnual ? 'year' : 'month'}</span>
+                  )}
+                </div>
+                <ul className="space-y-3">
+                  {plan.features.map((feature) => (
+                    <li key={feature} className="flex items-start gap-3 text-sm text-slate-300">
+                      <CheckCircle2 className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+                      <span>{feature}</span>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+              <CardFooter>{renderAction(plan)}</CardFooter>
+            </Card>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

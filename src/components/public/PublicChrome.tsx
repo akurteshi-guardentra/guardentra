@@ -1,0 +1,69 @@
+import React from 'react';
+import { ArrowRight, Shield } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
+import { warmLogin } from '../../lib/routePreload';
+
+/** Request a demo goes to the support inbox; sign-in is a separate link. */
+export const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo request')}`;
+
+/** Header shared by the signed-out pages (home, pricing). */
+export function PublicHeader() {
+  return (
+      <header className="relative z-50 container mx-auto px-6 py-6 flex flex-wrap justify-between items-center gap-4">
+        <Link to="/" className="flex items-center gap-3 rounded-lg" aria-label="Guardentra home">
+          <span className="p-2 bg-blue-500/15 rounded-lg border border-blue-500/30">
+            <Shield className="h-6 w-6 text-blue-400" aria-hidden="true" />
+          </span>
+          <span className="text-2xl font-bold font-display tracking-tight">Guardentra</span>
+        </Link>
+        <nav aria-label="Homepage" className="hidden lg:flex items-center gap-10 text-sm font-medium text-slate-300">
+          <a href="/#workflow" className="hover:text-white">
+            How it works
+          </a>
+          <a href="/#packs" className="hover:text-white">
+            Assessment packs
+          </a>
+          <Link to="/pricing" className="hover:text-white">
+            Pricing
+          </Link>
+          <a href={SUPPORT_MAILTO} className="hover:text-white">
+            Contact
+          </a>
+        </nav>
+        <div className="flex items-center gap-3">
+          <Link
+            to="/login"
+            className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
+            onPointerEnter={warmLogin}
+            onFocus={warmLogin}
+          >
+            Sign in
+          </Link>
+          <a
+            href={DEMO_MAILTO}
+            className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+          >
+            Request a demo
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </a>
+        </div>
+      </header>
+  );
+}
+
+export function PublicFooter() {
+  return (
+      <footer className="border-t border-white/5 py-10">
+        <div className="container mx-auto px-6 text-center text-slate-400 text-sm space-y-2">
+          <p>© 2026 Guardentra. All rights reserved.</p>
+          <p>
+            Support:{' '}
+            <a href={SUPPORT_MAILTO} className="text-slate-300 underline-offset-2 hover:text-white hover:underline">
+              {SUPPORT_EMAIL}
+            </a>
+          </p>
+        </div>
+      </footer>
+  );
+}

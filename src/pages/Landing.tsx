@@ -1,21 +1,36 @@
 import React, { useEffect } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
-import { Shield, ArrowRight, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
+import { PLANS } from '../lib/plans';
+import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
+import { DEMO_MAILTO, PublicFooter, PublicHeader } from '../components/public/PublicChrome';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
-import { warmLogin } from '../lib/routePreload';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
 
-
-/** Request a demo goes to the support inbox; sign-in is a separate link. */
-const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo request')}`;
 
 const WORKFLOW = [
   { icon: Building2, title: 'Intake', desc: 'Add vendors and capture key information and an owner.' },
   { icon: ClipboardList, title: 'Assessment', desc: 'Send a Guardentra assessment pack and collect the vendor’s answers.' },
   { icon: Users, title: 'Review', desc: 'Find gaps in the answers and ask the vendor for clarification.' },
   { icon: CheckCircle2, title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
+];
+
+const AUDIENCES = [
+  {
+    icon: HeartPulse,
+    title: 'Healthcare',
+    desc: 'Review vendors that handle patient data with a HIPAA-labelled assessment pack and keep each decision on record.',
+  },
+  {
+    icon: Landmark,
+    title: 'Fintech',
+    desc: 'Assess payment and data vendors with SOC 2- and PCI DSS-labelled packs before you onboard them.',
+  },
+  {
+    icon: Code2,
+    title: 'Software companies',
+    desc: 'Answer enterprise customers who ask how you vet your own suppliers, with a review trail for every vendor.',
+  },
 ];
 
 const PILLARS = [
@@ -61,48 +76,13 @@ export function Landing() {
         <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-emerald-600/10 rounded-full blur-[120px]" />
       </div>
 
-      <header className="relative z-50 container mx-auto px-6 py-6 flex flex-wrap justify-between items-center gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-blue-500/15 rounded-lg border border-blue-500/30">
-            <Shield className="h-6 w-6 text-blue-400" aria-hidden="true" />
-          </div>
-          <span className="text-2xl font-bold font-display tracking-tight">Guardentra</span>
-        </div>
-        <nav aria-label="Homepage" className="hidden lg:flex items-center gap-10 text-sm font-medium text-slate-300">
-          <a href="#workflow" className="hover:text-white">
-            How it works
-          </a>
-          <a href="#packs" className="hover:text-white">
-            Assessment packs
-          </a>
-          <a href={SUPPORT_MAILTO} className="hover:text-white">
-            Contact
-          </a>
-        </nav>
-        <div className="flex items-center gap-3">
-          <Link
-            to="/login"
-            className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
-            onPointerEnter={warmLogin}
-            onFocus={warmLogin}
-          >
-            Sign in
-          </Link>
-          <a
-            href={DEMO_MAILTO}
-            className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
-          >
-            Request a demo
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </a>
-        </div>
-      </header>
+      <PublicHeader />
 
       <main className="relative z-10 pt-16 pb-24 md:pt-24">
         <section className="container mx-auto px-6 text-center">
           <div className="animate-landing-fade">
             <p className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-300 text-xs font-semibold uppercase tracking-[0.2em] mb-8">
-              Third-party risk reviews
+              Vendor security reviews
             </p>
             <h1 className="text-5xl sm:text-6xl md:text-8xl font-bold font-display tracking-tight mb-8 leading-[0.95] text-white">
               Vendor risk.
@@ -112,8 +92,9 @@ export function Landing() {
               </span>
             </h1>
             <p className="max-w-3xl mx-auto text-lg md:text-xl text-slate-300 mb-12 leading-relaxed">
-              Guardentra is a third-party risk platform helping organizations assess vendors, identify questionnaire
-              gaps, and keep people accountable for each decision. {SAFE_PACK_BASELINE}
+              Built for US companies that need to review their vendors' security without an enterprise budget.
+              Send a questionnaire, review the answers, and record a decision a person stands behind.
+              Plans from $149 a month. {SAFE_PACK_BASELINE}
             </p>
             <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
               <a
@@ -123,12 +104,12 @@ export function Landing() {
                 Request a demo
                 <ArrowRight className="h-5 w-5" aria-hidden="true" />
               </a>
-              <a
-                href="#workflow"
+              <Link
+                to="/pricing"
                 className="inline-flex h-14 items-center rounded-xl border border-white/20 px-8 text-lg font-semibold text-slate-100 hover:bg-white/5"
               >
-                See how it works
-              </a>
+                See pricing
+              </Link>
             </div>
           </div>
 
@@ -185,6 +166,38 @@ export function Landing() {
           </div>
         </section>
 
+        <section className="container mx-auto px-6 pb-28">
+          <h2 className="text-3xl md:text-5xl font-bold mb-4 tracking-tight text-center">
+            For teams whose customers and auditors <span className="text-emerald-300">ask about vendors.</span>
+          </h2>
+          <p className="text-slate-400 max-w-2xl mx-auto text-center text-lg mb-16">
+            Designed for US companies of about 200 to 2,000 people in regulated or enterprise-selling sectors.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {AUDIENCES.map((item) => (
+              <div key={item.title} className="rounded-2xl border border-white/10 bg-card/70 p-8">
+                <item.icon className="h-7 w-7 text-blue-400 mb-6" aria-hidden="true" />
+                <h3 className="text-2xl font-bold mb-3 tracking-tight">{item.title}</h3>
+                <p className="text-slate-300 leading-relaxed text-sm">{item.desc}</p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-10 rounded-2xl border border-blue-500/20 bg-card/70 p-8 text-center">
+            <h3 className="text-2xl font-bold tracking-tight">Published prices</h3>
+            <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-300">
+              Starter is $149 a month for up to {PLANS.starter.vendorCap} vendors and {PLANS.starter.seatCap} seats.
+              Growth is $399 a month for up to {PLANS.growth.vendorCap} vendors and {PLANS.growth.seatCap} seats.
+            </p>
+            <Link
+              to="/pricing"
+              className="mt-6 inline-flex h-11 items-center gap-2 rounded-lg border border-white/20 px-5 text-sm font-semibold text-slate-100 hover:bg-white/5"
+            >
+              Compare plans
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
+        </section>
+
         <section id="packs" className="border-y border-white/5 bg-white/[0.02] py-16">
           <div className="container mx-auto px-6 text-center">
             <h2 className="text-sm uppercase font-semibold tracking-[0.25em] text-slate-400 mb-4">
@@ -223,17 +236,7 @@ export function Landing() {
         </section>
       </main>
 
-      <footer className="border-t border-white/5 py-10">
-        <div className="container mx-auto px-6 text-center text-slate-400 text-sm space-y-2">
-          <p>© 2026 Guardentra. All rights reserved.</p>
-          <p>
-            Support:{' '}
-            <a href={SUPPORT_MAILTO} className="text-slate-300 underline-offset-2 hover:text-white hover:underline">
-              {SUPPORT_EMAIL}
-            </a>
-          </p>
-        </div>
-      </footer>
+      <PublicFooter />
     </div>
   );
 }

@@ -41,6 +41,13 @@ test('A1 public pages have no serious accessibility violations', async ({ page }
   await expect(page).toHaveTitle(/Guardentra/);
   await expectAccessible(page, 'landing');
 
+  // Pricing is public: a signed-out visitor sees prices without being sent to sign in.
+  await page.goto('/pricing');
+  await expect(page.getByRole('heading', { level: 1, name: 'Published prices. No sales call.' })).toBeVisible();
+  await expect(page).toHaveTitle('Pricing | Guardentra');
+  await expect(page.getByText('$149')).toBeVisible();
+  await expectAccessible(page, 'public pricing');
+
   await page.goto('/login');
   await expect(page).toHaveTitle('Sign in | Guardentra');
   await expectAccessible(page, 'login');
