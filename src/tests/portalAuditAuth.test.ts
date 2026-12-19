@@ -52,8 +52,11 @@ vi.mock('firebase/app', () => ({
 
 vi.mock('firebase/auth', () => ({
   getAuth: vi.fn((app: { name?: string } | undefined) => fakeAuthFor(app?.name || '[DEFAULT]')),
-  setPersistence: vi.fn(() => Promise.resolve()),
+  initializeAuth: vi.fn((app: { name?: string } | undefined) => fakeAuthFor(app?.name || '[DEFAULT]')),
   browserLocalPersistence: 'browserLocalPersistence',
+  browserSessionPersistence: 'browserSessionPersistence',
+  indexedDBLocalPersistence: 'indexedDBLocalPersistence',
+  browserPopupRedirectResolver: undefined,
 }));
 
 import { emitAuditEvent, emitAuditBestEffort } from '../lib/auditClient';

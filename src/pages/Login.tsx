@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
@@ -9,6 +9,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Shield, Loader2, Mail, Lock, User, AlertCircle } from 'lucide-react';
 import { usePageTitle } from '../lib/pageTitle';
+import { warmGoogleSignIn } from '../lib/googleSignInWarmup';
 
 export function Login() {
   usePageTitle('Sign in');
@@ -21,6 +22,15 @@ export function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
   const isInIframe = window.self !== window.top;
+
+  // Phones and Safari only allow the Google popup when it opens straight from
+  // the tap, which needs Google's sign-in frame loaded beforehand. Load it in
+  // the background once the form is the thing on screen.
+  const showsSignInForm = !authLoading && !user;
+  useEffect(() => {
+    if (!showsSignInForm) return;
+    return warmGoogleSignIn({ whenIdle: true });
+  }, [showsSignInForm]);
 
   if (user && profileError && !profile) {
     return <ProfileLoadErrorPanel />;
@@ -280,6 +290,8 @@ export function Login() {
         <Button
           type="button"
           onClick={handleGoogleSignIn}
+          onPointerDown={() => warmGoogleSignIn()}
+          onFocus={() => warmGoogleSignIn()}
           disabled={isLoading}
           className="w-full bg-white text-black hover:bg-slate-200 h-11 text-base font-medium mb-6"
         >

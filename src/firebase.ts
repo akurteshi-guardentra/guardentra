@@ -1,9 +1,17 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, setPersistence, browserLocalPersistence, connectAuthEmulator } from 'firebase/auth';
+import {
+  initializeAuth,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  indexedDBLocalPersistence,
+  browserPopupRedirectResolver,
+  connectAuthEmulator,
+} from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import demoConfig from '../firebase-applet-config.json';
 import { resolveFirebaseClientConfig } from './lib/firebaseClientConfig';
+import { deferPopupResolver } from './lib/deferredPopupResolver';
 import { assertLocalEmulatorAllowed, LOCAL_EMULATOR_ENDPOINTS } from './lib/localEmulatorGuard';
 
 /**
@@ -22,7 +30,15 @@ const app = initializeApp(firebaseConfig);
 export const db = firebaseConfig.firestoreDatabaseId
   ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
   : getFirestore(app);
-export const auth = getAuth(app);
+// Same result as the old `getAuth` + `setPersistence(browserLocalPersistence)`:
+// the session lives in local storage (an existing session found in the other
+// stores is moved there), so nobody is signed out by this change. The resolver
+// is wrapped so start-up does not wait for Google's sign-in frame; the sign-in
+// screen loads that frame itself (see lib/deferredPopupResolver.ts).
+export const auth = initializeAuth(app, {
+  persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+  popupRedirectResolver: deferPopupResolver(browserPopupRedirectResolver),
+});
 export const storage = getStorage(app);
 
 if (
@@ -37,8 +53,3 @@ if (
   connectStorageEmulator(storage, LOCAL_EMULATOR_ENDPOINTS.storageHost, LOCAL_EMULATOR_ENDPOINTS.storagePort);
   console.info('Guardentra local synthetic emulators attached. Not staging or production.');
 }
-
-// Explicitly set persistence to local to handle iframe storage restrictions
-setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.error('Failed to set auth persistence:', err);
-});

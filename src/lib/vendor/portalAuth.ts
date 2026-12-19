@@ -1,5 +1,13 @@
 import { initializeApp, getApp, getApps, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
-import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  connectAuthEmulator,
+  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  type Auth,
+} from 'firebase/auth';
 import { connectFirestoreEmulator, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectStorageEmulator, getStorage, type FirebaseStorage } from 'firebase/storage';
 import demoConfig from '../../../firebase-applet-config.json';
@@ -35,6 +43,25 @@ let portalDbInstance: Firestore | null = null;
 let portalStorageInstance: FirebaseStorage | null = null;
 let portalEmulatorsConnected = false;
 
+/**
+ * Vendors sign in with a one-time portal token, never a Google popup, so the
+ * portal's auth is created without the popup resolver: phones and Safari then
+ * skip loading Google's sign-in frame on every portal visit. Session storage
+ * order is the SDK default, so an open portal session carries over.
+ */
+function portalAuthFor(app: FirebaseApp): Auth {
+  if (portalAuthInstance) return portalAuthInstance;
+  try {
+    portalAuthInstance = initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+    });
+  } catch {
+    // Already created for this app (hot reload): reuse it.
+    portalAuthInstance = getAuth(app);
+  }
+  return portalAuthInstance;
+}
+
 function connectPortalEmulators(app: FirebaseApp): void {
   if (portalEmulatorsConnected) return;
   const config = resolveConfig();
@@ -44,7 +71,7 @@ function connectPortalEmulators(app: FirebaseApp): void {
     projectId: String(config.projectId || ''),
   });
   if (!allowed) return;
-  connectAuthEmulator(getAuth(app), LOCAL_EMULATOR_ENDPOINTS.authUrl, { disableWarnings: true });
+  connectAuthEmulator(portalAuthFor(app), LOCAL_EMULATOR_ENDPOINTS.authUrl, { disableWarnings: true });
   connectFirestoreEmulator(
     getFirestore(app),
     LOCAL_EMULATOR_ENDPOINTS.firestoreHost,
@@ -61,10 +88,7 @@ function connectPortalEmulators(app: FirebaseApp): void {
 export function getPortalAuth(): Auth {
   const app = getPortalApp();
   connectPortalEmulators(app);
-  if (!portalAuthInstance) {
-    portalAuthInstance = getAuth(app);
-  }
-  return portalAuthInstance;
+  return portalAuthFor(app);
 }
 
 /** Firestore bound to the portal app, never the reviewer's default app. */

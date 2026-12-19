@@ -15,6 +15,12 @@ vi.mock('firebase/auth', () => ({
   getAuth: vi.fn(() => ({
     currentUser: { uid: 'test-user', email: 'test@example.com' },
   })),
+  initializeAuth: vi.fn(() => ({
+    currentUser: { uid: 'test-user', email: 'test@example.com' },
+  })),
+  indexedDBLocalPersistence: 'indexedDBLocalPersistence',
+  browserSessionPersistence: 'browserSessionPersistence',
+  browserPopupRedirectResolver: undefined,
   onAuthStateChanged: vi.fn((auth, cb) => {
     cb({ uid: 'test-user', email: 'test@example.com' });
     return vi.fn();
