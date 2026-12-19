@@ -18,13 +18,13 @@ export function VendorsPageHeader({
 }) {
   return (
     <PageShell
-      eyebrow="FastTrack · Add vendor"
+      eyebrow="Step 1 of 6 · Add vendor"
       title="Vendors"
       showFastTrack
       fastTrackStage="vendors"
       description={
         <>
-          Register third parties, then triage and send assessments along the FastTrack spine.
+          Add the companies you work with, then triage their risk and send them a security assessment.
           {dataMode === 'local' ? (
             <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
               Local store

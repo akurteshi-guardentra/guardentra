@@ -20,7 +20,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     name: 'Starter',
     vendorCap: 25,
     seatCap: 3,
-    description: 'The vendor TPRM spine for teams getting off spreadsheets.',
+    description: 'Vendor risk reviews for teams moving off spreadsheets.',
   },
   growth: {
     id: 'growth',

@@ -40,7 +40,7 @@ const LIVE = [
     name: 'Pricing',
     path: '/pricing',
     icon: CreditCard,
-    desc: 'Starter, Growth, and Gov plans for the vendor TPRM spine.',
+    desc: 'Starter, Growth, and Gov plans.',
   },
 ];
 
@@ -57,8 +57,8 @@ export function Documentation() {
           Product guide
         </h1>
         <p className="text-slate-400 text-lg max-w-2xl mx-auto">
-          Guardentra&apos;s live product is the vendor TPRM spine: vendors → assessments → portal →
-          Audit Lab. Frozen modules (Risks, Policies, Trust Vault, etc.) stay behind Coming later.
+          How to add vendors, send security assessments, review the answers, and check your audit
+          readiness.
         </p>
         <Link
           to="/vendors"

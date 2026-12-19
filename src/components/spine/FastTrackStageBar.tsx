@@ -62,7 +62,7 @@ export function FastTrackStageBar({
 
   return (
     <nav
-      aria-label="FastTrack stages"
+      aria-label="Vendor review steps"
       className="overflow-x-auto rounded-xl border border-white/8 bg-slate-950/60 px-2 py-2"
     >
       <ol className="flex min-w-max items-center gap-1">

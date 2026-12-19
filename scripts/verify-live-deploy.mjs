@@ -20,12 +20,12 @@ const BASE = (baseIdx >= 0 ? args[baseIdx + 1] : null) || process.env.GUARDENTRA
  * Spine pages are eager inside AppAuthenticated (triage blank-page fix).
  * Dialogs may still be separate lazy chunks.
  * Markers must match current src copy — "Vendor Register" / "Assessment Tracker"
- * were retired when FastTrack page chrome landed.
+ * were retired when the step bar landed; the "FastTrack ·" eyebrows became "Step N of 6 ·".
  */
 const MARKERS = {
   authInline: [
-    'FastTrack · Add vendor',
-    'FastTrack · Review & decide',
+    'Step 1 of 6 · Add vendor',
+    'Step 5 of 6 · Review & decide',
     'Risk triage',
     'Vendor not found in this organization',
     'Opening review',

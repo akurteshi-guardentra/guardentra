@@ -161,12 +161,12 @@ export function FastTrackTriage() {
 
   return (
     <PageShell
-      eyebrow="FastTrack · Triage"
+      eyebrow="Step 2 of 6 · Triage"
       title="Risk triage"
       showFastTrack
       fastTrackStage="triage"
       fastTrackVendorId={vendorId || undefined}
-      description="Answer five relationship questions so Guardentra can recommend Lite, Standard, or Enhanced scope (depth caps 20 / 50 / 100)."
+      description="Answer five questions about this vendor relationship. GuardEntra then recommends a Lite, Standard, or Enhanced assessment (up to 20, 50, or 100 questions)."
       className="max-w-4xl"
     >
       <div className="flex items-center gap-3">

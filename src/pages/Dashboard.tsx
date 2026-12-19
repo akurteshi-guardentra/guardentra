@@ -160,7 +160,7 @@ export function Dashboard() {
             {dashboardGreeting(firstName, user?.metadata)}
           </h1>
           <p className="mt-1 text-slate-400">
-            Vendor register, structured assessments, and Audit Lab — the Guardentra TPRM spine.
+            Your vendors, their security assessments, and your audit readiness in one place.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

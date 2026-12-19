@@ -17,7 +17,7 @@ export function AssessmentsPageHeader({
 }) {
   return (
     <PageShell
-      eyebrow={fastTrackStage === 'monitor' ? 'FastTrack · Monitor' : 'FastTrack · Review & decide'}
+      eyebrow={fastTrackStage === 'monitor' ? 'Step 6 of 6 · Monitor' : 'Step 5 of 6 · Review & decide'}
       title="Assessments"
       showFastTrack
       fastTrackStage={fastTrackStage}

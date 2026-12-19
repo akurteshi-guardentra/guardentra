@@ -36,7 +36,7 @@ function buildLocalRiskNarrative(input: {
     `${input.name} (${input.category || 'uncategorized'}) is treated as ${input.impactLevel} business impact ` +
     `with ${score}. ` +
     `The combined vendor rating is currently ${rating}; questionnaire status is ${status}. ` +
-    `Next step: complete FastTrack triage and the security assessment, then re-check this rating before onboarding or renewal.`
+    `Next step: complete risk triage and the security assessment, then re-check this rating before onboarding or renewal.`
   );
 }
 
@@ -538,7 +538,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
           className="border-white/10"
           onClick={() => navigate(`/assessments/triage?vendorId=${vendor.id}`)}
         >
-          Continue to FastTrack triage
+          Continue to risk triage
         </Button>
       </div>
     </PageShell>

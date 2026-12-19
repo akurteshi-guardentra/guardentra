@@ -116,7 +116,7 @@ function AssessmentEmptyState({
         <p className="mb-4 text-sm text-slate-400">
           {hasAnyAssessments
             ? 'No assessments match this filter.'
-            : 'No assessments yet. Start with FastTrack triage to pick scope, then send the questionnaire.'}
+            : 'No assessments yet. Start with risk triage to pick the scope, then send the questionnaire.'}
         </p>
         <Button className="bg-primary text-white hover:bg-primary/90" onClick={onCreateNew}>
           <Plus className="mr-2 h-4 w-4" />

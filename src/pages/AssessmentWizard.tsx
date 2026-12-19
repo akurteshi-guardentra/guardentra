@@ -428,7 +428,7 @@ export function AssessmentWizard() {
 
   return (
     <PageShell
-      eyebrow="FastTrack · Build & send"
+      eyebrow="Step 3 of 6 · Build & send"
       title="New assessment"
       showFastTrack
       fastTrackStage="wizard"
@@ -536,7 +536,7 @@ export function AssessmentWizard() {
                       <p className="text-sm text-slate-400">{selected.category || 'Uncategorized'}</p>
                       {activeTier && (
                         <p className="mt-2 text-xs text-emerald-300/90">
-                          FastTrack <span className="font-semibold">{activeTier}</span> scope
+                          Recommended <span className="font-semibold">{activeTier}</span> scope
                           (max {activeTier === 'Lite' ? 20 : activeTier === 'Standard' ? 50 : 100}{' '}
                           unique questions)
                           {' · '}

@@ -1,87 +1,79 @@
 import React from 'react';
-import { 
-  Shield, 
-  Search, 
-  FileText, 
-  Scale, 
-  Activity, 
-  BarChart4, 
-  Zap, 
-  CalendarDays,
-  Target,
-  Users,
-  AlertTriangle,
-  Sparkles,
-  Command,
-  LayoutDashboard,
-  BookOpen
+import {
+  Shield,
+  Building2,
+  ListChecks,
+  ClipboardCheck,
+  Send,
+  Gavel,
+  Scale,
+  Settings as SettingsIcon,
+  LifeBuoy,
+  type LucideIcon,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from './ui/button';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 
 interface GuideStep {
-  icon: any;
+  icon: LucideIcon;
   title: string;
   description: string;
-  category: 'Strategic' | 'Operational' | 'Testing';
+  /** Where in the product this happens. */
+  where: string;
 }
 
+// Only what a customer can use today. Hidden modules are not described here.
 const steps: GuideStep[] = [
   {
-    icon: LayoutDashboard,
-    title: "The Command Center",
-    description: "Your AI-powered cockpit. On every login, Guardentra AI aggregates risks, incidents, and audit scores into a 30-second strategic briefing.",
-    category: "Strategic"
+    icon: Building2,
+    title: '1. Add your vendors',
+    description:
+      'List the companies you work with, one at a time or with a bulk import. Record who owns the relationship and how critical the vendor is.',
+    where: 'Vendors',
   },
   {
-    icon: Target,
-    title: "Risk Management",
-    description: "Map your threat landscape. Log risks with severity levels and use AI-estimated 'Value at Risk' (VaR) for budget prioritization.",
-    category: "Operational"
+    icon: ListChecks,
+    title: '2. Triage the risk',
+    description:
+      'Answer five questions about the relationship. GuardEntra recommends how deep the assessment should be: Lite, Standard, or Enhanced.',
+    where: 'Vendors',
   },
   {
-    icon: FileText,
-    title: "Digital Draftsman",
-    description: "Draft policy starting points from recorded risks. This helper does not map to publisher control catalogs and is not a compliance determination.",
-    category: "Strategic"
+    icon: ClipboardCheck,
+    title: '3. Build the assessment',
+    description:
+      'Pick one or more assessment packs. Duplicate questions across packs are removed, and you preview the questionnaire before it goes out.',
+    where: 'Assessments',
+  },
+  {
+    icon: Send,
+    title: '4. The vendor answers',
+    description:
+      'Your vendor gets a private link to a questionnaire page. They do not need a GuardEntra account, and you can follow their progress.',
+    where: 'Assessments',
+  },
+  {
+    icon: Gavel,
+    title: '5. Review and decide',
+    description:
+      'Read the answers, note exceptions, and record your decision: approve, approve with conditions, ask for remediation, or reject.',
+    where: 'Assessments',
   },
   {
     icon: Scale,
-    title: "Audit Lab",
-    description: "Simulate an external audit. Upload your findings and let AI analyze your 'Red Flags' and readiness score before the actual auditor arrives.",
-    category: "Testing"
+    title: '6. Check audit readiness',
+    description:
+      'Audit Lab summarizes how ready you are for an audit, based on your vendor assessments, and lists what to fix first.',
+    where: 'Audit Lab',
   },
   {
-    icon: CalendarDays,
-    title: "GRC Calendar",
-    description: "Visual timeline for compliance milestones. Schedule reviews, policy deadlines, and training slots in a centralized typographic grid.",
-    category: "Operational"
+    icon: SettingsIcon,
+    title: 'Team and settings',
+    description:
+      'Invite teammates, set your company name and logo for vendor questionnaires, and export your audit trail.',
+    where: 'Settings',
   },
-  {
-    icon: Zap,
-    title: "Cloud Connectors",
-    description: "Connect GitHub, AWS, or Okta. Guardentra performs background telemetry scans to identify automated control failures.",
-    category: "Operational"
-  },
-  {
-    icon: BarChart4,
-    title: "Executive Reports",
-    description: "Synthesize board-ready briefings. AI combines all platform data into a high-level summary of organization safety and strategic outlook.",
-    category: "Strategic"
-  },
-  {
-    icon: Activity,
-    title: "Platform Health",
-    description: "Verify the integrity of your GRC engine. Run the ISTQB-compliant regression suite to ensure tenant isolation.",
-    category: "Testing"
-  },
-  {
-    icon: BookOpen,
-    title: "The Master Plan",
-    description: "Access the detailed Feature Deployment Plan in the Documentation tab to see how every module works under the hood.",
-    category: "Strategic"
-  }
 ];
 
 export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) {
@@ -100,97 +92,52 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
             initial={{ scale: 0.9, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.9, opacity: 0, y: 20 }}
-            className="relative w-full max-w-5xl bg-slate-900 border border-white/10 rounded-3xl overflow-hidden shadow-2xl flex flex-col md:flex-row h-[85vh] max-h-[800px]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Quick guide"
+            className="relative flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-900 shadow-2xl md:flex-row"
           >
-            {/* Sidebar Navigation inside Guide */}
-            <div className="w-full md:w-80 bg-black/20 p-8 border-r border-white/5 space-y-8">
+            <div className="w-full shrink-0 space-y-6 border-b border-white/5 bg-black/20 p-6 md:w-72 md:border-b-0 md:border-r md:p-8">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-primary/20 rounded-xl border border-primary/30">
+                <div className="rounded-xl border border-primary/30 bg-primary/20 p-2.5">
                   <Shield className="h-6 w-6 text-primary-text" />
                 </div>
-                <h2 className="text-xl font-bold text-white font-display">User Manual</h2>
+                <h2 className="font-display text-xl font-bold text-white">Quick guide</h2>
               </div>
-              
-              <div className="space-y-6">
-                <div className="space-y-2">
-                  <h3 className="text-[10px] uppercase tracking-[0.2em] font-bold text-slate-500 mb-3">Core Pillars</h3>
-                  <div className="flex items-center gap-3 text-sm text-slate-400 group">
-                    <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                    Strategic Governance
-                  </div>
-                  <div className="flex items-center gap-3 text-sm text-slate-400">
-                    <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    Operational Control
-                  </div>
-                  <div className="flex items-center gap-3 text-sm text-slate-400">
-                    <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                    Assurance & Testing
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-xl bg-white/[0.03] border border-white/5">
-                  <div className="flex items-center gap-2 text-primary-text font-mono text-[10px] uppercase font-bold mb-2">
-                    <Command className="h-3 w-3" /> UX Tip
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed italic">
-                    "Use the Sidebar or 'Command Center' for quick access. AI features are marked with Sparkles."
-                  </p>
-                </div>
-              </div>
-
-              <Button onClick={onClose} className="w-full mt-auto bg-white/5 hover:bg-white/10 text-white border border-white/10">
-                Close Manual
+              <p className="text-sm leading-relaxed text-slate-400">
+                GuardEntra takes each vendor through six steps, from adding them to recording your decision. The
+                step bar at the top of Vendors and Assessments shows where you are.
+              </p>
+              <Button onClick={onClose} className="w-full border border-white/10 bg-white/5 text-white hover:bg-white/10">
+                Close guide
               </Button>
             </div>
 
-            {/* Steps Content */}
-            <div className="flex-1 overflow-y-auto p-8 md:p-12 space-y-12 bg-black/40 custom-scrollbar">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-8">
-                {steps.map((step, idx) => (
-                   <motion.div 
-                    key={idx}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: idx * 0.05 }}
-                    className="space-y-4 group"
-                   >
-                     <div className="flex items-center gap-3">
-                        <div className={cn(
-                          "p-2.5 rounded-xl border transition-all duration-300",
-                          step.category === 'Strategic' ? "bg-blue-500/10 border-blue-500/20 text-blue-400" :
-                          step.category === 'Operational' ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" :
-                          "bg-amber-500/10 border-amber-500/20 text-amber-400"
-                        )}>
-                          <step.icon className="h-5 w-5" />
-                        </div>
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-600">{step.category}</span>
-                     </div>
-                     <h4 className="text-lg font-bold text-white group-hover:text-primary-text transition-colors">{step.title}</h4>
-                     <p className="text-sm text-slate-400 leading-relaxed pr-4">
-                        {step.description}
-                     </p>
-                   </motion.div>
+            <div className="custom-scrollbar flex-1 space-y-8 overflow-y-auto bg-black/40 p-6 md:p-10">
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                {steps.map((step) => (
+                  <div key={step.title} className="space-y-2">
+                    <div className="flex items-center gap-3">
+                      <div className="rounded-xl border border-primary/20 bg-primary/10 p-2.5 text-primary-text">
+                        <step.icon className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">{step.where}</span>
+                    </div>
+                    <h3 className="text-base font-bold text-white">{step.title}</h3>
+                    <p className="text-sm leading-relaxed text-slate-400">{step.description}</p>
+                  </div>
                 ))}
               </div>
 
-              <div className="pt-8 border-t border-white/5">
-                <div className="flex items-center gap-4 p-6 rounded-2xl bg-gradient-to-r from-primary/10 to-transparent border border-primary/20">
-                  <div className="p-3 bg-primary rounded-full">
-                    <Sparkles className="h-6 w-6 text-white" />
-                  </div>
-                  <div>
-                    <h5 className="font-bold text-white italic">"Welcome to the Future of Governance"</h5>
-                    <p className="text-sm text-slate-400">
-                      Start by creating your first Risk or Incident to see the AI Command Center in action. Need help?{' '}
-                      <a
-                        href={SUPPORT_MAILTO}
-                        className="text-primary-text underline-offset-2 hover:underline"
-                      >
-                        {SUPPORT_EMAIL}
-                      </a>
-                    </p>
-                  </div>
-                </div>
+              <div className="flex items-center gap-4 rounded-2xl border border-primary/20 bg-primary/10 p-5">
+                <LifeBuoy className="h-6 w-6 shrink-0 text-primary-text" aria-hidden="true" />
+                <p className="text-sm text-slate-300">
+                  Need help? Email{' '}
+                  <a href={SUPPORT_MAILTO} className="text-primary-text underline-offset-2 hover:underline">
+                    {SUPPORT_EMAIL}
+                  </a>
+                  .
+                </p>
               </div>
             </div>
           </motion.div>
@@ -198,8 +145,4 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
       )}
     </AnimatePresence>
   );
-}
-
-function cn(...classes: string[]) {
-  return classes.filter(Boolean).join(' ');
 }

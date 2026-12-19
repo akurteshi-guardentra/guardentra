@@ -329,7 +329,7 @@ export function VendorTable({
                               onNavigate(`/assessments/triage?vendorId=${v.id}`);
                             }}
                           >
-                            Start FastTrack
+                            Start triage
                           </button>
                           <button
                             type="button"
