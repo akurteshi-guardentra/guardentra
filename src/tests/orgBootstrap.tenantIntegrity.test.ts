@@ -37,6 +37,7 @@ import {
   __resetBootstrapStateForTests,
   bootstrapUserProfile,
   claimInviteSeat,
+  InviteEmailUnverifiedError,
   InviteLookupUnavailableError,
   resolveBootstrapJoinRole,
 } from '../lib/orgBootstrap';
@@ -149,6 +150,41 @@ describe('bootstrapUserProfile tenant authority', () => {
     expect(profileWrite?.[1]).not.toHaveProperty('seatCountApplied');
     expect(profileWrite?.[1].organizationId).not.toBe('attacker-chosen-org');
     expect(runTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it('an unverified invitee gets a verify-to-join error and nothing is written', async () => {
+    getDocsMock.mockResolvedValue(inviteSnap({ organizationId: 'org-invited', role: 'member' }, 'inv_unv'));
+
+    await expect(
+      bootstrapUserProfile('uid-unverified', {
+        email: 'join@example.com',
+        displayName: 'Joiner',
+        emailVerified: false,
+      }),
+    ).rejects.toBeInstanceOf(InviteEmailUnverifiedError);
+    expect(batchSet).not.toHaveBeenCalled();
+    expect(batchCommit).not.toHaveBeenCalled();
+  });
+
+  it('an unverified founder (no invite) still gets a new organization', async () => {
+    getDocsMock.mockResolvedValue({ empty: true, docs: [] });
+    await bootstrapUserProfile('uid-founder-unverified', {
+      email: 'founder@example.com',
+      displayName: 'Founder',
+      emailVerified: false,
+    });
+    expect(batchCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a verified invitee joins as before', async () => {
+    getDocsMock.mockResolvedValue(inviteSnap({ organizationId: 'org-invited', role: 'member' }, 'inv_ver'));
+    await bootstrapUserProfile('uid-verified', {
+      email: 'join@example.com',
+      displayName: 'Joiner',
+      emailVerified: true,
+    });
+    const profileWrite = batchSet.mock.calls.find((c) => String(c[0]?.path || '').includes('users/'));
+    expect(profileWrite?.[1]).toMatchObject({ organizationId: 'org-invited', inviteId: 'inv_ver' });
   });
 
   it('invite path binds organizationId and role from the invite and records inviteId', async () => {
