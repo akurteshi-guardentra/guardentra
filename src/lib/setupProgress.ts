@@ -87,10 +87,12 @@ export function deriveSetupChecklist(input: SetupProgressInput): SetupChecklistI
     },
     {
       id: 'firstAssessment',
-      label: 'Create your first assessment',
+      label: 'Send your first assessment',
       done: assessmentDone,
       visible: true,
       href: '/assessments/new',
+      // Once a vendor exists, sending the first assessment is the next step.
+      primary: vendorDone && !assessmentDone,
     },
     {
       id: 'inviteTeammate',

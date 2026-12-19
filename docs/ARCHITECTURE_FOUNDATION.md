@@ -161,6 +161,8 @@ Spine-aligned surfaces today: Assessment Wizard + Vendor Portal (answers + evide
 | **Guardentra Growth** | $399 | $3,990/yr | Up to **150 vendors**, **10 seats**, multi-framework packs, bulk CSV, priority email support; optional AI review assists (metered soft cap, see below) |
 | **Guardentra Gov** | Custom (sales) | Custom | Higher/ unlimited vendors, SSO/SAML, dedicated staging, BAA/DPA process, frozen modules as negotiated add-ons (Compliance, Policies, Gov Intel, Trust Vault) |
 
+**Free plan (Dec 2026, issue #336; limits only, no payment):** a workspace signs up as a Starter-shaped org document (the only shape `firestore.rules` allows) and is on **Free** until a paid subscription is active: **5 vendors**, 3 seats, every assessment pack, PDF vendor report. The limit is computed, not stored: `effectiveVendorEntitlement` in `server/lib/plans.ts` (mirrored in `src/lib/plans.ts` for display) lowers the vendor cap when the plan is Starter, `subscriptionStatus` is not `active` / `trialing` / `past_due`, and the org document's Firestore create time is on or after `FREE_PLAN_STARTS_AT`. Older workspaces keep their stored caps. Seats still follow `seatCap` on the org document (rules-enforced). To lift one workspace before Stripe is live, an operator sets its `subscriptionStatus` or `planId` with the Admin SDK; clients cannot write those fields.
+
 Map freeze → packaging:
 
 - **Included in Starter+:** dashboard, vendors, assessments, portal, audit readiness, docs, settings (feature flags already on).

@@ -1,0 +1,268 @@
+// @vitest-environment node
+import { inflateSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
+import {
+  REPORT_DRAFT_NOTICE,
+  REPORT_SCOPE_NOTE,
+  UNANSWERED_LABEL,
+  buildVendorReportModel,
+  buildVendorReportPdf,
+  toPdfSafeText,
+  vendorReportFileName,
+  wrapText,
+  type ReportBlock,
+  type VendorReportPdfInput,
+} from '../lib/vendor/vendorReportPdf';
+import { ANSWERS_ONLY_PACKET_LABEL, NO_DECISION_RECORDED_LABEL } from '../lib/vendor/reportExport';
+import { UNSUPPORTED_AUTHORITY_CLAIM_RE } from '../lib/vendor/safePackWording';
+
+const base: VendorReportPdfInput = {
+  vendorName: 'Acme Cloud',
+  assessmentId: 'assess_1',
+  frameworksLabel: 'SOC 2, NIST CSF 2.0',
+  outcome: null,
+  exceptions: [{ question: 'Do you enforce MFA?', reason: 'Answered No', answer: 'No' }],
+  answers: [
+    { category: 'Access Control', question: 'Do you enforce MFA?', answer: 'No', evidenceCount: 0 },
+    {
+      category: 'Access Control',
+      question: 'Do you review access quarterly?',
+      answer: 'Yes',
+      comment: 'Reviewed each quarter by IT.',
+      evidenceCount: 2,
+    },
+    { category: 'Data Protection', question: 'Is data encrypted at rest?', answer: ['AES-256', 'KMS'] },
+    { category: 'Data Protection', question: 'Do you run DLP?', answer: '' },
+  ],
+  generatedAt: '2026-12-21T10:30:00.000Z',
+};
+
+const decided: VendorReportPdfInput = {
+  ...base,
+  outcome: 'conditional',
+  decidedBy: 'Dana Reviewer',
+  decidedAt: '2026-12-21T09:00:00.000Z',
+  decisionNotes: 'MFA must be enforced within 30 days.',
+  residualRiskLevel: 'Medium',
+  remediationOwner: 'Vendor CISO',
+  remediationDueAt: '2027-01-20T00:00:00.000Z',
+  nextReviewAt: '2027-12-21T00:00:00.000Z',
+  reviewCadence: 'semi_annual',
+};
+
+function allText(blocks: ReportBlock[]): string {
+  return blocks
+    .map((b) => {
+      if (b.kind === 'title') return `${b.text} ${b.subtitle}`;
+      if (b.kind === 'facts') return b.rows.map((r) => r.join(': ')).join('\n');
+      if (b.kind === 'table') return [...b.columns.map((c) => c.label), ...b.rows.flat(), b.empty].join('\n');
+      return b.text;
+    })
+    .join('\n');
+}
+
+function facts(blocks: ReportBlock[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const b of blocks) if (b.kind === 'facts') for (const [k, v] of b.rows) out[k] = v;
+  return out;
+}
+
+/** Text drawn in the PDF: pdf-lib writes hex strings inside deflated streams. */
+function pdfText(bytes: Uint8Array): string {
+  const buf = Buffer.from(bytes);
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const start = buf.indexOf('stream\n', from);
+    if (start < 0) break;
+    const end = buf.indexOf('endstream', start);
+    if (end < 0) break;
+    try {
+      const inflated = inflateSync(buf.subarray(start + 7, end)).toString('latin1');
+      for (const m of inflated.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) {
+        out += `${Buffer.from(m[1], 'hex').toString('latin1')}\n`;
+      }
+    } catch {
+      // not a deflated content stream
+    }
+    from = end + 9;
+  }
+  return out;
+}
+
+describe('vendor report content rules', () => {
+  it('without a recorded decision the report is a DRAFT and shows no decision fields', () => {
+    const blocks = buildVendorReportModel({
+      ...base,
+      // An unsaved form selection must never leak in through these fields.
+      decidedBy: 'Dana Reviewer',
+      decidedAt: '2026-12-21T09:00:00.000Z',
+      residualRiskLevel: 'Low',
+      decisionNotes: 'Looks fine',
+      approvalBasis: 'answers_only',
+    });
+    const text = allText(blocks);
+    expect(blocks[0]).toMatchObject({ kind: 'title', text: 'Vendor assessment report (DRAFT)' });
+    expect(blocks[1]).toEqual({ kind: 'notice', tone: 'draft', text: REPORT_DRAFT_NOTICE });
+    expect(facts(blocks).Outcome).toBe(NO_DECISION_RECORDED_LABEL);
+    for (const leaked of ['Dana Reviewer', 'Decided by', 'Residual risk', 'Looks fine', 'Approval basis']) {
+      expect(text).not.toContain(leaked);
+    }
+  });
+
+  it('treats a blank outcome as no decision', () => {
+    expect(buildVendorReportModel({ ...decided, outcome: '   ' })[0]).toMatchObject({
+      text: 'Vendor assessment report (DRAFT)',
+    });
+  });
+
+  it('a recorded decision prints the decision, rationale and dates', () => {
+    const blocks = buildVendorReportModel(decided);
+    const f = facts(blocks);
+    expect(blocks[0]).toMatchObject({ text: 'Vendor assessment report' });
+    expect(blocks.some((b) => b.kind === 'notice' && b.tone === 'draft')).toBe(false);
+    expect(f.Outcome).toBe('Approved with conditions');
+    expect(f['Decided by']).toBe('Dana Reviewer');
+    expect(f['Decided at']).toBe('Dec 21, 2026, 09:00 UTC');
+    expect(f['Residual risk']).toBe('Medium');
+    expect(f['Remediation due']).toBe('Jan 20, 2027');
+    expect(f['Next review']).toBe('Dec 21, 2027 (cadence: semi annual)');
+    expect(allText(blocks)).toContain('MFA must be enforced within 30 days.');
+  });
+
+  it('labels an answers-only approval, and only an approval', () => {
+    const approved = buildVendorReportModel({ ...decided, outcome: 'approved', approvalBasis: 'answers_only' });
+    expect(facts(approved)['Approval basis']).toBe(ANSWERS_ONLY_PACKET_LABEL);
+    const rejected = buildVendorReportModel({ ...decided, outcome: 'rejected', approvalBasis: 'answers_only' });
+    expect(facts(rejected)['Approval basis']).toBeUndefined();
+  });
+
+  it('counts answered questions and marks unanswered ones', () => {
+    const blocks = buildVendorReportModel(base);
+    expect(facts(blocks)['Questions answered']).toBe('3 of 4');
+    expect(facts(blocks)['Open exceptions']).toBe('1');
+    const text = allText(blocks);
+    expect(text).toContain(UNANSWERED_LABEL);
+    expect(text).toContain('AES-256, KMS');
+    expect(text).toContain('Comment: Reviewed each quarter by IT.');
+    expect(text).toContain('2 files');
+  });
+
+  it('groups answers by category in first-seen order', () => {
+    const headings = buildVendorReportModel(base)
+      .filter((b) => b.kind === 'heading')
+      .map((b) => (b as { text: string }).text);
+    expect(headings).toEqual([
+      'Summary',
+      'Exceptions (1)',
+      'Vendor answers (4)',
+      'Access Control',
+      'Data Protection',
+    ]);
+  });
+
+  it('always ends with the scope note and makes no authority claim', () => {
+    for (const input of [base, decided]) {
+      const blocks = buildVendorReportModel(input);
+      expect(blocks[blocks.length - 1]).toEqual({ kind: 'notice', tone: 'info', text: REPORT_SCOPE_NOTE });
+      const own = allText(buildVendorReportModel({ ...input, answers: [], exceptions: [] }));
+      expect(own).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
+    }
+  });
+
+  it('handles an assessment with no questions and no exceptions', () => {
+    const text = allText(buildVendorReportModel({ ...base, answers: [], exceptions: [] }));
+    expect(text).toContain('No exceptions flagged.');
+    expect(text).toContain('This assessment has no questions on record.');
+  });
+});
+
+describe('vendor report text helpers', () => {
+  it('replaces characters the built-in fonts cannot draw', () => {
+    const ascii = (cp: number) => cp >= 32 && cp < 127;
+    expect(toPdfSafeText('“Acme” — 北京\tok…', ascii)).toBe('"Acme" - ?? ok...');
+    expect(toPdfSafeText('a\r\nb', ascii)).toBe('a\nb');
+  });
+
+  it('wraps by width and splits words that are too long', () => {
+    const measure = (s: string) => s.length;
+    expect(wrapText('one two three four', 9, measure)).toEqual(['one two', 'three', 'four']);
+    expect(wrapText('abcdefghij kl', 4, measure)).toEqual(['abcd', 'efgh', 'ij', 'kl']);
+    expect(wrapText('a\n\nb', 10, measure)).toEqual(['a', '', 'b']);
+    for (const line of wrapText('x'.repeat(95) + ' yy ' + 'z'.repeat(41), 10, measure)) {
+      expect(line.length).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it('builds a safe file name', () => {
+    expect(vendorReportFileName('Acme Cloud, Inc.', '2026-12-21T10:30:00.000Z')).toBe(
+      'guardentra-vendor-report-acme-cloud-inc-2026-12-21.pdf',
+    );
+    expect(vendorReportFileName('../../etc/passwd', '2026-12-21T00:00:00.000Z')).toBe(
+      'guardentra-vendor-report-etc-passwd-2026-12-21.pdf',
+    );
+    expect(vendorReportFileName('北京', '2026-12-21T00:00:00.000Z')).toBe(
+      'guardentra-vendor-report-vendor-2026-12-21.pdf',
+    );
+  });
+});
+
+describe('vendor report PDF file', () => {
+  it('produces a valid PDF with the report text', async () => {
+    const bytes = await buildVendorReportPdf(decided);
+    expect(Buffer.from(bytes.subarray(0, 5)).toString('latin1')).toBe('%PDF-');
+    const doc = await PDFDocument.load(bytes);
+    const pages = doc.getPageCount();
+    expect(pages).toBeGreaterThanOrEqual(1);
+    expect(pages).toBeLessThanOrEqual(2);
+    expect(doc.getTitle()).toBe('Vendor assessment report - Acme Cloud');
+    const text = pdfText(bytes);
+    expect(text).toContain('Vendor assessment report');
+    expect(text).toContain('Approved with conditions');
+    expect(text).toContain('Dana Reviewer');
+    expect(text).toContain(`Page 1 of ${pages}`);
+    expect(text).toContain('Do you run DLP?');
+    expect(text).not.toContain('DRAFT');
+  });
+
+  it('marks every page of an undecided report as DRAFT', async () => {
+    const answers = Array.from({ length: 140 }, (_, i) => ({
+      category: i % 2 ? 'Access Control' : 'Data Protection',
+      question: `Question ${i + 1}: describe how the control operates in production, including owners and review frequency.`,
+      answer: i % 7 === 0 ? '' : 'Yes',
+      comment: i % 5 === 0 ? 'See the attached policy for details and the latest review notes.' : undefined,
+      evidenceCount: i % 3,
+    }));
+    const bytes = await buildVendorReportPdf({ ...base, answers });
+    const doc = await PDFDocument.load(bytes);
+    const pages = doc.getPageCount();
+    expect(pages).toBeGreaterThan(3);
+    const text = pdfText(bytes);
+    expect(text).toContain('Question 140:');
+    expect(text.match(/Guardentra vendor assessment report \(DRAFT\)/g)?.length).toBe(pages);
+    expect(text).toContain(`Page ${pages} of ${pages}`);
+    for (const page of doc.getPages()) {
+      expect(page.getSize()).toEqual({ width: 612, height: 792 });
+    }
+  });
+
+  it('survives hostile and non-Latin input', async () => {
+    const bytes = await buildVendorReportPdf({
+      ...base,
+      vendorName: '北京 <script>alert(1)</script> 🚀 ' + 'W'.repeat(400),
+      decisionNotes: 'x',
+      answers: [
+        {
+          category: 'Ünïcödé',
+          question: 'A'.repeat(3000),
+          answer: 'Zażółć gęślą jaźń\n\n\nline',
+          comment: 'word '.repeat(4000),
+        },
+      ],
+      exceptions: [{ question: '', reason: '', answer: undefined }],
+    });
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getPageCount()).toBeGreaterThan(1);
+  });
+});

@@ -106,6 +106,8 @@ export type AssessmentReviewPanelProps = {
   onArchiveEmpty: () => void;
   onDecide: (outcome: DecisionOutcome) => void;
   onDownloadDecisionPacket?: () => void;
+  /** Saves the full assessment report (answers, exceptions, decision) as a PDF file. */
+  onDownloadVendorReport?: () => void;
   /** Display name for who recorded the decision; falls back to the stored value. */
   decidedByLabel?: string;
   /** Private reviewer fields are incomplete until the overlay listen is ready. */
@@ -147,6 +149,7 @@ export function AssessmentReviewPanel({
   onArchiveEmpty,
   onDecide,
   onDownloadDecisionPacket,
+  onDownloadVendorReport,
   decidedByLabel,
   reviewerFields = 'ready',
 }: AssessmentReviewPanelProps) {
@@ -496,6 +499,7 @@ export function AssessmentReviewPanel({
                   assessment={reviewAssessment}
                   onDecide={onDecide}
                   onDownloadDecisionPacket={onDownloadDecisionPacket}
+                  onDownloadVendorReport={onDownloadVendorReport}
                   decidedByLabel={decidedByLabel}
                   reviewerFields={reviewerFields}
                   approvalNotice={approvalNotice}
@@ -525,11 +529,13 @@ function formatDecisionDate(iso?: string | null): string {
 function RecordedDecision({
   assessment,
   onDownloadDecisionPacket,
+  onDownloadVendorReport,
   decidedByLabel,
   reviewerFields = 'ready',
 }: {
   assessment: StoredAssessment;
   onDownloadDecisionPacket?: () => void;
+  onDownloadVendorReport?: () => void;
   decidedByLabel?: string;
   reviewerFields?: 'loading' | 'ready' | 'error';
 }) {
@@ -574,6 +580,16 @@ function RecordedDecision({
       <p className="mb-3 text-xs text-slate-400">
         This decision is final. Send a new assessment to re-review this vendor.
       </p>
+      {onDownloadVendorReport && (
+        <Button
+          type="button"
+          className="mb-2 w-full bg-primary text-white hover:bg-primary/90"
+          onClick={onDownloadVendorReport}
+          data-testid="download-vendor-report"
+        >
+          Download PDF report
+        </Button>
+      )}
       {onDownloadDecisionPacket && (
         <Button
           type="button"
@@ -603,6 +619,7 @@ function AssessmentDecisionBar({
   assessment,
   onDecide,
   onDownloadDecisionPacket,
+  onDownloadVendorReport,
   decidedByLabel,
   reviewerFields,
   approvalNotice,
@@ -621,6 +638,7 @@ function AssessmentDecisionBar({
   assessment: StoredAssessment;
   onDecide: (outcome: DecisionOutcome) => void;
   onDownloadDecisionPacket?: () => void;
+  onDownloadVendorReport?: () => void;
   decidedByLabel?: string;
   reviewerFields?: 'loading' | 'ready' | 'error';
   approvalNotice?: string;
@@ -630,6 +648,7 @@ function AssessmentDecisionBar({
       <RecordedDecision
         assessment={assessment}
         onDownloadDecisionPacket={onDownloadDecisionPacket}
+        onDownloadVendorReport={onDownloadVendorReport}
         decidedByLabel={decidedByLabel}
         reviewerFields={reviewerFields}
       />
@@ -778,6 +797,19 @@ function AssessmentDecisionBar({
             {recordedDecisionOutcome(assessment)
               ? 'Download decision PDF'
               : 'Download draft summary (no decision yet)'}
+          </Button>
+        )}
+        {onDownloadVendorReport && (
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full border-white/10 text-slate-200"
+            onClick={onDownloadVendorReport}
+            data-testid="download-vendor-report"
+          >
+            {recordedDecisionOutcome(assessment)
+              ? 'Download PDF report'
+              : 'Download draft PDF report (no decision yet)'}
           </Button>
         )}
         {assessment.status !== 'Under Review' && progressOf(assessment) <= 0 && (

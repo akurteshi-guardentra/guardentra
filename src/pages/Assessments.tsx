@@ -67,7 +67,8 @@ import {
   hasEmptyQuestionSnapshot,
 } from '../lib/vendor/emptyAssessmentRecovery';
 import { emitAuditBestEffort } from '../lib/auditClient';
-import { openDecisionPacketForPrint } from '../lib/vendor/reportExport';
+import { openDecisionPacketForPrint, type DecisionPacketInput } from '../lib/vendor/reportExport';
+import { downloadVendorReportPdf } from '../lib/vendor/vendorReportPdf';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -425,6 +426,132 @@ export function Assessments() {
       evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
     });
   }, [reviewAssessment, mode]);
+
+  /**
+   * Exports the reviewed assessment: the print packet, or the PDF vendor report.
+   * Both use the same record and the same guards, so neither can show a decision
+   * that is not recorded.
+   */
+  const exportReviewRecord = (kind: 'packet' | 'report') => {
+    if (!reviewAssessment) return;
+    const current = sameOrgReviewRecord(assessments, reviewId, orgId);
+    if (!current) {
+      setToast({
+        tone: 'err',
+        text: 'This assessment is no longer in the current organization. The prior record was not exported.',
+      });
+      return;
+    }
+    try {
+      // Only a recorded decision may appear as an outcome. Before one exists the
+      // export is a DRAFT summary; the unsaved form selection is never printed.
+      const recorded = recordedDecisionOutcome(current);
+      if (recorded && mode === 'firestore' && reviewOverlay !== 'ready') {
+        setToast({
+          tone: 'err',
+          text:
+            reviewOverlay === 'error'
+              ? 'Reviewer record unavailable. The complete decision packet was not exported.'
+              : 'Reviewer record is still loading. The complete decision packet was not exported.',
+        });
+        return;
+      }
+      const packet: DecisionPacketInput = {
+        vendorName: current.vendorName || 'Vendor',
+        assessmentId: current.id,
+        frameworksLabel: frameworkLabel(current),
+        ...(recorded
+          ? {
+              outcome: recorded,
+              decisionNotes: current.decisionNotes || undefined,
+              decidedBy: decidedByDisplay(current, {
+                uid: user?.uid,
+                label: profile?.displayName || profile?.email,
+              }),
+              decidedAt: current.decidedAt || undefined,
+              remediationOwner: current.remediationOwner || undefined,
+              remediationDueAt: current.remediationDueAt || undefined,
+              residualRiskLevel: current.residualRiskLevel || undefined,
+              approvalBasis: current.approvalBasis,
+              nextReviewAt: decisionNextReviewAt({
+                outcome: recorded,
+                decidedAt: current.decidedAt,
+                remediationDueAt: current.remediationDueAt,
+              }),
+            }
+          : { outcome: null }),
+        exceptions: groupExceptionsByQuestion(reviewExceptions).map((e) => ({
+          question: e.question,
+          reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
+          answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
+        })),
+        triageTier: (current as { triageTier?: string }).triageTier,
+        reviewCadence: (current as { reviewCadence?: string }).reviewCadence,
+      };
+      const recordExport = (exportKind: string) => {
+        if (!orgId) return;
+        void emitAuditBestEffort({
+          tenantId: orgId,
+          eventType: 'report.exported',
+          actorId: user?.uid || null,
+          objectType: 'assessment',
+          objectId: current.id,
+          payload: { kind: exportKind },
+        });
+      };
+      if (kind === 'report') {
+        const vendor = vendors.find((v) => v.id === current.vendorId);
+        const answers = current.answers || {};
+        const comments = current.comments || {};
+        const evidence = current.evidenceByQuestion || {};
+        const questions = (current.questions || []) as {
+          id?: string;
+          question?: string;
+          category?: string;
+        }[];
+        downloadVendorReportPdf({
+          ...packet,
+          requesterOrgName: current.requesterOrgName || undefined,
+          vendorCategory: vendor?.category || undefined,
+          vendorCriticality: vendor?.criticality || undefined,
+          assessmentStatus: current.status,
+          sentAt: current.sentAt,
+          dueAt: current.dueAt || current.dueDate,
+          submittedAt: current.submittedSnapshot?.submittedAt || current.completedAt,
+          answers: questions.map((q) => {
+            const files = evidence[q.id || ''];
+            return {
+              category: q.category || 'Other',
+              question: q.question || '',
+              answer: answers[q.id || ''],
+              comment: comments[q.id || ''],
+              evidenceCount: Array.isArray(files) ? files.length : 0,
+            };
+          }),
+        }).then(
+          () => {
+            // Recorded only once the file exists: a failed export is not an export.
+            recordExport(recorded ? 'vendor_report_pdf' : 'vendor_report_pdf_draft');
+            setToast({ tone: 'ok', text: 'PDF report downloaded.' });
+          },
+          (err: unknown) => {
+            setToast({
+              tone: 'err',
+              text:
+                err instanceof Error && err.message
+                  ? `Could not create the PDF report. ${err.message}`
+                  : 'Could not create the PDF report.',
+            });
+          },
+        );
+        return;
+      }
+      openDecisionPacketForPrint(packet);
+      recordExport(recorded ? 'decision_packet' : 'pre_decision_summary');
+    } catch (err: any) {
+      setToast({ tone: 'err', text: err?.message || 'Could not open decision packet.' });
+    }
+  };
 
   const approval = checkApproval({
     exceptions: reviewExceptions,
@@ -861,75 +988,8 @@ export function Assessments() {
             onArchiveEmpty={() => void handleArchiveEmptyAssessment()}
             onDecide={(outcome) => void handleDecideAssessment(outcome)}
             reviewerFields={mode === 'local' ? 'ready' : reviewOverlay}
-            onDownloadDecisionPacket={() => {
-              const current = sameOrgReviewRecord(assessments, reviewId, orgId);
-              if (!current) {
-                setToast({
-                  tone: 'err',
-                  text: 'This assessment is no longer in the current organization. The prior record was not exported.',
-                });
-                return;
-              }
-              try {
-                // Only a recorded decision may appear as an outcome. Before one exists the
-                // export is a DRAFT summary; the unsaved form selection is never printed.
-                const recorded = recordedDecisionOutcome(current);
-                if (recorded && mode === 'firestore' && reviewOverlay !== 'ready') {
-                  setToast({
-                    tone: 'err',
-                    text:
-                      reviewOverlay === 'error'
-                        ? 'Reviewer record unavailable. The complete decision packet was not exported.'
-                        : 'Reviewer record is still loading. The complete decision packet was not exported.',
-                  });
-                  return;
-                }
-                openDecisionPacketForPrint({
-                  vendorName: current.vendorName || 'Vendor',
-                  assessmentId: current.id,
-                  frameworksLabel: frameworkLabel(current),
-                  ...(recorded
-                    ? {
-                        outcome: recorded,
-                        decisionNotes: current.decisionNotes || undefined,
-                        decidedBy: decidedByDisplay(current, {
-                          uid: user?.uid,
-                          label: profile?.displayName || profile?.email,
-                        }),
-                        decidedAt: current.decidedAt || undefined,
-                        remediationOwner: current.remediationOwner || undefined,
-                        remediationDueAt: current.remediationDueAt || undefined,
-                        residualRiskLevel: current.residualRiskLevel || undefined,
-                        approvalBasis: current.approvalBasis,
-                        nextReviewAt: decisionNextReviewAt({
-                          outcome: recorded,
-                          decidedAt: current.decidedAt,
-                          remediationDueAt: current.remediationDueAt,
-                        }),
-                      }
-                    : { outcome: null }),
-                  exceptions: groupExceptionsByQuestion(reviewExceptions).map((e) => ({
-                    question: e.question,
-                    reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
-                    answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
-                  })),
-                  triageTier: (current as { triageTier?: string }).triageTier,
-                  reviewCadence: (current as { reviewCadence?: string }).reviewCadence,
-                });
-                if (orgId) {
-                  void emitAuditBestEffort({
-                    tenantId: orgId,
-                    eventType: 'report.exported',
-                    actorId: user?.uid || null,
-                    objectType: 'assessment',
-                    objectId: reviewAssessment.id,
-                    payload: { kind: recorded ? 'decision_packet' : 'pre_decision_summary' },
-                  });
-                }
-              } catch (err: any) {
-                setToast({ tone: 'err', text: err?.message || 'Could not open decision packet.' });
-              }
-            }}
+            onDownloadDecisionPacket={() => exportReviewRecord('packet')}
+            onDownloadVendorReport={() => exportReviewRecord('report')}
           />
         </Suspense>
       )}

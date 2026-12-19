@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter }
 import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
-import { PLANS } from '../lib/plans';
+import { FREE_PLAN, PLANS } from '../lib/plans';
 
 // Caps/labels from src/lib/plans.ts (ARCHITECTURE_FOUNDATION.md §4).
 const plans = [
@@ -63,6 +63,15 @@ const plans = [
   },
 ];
 
+// Free plan: no payment, plan limits only (src/lib/plans.ts FREE_PLAN).
+const freePlanFeatures = [
+  `Up to ${FREE_PLAN.vendorCap} vendors`,
+  `${PLANS.starter.seatCap} seats`,
+  'Every assessment pack (SOC 2, NIST CSF 2.0, HIPAA, PCI DSS 4.0 and more)',
+  'Vendor questionnaire portal',
+  'PDF vendor assessment report',
+];
+
 function formatPrice(value: number | 'Custom'): string {
   return typeof value === 'number' ? value.toLocaleString('en-US') : value;
 }
@@ -113,7 +122,7 @@ export function Pricing() {
   };
 
   return (
-    <div className="relative mx-auto h-full max-w-5xl space-y-8">
+    <div className="relative mx-auto h-full max-w-7xl space-y-8">
       {error && (
         <div className="fixed top-24 right-6 z-50 p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold shadow-2xl backdrop-blur-md flex items-center gap-2 max-w-sm">
           <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
@@ -155,7 +164,35 @@ export function Pricing() {
         </div>
       </div>
 
-      <div className="grid md:grid-cols-3 gap-8 mt-12">
+      <div className="mt-12 grid gap-8 md:grid-cols-2 xl:grid-cols-4">
+        <div className="relative" data-testid="pricing-free-plan">
+          <Card className="relative flex h-full flex-col overflow-hidden">
+            <CardHeader>
+              <CardTitle className="text-xl text-white">{FREE_PLAN.name}</CardTitle>
+              <CardDescription className="h-10">
+                Run your first vendor reviews. No card, no time limit.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex-1">
+              <div className="mb-6">
+                <span className="text-4xl font-bold text-white">$0</span>
+              </div>
+              <ul className="space-y-3">
+                {freePlanFeatures.map((feature) => (
+                  <li key={feature} className="flex items-start gap-3 text-sm text-slate-300">
+                    <CheckCircle2 className="h-5 w-5 shrink-0 text-primary-text" />
+                    <span>{feature}</span>
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+            <CardFooter>
+              <p className="w-full rounded-md border border-white/10 bg-white/5 px-4 py-2 text-center text-sm text-slate-200">
+                {hasActiveSubscription ? 'Included in every plan' : 'Every new workspace starts here'}
+              </p>
+            </CardFooter>
+          </Card>
+        </div>
         {plans.map((plan) => (
           <div key={plan.id} className="relative">
             {plan.popular && (

@@ -52,6 +52,18 @@ export function SetupChecklist({ items, hidden }: Props) {
           </Button>
         )}
 
+        {primary?.id === 'firstAssessment' && (
+          <Button
+            type="button"
+            className="h-12 w-full bg-primary text-base font-semibold text-white hover:bg-primary/90 sm:w-auto"
+            onClick={() => navigate(primary.href)}
+            data-testid="send-first-assessment-cta"
+          >
+            <ClipboardList className="mr-2 h-5 w-5" />
+            Send your first assessment
+          </Button>
+        )}
+
         <ul className="space-y-2" aria-label="Setup checklist">
           {items.map((item) => {
             const Icon = ICONS[item.id] || Circle;

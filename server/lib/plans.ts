@@ -33,6 +33,69 @@ export function planCaps(planId: unknown): { vendorCap: number; seatCap: number;
   return { planId: plan.id, vendorCap: plan.vendorCap, seatCap: plan.seatCap };
 }
 
+/**
+ * Free plan (no payment, plan limits only).
+ *
+ * A workspace starts as a Starter org document (firestore.rules allows only that
+ * shape at sign-up). Until a paid subscription is active it is on the Free plan:
+ * the server holds its vendor count to FREE_PLAN.vendorCap. Seats stay at the
+ * Starter seat cap, which the rules enforce from the org document.
+ *
+ * Workspaces created before FREE_PLAN_STARTS_AT keep the caps stored on their
+ * org document, so nothing that exists today loses capacity.
+ */
+export const FREE_PLAN = { id: 'free', name: 'Free', vendorCap: 5 } as const;
+export const FREE_PLAN_STARTS_AT = '2026-12-19T22:00:00.000Z';
+
+/** Stripe statuses that keep paid capacity. Anything else falls back to Free. */
+export function isPaidSubscriptionStatus(status: unknown): boolean {
+  return status === 'active' || status === 'trialing' || status === 'past_due';
+}
+
+export type VendorEntitlement = {
+  /** 'free' or the stored plan id. */
+  tier: 'free' | PlanId;
+  name: string;
+  vendorCap: number;
+  free: boolean;
+};
+
+/**
+ * The vendor limit that applies to an organization right now.
+ *
+ * `createdAtMs` is when the org document was created. An unknown creation time
+ * keeps the stored caps: the limit is only ever lowered on positive evidence
+ * that the workspace is new.
+ */
+export function effectiveVendorEntitlement(org: {
+  planId?: unknown;
+  vendorCap?: unknown;
+  subscriptionStatus?: unknown;
+  createdAtMs?: number | null;
+}): VendorEntitlement {
+  const plan = getPlan(org.planId);
+  const storedCap =
+    typeof org.vendorCap === 'number' && Number.isFinite(org.vendorCap)
+      ? org.vendorCap
+      : plan.vendorCap;
+  const startsAt = Date.parse(FREE_PLAN_STARTS_AT);
+  const isNew =
+    typeof org.createdAtMs === 'number' &&
+    Number.isFinite(org.createdAtMs) &&
+    org.createdAtMs >= startsAt;
+  const free =
+    plan.id === DEFAULT_PLAN_ID && !isPaidSubscriptionStatus(org.subscriptionStatus) && isNew;
+  if (free) {
+    return {
+      tier: 'free',
+      name: FREE_PLAN.name,
+      vendorCap: Math.min(storedCap, FREE_PLAN.vendorCap),
+      free: true,
+    };
+  }
+  return { tier: plan.id, name: plan.name, vendorCap: storedCap, free: false };
+}
+
 /** Env-backed Stripe price → plan map (server secrets / App Hosting env). */
 export function buildServerStripePriceMap(
   env: NodeJS.ProcessEnv = process.env
