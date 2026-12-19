@@ -11,6 +11,7 @@ import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
+import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -136,6 +137,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   let vendorContext;
   let reloginContext;
   let aborted = false;
+  let createdVendorName = '';
   try {
     ({ expectedSha } = assertJourneyRun({
       target: process.env.E2E_TARGET,
@@ -271,6 +273,10 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       ? actionsRun.join('-')
       : new Date().toISOString().replace(/[^0-9]/g, '');
     const vendorName = `E2E Journey ${stamp}`;
+    // Earlier runs (before the journey tidied up after itself, or runs that failed part-way)
+    // can leave the register full. Archive a bounded number of them first.
+    await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12 });
+    await page.getByRole('heading', { name: 'Vendors', exact: true }).waitFor({ timeout: 45_000 });
     await page.getByRole('button', { name: 'Add vendor' }).click();
     const form = page.locator('form').filter({ hasText: 'Add Vendor' });
     await form.locator('input[name="name"]').fill(vendorName);
@@ -282,6 +288,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     ]);
     const vendor = await vendorCreated.json().catch(() => ({}));
     if (!vendorCreated.ok() || !vendor.vendorId) mark('3', 'FAIL');
+    createdVendorName = vendorName;
     await expect(form).toBeHidden({ timeout: 30_000 });
     mark('3', 'PASS');
 
@@ -434,6 +441,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     aborted = true;
     if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
   } finally {
+    // Archive this run's own vendor so repeated runs do not fill the plan vendor limit.
+    // After a failed run the assessment may still be open; the server then keeps the vendor.
+    if (createdVendorName) {
+      await tidyJourneyVendors(page, target.baseURL, 'own vendor', { exactName: createdVendorName, max: 1 });
+    }
     try {
       await vendorContext?.close();
     } catch {
