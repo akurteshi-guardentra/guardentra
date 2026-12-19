@@ -11,7 +11,7 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 | The model reads the stored assessment, never text from the request | `handleAiReviewGenerate` in `server/lib/aiEvidenceReview.ts` |
 | Every shown finding has at least one quote found in the cited answer or comment | `validateModelFindings` in `src/lib/aiReview/evidenceReview.ts` |
 | A contradiction cites two different answers | same |
-| The quote is shown inside the vendor's full sentence | `quoteContext`; the card marks the cited words, so a fragment cannot hide a "not" |
+| The quote is shown inside the vendor's full sentence | `quoteContext`; the card marks the cited words, so a fragment is much less likely to hide a "not". A very long sentence can still be cut; the full comment is shown next to the answer |
 | No approval, compliance or rating verdicts | prompt, plus `hasDecisionLanguage` drops the common phrasings. Best effort: a pattern list cannot catch every wording |
 | Vendor text is data, not instructions | prompt passes it as JSON and says so. A model can still be steered; what holds is that it can only produce draft findings tied to real quotes, which a reviewer must accept |
 | A finding cannot be accepted after the vendor changes the answers | `handleAiReviewDecision` returns 409 when the source hash no longer matches; the card hides Accept and Reject |
@@ -38,7 +38,7 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 
 ## Retention
 
-`assessment_ai_reviews/{assessmentId}` and its `versions/` hold copies of vendor quotes. They are not removed when an organization admin deletes the assessment from the browser, because that delete does not pass through the server. `assessment_reviews` has the same gap today. Until a server-side delete path exists, deleting an assessment's data for a customer request must also remove these two paths (owner gate: deletion). Tracked on #335.
+`assessment_ai_reviews/{assessmentId}` and its `versions/` hold copies of vendor quotes and the sentence around each quote. They are not removed when an organization admin deletes the assessment from the browser, because that delete does not pass through the server. `assessment_reviews` has the same gap today. Until a server-side delete path exists, deleting an assessment's data for a customer request must also remove these two paths (owner gate: deletion). Tracked on #335.
 
 ## Quality gate
 

@@ -262,22 +262,44 @@ export function locateQuote(
 
 export const MAX_CONTEXT_CHARS = 400;
 
-/** Widen a quote to the sentence boundaries around it, within a length cap. */
+/**
+ * True when the character at `i` ends a sentence: . ! or ? at the end of the
+ * text, or followed by white space and then something other than a lower-case
+ * letter. So the stop in "e.g. on legacy hosts" does not count, and neither does
+ * a plain line break.
+ */
+function endsSentence(field: string, i: number): boolean {
+  if (i < 0 || i >= field.length || !/[.!?]/.test(field[i])) return false;
+  if (i + 1 >= field.length) return true;
+  if (!/\s/.test(field[i + 1])) return false;
+  let next = i + 1;
+  while (next < field.length && /\s/.test(field[next])) next += 1;
+  return next >= field.length || !/[a-z]/.test(field[next]);
+}
+
+/**
+ * Widen a quote to the sentence around it, within a length cap. This makes a
+ * dropped "not" much less likely; it cannot rule it out for a very long
+ * sentence. The reviewer can read the full comment next to the answer.
+ */
 export function quoteContext(
   field: string,
   start: number,
   end: number,
 ): { context: string; contextStart: number } {
-  const boundary = /[.!?\n]/;
+  const reach = MAX_CONTEXT_CHARS / 2;
   let from = start;
-  while (from > 0 && !boundary.test(field[from - 1]) && start - from < MAX_CONTEXT_CHARS / 2) from -= 1;
+  while (from > 0 && !endsSentence(field, from - 1) && start - from < reach) from -= 1;
   let to = end;
-  // A quote that already ends its sentence needs nothing after it.
-  if (!(to > start && boundary.test(field[to - 1]))) {
-    while (to < field.length && !boundary.test(field[to]) && to - end < MAX_CONTEXT_CHARS / 2) to += 1;
-    if (to < field.length && /[.!?]/.test(field[to])) to += 1;
+  if (!endsSentence(field, end - 1)) {
+    while (to < field.length && !endsSentence(field, to) && to - end < reach) to += 1;
+    if (endsSentence(field, to)) to += 1;
   }
   while (from < start && /\s/.test(field[from])) from += 1;
+  while (to > end && /\s/.test(field[to - 1])) to -= 1;
+  // Never cut a surrogate pair in half at either edge.
+  if (from < start && /[\uDC00-\uDFFF]/.test(field[from])) from += 1;
+  if (to > end && /[\uD800-\uDBFF]/.test(field[to - 1])) to -= 1;
   return { context: field.slice(from, to), contextStart: start - from };
 }
 
@@ -302,16 +324,20 @@ function cleanText(value: unknown, max: number): string {
  */
 const DECISION_LANGUAGE = [
   /\b(recommend\w*|suggest\w*|advis\w*)\s+(to\s+)?(approv\w*|reject\w*)\b/i,
-  /\b(approval|rejection|approving|rejecting)\b[^.]{0,30}\b(recommend\w*|advis\w*|suggest\w*|warranted|justified)\b/i,
-  /\b(approv\w*|reject\w*|onboard\w*)\s+(this|the|that)\s+(vendor|assessment|supplier)\b/i,
+  // "Approval is recommended." as its own statement, not "Manager approval is recommended, not required".
+  /(^|[.!?:]\s+)(approval|rejection)\s+(is\s+)?(recommend\w*|advis\w*|warranted|justified)\b/i,
+  // "approve this vendor", not "approves the vendor's subprocessors".
+  /\b(approve|reject|onboard|approving|rejecting|onboarding)\s+(this|the|that)\s+(vendor|assessment|supplier)\b(?!['\u2019]s)/i,
   /\b(vendor|supplier|assessment)\s+(should|can|must|may|cannot)\s+(not\s+)?be\s+(approved|rejected|onboarded)\b/i,
   /\b(safe|ok|okay|fine|ready|clear|cleared)\s+to\s+(approve|onboard|proceed|sign)\b/i,
-  /\b(i|we)\s+(would|will|can|should|do)\s+(not\s+)?(approve|reject)\b/i,
-  /\bno\s+further\s+(review|action|checks?|scrutiny)\s+(is\s+|are\s+)?(needed|required|necessary)\b/i,
-  /\b(vendor|supplier|company|organi[sz]ation)\s+(passes|passed|fails|failed)\b/i,
+  // "I would approve on this evidence", not "we will reject passwords under 12 characters".
+  /\b(i|we)\s+(would|will|can|should)\s+(not\s+)?(approve|reject)(\s+(this|the|that|it|them|on)\b|\s*[.!]|\s*$)/i,
+  /\bno\s+further\s+(review|scrutiny)\s+(is\s+)?(needed|required|necessary)\b/i,
+  // The bare verdict "The vendor passes.", not "the vendor passed its SOC 2 audit" or "fails to describe".
+  /\b(vendor|supplier|company|organi[sz]ation)\s+(passes|fails)(\s+(the|this)\s+(assessment|review|check))?\s*([.!]|$)/i,
   /\b(vendor|supplier|company|organi[sz]ation)\s+(is|are|remains)\s+(fully\s+|not\s+|non[- ]?)?compliant\b/i,
-  /\b(fully\s+)?compliant\s+with\s+all\b/i,
-  /\b(fully\s+)?(meets|satisfies)\s+(all\s+)?(of\s+)?(the\s+)?(soc\s?2|iso\s?27001|hipaa|pci|nist|gdpr|requirements)\b/i,
+  /\bfully\s+compliant\b/i,
+  /\b(fully\s+(meets|satisfies)|(meets|satisfies)\s+all)\b[^.]{0,30}\b(soc\s?2|iso\s?27001|hipaa|pci|nist|gdpr|requirements)\b/i,
   /\b(vendor|supplier)\s+is\s+(low|medium|high|no)[- ]risk\b/i,
   /\b(overall|security|risk)\s+(rating|score|grade)\s*(of|:|is)\s*([a-f]\b|\d)/i,
 ];

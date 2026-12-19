@@ -134,6 +134,19 @@ describe('AiEvidenceReviewCard', () => {
     expect(screen.getByText('Added to the decision notes.')).toBeTruthy();
   });
 
+  it('reloads the review after a conflict so stale findings stop offering Accept and Reject', async () => {
+    let reads = 0;
+    mockFetch({
+      get: () => ({ body: { review: review({ stale: (reads += 1) > 1 }) } }),
+      decide: () => ({ status: 409, body: { error: "The vendor's answers changed after this AI review ran." } }),
+    });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Accept finding: / }));
+    expect((await screen.findByRole('alert')).textContent).toContain('answers changed');
+    expect(await screen.findByRole('button', { name: 'Run again' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /finding:/i })).toBeNull();
+  });
+
   it('keeps the finding unreviewed and says so when saving the choice fails', async () => {
     mockFetch({
       get: () => ({ body: { review: review() } }),
@@ -265,6 +278,7 @@ describe('acceptedFindingsAsNotes', () => {
     expect(text.split('\n')).toHaveLength(1);
     expect(text.startsWith('- [Strength] Dated report. Named auditor. (Q1 answer: "')).toBe(true);
     expect(text.length).toBeLessThan(340);
+    expect(text).toContain('xxx…"');
     expect(acceptedFindingsAsNotes([])).toBe('');
   });
 });

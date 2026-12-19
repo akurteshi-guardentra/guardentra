@@ -256,14 +256,28 @@ describe('validateModelFindings', () => {
     }
   });
 
-  it('does not mistake the vendor describing its own approvals for a verdict', () => {
-    for (const detail of [
+  it('keeps findings that describe the vendor rather than judge it', () => {
+    const descriptions = [
       'The vendor says changes must be approved by a manager.',
       'Access requests are rejected unless a ticket exists.',
       'The vendor states its SOC 2 report covers this.',
       'The CVSS score of 9 finding was fixed.',
-    ]) {
-      expect(hasDecisionLanguage(detail)).toBe(false);
+      'The vendor passed its SOC 2 Type II audit in March 2026.',
+      'The vendor failed to provide a date for its last penetration test.',
+      'The vendor fails to describe how keys are rotated.',
+      'The vendor says it is compliant with all applicable regulations but names no report.',
+      'The answer says the vendor meets SOC 2 but no report or period is named.',
+      'Manager approval is recommended, not required, for production changes.',
+      "The security team approves the vendor's subprocessors once a year.",
+      'The vendor states no further action is required after the 2025 penetration test.',
+      'The policy says we will reject passwords under 12 characters.',
+      'The vendor says its password policy meets NIST guidance.',
+      'The company failed an internal audit in 2025 and gives no remediation date.',
+    ];
+    for (const detail of descriptions) {
+      expect(hasDecisionLanguage(detail), detail).toBe(false);
+      const { findings } = validateModelFindings([finding({ detail })], sources());
+      expect(findings, detail).toHaveLength(1);
     }
   });
 
@@ -338,6 +352,22 @@ describe('quote context', () => {
   });
 
   it('handles a quote at either end, a full-field quote and a very long sentence', () => {
+    const ctx = (field: string, quote: string) => {
+      const at = field.indexOf(quote);
+      return quoteContext(field, at, at + quote.length).context;
+    };
+    // An abbreviation's full stop and a wrapped line are not sentence ends.
+    expect(ctx('We do not, e.g. on legacy hosts, have unencrypted backups anywhere. Next.', 'have unencrypted backups anywhere')).toBe(
+      'We do not, e.g. on legacy hosts, have unencrypted backups anywhere.',
+    );
+    expect(ctx('Intro here. We do not\nhave unencrypted backups anywhere.\r\nNext line.', 'have unencrypted backups anywhere')).toBe(
+      'We do not\nhave unencrypted backups anywhere.',
+    );
+    // The cap never leaves half of an emoji at an edge.
+    const emoji = `${'\u{1F600}'.repeat(150)} needle here ${'\u{1F600}'.repeat(150)}`;
+    const cut = ctx(emoji, 'needle here');
+    expect(/^[\uDC00-\uDFFF]/.test(cut)).toBe(false);
+    expect(/[\uD800-\uDBFF]$/.test(cut)).toBe(false);
     expect(quoteContext('No', 0, 2)).toEqual({ context: 'No', contextStart: 0 });
     expect(quoteContext('First one. Second one', 11, 21)).toEqual({ context: 'Second one', contextStart: 0 });
     expect(quoteContext('First one. Second one', 0, 10)).toEqual({ context: 'First one.', contextStart: 0 });

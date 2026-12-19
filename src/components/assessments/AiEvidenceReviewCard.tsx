@@ -90,7 +90,11 @@ export function acceptedFindingsAsNotes(findings: AiReviewFindingView[]): string
       const severity = SEVERITY_LABEL[f.severity];
       const tag = severity ? `${TYPE_LABEL[f.type]}, ${severity.toLowerCase()}` : TYPE_LABEL[f.type];
       const cites = f.citations
-        .map((c) => `Q${c.questionNumber} ${c.field}: "${shortQuote(c.context || c.quote, 240)}"`)
+        .map((c) => {
+          // The whole sentence when it fits; otherwise the cited words themselves.
+          const text = c.context && c.context.length <= 240 ? c.context : shortQuote(c.quote, 240);
+          return `Q${c.questionNumber} ${c.field}: "${text}"`;
+        })
         .join('; ');
       return `- [${tag}] ${f.title}. ${f.detail} (${cites})`;
     })
@@ -222,6 +226,17 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
         if (current.current !== assessmentId) return;
         if (!response.ok) {
           setError(await readError(response, 'Your choice was not saved. Try again.'));
+          if (response.status === 409) {
+            // The review was replaced, went out of date or was locked: show its real state.
+            const latest = await fetch(
+              `/api/ai/assessment-review?assessmentId=${encodeURIComponent(assessmentId)}`,
+              { headers: await authHeaders() },
+            ).catch(() => null);
+            if (latest?.ok && current.current === assessmentId) {
+              const body = (await latest.json()) as { review?: AiReviewViewModel | null };
+              setReview(body.review || null);
+            }
+          }
           return;
         }
         const body = (await response.json()) as { review: AiReviewViewModel };
