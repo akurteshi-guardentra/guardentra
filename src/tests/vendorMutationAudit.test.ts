@@ -93,6 +93,38 @@ describe('#160 vendor create durable audit coupling', () => {
     expect(a).toMatch(/^vendor_[a-f0-9]{40}$/);
   });
 
+  it('creates a vendor in an org that has no vendorCount yet (counter starts at 0)', async () => {
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': { vendorCap: 2, planId: 'starter' },
+    });
+    const result = await createVendorWithDurableAudit({
+      db,
+      organizationId: 'org1',
+      actorId: 'user1',
+      ownerName: 'Owner One',
+      vendor,
+      nowIso: '2026-10-07T15:00:00.000Z',
+    });
+    expect(result.deduplicated).toBe(false);
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
+  });
+
+  it('refuses create when vendorCount is present but invalid', async () => {
+    const { db } = fakeFirestore({
+      'organizations/org1': { vendorCount: -1, vendorCap: 2, planId: 'starter' },
+    });
+    await expect(
+      createVendorWithDurableAudit({
+        db,
+        organizationId: 'org1',
+        actorId: 'user1',
+        ownerName: 'Owner One',
+        vendor,
+        nowIso: '2026-10-07T15:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ code: 'vendor_count_inconsistent' });
+  });
+
   it('commits vendor, vendorCount and one pending audit journal entry atomically', async () => {
     const { db, rows, key } = fakeFirestore({
       'organizations/org1': {
@@ -160,6 +192,62 @@ describe('#160 vendor create durable audit coupling', () => {
     expect(
       [...rows.keys()].filter((k) => k.startsWith(`${MATERIAL_AUDIT_COLLECTION}/`)),
     ).toHaveLength(1);
+  });
+
+  it('reactivates an archived vendor and increments the plan counter once', async () => {
+    const vendorId = deterministicVendorId('org1', vendor);
+    const { db, rows } = fakeFirestore({
+      'organizations/org1': {
+        vendorCount: 0,
+        vendorCap: 2,
+        planId: 'starter',
+      },
+      [`vendors/${vendorId}`]: {
+        organizationId: 'org1',
+        name: 'Acme Cloud',
+        category: 'SaaS',
+        criticality: 'High',
+        status: 'Archived',
+        archivedAt: '2026-11-03T00:00:00.000Z',
+        archivedBy: 'user1',
+        archiveReason: 'cleanup',
+        assessmentStatus: 'Completed',
+      },
+    });
+
+    const result = await createVendorWithDurableAudit({
+      db,
+      organizationId: 'org1',
+      actorId: 'user1',
+      actorRole: 'admin',
+      ownerName: 'Owner One',
+      vendor,
+      nowIso: '2026-11-04T00:00:00.000Z',
+    });
+
+    expect(result).toEqual({ vendorId, deduplicated: false });
+    expect(rows.get(`vendors/${vendorId}`)).toMatchObject({
+      status: 'Active',
+      archivedAt: null,
+      archivedBy: null,
+      archiveReason: null,
+      assessmentStatus: 'Completed',
+    });
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
+    expect(
+      [...rows.keys()].filter((k) => k.startsWith(`${MATERIAL_AUDIT_COLLECTION}/`)),
+    ).toHaveLength(1);
+
+    const retry = await createVendorWithDurableAudit({
+      db,
+      organizationId: 'org1',
+      actorId: 'user1',
+      ownerName: 'Owner One',
+      vendor,
+      nowIso: '2026-11-04T00:00:00.000Z',
+    });
+    expect(retry).toEqual({ vendorId, deduplicated: true });
+    expect(rows.get('organizations/org1')?.vendorCount).toBe(1);
   });
 
   it('fails the whole transaction at the vendor cap before vendor or audit creation', async () => {

@@ -72,8 +72,11 @@ export function VendorsDirectory() {
     }
     return map;
   }, [orgAssessments]);
-
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  const activeVendors = useMemo(
+    () => vendors.filter((vendor) => vendor.status !== 'Archived'),
+    [vendors],
+  );
   const [loading, setLoading] = useState(true);
   const [dataMode, setDataMode] = useState<'firestore' | 'local' | 'unavailable'>('firestore');
   const dataModeRef = useRef<'firestore' | 'local' | 'unavailable'>('firestore');
@@ -170,7 +173,7 @@ export function VendorsDirectory() {
     return () => {
       cancelled = true;
     };
-  }, [orgId, vendors.length]);
+  }, [orgId, activeVendors.length]);
 
   useEffect(() => {
     if (!orgId) {
@@ -263,16 +266,14 @@ export function VendorsDirectory() {
 
   const owners = useMemo(() => {
     const set = new Set<string>();
-    vendors.forEach((v) => {
+    activeVendors.forEach((v) => {
       if (v.ownerName?.trim()) set.add(v.ownerName.trim());
     });
     return [...set].sort();
-  }, [vendors]);
+  }, [activeVendors]);
 
   const filtered = useMemo(() => {
-    return vendors.filter((v) => {
-      // Soft-archived vendors leave the active register (#226).
-      if (v.status === 'Archived') return false;
+    return activeVendors.filter((v) => {
       const hay = `${v.name} ${v.category} ${v.primaryContactName || ''} ${v.primaryContactEmail || ''} ${v.ownerName || ''}`.toLowerCase();
       if (search && !hay.includes(search.toLowerCase())) return false;
       const level = effectiveRiskLevel(v);
@@ -284,7 +285,7 @@ export function VendorsDirectory() {
       if (ownerFilter !== 'all' && (v.ownerName || 'Unassigned') !== ownerFilter) return false;
       return true;
     });
-  }, [vendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, assessmentsByVendor]);
+  }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, assessmentsByVendor]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -294,20 +295,20 @@ export function VendorsDirectory() {
   }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter]);
 
   const kpis = useMemo(() => {
-    const criticalHigh = vendors.filter((v) => {
+    const criticalHigh = activeVendors.filter((v) => {
       const l = effectiveRiskLevel(v);
       return l === 'Critical' || l === 'High';
     }).length;
-    const due = vendors.filter((v) => {
+    const due = activeVendors.filter((v) => {
       const s = deriveAssessmentStatus(v, assessmentsByVendor.get(v.id));
       return s === 'Due Soon' || s === 'Overdue';
     }).length;
-    const needsAttention = vendors.filter((v) => {
+    const needsAttention = activeVendors.filter((v) => {
       const s = deriveAssessmentStatus(v, assessmentsByVendor.get(v.id));
       return s === 'Overdue' || s === 'Due Soon' || effectiveRiskLevel(v) === 'Critical';
     }).length;
-    return { total: vendors.length, criticalHigh, due, needsAttention };
-  }, [vendors, assessmentsByVendor]);
+    return { total: activeVendors.length, criticalHigh, due, needsAttention };
+  }, [activeVendors, assessmentsByVendor]);
 
   const clearFilters = () => {
     setSearch('');
@@ -593,7 +594,7 @@ export function VendorsDirectory() {
     setBulkErrors(parsed.errors);
     setBulkDupes(parsed.duplicatesInFile);
     setBulkRows(parsed.rows);
-    setBulkExisting(findExistingDuplicates(parsed.rows, vendors.map((v) => v.name)));
+    setBulkExisting(findExistingDuplicates(parsed.rows, activeVendors.map((v) => v.name)));
     setBulkMessage(
       parsed.rows.length
         ? ''
@@ -611,7 +612,7 @@ export function VendorsDirectory() {
     if (!bulkRows.length || bulkImporting) return;
     setBulkImporting(true);
     setBulkMessage('');
-    const existing = new Set(vendors.map((v) => v.name.trim().toLowerCase()));
+    const existing = new Set(activeVendors.map((v) => v.name.trim().toLowerCase()));
     let imported = 0;
     let skipped = 0;
     const failures: string[] = [];
@@ -768,7 +769,7 @@ export function VendorsDirectory() {
             setShowMoreFilters={setShowMoreFilters}
             owners={owners}
             filteredCount={filtered.length}
-            totalCount={vendors.length}
+            totalCount={activeVendors.length}
             clearFilters={clearFilters}
             onExport={() => downloadVendorRegisterReport(filtered)}
           />
@@ -789,7 +790,7 @@ export function VendorsDirectory() {
           <VendorTable
             loading={loading}
             pageRows={pageRows}
-            vendorsTotal={vendors.length}
+            vendorsTotal={activeVendors.length}
             filteredCount={filtered.length}
             page={page}
             pageSize={pageSize}
