@@ -38,6 +38,7 @@ describe('dashboard overview', () => {
         { id: 'v3', criticality: 'High' },
         { id: 'v4' },
         { id: 'v5', criticality: 'banana' },
+        { id: 'v6', criticality: 'Critical', status: 'Archived' },
       ],
       TODAY,
     );
@@ -45,6 +46,8 @@ describe('dashboard overview', () => {
       { label: 'High', count: 2 },
       { label: 'Low', count: 1 },
     ]);
+    // Archived vendors are hidden on the Vendors page, so they are not counted here either.
+    expect(o.activeVendorCount).toBe(5);
   });
 
   it('says all clear only when nothing is waiting', () => {

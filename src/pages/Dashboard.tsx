@@ -20,12 +20,15 @@ import { assessmentStatusClasses, riskBandClasses } from '../lib/vendor/risk';
 import { cn } from '../lib/utils';
 
 const ATTENTION_LIMIT = 5;
+const READ_LIMIT = 500;
 
 type DashStats = {
   vendorCount: number;
   pendingAssessments: number;
   completedAssessments: number;
   assessmentCount: number;
+  /** True when a read hit its row limit, so counts may be incomplete. */
+  truncated: boolean;
   readinessScore: number | null;
   readinessSample: boolean;
   pendingTeammateInviteCount: number;
@@ -40,6 +43,7 @@ const EMPTY_OVERVIEW: DashboardOverview = {
   pipeline: [],
   pipelineTotal: 0,
   risk: [],
+  activeVendorCount: 0,
 };
 
 function rowsOf(docs: { id: string; data?: () => unknown }[]) {
@@ -54,6 +58,7 @@ export function Dashboard() {
     pendingAssessments: 0,
     completedAssessments: 0,
     assessmentCount: 0,
+    truncated: false,
     readinessScore: null,
     readinessSample: false,
     pendingTeammateInviteCount: 0,
@@ -80,8 +85,8 @@ export function Dashboard() {
     (async () => {
       try {
         const [vendorsSnap, assessSnap, auditSnap, invitesSnap, orgSnap] = await Promise.all([
-          getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(500))),
-          getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(500))),
+          getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
+          getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(5))),
           getDocs(
             query(
@@ -110,21 +115,24 @@ export function Dashboard() {
 
         const orgData = orgSnap.exists() ? (orgSnap.data() as OrgSetupSnapshot) : null;
 
+        const overviewNow = deriveDashboardOverview(
+          rowsOf(assessSnap.docs),
+          rowsOf(vendorsSnap.docs),
+          new Date().toISOString().slice(0, 10),
+        );
+
         if (!cancelled) {
           setStats({
-            vendorCount: vendorsSnap.size,
+            vendorCount: overviewNow.activeVendorCount,
             pendingAssessments: pending,
             completedAssessments: completed,
             assessmentCount: assessSnap.size,
+            truncated: assessSnap.size >= READ_LIMIT || vendorsSnap.size >= READ_LIMIT,
             readinessScore: readiness,
             readinessSample,
             pendingTeammateInviteCount: invitesSnap.size,
             org: orgData,
-            overview: deriveDashboardOverview(
-              rowsOf(assessSnap.docs),
-              rowsOf(vendorsSnap.docs),
-              new Date().toISOString().slice(0, 10),
-            ),
+            overview: overviewNow,
           });
           setStatsError(null);
         }
@@ -177,7 +185,12 @@ export function Dashboard() {
     : `${stats.completedAssessments} completed`;
   const overview = stats.overview;
   const hasWork = !countUnavailable && stats.assessmentCount > 0;
-  const headline = overviewHeadline(overview);
+  const baseHeadline = overviewHeadline(overview);
+  // Never say "all clear" over a read that may have been cut off at the row limit.
+  const headline =
+    baseHeadline.tone === 'clear' && stats.truncated
+      ? { tone: 'action' as const, text: 'This workspace has more records than the overview reads. Open Assessments for the full list.' }
+      : baseHeadline;
   // A new workspace sees setup first; once assessments exist the overview leads.
   const showChecklistFirst = stats.assessmentCount === 0;
   const readinessDisplay =
@@ -438,7 +451,7 @@ function StatTile({
   return (
     <Link
       to={to}
-      className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
+      className="group block h-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
     >
       <Card
         className={cn(

@@ -18,6 +18,8 @@ export type DashboardOverview = {
   pipelineTotal: number;
   /** Vendors by risk level, highest first; vendors without a usable level are left out. */
   risk: OverviewCount<RiskLevel>[];
+  /** Vendors the Vendors page lists (archived ones are left out there too). */
+  activeVendorCount: number;
 };
 
 type Row = Record<string, unknown> & { id: string };
@@ -46,7 +48,8 @@ export function deriveDashboardOverview(assessments: Row[], vendors: Row[], toda
   if (other > 0) pipeline.push({ label: 'Other', count: other });
 
   const byRisk = new Map<RiskLevel, number>();
-  for (const row of vendors) {
+  const activeVendors = vendors.filter((row) => row.status !== 'Archived');
+  for (const row of activeVendors) {
     const level = effectiveRiskLevel(row as never);
     if (!RISK_LEVELS.has(level)) continue;
     byRisk.set(level, (byRisk.get(level) || 0) + 1);
@@ -58,6 +61,7 @@ export function deriveDashboardOverview(assessments: Row[], vendors: Row[], toda
     overdueCount: attention.filter((a) => a.kind === 'overdue').length,
     pipeline,
     pipelineTotal: assessments.length,
+    activeVendorCount: activeVendors.length,
     risk: RISK_ORDER.filter((l) => byRisk.has(l)).map((l) => ({ label: l, count: byRisk.get(l)! })),
   };
 }

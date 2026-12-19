@@ -189,3 +189,9 @@
   background-position: right 0.75rem center;
   background-size: 1rem;
 }
+@media (forced-colors: active) {
+  .select-chevron {
+    appearance: auto;
+    background-image: none;
+  }
+}
