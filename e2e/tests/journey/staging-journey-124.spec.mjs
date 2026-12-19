@@ -276,11 +276,14 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     const vendorName = `E2E Journey ${stamp}`;
     // Earlier runs (before the journey tidied up after itself, or runs that failed part-way)
     // can leave the register full. Archive a bounded number of them first.
-    await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
+    const tidied = await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
     // Housekeeping must not decide step 3: if it left the register unusable, load it once more.
     const vendorsHeading = page.getByRole('heading', { name: 'Vendors', exact: true });
-    if (!(await vendorsHeading.isVisible().catch(() => false))) await page.goto('/vendors');
+    // After unfinished housekeeping, start step 3 from a freshly loaded register (no open row
+    // menu, banner or filter left behind).
+    if (!tidied || !(await vendorsHeading.isVisible().catch(() => false))) await page.goto('/vendors');
     await vendorsHeading.waitFor({ timeout: 45_000 });
+    await expect(page.getByText('Total Vendors', { exact: true }).locator('xpath=following-sibling::p[1]')).toHaveText(/^\d+$/, { timeout: 30_000 });
     await page.getByRole('button', { name: 'Add vendor' }).click();
     const form = page.locator('form').filter({ hasText: 'Add Vendor' });
     await form.locator('input[name="name"]').fill(vendorName);
