@@ -135,11 +135,13 @@ export function Login() {
   const handleGoogleSignIn = async () => {
     setError('');
     setIsLoading(true);
+    // Read before the attempt: the attempt itself finishes loading the frame.
+    const wasReady = isGoogleSignInReady();
     try {
       await signInWithGoogle();
     } catch (err: any) {
       console.error('Google Auth Error:', err);
-      if (err?.code === 'auth/popup-blocked' && !isGoogleSignInReady()) {
+      if (err?.code === 'auth/popup-blocked' && !wasReady) {
         // The browser refused the popup because Google sign-in had not finished
         // loading. It is loading now; a second tap opens it.
         warmGoogleSignIn();

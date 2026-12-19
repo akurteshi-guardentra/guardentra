@@ -42,8 +42,9 @@ function createAuth() {
       persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
       popupRedirectResolver: deferPopupResolver(browserPopupRedirectResolver),
     });
-  } catch {
+  } catch (err) {
     // Already created for this app (development hot reload): reuse it.
+    console.warn('Auth was already created; reusing it.', (err as { code?: string })?.code ?? '');
     return getAuth(app);
   }
 }
