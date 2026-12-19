@@ -23,7 +23,7 @@ See [docs/release/PER_CHANGE_QA.md](../docs/release/PER_CHANGE_QA.md). Use `PASS
 | # | Stage | Result | Link |
 |---|---|---|---|
 | 1 | CI (`verify`, `dispatcher`) | | |
-| 2 | Flaky check (`unit`, `browser`) | | |
+| 2 | Flaky check (`flaky-check`) | | |
 | 3 | Staging rollout (`promote-staging`, `/api/health` sourceSha) | | |
 | 4 | Staging smoke S1-S12 | | |
 | 5 | Signed-in regression R1-R5 | | |

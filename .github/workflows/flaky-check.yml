@@ -60,18 +60,19 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - run: npm ci
+      - id: deps
+        run: npm ci
 
       - name: Vitest repeated runs
         if: needs.plan.outputs.vitest != 'none'
         run: node scripts/flaky-check.mjs vitest --base HEAD^1 --head HEAD --runs 5 --full-runs 3
 
       - name: Jest repeated runs
-        if: ${{ !cancelled() && needs.plan.outputs.jest == 'true' }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && needs.plan.outputs.jest == 'true' }}
         run: node scripts/flaky-check.mjs jest --runs 3
 
       - name: e2e/lib unit tests repeated runs
-        if: ${{ !cancelled() && needs.plan.outputs.e2e_unit == 'true' }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && needs.plan.outputs.e2e_unit == 'true' }}
         run: node scripts/flaky-check.mjs e2e-unit --runs 5
 
   # Pinned with post-release-qa.yml: Playwright 1.56.1 cannot install browsers on 26.04.
@@ -103,3 +104,24 @@ jobs:
 
       - name: Emulator browser flows repeated runs
         run: node scripts/flaky-check.mjs browser --runs 3
+
+  # The one check to require. GitHub treats a skipped job as passing, so requiring
+  # unit/browser directly would let a failed plan merge green. This job always runs and
+  # passes only when plan succeeded and each suite job succeeded or was not needed.
+  flaky-check:
+    needs: [plan, unit, browser]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require plan success and no failed or cancelled suite
+        env:
+          PLAN: ${{ needs.plan.result }}
+          UNIT: ${{ needs.unit.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "plan=$PLAN unit=$UNIT browser=$BROWSER"
+          [ "$PLAN" = "success" ] || { echo "plan did not succeed" >&2; exit 1; }
+          for r in "$UNIT" "$BROWSER"; do
+            case "$r" in success|skipped) ;; *) echo "a suite job ended as $r" >&2; exit 1 ;; esac
+          done

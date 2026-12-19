@@ -39,6 +39,12 @@ describe('planFlakyCheck', () => {
     expect(plan).toMatchObject({ vitest: 'related', browser: false });
   });
 
+  it('repeats the whole Vitest suite when a code file is deleted', () => {
+    const plan = planFlakyCheck(['docs/x.md'], ['src/lib/vendor/old.ts']);
+    expect(plan).toMatchObject({ vitest: 'full', deleted: ['src/lib/vendor/old.ts'], browser: true });
+    expect(planFlakyCheck([], ['docs/old.md']).vitest).toBe('none');
+  });
+
   it('runs Jest for server changes and normalises Windows paths', () => {
     const plan = planFlakyCheck(['server\\routes\\x.ts']);
     expect(plan.changed).toEqual(['server/routes/x.ts']);
@@ -73,6 +79,12 @@ describe('compareRuns', () => {
   it('treats a Playwright retried pass as flaky even when every run agrees', () => {
     const s = compareRuns([run('1', 0, [['a', 'flaky']]), run('2', 0, [['a', 'flaky']])]);
     expect(s.flaky).toHaveLength(1);
+  });
+
+  it('counts tests skipped in every run', () => {
+    const s = compareRuns([run('1', 0, [['a', 'skipped'], ['b', 'passed']]), run('2', 0, [['a', 'skipped'], ['b', 'passed']])]);
+    expect(s).toMatchObject({ ok: true, skipped: 1 });
+    expect(renderSummary('Vitest', s)).toContain('1 skipped in every run');
   });
 
   it('ignores skips when deciding consistency', () => {

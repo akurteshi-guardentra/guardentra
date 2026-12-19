@@ -58,18 +58,27 @@ const E2E_UNIT_PATHS = [/^e2e\/lib\//, /^e2e\/package(-lock)?\.json$/, /^scripts
 
 const any = (patterns, file) => patterns.some((p) => p.test(file));
 
-/** Which suites a list of changed repo-relative paths needs repeated. */
-export function planFlakyCheck(changedFiles) {
-  const files = [...new Set(changedFiles.map((f) => f.trim().replace(/\\/g, '/')).filter(Boolean))].sort();
-  const vitestFull = files.some((f) => any(VITEST_GLOBAL, f));
+const clean = (list) => [...new Set(list.map((f) => f.trim().replace(/\\/g, '/')).filter(Boolean))].sort();
+
+/**
+ * Which suites the changed (added/modified/renamed) and deleted repo-relative paths
+ * need repeated. Deleting a code file can break any test that imported it, and
+ * `vitest related` cannot follow a file that no longer exists, so it repeats the whole suite.
+ */
+export function planFlakyCheck(changedFiles, deletedFiles = []) {
+  const files = clean(changedFiles);
+  const deleted = clean(deletedFiles);
+  const vitestFull = files.some((f) => any(VITEST_GLOBAL, f)) || deleted.some((f) => CODE_FILE.test(f) && !f.startsWith('e2e/'));
   const vitestFiles = vitestFull ? [] : files.filter((f) => CODE_FILE.test(f) && !f.startsWith('e2e/'));
+  const all = [...files, ...deleted];
   return {
     changed: files,
+    deleted,
     vitest: vitestFull ? 'full' : vitestFiles.length ? 'related' : 'none',
     vitestFiles,
-    jest: files.some((f) => any(JEST_PATHS, f)),
-    e2eUnit: files.some((f) => any(E2E_UNIT_PATHS, f)),
-    browser: files.some((f) => any(BROWSER_PATHS, f)),
+    jest: all.some((f) => any(JEST_PATHS, f)),
+    e2eUnit: all.some((f) => any(E2E_UNIT_PATHS, f)),
+    browser: all.some((f) => any(BROWSER_PATHS, f)),
   };
 }
 
@@ -133,12 +142,13 @@ export function compareRuns(runs) {
   const runErrors = runs
     .filter((r) => !r.results || (r.exitCode !== 0 && ![...r.results.values()].some((s) => s === 'failed' || s === 'flaky')))
     .map((r) => `${r.label}: exit ${r.exitCode}${r.results ? ' with no failed test in its report' : ', no report'}`);
-  return { tests: ids.size, runs: runs.length, flaky, failing, runErrors, ok: !flaky.length && !failing.length && !runErrors.length };
+  const skipped = [...ids].filter((id) => runs.every((r) => r.results?.get(id) === 'skipped')).length;
+  return { tests: ids.size, skipped, runs: runs.length, flaky, failing, runErrors, ok: !flaky.length && !failing.length && !runErrors.length };
 }
 
 export function renderSummary(title, summary, notes = []) {
   const lines = [`### Flaky check: ${title}`, ''];
-  lines.push(`${summary.ok ? 'PASS' : 'FAIL'}: ${summary.tests} test(s) x ${summary.runs} run(s); ${summary.flaky.length} flaky, ${summary.failing.length} failing, ${summary.runErrors.length} run error(s).`);
+  lines.push(`${summary.ok ? 'PASS' : 'FAIL'}: ${summary.tests} test(s) x ${summary.runs} run(s); ${summary.flaky.length} flaky, ${summary.failing.length} failing, ${summary.runErrors.length} run error(s); ${summary.skipped ?? 0} skipped in every run (not repeated: emulator-only or opt-in tests).`);
   for (const n of notes) lines.push('', n);
   const table = (name, rows) => {
     if (!rows.length) return;
@@ -165,19 +175,28 @@ function count(name, fallback) {
   return n;
 }
 
+function gitDiff(base, head) {
+  const args = (range) => ['diff', '--name-status', '--no-renames', ...range];
+  let r = spawnSync('git', args([`${base}...${head}`]), { cwd: root, encoding: 'utf8' });
+  // Merge refs checked out with fetch-depth 2 may have no merge base for `...`; compare trees directly.
+  if (r.status !== 0) r = spawnSync('git', args([base, head]), { cwd: root, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git diff failed: ${r.stderr}`);
+  const changed = [];
+  const deleted = [];
+  for (const line of r.stdout.split('\n')) {
+    const [status, file] = line.split('\t');
+    if (!file) continue;
+    (status === 'D' ? deleted : changed).push(file);
+  }
+  return { changed, deleted };
+}
+
 function changedFiles() {
   const base = arg('base');
   const head = arg('head', 'HEAD');
   const ref = /^(?!-)[\w./~^-]+$/;
   if (!base || !ref.test(base) || !ref.test(head)) throw new Error('--base <ref> is required (and --head, if given, must be a ref)');
-  const r = spawnSync('git', ['diff', '--name-only', '--diff-filter=d', `${base}...${head}`], { cwd: root, encoding: 'utf8' });
-  if (r.status !== 0) {
-    // Merge refs checked out with fetch-depth 2 have no merge base for `...`; compare trees directly.
-    const direct = spawnSync('git', ['diff', '--name-only', '--diff-filter=d', base, head], { cwd: root, encoding: 'utf8' });
-    if (direct.status !== 0) throw new Error(`git diff failed: ${r.stderr || direct.stderr}`);
-    return direct.stdout.split('\n');
-  }
-  return r.stdout.split('\n');
+  return gitDiff(base, head);
 }
 
 function writeSummary(text) {
@@ -202,8 +221,8 @@ function readJson(file) {
 const tmp = () => fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'flaky-check-'));
 
 function cmdPlan() {
-  const plan = planFlakyCheck(changedFiles());
-  console.log(JSON.stringify({ ...plan, changed: plan.changed.length }, null, 2));
+  const plan = (({ changed, deleted }) => planFlakyCheck(changed, deleted))(changedFiles());
+  console.log(JSON.stringify({ ...plan, changed: plan.changed.length, deleted: plan.deleted.length }, null, 2));
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(
       process.env.GITHUB_OUTPUT,
@@ -214,9 +233,9 @@ function cmdPlan() {
 }
 
 function cmdVitest() {
-  const plan = planFlakyCheck(changedFiles());
+  const plan = (({ changed, deleted }) => planFlakyCheck(changed, deleted))(changedFiles());
   if (plan.vitest === 'none') {
-    writeSummary('### Flaky check: Vitest\n\nSKIPPED: no changed code file.\n');
+    writeSummary('### Flaky check: Vitest\n\nSKIPPED: no changed or deleted code file.\n');
     return 0;
   }
   const runs = plan.vitest === 'full' ? count('full-runs', 3) : count('runs', 5);
@@ -228,7 +247,8 @@ function cmdVitest() {
     // Run 1 keeps the normal order; later runs shuffle files and tests with a fixed seed
     // so an order-dependent test shows up and can be replayed with the same seed.
     const order = i === 1 ? [] : ['--sequence.shuffle', `--sequence.seed=${i}`];
-    const selection = plan.vitest === 'full' ? ['run'] : ['related', '--run', ...plan.vitestFiles];
+    // './' keeps a path that starts with '-' from being read as an option ('--' would end the selection).
+    const selection = plan.vitest === 'full' ? ['run'] : ['related', '--run', ...plan.vitestFiles.map((f) => `./${f}`)];
     const code = run(process.execPath, [vitest, ...selection, ...order, '--passWithNoTests', '--reporter=dot', '--reporter=json', `--outputFile=${out}`]);
     const report = readJson(out);
     results.push({ label: `run ${i}${i === 1 ? '' : ` (seed ${i})`}`, exitCode: code, results: report ? readJestStyleReport(report) : null });

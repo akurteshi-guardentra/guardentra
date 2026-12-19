@@ -20,7 +20,7 @@ GitHub is the work and evidence record; use #all-guardentra for short handoffs a
 
 Link the landed fix and the passing check that proves the issue's acceptance criteria. If the issue requires deployed behavior, link the exact environment and revision and the matching hosted result. CI is not deployment evidence. Keep the existing [seven-field completion record](docs/agent-ops/COMPLETION_EVIDENCE_TEMPLATE.md) in the PR or handoff; link it from the issue rather than copying it into every status post. Keep required release-readiness evidence and append-only transition history in their existing locations.
 
-Every change follows the [per-change QA path](docs/release/PER_CHANGE_QA.md), every time: CI, flaky check, staging rollout, staging smoke, signed-in regression, e2e journey, and prod post-release smoke after a prod rollout. Report each stage's result in the PR's QA table; a stage that does not apply says why, and a flaky or failing test is fixed, never skipped or quarantined.
+Every change follows the [per-change QA path](docs/release/PER_CHANGE_QA.md): CI, flaky check, staging rollout, staging smoke, signed-in regression, e2e journey and, after an owner-approved prod rollout, prod post-release smoke. Report each stage in the PR's QA table. A stage that does not apply is marked `SKIPPED (not affected)` with the reason; manual stages (journey, prod smoke) keep their existing approvals. A flaky or failing test is fixed, never skipped or quarantined.
 
 ## Guardrails that do not change
 
