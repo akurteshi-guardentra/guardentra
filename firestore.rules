@@ -683,10 +683,18 @@ service cloud.firestore {
             'answers',
             'comments',
             'evidenceByQuestion',
+            'vendorName',
+            'frameworkName',
+            'dueAt',
+            'dueDate',
             'correctionReopenedAt',
             'correctionReopenedBy',
             'correctionReason'
           ]);
+    }
+
+    function orgPreservesRequesterBranding() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requesterOrgName','requesterLogoUrl']);
     }
 
     // Portal writes require portalOpen=true (P0-1 closes portal on submit). Under Review
@@ -717,6 +725,7 @@ service cloud.firestore {
           && orgPreservesFinalDecision()
           && orgPreservesTerminalSubmission()
           && orgPreservesEvidenceTrust()
+          && orgPreservesRequesterBranding()
           && evidenceReferencesAllowed()
           && orgDeniesClientDecisionWrites()
           && orgDeniesClientMaterialTransitionWrites()
