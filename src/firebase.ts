@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import {
+  getAuth,
   initializeAuth,
   browserLocalPersistence,
   browserSessionPersistence,
@@ -31,14 +32,22 @@ export const db = firebaseConfig.firestoreDatabaseId
   ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
   : getFirestore(app);
 // Same result as the old `getAuth` + `setPersistence(browserLocalPersistence)`:
-// the session lives in local storage (an existing session found in the other
-// stores is moved there), so nobody is signed out by this change. The resolver
+// the session lives in local storage (a session the old code left in IndexedDB
+// is moved there), so nobody is signed out by this change. The resolver
 // is wrapped so start-up does not wait for Google's sign-in frame; the sign-in
 // screen loads that frame itself (see lib/deferredPopupResolver.ts).
-export const auth = initializeAuth(app, {
-  persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
-  popupRedirectResolver: deferPopupResolver(browserPopupRedirectResolver),
-});
+function createAuth() {
+  try {
+    return initializeAuth(app, {
+      persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+      popupRedirectResolver: deferPopupResolver(browserPopupRedirectResolver),
+    });
+  } catch {
+    // Already created for this app (development hot reload): reuse it.
+    return getAuth(app);
+  }
+}
+export const auth = createAuth();
 export const storage = getStorage(app);
 
 if (

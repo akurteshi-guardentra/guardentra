@@ -29,6 +29,9 @@ type ResolverClass = new () => ResolverInstance;
 
 let liveInstance: ResolverInstance | null = null;
 let stockWantsProactiveInit: (() => boolean) | null = null;
+let frameReady = false;
+// One wrapper per stock class, so a hot reload hands auth the same class again.
+const wrappedByStock = new WeakMap<object, PopupRedirectResolver>();
 
 function findGetter(proto: object | null, name: string): (() => unknown) | null {
   for (let p = proto; p; p = Object.getPrototypeOf(p)) {
@@ -52,6 +55,8 @@ export function deferPopupResolver(stock: PopupRedirectResolver | undefined): Po
   const Base = stock as unknown as ResolverClass | undefined;
   if (typeof Base !== 'function' || !Base.prototype) return stock;
   if (typeof Base.prototype._initialize !== 'function') return stock;
+  const cached = wrappedByStock.get(Base);
+  if (cached) return cached;
   const getter = findGetter(Base.prototype, '_shouldInitProactively');
   if (!getter) return stock;
 
@@ -72,7 +77,23 @@ export function deferPopupResolver(stock: PopupRedirectResolver | undefined): Po
       return true;
     }
   };
-  return DeferredPopupResolver as unknown as PopupRedirectResolver;
+  const wrapped = DeferredPopupResolver as unknown as PopupRedirectResolver;
+  wrappedByStock.set(Base, wrapped);
+  return wrapped;
+}
+
+/**
+ * True on browsers that only allow the popup when the frame is already loaded
+ * (where the SDK would have loaded it at start-up), and only while the wrapper
+ * is in place.
+ */
+export function popupNeedsWarmFrame(): boolean {
+  return Boolean(liveInstance && stockWantsProactiveInit && stockWantsProactiveInit());
+}
+
+/** True once a warm-up has loaded the frame. */
+export function isPopupFrameReady(): boolean {
+  return frameReady;
 }
 
 /**
@@ -81,12 +102,14 @@ export function deferPopupResolver(stock: PopupRedirectResolver | undefined): Po
  * times: the SDK keeps one frame per auth instance. Never throws.
  */
 export function warmPopupResolver(auth: Auth): Promise<void> {
-  if (!liveInstance || !stockWantsProactiveInit || !stockWantsProactiveInit()) {
+  if (!liveInstance || !popupNeedsWarmFrame()) {
     return Promise.resolve();
   }
   try {
     return liveInstance._initialize(auth).then(
-      () => undefined,
+      () => {
+        frameReady = true;
+      },
       () => undefined,
     );
   } catch {
@@ -98,4 +121,5 @@ export function warmPopupResolver(auth: Auth): Promise<void> {
 export function resetDeferredPopupResolverForTests(): void {
   liveInstance = null;
   stockWantsProactiveInit = null;
+  frameReady = false;
 }

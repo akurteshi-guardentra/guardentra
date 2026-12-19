@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Auth, PopupRedirectResolver } from 'firebase/auth';
 import {
   deferPopupResolver,
+  isPopupFrameReady,
   isPopupResolverDeferred,
+  popupNeedsWarmFrame,
   resetDeferredPopupResolverForTests,
   warmPopupResolver,
 } from '../lib/deferredPopupResolver';
@@ -75,6 +77,28 @@ describe('warmPopupResolver', () => {
     expect(initialize).toHaveBeenCalledWith(auth);
   });
 
+  it('reports readiness only after the frame has loaded', async () => {
+    const { Stock } = fakeStock(true);
+    instantiate(deferPopupResolver(Stock));
+    expect(popupNeedsWarmFrame()).toBe(true);
+    expect(isPopupFrameReady()).toBe(false);
+    await warmPopupResolver(auth);
+    expect(isPopupFrameReady()).toBe(true);
+  });
+
+  it('stays not ready when the frame fails to load', async () => {
+    const { Stock, initialize } = fakeStock(true);
+    initialize.mockRejectedValueOnce(new Error('network'));
+    instantiate(deferPopupResolver(Stock));
+    await warmPopupResolver(auth);
+    expect(isPopupFrameReady()).toBe(false);
+  });
+
+  it('hands back the same wrapper for the same stock class (hot reload)', () => {
+    const { Stock } = fakeStock(true);
+    expect(deferPopupResolver(Stock)).toBe(deferPopupResolver(Stock));
+  });
+
   it('does nothing on browsers that never needed the frame early', async () => {
     const { Stock, initialize } = fakeStock(false);
     instantiate(deferPopupResolver(Stock));
@@ -130,7 +154,6 @@ describe('wiring', () => {
     const source = read('firebase.ts');
     expect(source).toContain('popupRedirectResolver: deferPopupResolver(browserPopupRedirectResolver)');
     expect(source).toContain('persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence]');
-    expect(source).not.toMatch(/\bgetAuth\(/);
   });
 
   it('the vendor portal creates auth without any popup resolver', () => {
@@ -141,7 +164,8 @@ describe('wiring', () => {
 
   it('the sign-in screen warms Google sign-in on show, pointer down and focus', () => {
     const source = read('pages/Login.tsx');
-    expect(source).toContain('warmGoogleSignIn({ whenIdle: true })');
+    expect(source).toContain('whenGoogleSignInReady()');
+    expect(source).toContain('disabled={isLoading || !googleReady}');
     expect(source).toContain('onPointerDown={() => warmGoogleSignIn()}');
     expect(source).toContain('onFocus={() => warmGoogleSignIn()}');
   });

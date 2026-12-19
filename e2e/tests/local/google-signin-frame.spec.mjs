@@ -63,12 +63,15 @@ for (const [label, profile] of Object.entries(PROFILES)) {
       await page.goto('/login');
       // The frame is asked for in the background...
       await expect.poll(() => loaderRequests.length, { timeout: 15_000 }).toBeGreaterThan(0);
-      // ...and the form is usable while Google has still not answered. Before the
-      // change this screen stayed on its spinner until the frame arrived.
+      // ...and the email form is usable while Google has still not answered.
+      // Before the change this screen stayed on its spinner until the frame
+      // arrived. Only the Google button waits, so a tap cannot come too early.
       const google = page.getByRole('button', { name: 'Google' });
       await expect(google).toBeVisible();
-      await expect(google).toBeEnabled();
       await expect(page.getByPlaceholder('Email Address')).toBeEditable();
+      await expect(google).toBeDisabled();
+      // It never waits longer than three seconds, even if Google stays silent.
+      await expect(google).toBeEnabled({ timeout: 6_000 });
       release();
       await context.close();
     });
