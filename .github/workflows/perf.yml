@@ -1,0 +1,91 @@
+name: Page speed
+
+# Builds the app, serves it on the runner and checks the signed-out pages against
+# the speed budgets in e2e/perf/budgets.json (Lighthouse, throttled phone + desktop).
+# Nothing here talks to staging or production, deploys, or needs a secret.
+# The hosted check after a release is the `perf` job in post-release-qa.yml.
+
+on:
+  pull_request:
+  push:
+    branches: ['release/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ubuntu-24.04 for the same reason as post-release-qa.yml (Playwright 1.56.1 browsers).
+  page-speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+
+      - run: npm ci
+
+      # A complete but fake client config for the local emulator project id, so the
+      # sign-in page renders. These are placeholders, not credentials.
+      - name: Build
+        env:
+          VITE_FIREBASE_API_KEY: AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00
+          VITE_FIREBASE_PROJECT_ID: demo-guardentra-local
+          VITE_FIREBASE_AUTH_DOMAIN: demo-guardentra-local.firebaseapp.com
+          VITE_FIREBASE_STORAGE_BUCKET: demo-guardentra-local.appspot.com
+          VITE_FIREBASE_MESSAGING_SENDER_ID: "000000000000"
+          VITE_FIREBASE_APP_ID: "1:000000000000:web:0000000000000000000000"
+        run: npm run build
+
+      - name: Start the built app on the runner
+        env:
+          NODE_ENV: production
+          APP_ENV: production
+          PORT: "3000"
+          GOOGLE_CLOUD_PROJECT: demo-guardentra-local
+          FIREBASE_STORAGE_BUCKET: demo-guardentra-local.appspot.com
+        run: |
+          nohup node dist/server.cjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3000/api/health > /dev/null && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/server.log"
+          exit 1
+
+      - name: Install e2e tools
+        working-directory: e2e
+        run: |
+          npm ci
+          npm run test:unit
+          npx playwright install --with-deps chromium
+
+      - name: Page speed budgets (Lighthouse)
+        working-directory: e2e
+        env:
+          E2E_TARGET: local
+          E2E_LOCAL_URL: http://127.0.0.1:3000
+        run: node scripts/lighthouse-check.mjs --runs 3 --out "$RUNNER_TEMP/lighthouse.md"
+
+      - name: Small load check (runner only)
+        working-directory: e2e
+        env:
+          E2E_TARGET: local
+          E2E_LOCAL_URL: http://127.0.0.1:3000
+        run: node scripts/load-test.mjs --users 3 --seconds 10 --rps 5 --out "$RUNNER_TEMP/load.md"
+
+      - name: Summary
+        if: always()
+        run: cat "$RUNNER_TEMP"/lighthouse.md "$RUNNER_TEMP"/load.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true

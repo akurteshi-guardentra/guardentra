@@ -3,6 +3,7 @@ import { Shield, ArrowRight, ClipboardCheck, ClipboardList, Users, CheckCircle2,
 import { Link, useNavigate } from 'react-router-dom';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
+import { warmLogin } from '../lib/routePreload';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
 
 
@@ -80,6 +81,9 @@ export function Landing() {
           <Link
             to="/login"
             className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
+            onPointerEnter={warmLogin}
+            onFocus={warmLogin}
+            onTouchStart={warmLogin}
           >
             Sign in
           </Link>

@@ -1,0 +1,17 @@
+{
+  "_comment": "Lab budgets for the signed-out pages (Lighthouse, simulated slow 4G phone / desktop). Median of the runs must stay inside these. Tighten after a fix lands; loosen only in a reviewed PR that says why.",
+  "pages": [
+    {
+      "id": "home",
+      "path": "/",
+      "mobile": { "minScore": 0.85, "maxLcpMs": 3500, "maxTbtMs": 300, "maxCls": 0.1, "maxTransferKb": 350 },
+      "desktop": { "minScore": 0.9, "maxLcpMs": 1500, "maxTbtMs": 200, "maxCls": 0.1, "maxTransferKb": 350 }
+    },
+    {
+      "id": "login",
+      "path": "/login",
+      "mobile": { "minScore": 0.7, "maxLcpMs": 5500, "maxTbtMs": 400, "maxCls": 0.1, "maxTransferKb": 600 },
+      "desktop": { "minScore": 0.9, "maxLcpMs": 1800, "maxTbtMs": 200, "maxCls": 0.1, "maxTransferKb": 600 }
+    }
+  ]
+}

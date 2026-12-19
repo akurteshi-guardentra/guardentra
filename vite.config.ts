@@ -1,7 +1,31 @@
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 import { isIsolatedLocalStartup } from './scripts/local-demo-startup-policy.mjs';
+
+/**
+ * Preloads the two fonts used above the fold (latin subset only), so text does
+ * not wait for the stylesheet to be parsed before the font request starts.
+ * Other subsets and the mono font load on demand through unicode-range.
+ */
+const PRELOADED_FONTS = [/inter-latin-wght-normal-[\w-]+\.woff2$/, /space-grotesk-latin-wght-normal-[\w-]+\.woff2$/];
+function preloadFonts(): Plugin {
+  return {
+    name: 'guardentra-preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        const files = Object.keys(ctx.bundle ?? {});
+        return PRELOADED_FONTS.flatMap((re) => files.filter((f) => re.test(f))).map((f) => ({
+          tag: 'link',
+          attrs: { rel: 'preload', as: 'font', type: 'font/woff2', href: `/${f}`, crossorigin: '' },
+          injectTo: 'head' as const,
+        }));
+      },
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
     const localOnly = isIsolatedLocalStartup(process.env);
@@ -30,7 +54,7 @@ export default defineConfig(({ mode }) => {
             : ['src/tests/**/*.test.{ts,tsx}', '!src/tests/**/*.postgres.test.ts'],
         testTimeout: 15000,
       },
-      plugins: [tailwindcss()],
+      plugins: [tailwindcss(), preloadFonts()],
       // Never ship Gemini keys in client production bundles — use /api/ai (server-only).
       // Local/dev may still inject for frozen client-side AI pages during sandbox work.
       define: {
@@ -60,6 +84,11 @@ export default defineConfig(({ mode }) => {
               ) {
                 return 'react-vendor';
               }
+              // Firebase by product, so the three large SDKs download in parallel and a
+              // change in one does not invalidate the browser cache of the others.
+              if (/[/\\]@firebase[/\\]firestore[/\\]/.test(id)) return 'firebase-firestore';
+              if (/[/\\]@firebase[/\\]auth[/\\]/.test(id)) return 'firebase-auth';
+              if (/[/\\]@firebase[/\\]storage[/\\]/.test(id)) return 'firebase-storage';
               if (id.includes('firebase')) return 'firebase-vendor';
               // framer-motion / recharts / d3 stay with the lazy routes that import them.
             },
