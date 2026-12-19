@@ -171,7 +171,7 @@ const SECTIONS = [
 function Section({ id, children }: { id: (typeof SECTIONS)[number]['id']; children: React.ReactNode }) {
   const label = SECTIONS.find((s) => s.id === id)!.label;
   return (
-    <section id={id} aria-label={label} tabIndex={-1} className="scroll-mt-20 focus:outline-none">
+    <section id={id} aria-label={label} tabIndex={-1} className="scroll-mt-20">
       {children}
     </section>
   );
@@ -184,6 +184,7 @@ function goToSection(e: React.MouseEvent<HTMLAnchorElement>, id: string) {
   const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   el.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
   el.focus({ preventScroll: true });
+  window.history.replaceState(window.history.state, '', `#${id}`);
 }
 
 export function Settings() {

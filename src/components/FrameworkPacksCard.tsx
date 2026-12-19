@@ -39,9 +39,10 @@ const FRAMEWORK_NAMES: Record<string, string> = {
   cis_controls: 'CIS Controls',
 };
 
-const PACK_STATUS_NAMES: Record<string, string> = {
+const PACK_STATUS_NAMES: Record<FrameworkPack['status'], string> = {
   current: 'current',
   superseded: 'older version',
+  preview: 'preview',
 };
 
 type AiMapSuggestion = {
@@ -95,9 +96,9 @@ export function FrameworkPacksCard() {
     try {
       await saveOrgFrameworkPackDefaults(orgId, draft);
       setDefaults(draft);
-      setMessage('Default packs saved. New assessments use these versions; existing ones stay pinned.');
+      setMessage('Framework versions saved. New assessments use these versions; existing ones keep theirs.');
     } catch (e: any) {
-      setError(e?.message || 'Could not save pack defaults.');
+      setError(e?.message || 'Could not save framework versions.');
     } finally {
       setSaving(false);
     }
@@ -156,7 +157,7 @@ export function FrameworkPacksCard() {
       <CardContent className="p-6 space-y-5">
         {loading ? (
           <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading packs…
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading framework versions…
           </div>
         ) : (
           <>
@@ -262,8 +263,8 @@ export function FrameworkPacksCard() {
             {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
 
             <p className="text-xs text-slate-400 leading-relaxed">
-              Guardentra provides {FRAMEWORK_PACKS.length} question sets. Updates are released by Guardentra
-              and are never added to your workspace automatically.
+              Library ships {FRAMEWORK_PACKS.length} packs. Content updates are released by Guardentra —
+              standards are never auto-downloaded into your tenant.
             </p>
           </>
         )}
