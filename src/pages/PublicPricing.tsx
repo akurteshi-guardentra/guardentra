@@ -71,14 +71,14 @@ export function PublicPricing() {
         <div className="mx-auto mt-12 max-w-2xl space-y-3 text-center text-sm text-slate-300">
           <p>
             Online checkout is coming soon. To start a plan today, email{' '}
-            <a href={START_MAILTO} className="text-primary-text underline-offset-2 hover:underline">
+            <a href={START_MAILTO} className="text-primary-text underline underline-offset-2 hover:text-white">
               {SUPPORT_EMAIL}
             </a>
             . Items marked planned are not available yet.
           </p>
           <p>
             Already have an account?{' '}
-            <Link to="/login" className="text-primary-text underline-offset-2 hover:underline">
+            <Link to="/login" className="text-primary-text underline underline-offset-2 hover:text-white">
               Sign in
             </Link>
           </p>
