@@ -53,7 +53,10 @@ describe('quick guide', () => {
 });
 
 describe('pricing page copy', () => {
-  const source = readFileSync(path.resolve(__dirname, '../pages/Pricing.tsx'), 'utf8');
+  // Page, shared plan data and the public page: the same rules apply to all three.
+  const source = ['../pages/Pricing.tsx', '../lib/pricingPlans.ts', '../pages/PublicPricing.tsx', '../components/pricing/PlanGrid.tsx']
+    .map((file) => readFileSync(path.resolve(__dirname, file), 'utf8'))
+    .join('\n');
 
   it('shows no developer configuration text to customers', () => {
     // The env names may be read in code, but never inside rendered text.

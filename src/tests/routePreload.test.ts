@@ -14,6 +14,12 @@ describe('routesToPreload', () => {
     expect(routesToPreload('/', true)).toEqual(['app', 'layout', 'dashboard']);
   });
 
+  it('warms nothing for a signed-out visitor on the public pricing page', () => {
+    expect(routesToPreload('/pricing', false)).toEqual([]);
+    expect(routesToPreload('/pricing/', false)).toEqual([]);
+    expect(routesToPreload('/pricing', true)).toEqual(['app', 'layout']);
+  });
+
   it('warms the sign-in page for signed-out visits to any app path', () => {
     expect(routesToPreload('/login', false)).toEqual(['app', 'login']);
     expect(routesToPreload('/vendors', false)).toEqual(['app', 'login']);
