@@ -35,6 +35,7 @@ test('a stale review fails', () => {
 test('budget and model-unavailable answers are reported as unavailable', () => {
   assert.deepEqual(classifyAiReviewResponse(429, { error: 'SECRET' }), { result: 'UNAVAILABLE', line: 'AI_REVIEW UNAVAILABLE status=429' });
   assert.deepEqual(classifyAiReviewResponse(503, { code: 'manual_review' }), { result: 'UNAVAILABLE', line: 'AI_REVIEW UNAVAILABLE status=503' });
+  for (const status of [502, 504]) assert.equal(classifyAiReviewResponse(status, { error: 'SECRET' }).line, `AI_REVIEW UNAVAILABLE status=${status}`);
 });
 
 test('anything else fails without echoing the body', () => {

@@ -76,7 +76,7 @@ async function probeAiReview(page, baseURL) {
     await button.waitFor({ timeout: 20_000 });
     const [response] = await Promise.all([
       waitForPost(page, baseURL, '/api/ai/assessment-review'),
-      button.click(),
+      button.click({ timeout: 15_000 }),
     ]);
     const body = await response.json().catch(() => null);
     console.log(classifyAiReviewResponse(response.status(), body).line);

@@ -24,8 +24,9 @@ export function classifyAiReviewResponse(status, body) {
       line: `AI_REVIEW ${result} status=200 findings=${count(findings.length)} uncited=${count(uncited)} discarded=${count(review.discarded)} decided=${count(decided)} reused=${body.reused === true} stale=${review.stale === true} locked=${review.locked === true}`,
     };
   }
-  // 429 = the organisation's AI budget, 503 = the model or its key is not available here.
-  if (safeStatus === 429 || safeStatus === 503) {
+  // 429 = the organisation's AI budget, 503 = the model or its key is not available here,
+  // 502/504 = the model answered late or unreadably. None of these is an app defect.
+  if ([429, 502, 503, 504].includes(safeStatus)) {
     return { result: 'UNAVAILABLE', line: `AI_REVIEW UNAVAILABLE status=${safeStatus}` };
   }
   return { result: 'FAIL', line: `AI_REVIEW FAIL status=${safeStatus}` };
