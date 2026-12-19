@@ -103,6 +103,7 @@ export function BulkImportPanel({
             type="file"
             accept=".csv,text/csv,text/plain,.txt"
             className="hidden"
+            hidden
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void onBulkFile(f);

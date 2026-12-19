@@ -19,17 +19,17 @@ export function InviteVendorDialog({
   onClose,
   onSubmit,
 }: InviteVendorDialogProps) {
-  const formRef = useRef<HTMLFormElement>(null);
-  useDialogFocus(formRef, onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, () => {
+    // Escape must not look like a cancel while the save is already on its way.
+    if (!inviteSaving) onClose();
+  });
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="invite-vendor-title" className="w-full max-w-md">
       <form
-        ref={formRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="invite-vendor-title"
         onSubmit={onSubmit}
-        className="w-full max-w-md space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
+        className="space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
       >
         <div>
           <h2 id="invite-vendor-title" className="text-lg font-semibold text-white">Invite Vendor</h2>
@@ -40,12 +40,12 @@ export function InviteVendorDialog({
         </div>
         {inviteError && <p role="alert" className="text-sm text-rose-400">{inviteError}</p>}
         <div>
-          <label className="text-xs font-medium text-slate-400">Vendor name</label>
-          <Input name="name" className="mt-1 border-white/10 bg-black/20 text-white" required />
+          <label htmlFor="invite-vendor-name" className="text-xs font-medium text-slate-400">Vendor name</label>
+          <Input id="invite-vendor-name" name="name" data-autofocus autoComplete="off" className="mt-1 border-white/10 bg-black/20 text-white" required />
         </div>
         <div>
-          <label className="text-xs font-medium text-slate-400">Category</label>
-          <select name="category" className={cn(SELECT_CLASS, 'mt-1 w-full')} required>
+          <label htmlFor="invite-vendor-category" className="text-xs font-medium text-slate-400">Category</label>
+          <select id="invite-vendor-category" name="category" className={cn(SELECT_CLASS, 'mt-1 w-full')} required>
             {VENDOR_CATEGORIES.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -54,20 +54,22 @@ export function InviteVendorDialog({
           </select>
         </div>
         <div>
-          <label className="text-xs font-medium text-slate-400">Contact name</label>
+          <label htmlFor="invite-vendor-contact" className="text-xs font-medium text-slate-400">Contact name</label>
           <Input
+            id="invite-vendor-contact"
             name="primaryContactName"
             className="mt-1 border-white/10 bg-black/20 text-white"
-            placeholder="Name"
+            placeholder="e.g. Jane Doe"
           />
         </div>
         <div>
-          <label className="text-xs font-medium text-slate-400">Contact email</label>
+          <label htmlFor="invite-vendor-email" className="text-xs font-medium text-slate-400">Contact email</label>
           <Input
+            id="invite-vendor-email"
             name="primaryContactEmail"
             type="email"
             className="mt-1 border-white/10 bg-black/20 text-white"
-            placeholder="email@vendor.com"
+            placeholder="e.g. jane@vendor.com"
             required
           />
         </div>
@@ -89,6 +91,7 @@ export function InviteVendorDialog({
           </Button>
         </div>
       </form>
+      </div>
     </div>
   );
 }

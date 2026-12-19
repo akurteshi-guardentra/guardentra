@@ -16,18 +16,18 @@ type AddVendorDialogProps = {
 };
 
 export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVendorDialogProps) {
-  const formRef = useRef<HTMLFormElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   // Focus starts in the dialog, Tab stays inside it, Escape closes it.
-  useDialogFocus(formRef, onClose);
+  useDialogFocus(dialogRef, () => {
+    // Escape must not look like a cancel while the save is already on its way.
+    if (!saving) onClose();
+  });
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-vendor-title" className="w-full max-w-md">
       <form
-        ref={formRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="add-vendor-title"
         onSubmit={onSubmit}
-        className="w-full max-w-md space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
+        className="space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
       >
         <h2 id="add-vendor-title" className="text-lg font-semibold text-white">Add Vendor</h2>
         {formError && <p role="alert" className="text-sm text-rose-400">{formError}</p>}
@@ -97,6 +97,7 @@ export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVen
           </Button>
         </div>
       </form>
+      </div>
     </div>
   );
 }
