@@ -54,5 +54,14 @@ export default defineConfig({
       // Bounded actions: a stuck click or navigation fails its step instead of the whole budget.
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 60_000, navigationTimeout: 90_000 },
     },
+    {
+      // Signup, teammate invite and plan limit on the Firebase emulators only
+      // (scripts/run-local-browser-tests.mjs). Never runs against a cloud target.
+      name: 'emulator-flows',
+      testDir: './tests/local',
+      retries: 0,
+      timeout: 120_000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 20_000, navigationTimeout: 60_000 },
+    },
   ],
 });

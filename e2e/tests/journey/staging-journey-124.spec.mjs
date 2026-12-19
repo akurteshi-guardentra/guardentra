@@ -85,7 +85,7 @@ async function describeStep2(page, totalVendors) {
   try {
     const headings = await page.locator('h1, h2').allInnerTexts();
     // Fixed UI labels only; anything else (for example a greeting with a name) prints as <other>.
-    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load)$/;
+    const known = /^(Vendors|Guardentra|Dashboard|Assessments|Sign in|This view failed to load|This page failed to load|GuardEntra failed to load)$/;
     parts.push(`headings=${JSON.stringify(headings.slice(0, 5).map((h) => (known.test(h.trim()) ? h.trim() : '<other>')))}`);
   } catch {
     parts.push('headings=unreadable');
@@ -168,8 +168,63 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       const name = /^[A-Za-z]{1,40}$/.test(String(e?.name || '')) ? e.name : 'Error';
       step2Signals.pageErrors.push(code ? `${name}:${code}` : name);
     });
-    page.on('console', (m) => { if (m.type() === 'error') step2Signals.consoleErrors += 1; });
-    page.on('requestfailed', () => { step2Signals.failedRequests += 1; });
+    // Redacted classes only: which kind of load failure, and which hashed /assets file.
+    // kindOf mirrors the classifier in src/lib/chunkReload.ts; keep them in step.
+    step2Signals.consoleKinds = [];
+    step2Signals.assetFailures = [];
+    const kindOf = (text) => {
+      const t = String(text || '');
+      if (/does not provide an export named|ambiguous indirect export|Importing binding name|import not found/i.test(t)) return 'export-mismatch';
+      if (/MIME type/i.test(t)) return 'mime';
+      if (/dynamically imported module|Importing a module script failed/i.test(t)) return 'dynamic-import';
+      if (/Unexpected token/i.test(t) && !/JSON/i.test(t)) return 'unexpected-token';
+      if (/Failed to load resource/i.test(t)) return 'resource';
+      if (/JSON/i.test(t)) return 'json';
+      return 'other';
+    };
+    const assetPath = (url) => {
+      try {
+        const u = new URL(url);
+        if (u.origin !== new URL(page.url() === 'about:blank' ? url : page.url()).origin) return null;
+        const p = u.pathname;
+        return /^\/assets\/[\w.-]+$/.test(p) || p === '/boot-recovery.js' ? p : null;
+      } catch {
+        return null;
+      }
+    };
+    page.on('console', (m) => {
+      if (m.type() !== 'error') return;
+      step2Signals.consoleErrors += 1;
+      const kind = kindOf(m.text());
+      step2Signals.consoleKinds.push(kind);
+      if (kind === 'other' && !step2Signals.otherError) {
+        // Allow-listed fields only, never free text (CI logs are public): a leading
+        // label, the JS error class, a Firebase-style code and a fixed known phrase.
+        const first = String(m.text()).split('\n')[0].slice(0, 500);
+        const rawLabel = /^[A-Za-z][A-Za-z ]{0,38}[A-Za-z](?=\s*:)/.exec(first)?.[0] || '';
+        // Exact allow-list of the app's own code labels; anything else is 'unlabelled'.
+        const label = /^(?:Firestore Error|AuthContext|orgBootstrap|Error setting up profile listener|useOrgVendors (?:listen|setup) failed(?: FirebaseError)?|useOrgAssessments (?:reviewer )?(?:listen|setup) failed(?: FirebaseError)?|Uncaught(?: Error)?|Error|Warning|FirebaseError)$/.test(rawLabel) ? rawLabel : 'unlabelled';
+        const errClass = /\b(TypeError|SyntaxError|ReferenceError|RangeError|ChunkLoadError|AbortError|NetworkError)\b/.exec(first)?.[1] || '';
+        const code = /\(((?:auth|functions|storage|firestore)\/[a-z]{1,20}(?:-[a-z]{1,20}){0,5})\)/.exec(first)?.[1] || '';
+        const known = /Cannot read properties of (?:undefined|null)|is not a function|is not defined|Failed to fetch|Load failed|NetworkError when attempting to fetch resource|Missing or insufficient permissions|The query requires an index|client is offline|Could not reach Cloud Firestore backend|Minified React error #\d{1,4}/.exec(first)?.[0] || '';
+        step2Signals.otherError = [label, errClass, code, known].filter(Boolean).join(' | ');
+      }
+    });
+    page.on('requestfailed', (r) => {
+      step2Signals.failedRequests += 1;
+      const a = assetPath(r.url());
+      // Chromium network error code only (e.g. net::ERR_ABORTED), never a message.
+      const code = /^net::ERR_[A-Z0-9_]{1,40}$/.exec(String(r.failure()?.errorText || ''))?.[0] || 'failed';
+      if (a) step2Signals.assetFailures.push(`${a}:${code}`);
+    });
+    page.on('response', (r) => {
+      const a = assetPath(r.url());
+      if (a && r.status() >= 400) step2Signals.assetFailures.push(`${a}:${r.status()}`);
+    });
+    page.on('framenavigated', (f) => {
+      if (f === page.mainFrame()) step2Signals.navigations = (step2Signals.navigations || 0) + 1;
+    });
+    const claimBefore = await page.evaluate(() => { try { return sessionStorage.getItem('guardentra_chunk_reload_at'); } catch { return null; } }).catch(() => null);
     await page.goto('/vendors');
     // Settled: the vendor load finished (Total Vendors shows a number, not the loading dash).
     // A load that failed closed also settles, with 0, and is caught by the text checks below.
@@ -178,7 +233,17 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await expect(page.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible({ timeout: 45_000 });
       await expect(totalVendors).toHaveText(/^\d+$/, { timeout: 30_000 });
     } catch (err) {
-      console.log(`STEP 2 detail: ${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} failedRequests=${step2Signals.failedRequests}`);
+      try {
+        const build = async () => {
+          const claimAfter = await page.evaluate(() => { try { return sessionStorage.getItem('guardentra_chunk_reload_at'); } catch { return null; } }).catch(() => 'unreadable');
+          // navigations counts the goto itself: 1 is normal, 2 means one reload.
+          return `${await describeStep2(page, totalVendors)} pageErrors=${JSON.stringify(step2Signals.pageErrors.slice(0, 5))} consoleErrors=${step2Signals.consoleErrors} consoleKinds=${JSON.stringify(step2Signals.consoleKinds.slice(0, 8))} otherError=${JSON.stringify(step2Signals.otherError || null)} failedRequests=${step2Signals.failedRequests} assetFailures=${JSON.stringify(step2Signals.assetFailures.slice(0, 8))} navigations=${step2Signals.navigations || 0} reloadClaimedDuringStep=${claimAfter !== 'unreadable' && claimAfter !== claimBefore}`;
+        };
+        const detail = await Promise.race([build(), new Promise((r) => setTimeout(() => r('detail=timeout'), 5000))]);
+        console.log(`STEP 2 detail: ${detail}`);
+      } catch {
+        console.log('STEP 2 detail: unavailable');
+      }
       throw err;
     }
     const notHosted = {
