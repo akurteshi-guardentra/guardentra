@@ -13,7 +13,7 @@ import {
   isSetupChecklistComplete,
   type OrgSetupSnapshot,
 } from '../lib/setupProgress';
-import { parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
+import { latestReadinessRow, parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
 import { dashboardGreeting } from '../lib/greeting';
 import {
   MATRIX_COLUMNS,
@@ -100,7 +100,8 @@ export function Dashboard() {
         const [vendorsSnap, assessSnap, auditSnap, invitesSnap, orgSnap] = await Promise.all([
           getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
-          getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(5))),
+          // Read enough reports to find the newest one: there is no index to order them on the server.
+          getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(
             query(
               collection(db, 'org_invites'),
@@ -116,12 +117,18 @@ export function Dashboard() {
         const completed = assessSnap.docs.filter((d) => d.data().status === 'Completed').length;
         let readiness: number | null = null;
         let readinessSample = false;
-        if (!auditSnap.empty) {
-          const auditRow = auditSnap.docs[0].data() as {
-            readinessScore?: unknown;
-            score?: unknown;
-            syntheticLabel?: unknown;
-          };
+        const auditRow = latestReadinessRow(
+          auditSnap.docs.map(
+            (d) =>
+              d.data() as {
+                readinessScore?: unknown;
+                score?: unknown;
+                syntheticLabel?: unknown;
+                createdAt?: unknown;
+              },
+          ),
+        );
+        if (auditRow) {
           readiness = parseReadinessScore(auditRow);
           readinessSample = readinessMetricCaption(auditRow.syntheticLabel).startsWith('Sample');
         }

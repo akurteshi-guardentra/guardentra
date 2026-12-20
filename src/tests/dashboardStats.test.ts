@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
+import { latestReadinessRow, parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
 
 describe('parseReadinessScore (#42)', () => {
   it('preserves a valid zero readiness score', () => {
@@ -45,5 +45,28 @@ describe('readinessMetricCaption', () => {
     expect(readinessMetricCaption('')).toBe('Latest readiness score');
     expect(readinessMetricCaption(undefined)).toBe('Latest readiness score');
     expect(readinessMetricCaption(64)).toBe('Latest readiness score');
+  });
+});
+
+describe('latestReadinessRow', () => {
+  it('picks the newest report whatever order the rows arrive in', () => {
+    const rows = [
+      { readinessScore: 20, createdAt: '2026-12-01T10:00:00Z' },
+      { readinessScore: 84, createdAt: '2026-12-20T10:00:00Z' },
+      { readinessScore: 55, createdAt: '2026-12-10T10:00:00Z' },
+    ];
+    expect(latestReadinessRow(rows)?.readinessScore).toBe(84);
+    expect(latestReadinessRow([...rows].reverse())?.readinessScore).toBe(84);
+  });
+
+  it('puts rows with a missing or bad date last, and returns null for no rows', () => {
+    const mixed: { id: string; createdAt?: unknown }[] = [
+      { id: 'old' },
+      { id: 'dated', createdAt: '2026-01-01T00:00:00Z' },
+      { id: 'bad', createdAt: 'nope' },
+    ];
+    expect(latestReadinessRow(mixed)).toMatchObject({ id: 'dated' });
+    expect(latestReadinessRow(mixed.slice(0, 1))).toMatchObject({ id: 'old' });
+    expect(latestReadinessRow([])).toBeNull();
   });
 });
