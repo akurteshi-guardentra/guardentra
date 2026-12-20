@@ -640,7 +640,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                         Estimated coverage
                       </p>
                       {nothingMeasured(selectedAudit) ? (
-                        <p className="text-sm font-semibold text-slate-300" title="No submitted questionnaire contains this pack's controls yet">
+                        <p className="text-sm font-semibold text-slate-300">
                           Not measured yet
                         </p>
                       ) : (
@@ -902,6 +902,7 @@ function NotAskedControls({ items }: { items: ControlCoverageItem[] }) {
 }
 
 function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
+  const measured = metrics.totalControls - (metrics.notAskedControls ?? 0);
   const tiles: { label: string; value: string; tone?: 'bad' | 'warn' | 'good' }[] = [
     {
       label: 'Vendors assessed',
@@ -911,11 +912,8 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
     {
       label: 'Controls met',
       // Out of the controls that could be measured; never-asked controls are listed separately.
-      value:
-        metrics.totalControls - (metrics.notAskedControls ?? 0) > 0
-          ? `${metrics.metControls}/${metrics.totalControls - (metrics.notAskedControls ?? 0)}`
-          : '—',
-      tone: metrics.gapControls === 0 && metrics.totalControls > 0 ? 'good' : 'warn',
+      value: measured > 0 ? `${metrics.metControls}/${measured}` : '—',
+      tone: measured > 0 && metrics.gapControls === 0 ? 'good' : 'warn',
     },
     { label: 'Open controls', value: String(metrics.gapControls), tone: metrics.gapControls ? 'bad' : 'good' },
     {

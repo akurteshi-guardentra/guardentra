@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuditReadiness } from '../pages/AuditReadiness';
 import { AuthProvider } from '../lib/AuthContext';
@@ -194,9 +194,16 @@ describe('Audit Lab compliance sync guard (review of #315)', () => {
 });
 
 describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
+  let restore: () => void = () => undefined;
+  afterEach(() => restore());
+
   function showReport(metrics: Record<string, number>, controlCoverage: Record<string, unknown>[]) {
     const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
     const original = onSnapshot.getMockImplementation() as (...args: unknown[]) => unknown;
+    const collectionMock = firestore.collection as unknown as ReturnType<typeof vi.fn>;
+    const queryMock = firestore.query as unknown as ReturnType<typeof vi.fn>;
+    const originalCollection = collectionMock.getMockImplementation();
+    const originalQuery = queryMock.getMockImplementation();
     const docs = [
       {
         id: 'r1',
@@ -227,12 +234,13 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
       }
       return original(ref, a, b);
     });
-    renderAuditLab();
-    return () => {
+    restore = () => {
       onSnapshot.mockImplementation(original);
-      (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
-      (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+      collectionMock.mockImplementation(originalCollection ?? (() => undefined));
+      queryMock.mockImplementation(originalQuery ?? (() => undefined));
+      restore = () => undefined;
     };
+    renderAuditLab();
   }
   const base = {
     activeVendors: 2, assessedVendors: 1, criticalUnassessed: 0, pendingDecisions: 0, overdueAssessments: 0,
@@ -242,7 +250,7 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
   const notAsked = (id: string) => ({ id, name: `Control ${id}`, status: 'Not asked', evidenceHint: 'x', category: 'Access Control' });
 
   it('says "Not measured yet" instead of 0% and folds never-asked controls into one list', async () => {
-    const restore = showReport(
+    showReport(
       { ...base, totalControls: 2, notAskedControls: 2, metControls: 0 },
       [notAsked('a'), notAsked('b')]
     );
@@ -250,11 +258,13 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
     expect(screen.getByText(/coverage cannot be measured/i)).toBeInTheDocument();
     expect(screen.getByText(/2 controls were not in any submitted questionnaire/i)).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
-    restore();
+    // Nothing measured is not "good": the tile is a dash and not green.
+    const tile = screen.getByText('—', { selector: 'p' });
+    expect(tile.className).not.toMatch(/emerald/);
   });
 
   it('keeps the percentage and counts met controls out of the measured ones', async () => {
-    const restore = showReport(
+    showReport(
       { ...base, totalControls: 3, notAskedControls: 1, metControls: 2 },
       [
         { id: 'm1', name: 'Control m1', status: 'Met', evidenceHint: 'Met by 1 vendor.', category: 'Access Control' },
@@ -265,6 +275,18 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
     expect(await screen.findByText('2/2')).toBeInTheDocument();
     expect(screen.queryByText('Not measured yet')).not.toBeInTheDocument();
     expect(screen.getByText(/1 control was not in any submitted questionnaire/i)).toBeInTheDocument();
-    restore();
+  });
+
+  it('renders an older assessment-based report without notAskedControls as before', async () => {
+    showReport(
+      { ...base, assessedVendors: 2, totalControls: 2, metControls: 1, gapControls: 1 },
+      [
+        { id: 'm1', name: 'Control m1', status: 'Met', evidenceHint: 'ok', category: 'Access Control' },
+        { id: 'g1', name: 'Control g1', status: 'Gap', evidenceHint: 'no', category: 'Access Control' },
+      ]
+    );
+    expect(await screen.findByText('1/2')).toBeInTheDocument();
+    expect(screen.queryByText('Not measured yet')).not.toBeInTheDocument();
+    expect(screen.queryByText(/not in any submitted questionnaire/i)).not.toBeInTheDocument();
   });
 });
