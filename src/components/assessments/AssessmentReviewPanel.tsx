@@ -36,6 +36,7 @@ import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
+import { decisionReadiness } from '../../lib/vendor/decisionReadiness';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -718,6 +719,16 @@ function AssessmentDecisionBar({
       </div>
     );
   }
+  const readiness = decisionReadiness({
+    vendorHasAnswered:
+      assessment.status === 'Under Review' ||
+      assessment.status === 'Completed' ||
+      progressOf(assessment) > 0,
+    outcome: decisionOutcome,
+    notes: decisionNotes,
+    remediationOwner,
+    remediationDueDate,
+  });
   return (
     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
       <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
@@ -803,6 +814,26 @@ function AssessmentDecisionBar({
         </div>
       )}
       <div className="space-y-3">
+        {readiness.some((item) => !item.done) && (
+          <div data-testid="decision-readiness">
+            <p className="mb-1 text-xs font-semibold text-slate-300">Before you can record this</p>
+            <ul className="space-y-1">
+              {readiness.map((item) => (
+                <li key={item.id} className="flex items-center gap-2 text-xs text-slate-300">
+                  {item.done ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-slate-400" aria-hidden="true" />
+                  )}
+                  <span>
+                    {item.label}
+                    <span className="sr-only">{item.done ? ' (done)' : ' (still needed)'}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <Button
           className={cn(
             'w-full font-bold text-white disabled:opacity-40',
@@ -812,14 +843,7 @@ function AssessmentDecisionBar({
                 ? 'bg-amber-600 hover:bg-amber-500'
                 : 'bg-emerald-600 hover:bg-emerald-500'
           )}
-          disabled={
-            approving ||
-            ((decisionOutcome === 'conditional' || decisionOutcome === 'remediate') &&
-              (!decisionNotes.trim() || !remediationOwner.trim() || !remediationDueDate)) ||
-            (assessment.status !== 'Under Review' &&
-              assessment.status !== 'Completed' &&
-              progressOf(assessment) <= 0)
-          }
+          disabled={approving || !readiness.every((item) => item.done)}
           onClick={() => onDecide(decisionOutcome)}
         >
           {approving ? (
@@ -869,11 +893,6 @@ function AssessmentDecisionBar({
         {!recordedDecisionOutcome(assessment) && (onDownloadDecisionPacket || onDownloadVendorReport) && (
           <p className="text-xs text-slate-400" data-testid="draft-downloads-note">
             Downloads are drafts until a decision is recorded.
-          </p>
-        )}
-        {assessment.status !== 'Under Review' && progressOf(assessment) <= 0 && (
-          <p className="text-xs text-slate-400">
-            Enabled after the vendor starts answering or submits for review.
           </p>
         )}
       </div>
