@@ -4,6 +4,8 @@ Source: Dec 13 launch checklist in #all-guardentra (Atdhe's decision, Dot verifi
 
 GuardEntra launches without file uploads. There is no production malware scanner and no dedicated audit database at launch, and no spend on either before the first paying client signs. Do not market this release as supporting evidence uploads or durable audit trails.
 
+Update 20 Dec 2026: the production scanner was built on 19 Dec (spend approved 17 Dec) and the owner decided that uploads may go on with the scanner alone; see "Turning uploads on". Until that rollout happens, everything below is still the live state: uploads are off.
+
 ## The switch
 
 One Firestore document controls uploads in each environment:
@@ -45,8 +47,21 @@ Storage rules can read at most two Firestore documents per request. Each upload 
 2. Server: `npx vitest run src/tests/uploadsSwitch.test.ts`.
 3. Hosted (after deploy clearance): `system/uploads` is missing or not `enabled: true`, and the deployed Storage and Firestore rulesets contain `uploadsEnabled()`. In staging, a denied write as a portal session and as an org admin and member outside the UI. No test-file upload in production unless Atdhe authorizes it.
 
-## Turning uploads on (first-paying-client gate)
+## Turning uploads on
 
-Not before: Atdhe approves the scanner and private audit quote, both are provisioned and active, and Dot has verified clean/quarantine and scanner-failure behaviour, durable submission/decision audit with chain verification, monitoring and recovery. Then an operator with console access sets `system/uploads` to `{ enabled: true }` in that environment. No redeploy is needed, and setting it back to `false` (or deleting it) turns uploads off again.
+**Owner decision, 20 Dec 2026 (project thread, decision card "Allow production uploads with the virus scanner only, without the audit database?", answer "Yes, scanner only"):** production uploads may be switched on once the virus scanner is active and verified. The dedicated audit database is no longer a precondition for uploads; it is a separate decision. This replaces the 13 Dec rule that required both.
+
+This decision changes the rule only. It is not the go for the rollout: each step that changes production (the release that carries the scanner configuration, resuming the scan queue, setting the switch, test uploads) still needs the owner's approval in its own packet (scanner "A4").
+
+Not before all of these hold in that environment:
+
+1. The scanner is provisioned and passed its checks (production: built and verified on 19 Dec 2026, #73).
+2. The live application revision carries the scanner configuration and can reach the scanner (connectivity test REACHABLE).
+3. The scan queue is running, limited to what the scanner can handle (production e2-micro: one or two scans at a time).
+4. A clean test file ends as clean and the EICAR test file ends as quarantined, and a scanner failure leaves the file unverified (never clean).
+
+Then an operator with console access sets `system/uploads` to `{ enabled: true }` in that environment. No redeploy is needed, and setting it back to `false` (or deleting it) turns uploads off again. A running scanner is a hard precondition: without it every uploaded file waits for a virus check that never comes.
+
+What uploads without the audit database means, so nobody is surprised: uploads, scan results and decisions work, and the trust state of each file is recorded with the file. The tamper-evident audit trail and the activity history stay off until the audit database is chosen and switched on, so do not describe uploads as covered by a durable audit trail until then.
 
 For staging demos with synthetic test files, the same switch can be set in staging only. Never reopen production uploads for a demo.

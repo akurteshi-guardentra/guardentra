@@ -992,3 +992,24 @@ regressions. Before: two isolation failures / one session-policy pass. After:
 validate, download and session policies remain unchanged. Synthetic persistence
 is not hosted audit or journey acceptance. No merge/deployment/rules/config or
 spend. Cursor retains #289, Claude retains #72/#73/#74; owner #126 gate retained.
+
+
+## 2026-12-20 — Uploads rule: scanner only (owner decision), activity history, data region ADR
+
+Owner decision 20 Dec 2026 00:21Z (project thread, decision card): production
+uploads may be switched on with the virus scanner alone; the dedicated audit
+database is no longer a precondition (replaces the 13 Dec rule that required
+both). `docs/release/NO_UPLOAD_LAUNCH.md` updated. Rule change only: no
+production change was made, uploads are still off, the scan queue is still
+paused, and the rollout ("scanner A4": release with the scanner configuration
+of #325, queue limits, connectivity test, resume, switch, test uploads) needs
+the owner's approval per step. Rollout scripts for the owner's PC are prepared
+and not run.
+
+Same day, source and CI only (no hosted evidence yet; staging journey pending):
+#340 phone sign-in start-up, #342 upload screens (uploads stay off), #344
+readable activity history on Settings (`GET /api/audit/activity`; shows "not
+switched on" where the audit trail is off, as in production), #346 proposed ADR
+`docs/adr/one-deployment-per-region.md` with a read-only Data region card that
+makes no residency statement. Remaining owner decisions: the A4 rollout, the
+audit database option, acceptance of the ADR.
