@@ -90,7 +90,14 @@ collections then return to closed-by-default. No data migration is involved.
   `partner.staff_assigned`, `partner.staff_removed`). The event goes into the
   **client** organization's trail, whoever acted, and its payload names the
   actor's home organization and the organization acted in. A repeat that changes
-  nothing and a refusal record nothing.
+  nothing and a refusal record nothing. A change whose journal entry cannot be
+  written is not made (the request fails and can be repeated). The payload
+  carries `occurredAt`, because the trail orders events by when they reach it.
+- The client's audit export (any member of the client organization) shows, for
+  these events, the acting admin's user id, the assigned person's user id and
+  the partner's organization id, which is also the partner code. Naming who got
+  access is the purpose; whether the partner code may reach non-admin members of
+  a client is to be accepted or changed before the switch goes on.
 - Still grants **no** tenant data access: no data route and no rule accepts a
   membership. Every `/api/partner` route answers 404 while
   `PARTNER_WORKSPACES_ENABLED` is not `true`, which is the state everywhere.

@@ -132,10 +132,13 @@ function history(previous: Data | null): Data {
  * (home) and the organization whose access is affected (acting). They differ
  * when a partner admin assigns or takes off staff.
  */
-const acting = (homeOrganizationId: string, actingOrganizationId: string, partnerOrgId: string): Data => ({
+const acting = (homeOrganizationId: string, actingOrganizationId: string, partnerOrgId: string, occurredAt: string): Data => ({
   homeOrganizationId,
   actingOrganizationId,
   partnerOrgId,
+  // The trail orders events by when they were written to it; grant and removal
+  // on one record need the time of the action itself.
+  occurredAt,
 });
 
 const isResult = (value: Caller | PartnerResult): value is PartnerResult => 'status' in value;
@@ -178,7 +181,7 @@ export async function acceptPartner(principal: Principal, body: { partnerOrgId?:
       actorId: caller.uid,
       objectType: 'partner_link',
       objectId: id,
-      payload: acting(caller.organizationId, caller.organizationId, partnerOrgId),
+      payload: acting(caller.organizationId, caller.organizationId, partnerOrgId, at),
       at,
     });
     tx.setLink(id, {
@@ -216,17 +219,16 @@ export async function removePartner(principal: Principal, body: { partnerOrgId?:
     const memberships = await tx.listActiveMembershipsByPair(partnerOrgId, caller.organizationId, PAIR_SCAN_LIMIT);
     const ending = memberships.filter((m) => m.data.status === 'active');
     // Removing an already removed link with nothing left to end changes nothing and records nothing.
-    if (link.status === 'active' || ending.length) {
-      await tx.audit({
-        eventType: 'partner.removed',
-        tenantId: caller.organizationId,
-        actorId: caller.uid,
-        objectType: 'partner_link',
-        objectId: id,
-        payload: { ...acting(caller.organizationId, caller.organizationId, partnerOrgId), membershipsEnded: ending.length },
-        at,
-      });
-    }
+    if (link.status !== 'active' && !ending.length) return 0;
+    await tx.audit({
+      eventType: 'partner.removed',
+      tenantId: caller.organizationId,
+      actorId: caller.uid,
+      objectType: 'partner_link',
+      objectId: id,
+      payload: { ...acting(caller.organizationId, caller.organizationId, partnerOrgId, at), membershipsEnded: ending.length },
+      at,
+    });
     tx.setLink(id, { ...link, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
     let ended = 0;
     for (const m of ending) {
@@ -288,7 +290,12 @@ export async function assignPartnerStaff(
       actorId: caller.uid,
       objectType: 'org_membership',
       objectId: membershipId,
-      payload: { ...acting(caller.organizationId, clientOrgId, caller.organizationId), staffUid, role: 'member' },
+      payload: {
+        ...acting(caller.organizationId, clientOrgId, caller.organizationId, at),
+        staffUid,
+        role: 'member',
+        ...(replaced ? { previousPartnerOrgId: text(replaced.partnerOrgId) } : {}),
+      },
       at,
     });
     tx.setMembership(membershipId, {
@@ -344,7 +351,7 @@ export async function unassignPartnerStaff(
         actorId: caller.uid,
         objectType: 'org_membership',
         objectId: membershipId,
-        payload: { ...acting(caller.organizationId, clientOrgId, caller.organizationId), staffUid },
+        payload: { ...acting(caller.organizationId, clientOrgId, caller.organizationId, at), staffUid },
         at,
       });
       tx.setMembership(membershipId, { ...existing, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });

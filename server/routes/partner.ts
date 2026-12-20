@@ -22,14 +22,24 @@ import {
 } from '../lib/partner/partnerAdmin.ts';
 
 type Data = Record<string, unknown>;
+
+export class PartnerAuditCollisionError extends Error {
+  constructor() {
+    super('partner audit event id already used');
+    this.name = 'PartnerAuditCollisionError';
+  }
+}
+
 type Principal = { uid?: unknown; portalAssessmentId?: unknown };
 
 /** Firestore-backed store. Admin SDK: these are the only writers of the two collections. */
-export function firestorePartnerStore(): PartnerStore {
-  const db = () => {
-    ensureAdmin();
-    return getAdminDb();
-  };
+export function firestorePartnerStore(database?: () => ReturnType<typeof getAdminDb>): PartnerStore {
+  const db =
+    database ||
+    (() => {
+      ensureAdmin();
+      return getAdminDb();
+    });
   const one = async (collection: string, id: string): Promise<Data | null> => {
     const snap = await db().collection(collection).doc(id).get();
     return snap.exists ? (snap.data() as Data) || {} : null;
@@ -65,7 +75,7 @@ export function firestorePartnerStore(): PartnerStore {
         const journal: PreparedMaterialAuditIntent[] = [];
         const result = await run({
           audit: async (event) => {
-            journal.push(await prepareMaterialAuditIntent(tx, db(), {
+            const prepared = await prepareMaterialAuditIntent(tx, db(), {
               eventId: materialAuditEventId([event.tenantId, event.eventType, event.objectId, event.at]),
               tenantId: event.tenantId,
               eventType: event.eventType,
@@ -75,7 +85,13 @@ export function firestorePartnerStore(): PartnerStore {
               objectId: event.objectId,
               payload: event.payload,
               createdAt: event.at,
-            }));
+            });
+            // The id is made from the record and the time of the action. An entry
+            // that already exists belongs to an earlier action in the same
+            // millisecond; committing this change would leave it without an event.
+            // Fail closed: nothing is written and the caller may try again.
+            if (prepared.exists) throw new PartnerAuditCollisionError();
+            journal.push(prepared);
           },
           getLink: async (id) => {
             const snap = await tx.get(links.doc(id));

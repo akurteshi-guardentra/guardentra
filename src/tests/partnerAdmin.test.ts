@@ -15,7 +15,7 @@ import {
   type PartnerTx,
 } from '../../server/lib/partner/partnerAdmin';
 import { resolveWorkspaceAccess } from '../../server/lib/partner/workspaceAccess';
-import { createPartnerRouter } from '../../server/routes/partner';
+import { createPartnerRouter, firestorePartnerStore, PartnerAuditCollisionError } from '../../server/routes/partner';
 
 type Data = Record<string, unknown>;
 
@@ -321,6 +321,31 @@ describe('audit trail: every change is journalled with the change', () => {
       payload: { homeOrganizationId: 'partner1', actingOrganizationId: 'client1', partnerOrgId: 'partner1', staffUid: 'partnerStaff', role: 'member' },
     });
     expect(t.audits[4].payload).toMatchObject({ membershipsEnded: 1 });
+    // The time of the action travels in the payload: the trail orders by arrival.
+    expect(t.audits.every((a) => a.payload.occurredAt === '2026-12-20T16:00:00.000Z' && a.at === a.payload.occurredAt)).toBe(true);
+  });
+
+  it('a repeat removal leaves the record exactly as it was', async () => {
+    const t = await linked();
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    const before = t.links.get('partner1_client1');
+    const later: PartnerDeps = { ...t.deps, now: () => new Date('2026-12-21T09:00:00.000Z') };
+    const again = await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, later);
+    expect(again.body).toMatchObject({ ok: true, membershipsEnded: 0 });
+    expect(t.links.get('partner1_client1')).toBe(before);
+    expect(t.audits.filter((a) => a.eventType === 'partner.removed')).toHaveLength(1);
+  });
+
+  it('an assignment that replaces another partner\'s record names the earlier partner in the event', async () => {
+    const t = await linked();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner2' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    t.users.set('partnerStaff', { organizationId: 'partner2', role: 'member' });
+    await assignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    expect(t.audits.at(-1)).toMatchObject({
+      eventType: 'partner.staff_assigned', actorId: 'otherPartnerAdmin',
+      payload: { homeOrganizationId: 'partner2', partnerOrgId: 'partner2', previousPartnerOrgId: 'partner1' },
+    });
   });
 
   it('records nothing for a refusal or for a repeat that changes nothing', async () => {
@@ -337,6 +362,96 @@ describe('audit trail: every change is journalled with the change', () => {
     expect(t.audits.map((a) => a.eventType)).toEqual([
       'partner.accepted', 'partner.staff_assigned', 'partner.staff_removed', 'partner.removed',
     ]);
+  });
+});
+
+/** A small stand-in for Firestore: writes of a transaction land only when it resolves. */
+function fakeDb(seed: Record<string, Data> = {}) {
+  const rows = new Map<string, Data>(Object.entries(seed));
+  const ref = (collection: string, id: string) => ({
+    id,
+    path: `${collection}/${id}`,
+    get: async () => ({ exists: rows.has(`${collection}/${id}`), data: () => rows.get(`${collection}/${id}`) }),
+  });
+  const query = (collection: string, filters: Array<[string, unknown]> = [], max = Infinity) => ({
+    where: (field: string, _op: string, value: unknown) => query(collection, [...filters, [field, value]], max),
+    limit: (n: number) => query(collection, filters, n),
+    run: () => ({
+      docs: [...rows.entries()]
+        .filter(([path, data]) => path.startsWith(`${collection}/`) && filters.every(([f, v]) => data[f] === v))
+        .slice(0, max)
+        .map(([path, data]) => ({ id: path.slice(collection.length + 1), data: () => data })),
+    }),
+    get: async function get() { return this.run(); },
+  });
+  const db = {
+    collection: (name: string) => ({ doc: (id: string) => ref(name, id), ...query(name) }),
+    runTransaction: async <T,>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+      const writes: Array<() => void> = [];
+      let wrote = false;
+      const result = await fn({
+        get: async (target: { path?: string; get?: () => Promise<unknown>; run?: () => unknown }) => {
+          if (wrote) throw new Error('read after write');
+          return target.path ? target.get!() : target.run!();
+        },
+        set: (r: { path: string }, data: Data) => { wrote = true; writes.push(() => rows.set(r.path, data)); },
+        create: (r: { path: string }, data: Data) => {
+          wrote = true;
+          writes.push(() => {
+            if (rows.has(r.path)) throw new Error('already exists');
+            rows.set(r.path, data);
+          });
+        },
+      });
+      writes.forEach((w) => w());
+      return result;
+    },
+  };
+  return { db: db as never, rows };
+}
+
+describe('the Firestore store: the journal entry and the change are one write', () => {
+  const seed = {
+    'users/clientAdmin': { organizationId: 'client1', role: 'admin' },
+    'users/partnerAdmin': { organizationId: 'partner1', role: 'admin' },
+    'users/partnerStaff': { organizationId: 'partner1', role: 'member' },
+    'organizations/client1': { name: 'Client One' },
+    'organizations/partner1': { name: 'Partner One' },
+  };
+  const journalOf = (rows: Map<string, Data>) =>
+    [...rows.entries()].filter(([path]) => path.startsWith('audit_material_intents/')).map(([, d]) => d);
+
+  it('writes one pending journal entry per change, in the client trail', async () => {
+    const f = fakeDb(seed);
+    let clock = Date.parse('2026-12-20T16:00:00.000Z');
+    const deps: PartnerDeps = { store: firestorePartnerStore(() => f.db), enabled: true, now: () => new Date((clock += 1000)) };
+    expect((await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, deps)).status).toBe(200);
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps)).status).toBe(200);
+    expect((await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, deps)).body).toMatchObject({ membershipsEnded: 1 });
+    const journal = journalOf(f.rows) as Array<{ state: string; eventId: string; envelope: Data }>;
+    expect(journal.map((j) => j.envelope.eventType).sort()).toEqual(['partner.accepted', 'partner.removed', 'partner.staff_assigned']);
+    expect(journal.every((j) => j.state === 'pending' && j.envelope.tenantId === 'client1' && /^mat_[0-9a-f]{64}$/.test(j.eventId))).toBe(true);
+    expect(f.rows.get('org_memberships/partnerStaff_client1')).toMatchObject({ status: 'removed' });
+  });
+
+  it('refuses a change whose journal entry already exists, and writes nothing', async () => {
+    const f = fakeDb(seed);
+    // A fixed clock: assign, take off, assign again all carry the same time.
+    const deps: PartnerDeps = { store: firestorePartnerStore(() => f.db), enabled: true, now: () => new Date('2026-12-20T16:00:00.000Z') };
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps);
+    const before = f.rows.get('org_memberships/partnerStaff_client1');
+    await expect(assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps))
+      .rejects.toBeInstanceOf(PartnerAuditCollisionError);
+    // The membership stays ended and the trail still matches it.
+    expect(f.rows.get('org_memberships/partnerStaff_client1')).toBe(before);
+    expect(before).toMatchObject({ status: 'removed' });
+    expect(journalOf(f.rows)).toHaveLength(3);
+    // A later moment gives a new id, and the change goes through with its event.
+    const later: PartnerDeps = { ...deps, now: () => new Date('2026-12-20T16:00:00.001Z') };
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, later)).status).toBe(200);
+    expect(journalOf(f.rows)).toHaveLength(4);
   });
 });
 
