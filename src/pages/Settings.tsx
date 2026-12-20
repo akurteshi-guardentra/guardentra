@@ -1,5 +1,5 @@
 import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
-import { SELECT_CLASS } from '../components/ui/select';
+import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { useEffect, useState } from 'react';
 import {
   Settings as SettingsIcon,
@@ -101,15 +101,16 @@ function TeamMembersCard() {
                 className="pl-9 bg-black/20 border-white/10 text-white"
               />
             </div>
-            <select
+            <SelectMenu
               aria-label="Role for the invited teammate"
+              className="min-w-[8rem]"
               value={role}
-              onChange={(e) => setRole(e.target.value as OrgInviteRole)}
-              className={SELECT_CLASS}
-            >
-              <option value="member">Member</option>
-              <option value="admin">Admin</option>
-            </select>
+              onChange={(next) => setRole(next as OrgInviteRole)}
+              options={[
+                { value: 'member', label: 'Member' },
+                { value: 'admin', label: 'Admin' },
+              ]}
+            />
             <Button onClick={handleInvite} disabled={sending} className="bg-primary text-white">
               {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send Invite'}
             </Button>

@@ -1,4 +1,4 @@
-import { SELECT_CLASS } from '../components/ui/select';
+import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
@@ -867,23 +867,19 @@ export function AssessmentWizard() {
                 className="mt-2 border-white/10 bg-black/20 text-white"
               />
             </label>
-            <label className="block text-sm sm:col-span-2">
-              <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Reminder schedule</span>
-              <select
+            <div className="block text-sm sm:col-span-2">
+              <span id="wizard-reminder-label" className="text-xs font-bold uppercase tracking-widest text-slate-400">Reminder schedule</span>
+              <SelectMenu
+                aria-labelledby="wizard-reminder-label"
+                className="mt-2 block w-full"
                 value={reminderId}
-                onChange={(e) => setReminderId(e.target.value as ReminderScheduleId)}
-                className={cn(SELECT_CLASS, 'mt-2 w-full')}
-              >
-                {REMINDER_SCHEDULES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => setReminderId(next as ReminderScheduleId)}
+                options={REMINDER_SCHEDULES.map((s) => ({ value: s.id, label: s.label }))}
+              />
               <p className="mt-1 text-xs text-slate-400">
                 Automatic reminders are sent by email when email delivery is enabled for your workspace. You can always send a reminder manually from the tracker.
               </p>
-            </label>
+            </div>
           </div>
 
           <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-slate-300">

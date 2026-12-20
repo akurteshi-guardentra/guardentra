@@ -1,4 +1,4 @@
-import { SELECT_CLASS } from '../ui/select';
+import { SelectMenu } from '../ui/SelectMenu';
 import React from 'react';
 import { ANSWERS_ONLY_LABEL } from '../../lib/uploadsSwitch';
 import {
@@ -778,18 +778,21 @@ function AssessmentDecisionBar({
         }
         className="mb-3 min-h-[88px] w-full rounded-xl border border-input bg-black/30 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
       />
-      <label className="mb-3 block text-xs font-semibold text-slate-300">
-        Residual risk
-        <select
+      <div className="mb-3">
+        <span id={`residual-risk-label-${assessment.id}`} className="block text-xs font-semibold text-slate-300">
+          Residual risk
+        </span>
+        <SelectMenu
+          aria-labelledby={`residual-risk-label-${assessment.id}`}
+          className="mt-1 block w-full"
           value={residualRiskLevel}
-          onChange={(e) => onResidualRiskLevelChange(e.target.value as RiskLevel)}
-          className={cn(SELECT_CLASS, 'mt-1 w-full')}
-        >
-          {(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => (
-            <option key={level} value={level}>{level}</option>
-          ))}
-        </select>
-      </label>
+          onChange={(level) => onResidualRiskLevelChange(level as RiskLevel)}
+          options={(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => ({
+            value: level,
+            label: level,
+          }))}
+        />
+      </div>
       {(decisionOutcome === 'conditional' || decisionOutcome === 'remediate') && (
         <div className="mb-3 grid grid-cols-1 gap-3">
           <label className="text-xs font-semibold text-slate-300">

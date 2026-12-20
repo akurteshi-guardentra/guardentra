@@ -245,4 +245,16 @@ test('A6 the vendor list sorts by column and keeps the view in the address', asy
   await expect(highRisk).toHaveAttribute('aria-pressed', 'false');
   await expect(page).toHaveURL(/\/vendors\?sort=name$/);
   await expectAccessible(page, 'vendor list quick views');
+
+  // The filter dropdown is a styled list that works from the keyboard.
+  const category = page.getByRole('combobox', { name: 'Category' });
+  await category.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('listbox', { name: 'Category' })).toBeVisible();
+  await expectAccessible(page, 'open filter dropdown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(category).toHaveAttribute('data-value', 'Cloud Services');
+  await expect(page).toHaveURL(/category=Cloud\+Services/);
 });

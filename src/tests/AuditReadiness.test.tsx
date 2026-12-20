@@ -40,11 +40,14 @@ describe('Audit Lab empty-compliance selection (Issue #26 / C-041)', () => {
 
     const selector = await screen.findByRole('combobox');
     await waitFor(() => {
-      expect(currentPackDisplayNames()).toContain((selector as HTMLSelectElement).value);
+      expect(currentPackDisplayNames()).toContain(selector.getAttribute('data-value'));
     });
 
-    const selected = (selector as HTMLSelectElement).value;
+    const selected = selector.getAttribute('data-value');
     expect(selected).not.toBe(NYDFS);
+    // Open the list so the options exist, then check NYDFS is not offered.
+    fireEvent.click(selector);
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
     expect(screen.queryByRole('option', { name: NYDFS })).not.toBeInTheDocument();
     expect(screen.getByText(/No Compliance frameworks yet/i)).toBeInTheDocument();
 

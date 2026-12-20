@@ -1,5 +1,5 @@
 import { PAGE_TITLE_CLASS } from '../components/ui/typography';
-import { SELECT_CLASS } from '../components/ui/select';
+import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { Suspense, useState, useEffect, useMemo } from 'react';
 import {
   collection,
@@ -465,18 +465,13 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
           <label htmlFor="audit-lab-framework" className="text-xs font-bold uppercase tracking-widest text-slate-400">
             Framework
           </label>
-          <select
+          <SelectMenu
             id="audit-lab-framework"
+            className="block w-full"
             value={selectedFramework}
-            onChange={(e) => setSelectedFramework(e.target.value)}
-            className={cn(SELECT_CLASS, 'w-full')}
-          >
-            {frameworkOptions.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedFramework}
+            options={frameworkOptions.map((name) => ({ value: name, label: name }))}
+          />
           <p className="text-xs text-slate-400">
             {complianceFrameworks.length > 0
               ? 'Pulled from Compliance; scan syncs progress back.'

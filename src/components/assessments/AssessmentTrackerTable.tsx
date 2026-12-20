@@ -1,4 +1,4 @@
-import { SELECT_CLASS } from '../ui/select';
+import { SelectMenu } from '../ui/SelectMenu';
 import React from 'react';
 import { assessmentDueDay } from '../../lib/vendor/dueDate';
 import { useMediaQuery } from '../../lib/useMediaQuery';
@@ -176,19 +176,16 @@ export function AssessmentTrackerTable({
             className="border-white/10 bg-black/20 pl-10 text-white"
           />
         </div>
-        <select
-          className={SELECT_CLASS}
-          value={vendorFilter}
-          onChange={(e) => onVendorFilterChange(e.target.value)}
+        <SelectMenu
           aria-label="Filter by vendor"
-        >
-          <option value="all">All vendors</option>
-          {vendorOptions.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </select>
+          className="min-w-[12rem]"
+          value={vendorFilter}
+          onChange={onVendorFilterChange}
+          options={[
+            { value: 'all', label: 'All vendors' },
+            ...vendorOptions.map((v) => ({ value: v.id, label: v.name })),
+          ]}
+        />
         {vendorFilter !== 'all' && (
           <Button type="button" variant="outline" className="border-white/10" onClick={onClearVendorFilter}>
             Clear vendor filter

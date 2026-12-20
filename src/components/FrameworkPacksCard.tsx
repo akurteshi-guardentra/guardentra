@@ -1,5 +1,5 @@
 import { cn } from '../lib/utils';
-import { SELECT_CLASS } from './ui/select';
+import { SelectMenu } from './ui/SelectMenu';
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Loader2, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
@@ -231,19 +231,17 @@ export function FrameworkPacksCard() {
                     <label htmlFor={`pack-${fw}`} className="w-36 shrink-0 text-sm font-medium text-slate-300">
                       {FRAMEWORK_NAMES[fw] || fw}
                     </label>
-                    <select
+                    <SelectMenu
                       id={`pack-${fw}`}
                       disabled={!isAdmin}
+                      className="min-w-0 flex-1"
                       value={selected}
-                      onChange={(e) => setDraft((d) => ({ ...d, [fw]: e.target.value }))}
-                      className={cn(SELECT_CLASS, 'flex-1')}
-                    >
-                      {packs.map((p) => (
-                        <option key={p.packId} value={p.packId}>
-                          {p.displayName} ({PACK_STATUS_NAMES[p.status] || p.status})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(packId) => setDraft((d) => ({ ...d, [fw]: packId }))}
+                      options={packs.map((p) => ({
+                        value: p.packId,
+                        label: `${p.displayName} (${PACK_STATUS_NAMES[p.status] || p.status})`,
+                      }))}
+                    />
                   </div>
                 );
               })}

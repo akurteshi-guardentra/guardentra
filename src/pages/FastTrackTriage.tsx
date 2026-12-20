@@ -1,4 +1,4 @@
-import { SELECT_CLASS } from '../components/ui/select';
+import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Sparkles } from 'lucide-react';
@@ -185,19 +185,16 @@ export function FastTrackTriage() {
           {loading ? (
             <p className="mt-2 text-sm text-slate-400">Loading vendors…</p>
           ) : (
-            <select
+            <SelectMenu
               id="triage-vendor"
+              className="mt-2 block w-full"
               value={vendorId}
-              onChange={(e) => setVendorId(e.target.value)}
-              className={cn(SELECT_CLASS, 'mt-2 w-full')}
-            >
-              <option value="">Select a vendor…</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
+              onChange={setVendorId}
+              options={[
+                { value: '', label: 'Select a vendor…' },
+                ...vendors.map((v) => ({ value: v.id, label: v.name })),
+              ]}
+            />
           )}
         </div>
       )}

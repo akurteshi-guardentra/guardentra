@@ -1,5 +1,5 @@
 import { cn } from '../lib/utils';
-import { SELECT_CLASS } from './ui/select';
+import { SelectMenu } from './ui/SelectMenu';
 import React, { useEffect, useState } from 'react';
 import { Building2, Loader2 } from 'lucide-react';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
@@ -159,20 +159,20 @@ export function OrgBrandingCard() {
                 placeholder="Acme Corp"
               />
             </label>
-            <label className="block text-sm text-slate-400">
-              Industry
-              <select
+            <div className="block text-sm text-slate-400">
+              <span id="org-industry-label">Industry</span>
+              <SelectMenu
+                aria-labelledby="org-industry-label"
+                className="mt-2 block w-full"
                 value={industry}
                 disabled={!isAdmin}
-                onChange={(e) => setIndustry(e.target.value)}
-                className={cn(SELECT_CLASS, 'mt-2 w-full')}
-              >
-                <option value="">Select industry…</option>
-                {INDUSTRY_OPTIONS.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
+                onChange={setIndustry}
+                options={[
+                  { value: '', label: 'Select industry…' },
+                  ...INDUSTRY_OPTIONS.map(([value, label]) => ({ value, label })),
+                ]}
+              />
+            </div>
             <label className="block text-sm text-slate-400">
               Logo URL (https)
               <Input

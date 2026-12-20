@@ -590,7 +590,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
     const dueDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
     await page.getByLabel('Due date').fill(dueDate);
-    await page.getByLabel('Residual risk').selectOption('Medium');
+    const residual = page.getByRole('combobox', { name: 'Residual risk' });
+    if ((await residual.getAttribute('data-value')) !== 'Medium') {
+      await residual.click();
+      await page.getByRole('option', { name: 'Medium', exact: true }).click();
+    }
+    await expect(residual).toHaveAttribute('data-value', 'Medium');
     const [decided] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-decision'),
       page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
