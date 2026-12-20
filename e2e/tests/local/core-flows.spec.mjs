@@ -52,7 +52,7 @@ test('L2 an invited teammate signs up into the same company, not a new one', asy
   await page.goto('/settings');
   await page.getByPlaceholder('teammate@company.com').fill(teammateEmail);
   await page.getByRole('button', { name: 'Send Invite' }).click();
-  await expect(page.getByText('Invite created.')).toBeVisible();
+  await expect(page.getByText(/Invitation (emailed|saved)/)).toBeVisible();
 
   // An invite only lets a VERIFIED address join (rules: hasVerifiedEmail), so an
   // unverified signup must not land in the company.

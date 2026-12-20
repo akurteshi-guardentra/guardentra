@@ -20,8 +20,8 @@ export async function createOrgInvite(input: {
   email: string;
   role: OrgInviteRole;
   invitedByEmail?: string;
-}): Promise<void> {
-  await addDoc(collection(db, 'org_invites'), {
+}): Promise<string> {
+  const ref = await addDoc(collection(db, 'org_invites'), {
     organizationId: input.organizationId,
     email: input.email.trim().toLowerCase(),
     role: input.role,
@@ -29,6 +29,7 @@ export async function createOrgInvite(input: {
     status: 'pending' as OrgInviteStatus,
     createdAt: new Date().toISOString(),
   });
+  return ref.id;
 }
 
 /** Live list of every invite (any status) ever sent for an organization. */

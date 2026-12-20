@@ -1,4 +1,6 @@
 import { Router, type Request } from 'express';
+import { dailyMailCap } from '../lib/mailText';
+import { reserveDailyMail } from '../lib/mailQuota';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth';
 import { getAdminDb } from '../lib/adminDb';
 import { createRateLimiter } from '../middleware/rateLimit';
@@ -48,7 +50,9 @@ function productionLike(): boolean {
  */
 router.post('/mail', async (req, res) => {
   try {
-    const decoded = (req as Request & { user?: { uid?: string; portalAssessmentId?: unknown } }).user;
+    const decoded = (
+      req as Request & { user?: { uid?: string; portalAssessmentId?: unknown; email_verified?: unknown } }
+    ).user;
     const uid = decoded?.uid || '';
     if (!uid) {
       return res.status(401).json({ error: 'Authentication required' });
@@ -71,6 +75,7 @@ router.post('/mail', async (req, res) => {
       getVendor: (id) => read('vendors', id),
       getAssessment: (id) => read('assessments', id),
       getOrganization: (id) => read('organizations', id),
+      getInvite: (id) => read('org_invites', id),
       getPortalLink: async (id) => {
         const record = await read(PORTAL_LINK_COLLECTION, id);
         const key = storedPortalLinkKey(record);
@@ -93,6 +98,7 @@ router.post('/mail', async (req, res) => {
       store,
       publicAppUrl,
       productionLike: productionLike(),
+      senderEmailVerified: decoded?.email_verified === true,
     });
 
     const queueDoc = {
@@ -109,6 +115,16 @@ router.post('/mail', async (req, res) => {
     };
 
     const ref = db.collection(MAIL_COLLECTION).doc(resolved.queueId);
+
+    // A workspace can queue only so many emails a day through the app. A
+    // repeat of an email that is already queued is not counted again.
+    if (!(await ref.get()).exists && !(await reserveDailyMail(db, resolved.organizationId, new Date(), dailyMailCap()))) {
+      throw new NotificationIntentError(
+        429,
+        'daily_limit',
+        'This workspace has reached its email limit for today. Try again tomorrow.',
+      );
+    }
 
     if (resolved.intentType === 'assessment_invite') {
       const assessmentRef = db.collection('assessments').doc(resolved.objectId);
