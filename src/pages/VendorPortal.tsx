@@ -33,13 +33,16 @@ import {
 } from '../lib/vendor/questionBank';
 import { uploadPortalEvidence, requestPortalEvidenceValidate, fetchPortalEvidenceDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
 import { UPLOADS_OFF_NOTICE, portalDraftWrite } from '../lib/uploadsSwitch';
+import { AI_NEEDS_CHECKED_FILE, uploadErrorForPeople } from '../lib/vendor/evidenceStatusCopy';
+import { PortalEvidenceFiles } from '../components/portal/PortalEvidenceFiles';
+import { uploadEvidenceBatch } from '../lib/vendor/evidenceBatch';
 import {
-  evidenceStateLabel,
   hasPendingEvidenceScan,
   portalEvidenceDisplayState,
   trustedEvidenceFileNames,
   type EvidenceState,
   type EvidenceTrustMap,
+  EVIDENCE_STATES,
 } from '../lib/vendor/evidenceTrust';
 import { syncVendorAfterAssessmentProgress } from '../lib/vendor/syncVendorAssessment';
 import { assessmentDueDay, formatDueDay } from '../lib/vendor/dueDate';
@@ -104,6 +107,15 @@ export function VendorPortal() {
   const [answers, setAnswers] = useState<AnswersMap>({});
   const [comments, setComments] = useState<CommentsMap>({});
   const [evidence, setEvidence] = useState<EvidenceMap>({});
+  // Latest values for work that outlives one render (a batch of uploads).
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  const evidenceRef = useRef(evidence);
+  evidenceRef.current = evidence;
+  const assessmentIdRef = useRef(assessmentId);
+  assessmentIdRef.current = assessmentId;
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
   // survives a reload (#124 acceptance finding 1).
@@ -132,8 +144,28 @@ export function VendorPortal() {
   const [showSavingLabel, setShowSavingLabel] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  // A file dropped beside the box (or while one is uploading) must not make the
+  // browser open it and replace the page, which would lose unsaved answers.
+  useEffect(() => {
+    const keepPage = (e: DragEvent) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+      e.preventDefault();
+      // Outside the upload box the pointer shows that a drop does nothing.
+      const inBox = (e.target as Element | null)?.closest?.('[data-testid="portal-upload-drop"]');
+      if (!inBox) e.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', keepPage);
+    window.addEventListener('drop', keepPage);
+    return () => {
+      window.removeEventListener('dragover', keepPage);
+      window.removeEventListener('drop', keepPage);
+    };
+  }, []);
   const [proposing, setProposing] = useState(false);
   const [proposals, setProposals] = useState<Record<string, AnswerProposal>>({});
+  const proposalsRef = useRef(proposals);
+  proposalsRef.current = proposals;
   const [attestations, setAttestations] = useState<PortalAttestations>({
     accuracy: false,
     authority: false,
@@ -425,9 +457,10 @@ export function VendorPortal() {
   );
 
   const setAnswer = (questionId: string, value: AnswerValue | string | string[]) => {
-    const next = { ...answers, [questionId]: value };
+    const next = { ...answersRef.current, [questionId]: value };
+    answersRef.current = next;
     setAnswers(next);
-    scheduleSave(next, comments, evidence);
+    scheduleSave(next, commentsRef.current, evidenceRef.current);
   };
 
   const toggleMultiChoice = (questionId: string, option: string) => {
@@ -438,13 +471,25 @@ export function VendorPortal() {
   };
 
   const setComment = (questionId: string, value: string) => {
-    const next = { ...comments, [questionId]: value };
+    const next = { ...commentsRef.current, [questionId]: value };
+    commentsRef.current = next;
     setComments(next);
-    scheduleSave(answers, next, evidence);
+    scheduleSave(answersRef.current, next, evidenceRef.current);
   };
 
-  const handleUpload = async (file: File) => {
-    if (!currentQuestion || !assessmentId) return;
+  // Several files (picked or dropped) go up one after another. The question is
+  // fixed when the batch starts; answers, comments and the file list are read
+  // from refs at the moment each file finishes, so a file never replaces the
+  // one before it and typing during the batch is not lost from the draft.
+  const handleFiles = async (picked: FileList | File[] | null | undefined) => {
+    const files = Array.from(picked || []);
+    const question = currentQuestion;
+    const batchAssessmentId = assessmentId;
+    if (!files.length || !question || !assessmentId) return;
+    if (uploading) {
+      setUploadError('Wait for the current upload to finish, then add more files.');
+      return;
+    }
     if (!uploadsOn) {
       setUploadError(UPLOADS_OFF_NOTICE);
       return;
@@ -452,53 +497,56 @@ export function VendorPortal() {
     setUploadError('');
     setUploading(true);
     try {
-      const uploaded = await uploadPortalEvidence({
-        orgId: assessment?.organizationId || '',
-        vendorId: assessment?.vendorId || assessmentId,
-        assessmentId,
-        file,
-        questionId: currentQuestion.id,
+      const { failures } = await uploadEvidenceBatch<UploadedEvidence>({
+        files,
+        getList: () => evidenceRef.current[question.id] || [],
+        describeError: uploadErrorForPeople,
+        uploadOne: async (file) => {
+          const uploaded = await uploadPortalEvidence({
+            orgId: assessment?.organizationId || '',
+            vendorId: assessment?.vendorId || assessmentId,
+            assessmentId,
+            file,
+            questionId: question.id,
+          });
+          let displayState: EvidenceState = 'uploaded';
+          try {
+            const validated = await requestPortalEvidenceValidate({
+              assessmentId,
+              storagePath: uploaded.storagePath,
+            });
+            if ((EVIDENCE_STATES as readonly string[]).includes(validated.state)) {
+              displayState = validated.state as EvidenceState;
+            }
+          } catch {
+            displayState = 'validation_pending';
+          }
+          setTrustHints((prev) => ({ ...prev, [uploaded.storagePath]: displayState }));
+          return uploaded;
+        },
+        commitList: (list, uploaded) => {
+          // The page moved to another assessment mid-batch: never write there.
+          if (assessmentIdRef.current !== batchAssessmentId) return;
+          const next = { ...evidenceRef.current, [question.id]: list };
+          evidenceRef.current = next;
+          setEvidence(next);
+          scheduleSave(answersRef.current, commentsRef.current, next, proposalsRef.current);
+          if (assessment?.organizationId) {
+            portalAudit.enqueue({
+              tenantId: assessment.organizationId,
+              eventType: 'evidence.uploaded',
+              objectType: 'assessment',
+              objectId: assessmentId,
+              payload: {
+                questionId: question.id,
+                fileName: uploaded.fileName,
+                contentType: uploaded.contentType,
+              },
+            });
+          }
+        },
       });
-      let displayState: EvidenceState = 'uploaded';
-      try {
-        const validated = await requestPortalEvidenceValidate({
-          assessmentId,
-          storagePath: uploaded.storagePath,
-        });
-        if (
-          validated.state === 'uploaded' ||
-          validated.state === 'validation_pending' ||
-          validated.state === 'validated' ||
-          validated.state === 'scan_pending' ||
-          validated.state === 'quarantined' ||
-          validated.state === 'scan_failed' ||
-          validated.state === 'clean'
-        ) {
-          displayState = validated.state;
-        }
-      } catch {
-        displayState = 'validation_pending';
-      }
-      const list = [...(evidence[currentQuestion.id] || []), uploaded];
-      const next = { ...evidence, [currentQuestion.id]: list };
-      setEvidence(next);
-      setTrustHints((prev) => ({ ...prev, [uploaded.storagePath]: displayState }));
-      scheduleSave(answers, comments, next);
-      if (assessment?.organizationId) {
-        portalAudit.enqueue({
-          tenantId: assessment.organizationId,
-          eventType: 'evidence.uploaded',
-          objectType: 'assessment',
-          objectId: assessmentId,
-          payload: {
-            questionId: currentQuestion.id,
-            fileName: uploaded.fileName,
-            contentType: uploaded.contentType,
-          },
-        });
-      }
-    } catch (err: any) {
-      setUploadError(err?.message || 'Upload failed. Check Storage rules / anonymous auth.');
+      if (failures.length) setUploadError(failures.join(' '));
     } finally {
       setUploading(false);
     }
@@ -506,11 +554,10 @@ export function VendorPortal() {
 
   const proposeFromEvidence = async () => {
     if (!currentQuestion || !assessmentId) return;
-    const files = trustedEvidenceFileNames(evidence[currentQuestion.id] || []);
+    // The server checks each file's recorded state again before any AI call.
+    const files = trustedEvidenceFileNames(evidence[currentQuestion.id] || [], trustMap);
     if (!files.length) {
-      setUploadError(
-        'AI suggestions require authoritative trusted evidence. No malware scanner is configured, so uploaded files stay untrusted.'
-      );
+      setUploadError(AI_NEEDS_CHECKED_FILE);
       return;
     }
     setProposing(true);
@@ -1099,27 +1146,51 @@ export function VendorPortal() {
                 <p className="text-sm font-medium text-slate-300">Supporting evidence (optional)</p>
                 {uploadsOn ? (
                   <>
-                <p className="text-xs text-slate-400">PDF, DOCX, XLSX, PNG, JPG · max 25MB</p>
+                <p className="text-xs text-slate-400">
+                  PDF, DOCX, XLSX, PNG or JPG, under 25 MB each. Every file is checked for viruses before the reviewer can open it.
+                </p>
                 <input
                   ref={fileInputRef}
                   type="file"
+                  multiple
                   className="hidden"
                   accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUpload(f);
+                    const picked = Array.from(e.target.files || []);
                     e.target.value = '';
+                    void handleFiles(picked);
                   }}
                 />
+                <div
+                  data-testid="portal-upload-drop"
+                  onDragOver={(e) => {
+                    if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+                    e.preventDefault();
+                    if (!uploading) setDragOver(true);
+                  }}
+                  onDragLeave={(e) => {
+                    // Moving onto the icon or text inside the box is not leaving it.
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOver(false);
+                    void handleFiles(e.dataTransfer?.files);
+                  }}
+                >
                 <button
                   type="button"
                   disabled={uploading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="mt-2 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-black/20 px-4 py-8 text-sm text-slate-400 hover:border-primary/40 hover:bg-white/5"
+                  className={cn(
+                    'mt-2 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-black/20 px-4 py-8 text-sm text-slate-400 hover:border-primary/40 hover:bg-white/5',
+                    dragOver ? 'border-primary bg-white/5 text-slate-200' : 'border-white/15',
+                  )}
                 >
                   {uploading ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Upload className="h-5 w-5 text-primary-text" aria-hidden="true" />}
-                  {uploading ? 'Uploading…' : 'Click to upload or drag and drop'}
+                  {uploading ? 'Uploading…' : dragOver ? 'Drop to upload' : 'Choose files, or drag them here'}
                 </button>
+                </div>
                   </>
                 ) : (
                   <p
@@ -1129,55 +1200,28 @@ export function VendorPortal() {
                     {UPLOADS_OFF_NOTICE}
                   </p>
                 )}
-                {(evidence[currentQuestion.id] || []).map((f) => (
-                  <div
-                    key={f.storagePath}
-                    className="mt-2 flex items-center justify-between rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300"
-                  >
-                    <span className="inline-flex items-center gap-2 truncate">
-                      <FileText className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
-                      <button
-                        type="button"
-                        className="truncate text-left text-primary-text hover:underline"
-                        onClick={() => {
-                          if (!assessmentId || !f.storagePath) return;
-                          void fetchPortalEvidenceDownloadUrl({
-                            assessmentId,
-                            storagePath: f.storagePath,
-                          }).then((url) => {
-                            window.open(url, '_blank', 'noopener,noreferrer');
-                          }).catch((err: Error) => {
-                            setUploadError(err.message || 'Evidence download was not authorized.');
-                          });
-                        }}
-                      >
-                        {f.fileName}
-                      </button>
-                      <span className="shrink-0 text-xs text-slate-400">
-                        {evidenceStateLabel(
-                          portalEvidenceDisplayState(f.storagePath, trustMap, trustHints[f.storagePath])
-                        )}
-                      </span>
-                    </span>
-                    {uploadsOn && (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${f.fileName}`}
-                      className="text-slate-400 hover:text-rose-400"
-                      onClick={() => {
-                        const list = (evidence[currentQuestion.id] || []).filter(
-                          (x) => x.storagePath !== f.storagePath
-                        );
-                        const next = { ...evidence, [currentQuestion.id]: list };
-                        setEvidence(next);
-                        scheduleSave(answers, comments, next);
-                      }}
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    )}
-                  </div>
-                ))}
+                <PortalEvidenceFiles
+                  files={evidence[currentQuestion.id] || []}
+                  stateOf={(f) => portalEvidenceDisplayState(f.storagePath, trustMap, trustHints[f.storagePath])}
+                  canRemove={uploadsOn}
+                  onOpen={(f) => {
+                    if (!assessmentId || !f.storagePath) return;
+                    void fetchPortalEvidenceDownloadUrl({ assessmentId, storagePath: f.storagePath })
+                      .then((url) => {
+                        window.open(url, '_blank', 'noopener,noreferrer');
+                      })
+                      .catch((err: Error) => {
+                        setUploadError(err.message || 'Evidence download was not authorized.');
+                      });
+                  }}
+                  onRemove={(f) => {
+                    const list = (evidenceRef.current[currentQuestion.id] || []).filter((x) => x.storagePath !== f.storagePath);
+                    const next = { ...evidenceRef.current, [currentQuestion.id]: list };
+                    evidenceRef.current = next;
+                    setEvidence(next);
+                    scheduleSave(answersRef.current, commentsRef.current, next);
+                  }}
+                />
                 {(uploadsOn || (evidence[currentQuestion.id] || []).length > 0) && (
                 <button
                   type="button"
