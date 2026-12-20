@@ -1,0 +1,72 @@
+# ADR: partner (MSP) workspaces by explicit membership
+
+Status: **proposed** (20 Dec 2026). Design document for the owner:
+"Single sign-on and partner workspaces: design" (Claude Doc, linked from the
+governing issue #354). Nothing here is switched on in any environment, and this ADR is
+not approval to deploy rules, spend money or offer the feature to anyone.
+
+## Context
+
+- A person belongs to exactly one organization: `users/{uid}.organizationId`.
+  `firestore.rules` (`isOrgMember`, `isDocOrgMember`, `isCreatingForOwnOrg`,
+  `isAdmin`) and the server both decide tenant access from that one field.
+- A managed service provider that runs vendor risk for several client companies
+  therefore needs one account per client today.
+
+## Decision (proposed)
+
+1. **The home organization never changes.** Switching workspaces by rewriting
+   `users.organizationId` is rejected: two tabs can disagree, a half-finished
+   switch leaves the person in the wrong tenant, and audit cannot tell which
+   tenant they acted for.
+2. **Access to a second organization is two explicit, server-written records.**
+   - `partner_links/{partnerOrgId}_{clientOrgId}`: the client accepted the
+     partner (`status: active`).
+   - `org_memberships/{uid}_{clientOrgId}`: this named person may act in that
+     client (`role: member`, `status: active`, `partnerOrgId`).
+   Both must be present, active and consistent. Removing the link ends access for
+   every person at that partner even if a membership record is left behind.
+3. **Member role only.** A partner membership never carries `admin`. `isAdmin()`
+   reads the home role and has no organization argument, so before any rule
+   accepts a membership, every `isAdmin()` use must be bound to the home
+   organization. Until then no rule accepts memberships.
+4. **Every server call names its organization** and is checked by
+   `server/lib/partner/workspaceAccess.ts` (`resolveWorkspaceAccess`). Nothing
+   relies on a remembered current workspace.
+5. **Two switches, both off:** server `PARTNER_WORKSPACES_ENABLED` (`true`,
+   ignoring case and surrounding spaces) and web `VITE_FEATURE_PARTNER_WORKSPACES`.
+
+## Slices
+
+| Slice | Content | State |
+|---|---|---|
+| P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
+| P2 | Server routes take the named organization through the decision module; audit events record home and acting organization | not started |
+| P3 | Tenant data rules accept an active membership (member-level, `isAdmin()` bound to home first, lookup budget measured against the 10-read limit) | not started |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
+| P5 | Partner roll-up page (server-built, counts only) | not started |
+
+## What slice P1 does and does not do
+
+- Adds read rules for `partner_links` and `org_memberships`. All client writes
+  are denied. Before this change both collections were closed to every client by
+  default.
+- Grants **no** tenant data access. `isOrgMember()` and the other helpers are
+  unchanged; rules tests pin that an active membership still cannot read or
+  write the client's vendors or organization.
+- `resolveWorkspaceAccess` is not called by any route yet.
+- Nothing writes the records: there is no server endpoint and no screen.
+
+## Consequences and open points
+
+- Each rules publish stays a separate owner-run step, staging first.
+- Document ids join two ids with `_`, so ids containing `_` (or anything outside
+  letters, digits and `-`) are refused. Firebase-generated user and document ids
+  fit; a custom id that does not is denied, not mapped.
+- Seats, billing for partners and cross-client reuse of vendor answers are not
+  decided here. No client data may cross between two clients of one partner.
+
+## Rollback
+
+Revert the commit. For published rules, re-release the previous ruleset; the two
+collections then return to closed-by-default. No data migration is involved.
