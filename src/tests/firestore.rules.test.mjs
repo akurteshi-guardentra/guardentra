@@ -2613,6 +2613,189 @@ async function main() {
   await check('partner staff still CANNOT write a client vendor', () =>
     assertFails(updateDoc(doc(pStaff, 'vendors/pw-client-vendor'), { name: 'changed' })));
 
+  // ---------------------------------------------------------------
+  // Partner (MSP) workspaces, slice 3: assigned partner staff work like a
+  // team member on the client's vendors and assessments (owner decision
+  // 20 Dec 2026), only while system/partner_access says enabled, the
+  // membership AND the partner link are active, and the person is still a
+  // settled member of the partner organization. Never billing, team,
+  // settings or any other collection, and never an administrator's rights.
+  // ---------------------------------------------------------------
+  console.log('\nPartner workspaces: assigned staff in the client tenant (system/partner_access)');
+  {
+    const PV = 'vendors/pw-client-vendor';
+    const PA = 'pw-client-assessment';
+    const admin = (fn) => testEnv.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+    await admin(async (fs) => {
+      await setDoc(doc(fs, 'assessments', PA), {
+        organizationId: ORG, vendorId: 'pw-client-vendor', vendorName: 'Client vendor', status: 'In Progress',
+        portalOpen: true, answers: {}, comments: {}, versionLocked: true, sentAt: '2026-08-01T00:00:00.000Z',
+        questions: [{ id: 'q1', question: 'MFA?', required: true }],
+      });
+      await setDoc(doc(fs, 'assessment_reviews', PA), { organizationId: ORG, reviewerNotes: 'internal' });
+      await setDoc(doc(fs, 'vendor_triage/pw-client-vendor'), { organizationId: ORG, tier: 'High' });
+      await setDoc(doc(fs, 'vendor_invites/pw-client-invite'), { organizationId: ORG, vendorId: 'pw-client-vendor' });
+      await setDoc(doc(fs, 'risks/pw-client-risk'), { organizationId: ORG, title: 'Client risk' });
+      await setDoc(doc(fs, 'policies/pw-client-policy'), { organizationId: ORG, title: 'Client policy' });
+      await setDoc(doc(fs, 'evidence/pw-client-evidence'), { organizationId: ORG, name: 'file' });
+      await setDoc(doc(fs, 'org_invites/pw-client-invite'), { organizationId: ORG, email: 'new@example.com', role: 'member' });
+      await setDoc(doc(fs, 'vendors/pw-outsider-vendor'), { organizationId: X_ORG, name: 'Outsider vendor' });
+      await setDoc(doc(fs, 'vendors/pw-partner-vendor'), { organizationId: P_ORG, name: 'Partner own vendor' });
+      // A partner administrator who is also assigned to the client.
+      await setDoc(doc(fs, 'users/padmin2'), { organizationId: P_ORG, role: 'admin' });
+      await setDoc(doc(fs, 'org_memberships', `padmin2_${ORG}`), { ...membershipData, uid: 'padmin2' });
+    });
+    const pAdmin2 = testEnv.authenticatedContext('padmin2', { email: 'pa2@example.com' }).firestore();
+    const setSwitch = (value) => admin((fs) => (value === null
+      ? deleteDoc(doc(fs, 'system/partner_access'))
+      : setDoc(doc(fs, 'system/partner_access'), value)));
+    const readVendor = (fs) => getDoc(doc(fs, PV));
+    const listVendors = (fs) => getDocs(query(collection(fs, 'vendors'), where('organizationId', '==', ORG)));
+    const editVendor = (fs) => updateDoc(doc(fs, PV), { name: 'Client vendor' });
+    const readAssessment = (fs) => getDoc(doc(fs, 'assessments', PA));
+    const listAssessments = (fs) => getDocs(query(collection(fs, 'assessments'), where('organizationId', '==', ORG)));
+    const editAssessment = (fs) => updateDoc(doc(fs, 'assessments', PA), { reviewerViewedAt: '2026-12-20T00:00:00.000Z' });
+    const everyPartnerAction = [
+      ['read a client vendor', readVendor], ['list client vendors', listVendors], ['change a client vendor', editVendor],
+      ['read a client assessment', readAssessment], ['list client assessments', listAssessments],
+      ['change a client assessment', editAssessment],
+      ['read the reviewer notes', (fs) => getDoc(doc(fs, 'assessment_reviews', PA))],
+      ['read the vendor triage', (fs) => getDoc(doc(fs, 'vendor_triage/pw-client-vendor'))],
+    ];
+
+    // Switch states that must keep everything closed.
+    for (const [label, value] of [
+      ['missing', null], ['enabled false', { enabled: false }], ['enabled "true" (a string)', { enabled: 'true' }],
+      ['without the field', { on: true }],
+    ]) {
+      await setSwitch(value);
+      for (const [what, run] of everyPartnerAction) {
+        await check(`switch ${label}: assigned partner staff CANNOT ${what}`, () => assertFails(run(pStaff)));
+      }
+    }
+    await check('nobody but the server can write the partner access switch', async () => {
+      for (const fs of [pStaff, pAdmin, clientAdmin, xAdmin, anon]) {
+        await assertFails(setDoc(doc(fs, 'system/partner_access'), { enabled: true }));
+      }
+    });
+
+    await setSwitch({ enabled: true });
+    for (const [what, run] of everyPartnerAction) {
+      await check(`switch on: assigned partner staff CAN ${what}`, () => assertSucceeds(run(pStaff)));
+    }
+    await check('switch on: the client member and admin keep their own access', async () => {
+      await assertSucceeds(readVendor(clientMember));
+      await assertSucceeds(editVendor(clientAdmin));
+      await assertSucceeds(editAssessment(clientMember));
+    });
+    await check('switch on: partner staff keep access to their own organization', () =>
+      assertSucceeds(getDoc(doc(pStaff, 'vendors/pw-partner-vendor'))));
+    await check('switch on: the client member CANNOT read the partner organization\'s vendor (access is one way)', () =>
+      assertFails(getDoc(doc(clientMember, 'vendors/pw-partner-vendor'))));
+
+    // People without a valid assignment.
+    for (const [who, fs] of [
+      ['partner admin without an assignment', pAdmin], ['partner staff without an assignment', pStaff2],
+      ['admin of an unrelated organization', xAdmin], ['signed-in user without a profile', noProfile],
+      ['portal session on the assigned uid', pwPortal], ['anonymous', anon],
+    ]) {
+      for (const [what, run] of everyPartnerAction) {
+        await check(`switch on: ${who} CANNOT ${what}`, () => assertFails(run(fs)));
+      }
+    }
+    await check('switch on: assigned partner staff CANNOT read a vendor of an unrelated organization', () =>
+      assertFails(getDoc(doc(pStaff, 'vendors/pw-outsider-vendor'))));
+    await check('switch on: assigned partner staff CANNOT list vendors without naming the organization', () =>
+      assertFails(getDocs(collection(pStaff, 'vendors'))));
+    await check('switch on: assigned partner staff CANNOT list vendors of an unrelated organization', () =>
+      assertFails(getDocs(query(collection(pStaff, 'vendors'), where('organizationId', '==', X_ORG)))));
+
+    // Member-like, never more: the limits a client member has also bind partner staff.
+    await check('partner staff CANNOT move a client vendor to another organization', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { organizationId: P_ORG })));
+    await check('partner staff CANNOT move a client assessment to another organization', () =>
+      assertFails(updateDoc(doc(pStaff, 'assessments', PA), { organizationId: P_ORG })));
+    await check('partner staff CANNOT write a decision or completion onto a client assessment', async () => {
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { completedAt: '2026-12-20T00:00:00.000Z' }));
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { decisionOutcome: 'approve', decidedAt: '2026-12-20T00:00:00.000Z' }));
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { answers: { q1: 'Yes' } }));
+    });
+    await check('partner staff CANNOT create a client vendor or assessment from the browser', async () => {
+      await assertFails(setDoc(doc(pStaff, 'vendors/pw-new'), { organizationId: ORG, name: 'New' }));
+      await assertFails(setDoc(doc(pStaff, 'assessments/pw-new'), { organizationId: ORG, vendorId: 'pw-client-vendor', status: 'Draft' }));
+    });
+    for (const [who, fs] of [['partner staff', pStaff], ['an assigned partner ADMIN', pAdmin2]]) {
+      await check(`${who} CANNOT delete a client vendor`, () => assertFails(deleteDoc(doc(fs, PV))));
+      await check(`${who} CANNOT delete a client assessment`, () => assertFails(deleteDoc(doc(fs, 'assessments', PA))));
+      await check(`${who} CANNOT delete a client vendor invite`, () => assertFails(deleteDoc(doc(fs, 'vendor_invites/pw-client-invite'))));
+      await check(`${who} CANNOT write reviewer notes or triage`, async () => {
+        await assertFails(setDoc(doc(fs, 'assessment_reviews', PA), { organizationId: ORG, reviewerNotes: 'x' }));
+        await assertFails(setDoc(doc(fs, 'vendor_triage/pw-client-vendor'), { organizationId: ORG, tier: 'Low' }));
+      });
+      // Billing, team and settings stay closed, and so does every other collection.
+      await check(`${who} CANNOT read the client organization record (plan, seats, billing)`, () =>
+        assertFails(getDoc(doc(fs, 'organizations', ORG))));
+      await check(`${who} CANNOT change the client organization record`, () =>
+        assertFails(updateDoc(doc(fs, 'organizations', ORG), { name: 'changed' })));
+      await check(`${who} CANNOT read a client team member`, () => assertFails(getDoc(doc(fs, 'users/member-2'))));
+      await check(`${who} CANNOT list the client team`, () =>
+        assertFails(getDocs(query(collection(fs, 'users'), where('organizationId', '==', ORG)))));
+      await check(`${who} CANNOT read or create client team invites`, async () => {
+        await assertFails(getDoc(doc(fs, 'org_invites/pw-client-invite')));
+        await assertFails(setDoc(doc(fs, 'org_invites/pw-x'), { organizationId: ORG, email: 'x@example.com', role: 'admin' }));
+      });
+      for (const path of ['risks/pw-client-risk', 'policies/pw-client-policy', 'evidence/pw-client-evidence', 'vendor_invites/pw-client-invite']) {
+        await check(`${who} CANNOT read ${path.split('/')[0]} of the client`, () => assertFails(getDoc(doc(fs, path))));
+      }
+      await check(`${who} CANNOT create a risk in the client tenant`, () =>
+        assertFails(setDoc(doc(fs, 'risks/pw-new-risk'), { organizationId: ORG, title: 'x' })));
+      await check(`${who} CANNOT read the audit journal`, () => assertFails(getDoc(doc(fs, 'audit_material_intents/any'))));
+    }
+    await check('an assigned partner ADMIN CAN read and change like a member', async () => {
+      await assertSucceeds(readVendor(pAdmin2));
+      await assertSucceeds(editAssessment(pAdmin2));
+    });
+    await check('assigned partner staff (not admin) still CANNOT read the partner link', () =>
+      assertFails(getDoc(doc(pStaff, 'partner_links', LINK))));
+
+    // Every way an assignment stops being valid closes the door at once.
+    const membershipRef = (fs) => doc(fs, 'org_memberships', MEMBERSHIP);
+    const linkRef = (fs) => doc(fs, 'partner_links', LINK);
+    const closed = async (label, breakIt, restore) => {
+      await admin(breakIt);
+      for (const [what, run] of everyPartnerAction) {
+        await check(`${label}: partner staff CANNOT ${what}`, () => assertFails(run(pStaff)));
+      }
+      await admin(restore);
+    };
+    const restoreMembership = (fs) => setDoc(membershipRef(fs), membershipData);
+    const restoreLink = (fs) => setDoc(linkRef(fs), linkData);
+    await closed('membership removed', (fs) => setDoc(membershipRef(fs), { ...membershipData, status: 'removed' }), restoreMembership);
+    await closed('membership without a status', (fs) => setDoc(membershipRef(fs), { uid: 'pstaff', organizationId: ORG, partnerOrgId: P_ORG, role: 'member' }), restoreMembership);
+    await closed('membership deleted', (fs) => deleteDoc(membershipRef(fs)), restoreMembership);
+    await closed('membership names another person', (fs) => setDoc(membershipRef(fs), { ...membershipData, uid: 'pstaff2' }), restoreMembership);
+    await closed('membership names another client', (fs) => setDoc(membershipRef(fs), { ...membershipData, organizationId: X_ORG }), restoreMembership);
+    await closed('membership names another partner', (fs) => setDoc(membershipRef(fs), { ...membershipData, partnerOrgId: X_ORG }), restoreMembership);
+    await closed('membership with an unknown role', (fs) => setDoc(membershipRef(fs), { ...membershipData, role: 'admin' }), restoreMembership);
+    await closed('partner link removed', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'removed' }), restoreLink);
+    await closed('partner link deleted', (fs) => deleteDoc(linkRef(fs)), restoreLink);
+    await closed('partner link names another client', (fs) => setDoc(linkRef(fs), { ...linkData, clientOrgId: X_ORG }), restoreLink);
+    await closed('partner link names another partner', (fs) => setDoc(linkRef(fs), { ...linkData, partnerOrgId: X_ORG }), restoreLink);
+    await closed('person moved to another organization',
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: X_ORG, role: 'member' }),
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member' }));
+    await closed('person with an unclaimed seat',
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member', seatCountApplied: false }),
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member' }));
+    await closed('person without a profile', (fs) => deleteDoc(doc(fs, 'users/pstaff')),
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member' }));
+    await check('after every record is restored, partner staff CAN read the client vendor again', () =>
+      assertSucceeds(readVendor(pStaff)));
+
+    await setSwitch(null);
+    await check('switch removed again: partner staff CANNOT read the client vendor', () => assertFails(readVendor(pStaff)));
+  }
+
   // Private link version (#360 follow-up): after an administrator re-addresses
   // the vendor's link, a session opened with the earlier link loses the
   // assessment at once.
