@@ -12,7 +12,7 @@ import { dataRegionNotice } from '../lib/dataRegionNotice';
  * The earlier "pin" control recorded a preference (for example EU) without moving
  * any data, and then showed it as the "current region". There is no choice of
  * region to offer (see docs/adr/one-deployment-per-region.md), so the card now
- * says so, and shows an older recorded preference as exactly that. It makes no
+ * says so, and tells an organization that selected EU that the selection moved no data. It makes no
  * statement about where data is stored: that needs verified facts and approved
  * wording (docs/trust/DATA_HANDLING_AND_SERVICES.md).
  */
@@ -22,6 +22,8 @@ export function DataRegionCard() {
   const [preference, setPreference] = useState<unknown>(null);
 
   useEffect(() => {
+    // A value read for another organization must never show for this one.
+    setPreference(null);
     if (!orgId) return;
     let cancelled = false;
     getDoc(doc(db, 'organizations', orgId))
@@ -29,7 +31,7 @@ export function DataRegionCard() {
         if (!cancelled) setPreference(snap.data()?.dataRegion ?? null);
       })
       .catch(() => {
-        // Only the note about an older recorded preference depends on this read.
+        // Only the note about an earlier selection depends on this read.
       });
     return () => {
       cancelled = true;
@@ -51,9 +53,9 @@ export function DataRegionCard() {
         <p className="text-sm text-slate-100" data-testid="data-region-statement">
           {notice.statement}
         </p>
-        {notice.preference ? (
-          <p className="text-sm text-amber-200" data-testid="data-region-preference">
-            {notice.preference}
+        {notice.earlierSetting ? (
+          <p className="text-sm text-amber-200" data-testid="data-region-earlier-setting">
+            {notice.earlierSetting}
           </p>
         ) : null}
       </CardContent>

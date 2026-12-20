@@ -18,7 +18,7 @@ import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
 import { requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
 import { startAuditWorker } from "./server/lib/audit/worker.ts";
 import { assertAuditRuntimeConfig, closeAuditPool } from "./server/lib/audit/pool.ts";
-import { assertDeploymentRegionConfig, deploymentDataRegion } from "./server/lib/deploymentRegion.ts";
+import { assertDeploymentRegionConfig, deploymentRegionHealth } from "./server/lib/deploymentRegion.ts";
 import { startAssessmentReminderWorker } from "./server/lib/reminders/worker.ts";
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
@@ -63,7 +63,7 @@ export async function createApp() {
       status: "ok",
       message: "Guardentra API is online.",
       release: buildReleaseIdentity(process.env),
-      dataRegion: deploymentDataRegion(process.env),
+      ...deploymentRegionHealth(process.env),
     });
   });
 

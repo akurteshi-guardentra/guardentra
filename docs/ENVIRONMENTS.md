@@ -83,7 +83,7 @@ Week 0 runbook + Terraform: [`docs/PHASE2_WEEK0_START_HERE.md`](./PHASE2_WEEK0_S
 
 > Proposed direction since 20 Dec 2026: [one deployment per region](./adr/one-deployment-per-region.md). The per-request routing described below is not wired into any server code.
 
-`organizations.dataRegion` (`eu`|`us`) and [`server/lib/regionRouter.ts`](../server/lib/regionRouter.ts) exist as prep code (the router is not imported by the server). Optional server variable `DEPLOYMENT_DATA_REGION` (`us` when unset, `us`|`eu`, anything else stops start-up) labels a deployment and is reported as `dataRegion` in `/api/health`. Live isolation still needs two Firebase projects, e.g.:
+`organizations.dataRegion` (`eu`|`us`) and [`server/lib/regionRouter.ts`](../server/lib/regionRouter.ts) exist as prep code (the router is not imported by the server). Optional server variable `DEPLOYMENT_DATA_REGION` (`us`|`eu`; anything else stops start-up; not set anywhere today) labels a deployment and, when set, is reported as `deploymentRegionLabel` in `/api/health`. Live isolation still needs two Firebase projects, e.g.:
 
 | Region | Suggested project | Storage bucket env |
 |--------|-------------------|--------------------|

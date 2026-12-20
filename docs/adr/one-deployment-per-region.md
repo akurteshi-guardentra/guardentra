@@ -9,8 +9,10 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
 
 ## Context
 
-- The repository records where compute runs (App Hosting backend `us-east4`, task
-  queue `us-central1`). It does **not** record the location of the production or
+- The repository records where compute runs: staging App Hosting backend
+  `us-east4` (`apphosting.staging.yaml`, owner readback 2026-10-10), production
+  App Hosting backend `us-central1` (`docs/agent-ops/PROJECT_STATE.md`), task
+  queue `us-central1`. It does **not** record the location of the production or
   staging Firestore databases and file buckets. Those need an owner read-only
   readback before anything is said about where data is stored.
 - `organizations.dataRegion` (`us`|`eu`) exists and is immutable in the rules once
@@ -31,15 +33,18 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
    secrets and its own address. No request crosses from one deployment to another,
    and no backend holds credentials for more than one.
 2. **The region is a label on the deployment, not a customer setting.** The server
-   reads `DEPLOYMENT_DATA_REGION` (`us` when unset; refuses to start on a value
-   other than `us`/`eu`) and reports it as `dataRegion` in `/api/health`, for
-   release checks. It is never taken from a request.
+   reads `DEPLOYMENT_DATA_REGION` (no default; refuses to start on a value other than
+   `us`/`eu`) and, only when it is set, reports it as `deploymentRegionLabel` in
+   `/api/health` for release checks. Nothing is published while it is unset,
+   because today's data locations are not verified. It is never taken from a
+   request.
 3. **A customer would choose a region by choosing where they sign up.** There is
    no control that changes it afterwards.
 4. **Settings does not offer a choice that does not exist.** The "Data region"
-   card is read-only: it says no choice of region is offered, and shows an earlier
-   pinned value as a recorded preference that moved no data. It does not state
-   where data is stored.
+   card is read-only: it says no choice of region is offered, and tells an
+   organization whose administrator selected EU that the selection moved no data.
+   (`us` is the default written at creation, so it proves no selection and gets no
+   note.) It does not state where data is stored.
 5. **Per-request routing (`regionRouter.ts`) is not built on.** It stays in the
    repository, marked as not wired, until this ADR is accepted; then it and its
    tests can be removed in a separate change.
@@ -54,8 +59,9 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
   leave the rest in one place while claiming residency.
 - An incident, a bad release or a rollback in one region cannot affect the other.
 
-The cost is running two deployments (two rollouts, two sets of secrets, roughly
-double the fixed infrastructure cost) and no shared sign-in between regions.
+The cost is running two deployments (two rollouts, two sets of secrets, and a
+second set of fixed infrastructure; an estimate, not costed) and no shared
+sign-in between regions.
 
 ## What a regional (EU) deployment still needs (none of it done)
 
@@ -64,12 +70,12 @@ double the fixed infrastructure cost) and no shared sign-in between regions.
 | Readback of today's locations | Owner read-only readback of the Firestore and bucket locations for production and staging, recorded here. |
 | Firebase project with database and file bucket in an EU location | Location is fixed when the database and bucket are created. |
 | Backend in an EU location | App Hosting location is chosen per backend; the EU locations on offer were not confirmed for this ADR. |
-| Task queue, scanner, audit database in the EU | The existing infrastructure code pins US locations (for example `infra/envs/named-staging/variables.tf` validates `us-central1`), so it needs changes, not only new values. Each has a cost. |
+| Task queue, scanner, audit database in the EU | The existing infrastructure code pins US locations (for example `infra/envs/named-staging/variables.tf` validates `us-central1`), so it needs changes, not only new values. `infra/envs/eu-staging` is a historical root (Secret Manager only, default `europe-west3`, apply refused without a packet), not a deployment. Each has a cost. |
 | Web app and new organizations | The web app has no deployment-region setting yet and `src/lib/orgBootstrap.ts` writes `dataRegion: 'us'`. Both must take the region from the server (one source of truth) before a second deployment exists, because the rules make the value permanent. |
 | Sign-in | Firebase's public privacy page lists Firebase Authentication as processing data only in US data centers (as read on 20 Dec 2026; re-check at decision time). With it, account details would be processed in the US even for an EU deployment. Either state that exception or choose a different sign-in service. Open decision. |
 | AI evidence review | Where model calls are served from must be established and stated. Open. |
 | Email delivery | Staging sends through Gmail/Google Workspace; production delivery is not live. Processing location to be established. Open. |
-| Billing provider | Not configured; its processing location belongs in the same statement. Open. |
+| Billing provider | The Stripe integration exists in code but no keys are issued; its processing location belongs in the same statement. Open. |
 | Rules, indexes, secrets, DNS, release pipeline for the second deployment | Owner-gated steps, one packet. |
 | Legal | Sub-processor list, transfer terms and the privacy notice must match the real set-up before regional hosting is offered (counsel). |
 | Organizations that pinned a region | They stay where they are. Moving one would be a data migration; no tool or policy for it exists. |
@@ -79,10 +85,11 @@ double the fixed infrastructure cost) and no shared sign-in between regions.
 
 - No change to where anything is stored or routed.
 - The Settings screen no longer lets an administrator record a region preference.
-- Organizations that already pinned a region see that it was a recorded
-  preference, instead of "Current region: … (locked)".
-- `/api/health` gains `dataRegion` (`us` everywhere, since the variable is unset).
+- An organization whose administrator selected EU sees that the selection moved
+  no data, instead of "Current region: EU (locked)".
+- `/api/health` is unchanged while the variable is unset (it is set in no
+  configuration file in the repository; live console values were not read back).
 
 ## Rollback
 
-Revert the commit. No data, rules or configuration change is involved.
+Revert the merge commit. No data, rules or configuration change is involved.
