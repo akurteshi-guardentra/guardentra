@@ -156,3 +156,12 @@ settings.
 - Publishing rules is a separate owner step for staging and for production.
   Rollback is the previously released ruleset, or removing
   `system/partner_access`, which closes the access at once.
+- Open before the switch goes on anywhere: the switch is global, so creating
+  `system/partner_access` opens every active membership and link pair in that
+  project at once, leftover test records included; a staff member who leaves the
+  partner and is invited back regains access if the old membership was left
+  active (the server must end memberships when a person leaves); a browser
+  batch across several clients spends three extra reads per client; the
+  1000-expression limit of the assessment update has only been seen to hold in
+  the emulator; direct partner edits carry no audit event naming the acting
+  organization.
