@@ -15,6 +15,7 @@ import {
 } from '../lib/vendorMutation.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
 import { handleOrgPortalLink } from '../lib/portalLinkIssue.ts';
+import { createOrgLogoRouter } from './orgLogo.ts';
 
 const router = Router();
 const deps = liveEvidenceDeps();
@@ -47,5 +48,8 @@ router.post('/portal-link', limiter, (req, res) => handleOrgPortalLink(req, res,
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)
 );
+
+// Company logo upload and removal (#359).
+router.use('/logo', createOrgLogoRouter());
 
 export default router;

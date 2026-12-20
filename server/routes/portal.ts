@@ -4,6 +4,7 @@ import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { getAdminDb } from '../lib/adminDb.ts';
 import { readUploadsEnabled } from '../lib/uploadsSwitch.ts';
+import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
 import {
   handleEvidenceDownload,
   handlePortalSubmit,
@@ -94,14 +95,17 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
 
     // Branding for SaaS multi-tenant portal chrome (stamped on assessment; org fallback).
     let requesterOrgName = typeof data.requesterOrgName === 'string' ? data.requesterOrgName : '';
-    let requesterLogoUrl = typeof data.requesterLogoUrl === 'string' ? data.requesterLogoUrl : '';
+    // Only a logo this server stored for the requesting company is sent to the
+    // vendor's browser; an outside link on an older record is dropped (#359).
+    const requesterOrgId = data.organizationId ? String(data.organizationId) : null;
+    let requesterLogoUrl = safeOrgLogoPath(data.requesterLogoUrl, requesterOrgId) || '';
     if ((!requesterOrgName || !requesterLogoUrl) && data.organizationId) {
       try {
         const orgSnap = await getAdminDb().collection('organizations').doc(String(data.organizationId)).get();
         if (orgSnap.exists) {
           const org = orgSnap.data() || {};
           if (!requesterOrgName && typeof org.name === 'string') requesterOrgName = org.name;
-          if (!requesterLogoUrl && typeof org.logoUrl === 'string') requesterLogoUrl = org.logoUrl;
+          if (!requesterLogoUrl) requesterLogoUrl = safeOrgLogoPath(org.logoUrl, requesterOrgId) || '';
         }
       } catch {
         /* branding is best-effort */

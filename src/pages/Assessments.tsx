@@ -69,6 +69,8 @@ import {
 import { emitAuditBestEffort } from '../lib/auditClient';
 import { openDecisionPacketForPrint, type DecisionPacketInput } from '../lib/vendor/reportExport';
 import { downloadVendorReportPdf } from '../lib/vendor/vendorReportPdf';
+import { fetchOrgLogoPng } from '../lib/orgLogoClient';
+import { safeOrgLogoPath } from '../lib/orgLogo';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -552,8 +554,9 @@ export function Assessments() {
           reportBusyRef.current = false;
           setReportBusy(false);
         };
-        downloadVendorReportPdf({
+        const buildReport = (requesterLogoPng?: Uint8Array) => downloadVendorReportPdf({
           ...packet,
+          requesterLogoPng,
           requesterOrgName: current.requesterOrgName || undefined,
           vendorCategory: vendor?.category || undefined,
           vendorCriticality: vendor?.criticality || undefined,
@@ -571,7 +574,11 @@ export function Assessments() {
               evidenceCount: Array.isArray(files) ? files.length : 0,
             };
           }),
-        }).then(
+        });
+        // The logo is the one this assessment was created with. With none, the
+        // report starts at once; a failed read just leaves the logo off.
+        const logoPath = safeOrgLogoPath(current.requesterLogoUrl, current.organizationId);
+        (logoPath ? fetchOrgLogoPng(logoPath).then(buildReport) : buildReport()).then(
           () => {
             done();
             // Recorded only once the file exists: a failed export is not an export.

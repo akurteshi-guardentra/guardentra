@@ -1,3 +1,4 @@
+import { safeOrgLogoPath } from '../lib/orgLogo';
 import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -98,7 +99,8 @@ export function AssessmentWizard() {
       if (cancelled || !snap.exists()) return;
       const data = snap.data() || {};
       if (typeof data.name === 'string') setRequesterOrgName(data.name);
-      if (typeof data.logoUrl === 'string') setRequesterLogoUrl(data.logoUrl);
+      // Only a logo this site serves for this company (#359); the server decides again at create.
+      setRequesterLogoUrl(safeOrgLogoPath(data.logoUrl, orgId) || '');
     });
     return () => {
       cancelled = true;

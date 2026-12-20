@@ -328,3 +328,31 @@ describe('vendor report PDF file', () => {
     expect(doc.getPageCount()).toBeGreaterThan(1);
   });
 });
+
+describe('#359 company logo on the report', () => {
+  // 2x1 PNG made by the server's own encoder.
+  const LOGO_PNG = Uint8Array.from(
+    atob(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWP4z8Dwn4Hh/38AD/kD/dtv74kAAAAASUVORK5CYII=',
+    ),
+    (c) => c.charCodeAt(0),
+  );
+
+  it('embeds the logo when one is given', async () => {
+    const plain = await buildVendorReportPdf(decided);
+    const withLogo = await buildVendorReportPdf({ ...decided, requesterLogoPng: LOGO_PNG });
+    const text = new TextDecoder('latin1').decode(withLogo);
+    expect(text).toContain('/Subtype /Image');
+    expect(new TextDecoder('latin1').decode(plain)).not.toContain('/Subtype /Image');
+  });
+
+  it('still builds the report when the logo bytes are unreadable', async () => {
+    const bytes = await buildVendorReportPdf({
+      ...decided,
+      requesterLogoPng: new Uint8Array([1, 2, 3, 4]),
+    });
+    const text = new TextDecoder('latin1').decode(bytes);
+    expect(text.startsWith('%PDF-')).toBe(true);
+    expect(text).not.toContain('/Subtype /Image');
+  });
+});

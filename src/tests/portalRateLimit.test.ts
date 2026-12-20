@@ -25,7 +25,7 @@ let server: Server;
 let origin: string;
 const current = {
   organizationId: 'org-a', vendorId: 'vendor-a', portalOpen: true, status: 'In Progress',
-  requesterOrgName: 'Organization', requesterLogoUrl: 'https://example.test/logo',
+  requesterOrgName: 'Organization', requesterLogoUrl: '/api/branding/logo/org-a/0123456789abcdef.png',
   decisionNotes: 'private historical field',
   questions: [{ id: 'q1', question: 'MFA?', type: 'yesno', required: true }],
 };

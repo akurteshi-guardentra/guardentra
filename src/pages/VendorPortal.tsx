@@ -59,6 +59,7 @@ import {
 } from '../lib/vendor/portalProposals';
 import { createAuditBatcher } from '../lib/auditClient';
 import { startProjectedTrustRefresh } from '../lib/vendor/projectedTrustRefresh';
+import { safeOrgLogoPath } from '../lib/orgLogo';
 
 type AnswersMap = Record<string, AnswerValue | string | string[] | undefined>;
 type CommentsMap = Record<string, string>;
@@ -70,14 +71,20 @@ type PortalBranding = {
 };
 
 function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; subtitle?: string }) {
+  // Only a logo served by this site is ever loaded in the vendor's browser (#359).
+  const logoUrl = safeOrgLogoPath(branding.requesterLogoUrl);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [logoUrl]);
   return (
     <div className="flex items-center gap-3">
       <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border border-primary/30 bg-primary/10">
-        {branding.requesterLogoUrl ? (
+        {logoUrl && !failed ? (
           <img
-            src={branding.requesterLogoUrl}
+            src={logoUrl}
             alt=""
+            data-testid="portal-requester-logo"
             className="h-full w-full object-contain"
+            onError={() => setFailed(true)}
           />
         ) : (
           <Shield className="h-5 w-5 text-primary-text" aria-hidden="true" />
