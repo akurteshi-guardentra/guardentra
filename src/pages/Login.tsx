@@ -7,7 +7,7 @@ import { BootstrapRecoveryPanel } from '../components/BootstrapRecoveryPanel';
 import { ProfileLoadErrorPanel } from '../components/ProfileLoadErrorPanel';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { Shield, Loader2, Mail, Lock, User, AlertCircle } from 'lucide-react';
+import { Shield, Loader2, Mail, Lock, User, AlertCircle, Building2 } from 'lucide-react';
 import { usePageTitle } from '../lib/pageTitle';
 import { isGoogleSignInReady, warmGoogleSignIn, whenGoogleSignInReady } from '../lib/googleSignInWarmup';
 
@@ -21,6 +21,7 @@ export function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [company, setCompany] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
@@ -97,11 +98,16 @@ export function Login() {
       return;
     }
 
+    if (isSignUp && !company.trim()) {
+      setError('Company name is required for registration');
+      return;
+    }
+
     setIsLoading(true);
 
     try {
       if (isSignUp) {
-        await signUpWithEmail(email.trim(), password, name.trim());
+        await signUpWithEmail(email.trim(), password, name.trim(), company.trim());
       } else {
         await signInWithEmail(email.trim(), password);
       }
@@ -239,6 +245,33 @@ export function Login() {
                   required={isSignUp}
                 />
               </div>
+            </div>
+          )}
+          {isSignUp && (
+            <div>
+              <label htmlFor="login-company" className="mb-1.5 block text-sm font-medium text-slate-200">
+                Company name
+              </label>
+              <div className="relative">
+                <Building2 className="absolute left-3 top-2.5 h-5 w-5 text-slate-400" aria-hidden="true" />
+                <Input
+                  id="login-company"
+                  type="text"
+                  name="organization"
+                  autoComplete="organization"
+                  placeholder="Company name"
+                  value={company}
+                  maxLength={120}
+                  onChange={(e) => setCompany(e.target.value)}
+                  aria-describedby="login-company-hint"
+                  className="pl-10 h-10 bg-black/20 border-input text-white"
+                  required={isSignUp}
+                />
+              </div>
+              <p id="login-company-hint" className="mt-1.5 text-xs text-slate-400">
+                Vendors see this name on questionnaires, emails and reports. If a teammate invited you, you join
+                their workspace and this is not used.
+              </p>
             </div>
           )}
           <div>

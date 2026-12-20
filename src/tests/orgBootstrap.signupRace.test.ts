@@ -38,6 +38,8 @@ import {
   __resetBootstrapStateForTests,
   bootstrapUserProfile,
   rememberSignupProfile,
+  cleanCompanyName,
+  COMPANY_NAME_MAX,
 } from '../lib/orgBootstrap';
 
 const denied = () => Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
@@ -71,6 +73,34 @@ describe('sign-up bootstrap race', () => {
     expect(org[1].name).toBe("Dana Smith's Organization");
     const profile = batchSet.mock.calls.find((c) => String(c[0]?.path) === 'users/uid-2');
     expect(profile?.[1].displayName).toBe('Dana Smith');
+  });
+
+  it('names the new workspace after the company typed at sign-up', async () => {
+    rememberSignupProfile('New@Example.com', 'Dana Smith', '  Northwind   Health  ');
+    await bootstrapUserProfile('uid-2c', { email: 'new@example.com', displayName: 'New User' });
+    const [org] = orgWrites();
+    expect(org[1].name).toBe('Northwind Health');
+    // Industry is still missing, so the setup checklist keeps the profile step open.
+    expect(org[1].autoCreated).toBe(true);
+  });
+
+  it('takes the company name passed straight to the bootstrap', async () => {
+    await bootstrapUserProfile('uid-2d', { email: 'x@example.com', displayName: 'Ada', companyName: 'Acme Co' });
+    expect(orgWrites()[0][1].name).toBe('Acme Co');
+  });
+
+  it('falls back to the placeholder when the company is blank, and caps a long name', async () => {
+    await bootstrapUserProfile('uid-2e', { email: 'y@example.com', displayName: 'Ada', companyName: '   ' });
+    expect(orgWrites()[0][1].name).toBe("Ada's Organization");
+    expect(cleanCompanyName('x'.repeat(500))).toHaveLength(COMPANY_NAME_MAX);
+    // A two-unit character at the cut stays whole.
+    expect(cleanCompanyName('x'.repeat(119) + '😀😀')).toBe('x'.repeat(119) + '😀');
+  });
+
+  it('does not apply a remembered company to a different email', async () => {
+    rememberSignupProfile('someone@example.com', 'Someone', 'Their Co');
+    await bootstrapUserProfile('uid-3c', { email: 'other@example.com', displayName: 'Other' });
+    expect(orgWrites()[0][1].name).toBe("Other's Organization");
   });
 
   it('does not apply a remembered name to a different email', async () => {

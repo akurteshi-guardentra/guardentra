@@ -29,6 +29,7 @@ test('F1 a new workspace is on the Free plan and is pointed at its first vendor'
   await page.goto('/login');
   await page.getByRole('button', { name: 'Create one' }).click();
   await page.getByPlaceholder('Full Name').fill('Synthetic Buyer');
+  await page.getByLabel('Company name').fill('Synthetic Company');
   await page.getByPlaceholder('Email Address').fill(email);
   await page.getByPlaceholder('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create Account' }).click();
