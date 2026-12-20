@@ -20,6 +20,10 @@ export type AuditEventType =
   | 'ai_review.generated'
   | 'ai_review.finding_decided'
   | 'report.exported'
+  | 'partner.accepted'
+  | 'partner.removed'
+  | 'partner.staff_assigned'
+  | 'partner.staff_removed'
   | 'audit.chain_verified'
   | 'audit.chain_verification_failed';
 

@@ -106,6 +106,14 @@ export function activityAction(item: ActivityItem): string {
     }
     case 'report.exported':
       return `exported a report${forVendor(item)}`;
+    case 'partner.accepted':
+      return 'accepted a partner organization';
+    case 'partner.removed':
+      return 'removed a partner organization and ended its access';
+    case 'partner.staff_assigned':
+      return 'gave a partner team member access to this workspace';
+    case 'partner.staff_removed':
+      return 'ended a partner team member\'s access to this workspace';
     case 'audit.chain_verified':
       return 'checked the audit trail';
     case 'audit.chain_verification_failed':
@@ -116,7 +124,10 @@ export function activityAction(item: ActivityItem): string {
 }
 
 export function activitySentence(item: ActivityItem): string {
-  return `${activityActor(item)} ${activityAction(item)}.`;
+  // Staff are assigned and taken off by the partner's own admin, who is not a
+  // member here and so has no name in this trail: never call them "a team member".
+  const partnerAdmin = item.eventType.startsWith('partner.staff_') && item.actorType === 'user' && !item.actorName;
+  return `${partnerAdmin ? 'A partner administrator' : activityActor(item)} ${activityAction(item)}.`;
 }
 
 /** Local date and time; the raw value is kept in the element's dateTime. */

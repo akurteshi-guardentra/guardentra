@@ -887,11 +887,12 @@ export function VendorPortal() {
                     Close window
                   </Button>
                 </div>
+                {/* A vendor has no account, so this goes to the public homepage, not the app. */}
                 <a
-                  href="/assessments"
+                  href="/"
                   className="mt-4 inline-block text-sm text-primary-text underline-offset-4 hover:underline"
                 >
-                  Return to Guardentra
+                  About Guardentra
                 </a>
                 <p className="mt-4 text-xs text-slate-400">
                   If review needs more detail, {branding.requesterOrgName} will email you a new

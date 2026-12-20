@@ -3,6 +3,12 @@ import { getAuth } from 'firebase-admin/auth';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getAdminDb } from '../lib/adminDb.ts';
+import {
+  commitPreparedMaterialAuditIntent,
+  materialAuditEventId,
+  prepareMaterialAuditIntent,
+  type PreparedMaterialAuditIntent,
+} from '../lib/audit/materialIntent.ts';
 import { partnerWorkspacesEnabled } from '../lib/partner/workspaceAccess.ts';
 import {
   acceptPartner,
@@ -16,14 +22,24 @@ import {
 } from '../lib/partner/partnerAdmin.ts';
 
 type Data = Record<string, unknown>;
+
+export class PartnerAuditCollisionError extends Error {
+  constructor() {
+    super('partner audit event id already used');
+    this.name = 'PartnerAuditCollisionError';
+  }
+}
+
 type Principal = { uid?: unknown; portalAssessmentId?: unknown };
 
 /** Firestore-backed store. Admin SDK: these are the only writers of the two collections. */
-export function firestorePartnerStore(): PartnerStore {
-  const db = () => {
-    ensureAdmin();
-    return getAdminDb();
-  };
+export function firestorePartnerStore(database?: () => ReturnType<typeof getAdminDb>): PartnerStore {
+  const db =
+    database ||
+    (() => {
+      ensureAdmin();
+      return getAdminDb();
+    });
   const one = async (collection: string, id: string): Promise<Data | null> => {
     const snap = await db().collection(collection).doc(id).get();
     return snap.exists ? (snap.data() as Data) || {} : null;
@@ -54,7 +70,29 @@ export function firestorePartnerStore(): PartnerStore {
       db().runTransaction(async (tx) => {
         const links = db().collection('partner_links');
         const memberships = db().collection('org_memberships');
-        return run({
+        // Journal entries are read when asked for and written with the change,
+        // after the caller's own writes are queued (all reads come first).
+        const journal: PreparedMaterialAuditIntent[] = [];
+        const result = await run({
+          audit: async (event) => {
+            const prepared = await prepareMaterialAuditIntent(tx, db(), {
+              eventId: materialAuditEventId([event.tenantId, event.eventType, event.objectId, event.at]),
+              tenantId: event.tenantId,
+              eventType: event.eventType,
+              actorId: event.actorId,
+              actorType: 'user',
+              objectType: event.objectType,
+              objectId: event.objectId,
+              payload: event.payload,
+              createdAt: event.at,
+            });
+            // The id is made from the record and the time of the action. An entry
+            // that already exists belongs to an earlier action in the same
+            // millisecond; committing this change would leave it without an event.
+            // Fail closed: nothing is written and the caller may try again.
+            if (prepared.exists) throw new PartnerAuditCollisionError();
+            journal.push(prepared);
+          },
           getLink: async (id) => {
             const snap = await tx.get(links.doc(id));
             return snap.exists ? (snap.data() as Data) || {} : null;
@@ -75,6 +113,8 @@ export function firestorePartnerStore(): PartnerStore {
             tx.set(memberships.doc(id), data);
           },
         });
+        for (const prepared of journal) commitPreparedMaterialAuditIntent(tx, prepared);
+        return result;
       }),
   };
 }
