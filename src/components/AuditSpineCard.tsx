@@ -6,8 +6,16 @@ import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
 import { emitAuditBestEffort } from '../lib/auditClient';
 
-/** Settings control for Phase 2 audit spine verify + export. */
-export function AuditSpineCard() {
+export type AuditTrailState = 'checking' | 'on' | 'off' | 'unknown';
+
+/**
+ * Settings control for audit trail verify + export.
+ * `trail` says whether the trail is switched on for this deployment: while it is
+ * off (or still being checked) the buttons are not offered, because pressing them
+ * could only answer "not available". 'unknown' keeps the buttons, which then
+ * report their own result.
+ */
+export function AuditSpineCard({ trail = 'unknown' }: { trail?: AuditTrailState } = {}) {
   const { user, profile } = useAuth();
   const orgId = profile?.organizationId;
   const [busy, setBusy] = useState(false);
@@ -121,6 +129,18 @@ export function AuditSpineCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-6">
+        {trail === 'off' ? (
+          <p className="text-sm text-slate-300" data-testid="audit-trail-off">
+            The audit trail is not switched on for this workspace yet, so there is nothing to check
+            or export. The buttons for checking and exporting appear here once it is switched on.
+          </p>
+        ) : trail === 'checking' ? (
+          <p className="flex items-center gap-2 text-sm text-slate-400" aria-live="polite">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            Checking whether the audit trail is switched on
+          </p>
+        ) : (
+          <>
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={busy || !orgId} onClick={() => void verify()}>
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
@@ -162,6 +182,8 @@ export function AuditSpineCard() {
             Verification recomputes the hash of every recorded event. If any record was altered,
             the check fails and tells you where.
           </p>
+        )}
+          </>
         )}
       </CardContent>
     </Card>
