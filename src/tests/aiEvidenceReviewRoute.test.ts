@@ -344,6 +344,29 @@ describe('generation', () => {
     expect(w.audits.at(-1)?.payload.replacedReviewId).toBe('rev-1');
   });
 
+  it('treats a review made with an older review method as out of date, then replaces it', async () => {
+    const w = world();
+    await generate(w);
+    w.reviews.a1 = { ...w.reviews.a1, promptVersion: 'evidence-review-v1' };
+    const view = (await get(w)).body.review;
+    expect(view).toMatchObject({ stale: true, staleReason: 'method' });
+    const late = await decide(w, { assessmentId: 'a1', reviewId: 'rev-1', findingId: 'f1', decision: 'accepted' });
+    expect(late.statusCode).toBe(409);
+    expect(w.reviews.a1.findings[0].decision ?? null).toBeNull();
+    const res = await generate(w);
+    expect(res.body.reused).toBe(false);
+    expect(res.body.review).toMatchObject({ reviewId: 'rev-2', stale: false, staleReason: null, promptVersion: AI_REVIEW_PROMPT_VERSION });
+    expect(w.prompts).toHaveLength(2);
+  });
+
+  it('says answers changed when both the answers and the method changed', async () => {
+    const w = world();
+    await generate(w);
+    w.reviews.a1 = { ...w.reviews.a1, promptVersion: 'evidence-review-v1' };
+    w.assessments.a1 = { ...w.assessments.a1, answers: { q1: 'No', q2: 'Partially' } };
+    expect((await get(w)).body.review).toMatchObject({ stale: true, staleReason: 'answers' });
+  });
+
   it('saves nothing when the model is unavailable, fails or returns something unreadable', async () => {
     const off = world({ available: false });
     const unavailable = await generate(off);
@@ -473,6 +496,17 @@ describe('human approval of findings', () => {
     const read = await get(w);
     expect(read.body.review.locked).toBe(true);
     expect(read.body.review.findings).toHaveLength(1);
+  });
+
+  it('leaves a review on a decided assessment as a closed record when the review method changes later', async () => {
+    const w = world();
+    await generate(w);
+    w.reviews.a1 = { ...w.reviews.a1, promptVersion: 'evidence-review-v1' };
+    w.assessments.a1 = { ...w.assessments.a1, decisionOutcome: 'approved' };
+    expect((await get(w)).body.review).toMatchObject({ locked: true, stale: false, staleReason: null });
+    // Changed answers are still reported on a decided assessment.
+    w.assessments.a1 = { ...w.assessments.a1, answers: { q1: 'No', q2: 'Partially' } };
+    expect((await get(w)).body.review).toMatchObject({ locked: true, stale: true, staleReason: 'answers' });
   });
 
   it('never writes to the assessment itself', async () => {
