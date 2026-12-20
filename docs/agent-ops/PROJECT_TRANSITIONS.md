@@ -1001,12 +1001,12 @@ uploads may be switched on with the virus scanner alone; the dedicated audit
 database is no longer a precondition (replaces the 13 Dec rule that required
 both). `docs/release/NO_UPLOAD_LAUNCH.md` updated. Rule change only: no
 production change was made, uploads are still off, the scan queue is still
-paused, and the rollout ("scanner A4": release with the scanner configuration
-of #325, queue limits, connectivity test, resume, switch, test uploads) needs
+paused, and the rollout ("scanner A4", see #73: release with the scanner
+configuration of the open, unmerged draft #325, queue limits, connectivity test, resume, switch, test uploads) needs
 the owner's approval per step. Rollout scripts for the owner's PC are prepared
 and not run.
 
-Same day, source and CI only (no hosted evidence yet; staging journey pending):
+19 to 20 Dec, source and CI only (no hosted evidence yet; staging journey pending):
 #340 phone sign-in start-up, #342 upload screens (uploads stay off), #344
 readable activity history on Settings (`GET /api/audit/activity`; shows "not
 switched on" where the audit trail is off, as in production), #346 proposed ADR
