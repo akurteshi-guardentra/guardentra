@@ -1,4 +1,5 @@
 import { VENDOR_PRIVATE_ASSESSMENT_FIELDS } from '../../src/lib/vendor/vendorAssessmentPrivacy';
+import { safeOrgLogoPath } from '../../src/lib/orgLogo';
 
 type Data = Record<string, unknown>;
 const object = (value: unknown): Data =>
@@ -36,6 +37,13 @@ export function buildPortalAssessmentView(data: Data): Data {
     'status', 'portalOpen', 'decisionOutcome', 'frameworkName', 'frameworks',
     'questionCount', 'sourceQuestionCount', 'progressPct', 'progress',
   ]);
+  // Never hand the vendor's browser an outside image address (#359).
+  if ('requesterLogoUrl' in view) {
+    view.requesterLogoUrl = safeOrgLogoPath(
+      view.requesterLogoUrl,
+      typeof data.organizationId === 'string' ? data.organizationId : null,
+    );
+  }
   for (const key of ['completedAt', 'createdAt', 'updatedAt', 'decidedAt',
     'correctionReopenedAt', 'remediationDueAt', 'dueAt', 'dueDate']) {
     const value = data[key];

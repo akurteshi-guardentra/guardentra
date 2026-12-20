@@ -14,6 +14,7 @@ import {
   liveVendorMutationDeps,
 } from '../lib/vendorMutation.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
+import { createOrgLogoRouter } from './orgLogo.ts';
 
 const router = Router();
 const deps = liveEvidenceDeps();
@@ -44,5 +45,8 @@ router.post('/assessment-decision', limiter, (req, res) => handleOrgDecision(req
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)
 );
+
+// Company logo upload and removal (#359).
+router.use('/logo', createOrgLogoRouter());
 
 export default router;
