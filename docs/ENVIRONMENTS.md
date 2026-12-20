@@ -74,6 +74,10 @@ public address there is no questionnaire link, and nothing is queued.
   date, then 3, 7 and 14 days overdue. Each is queued once (deterministic queue id).
   The recipient is the vendor's current primary contact; a removed contact or a
   deleted vendor means no email.
+  The email carries the vendor's private link (#360), read from the server-only
+  link record at send time. If the contact address was changed after the link was
+  issued, nothing is sent until an administrator re-addresses the link; an
+  assessment with no vendor record gets no automatic email.
   Before and due-day reminders have a one-day window; an overdue step stays due
   until the next one starts, and nothing is sent from 21 days after the due date.
 - Reminders stop when the vendor submits, the portal closes or the schedule is "none".
@@ -97,7 +101,8 @@ It is **off unless** `ASSESSMENT_STATUS_MAIL_ENABLED=true` (optional
   with no verified admin gets no email.
 - **Review outcome** (to the vendor): after a decision is recorded, the vendor's
   current primary contact gets one email. "More detail needed" carries the
-  questionnaire link and is sent only while the questionnaire is open. Every other
+  questionnaire link and is sent only while the questionnaire is open. It follows
+  the same private-link rule as reminders. Every other
   outcome gets a neutral "review complete" email that does not state the outcome,
   the notes or the risk rating; the customer tells the vendor those themselves.
 - Each event is queued once (deterministic queue id per submission / decision).

@@ -2,6 +2,13 @@ import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
 import {
+  PORTAL_LINK_COLLECTION,
+  buildPortalUrl,
+  portalLinkMailDecision,
+  storedPortalLinkKey,
+  storedPortalLinkRecipient,
+} from '../portalLink.ts';
+import {
   DAY_MS,
   MAX_DAYS_BEFORE_DUE,
   MAX_OVERDUE_HORIZON_DAYS,
@@ -59,14 +66,6 @@ export function validEmail(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const email = value.trim().toLowerCase();
   return email.length <= 254 && EMAIL_RE.test(email) ? email : null;
-}
-
-/**
- * The questionnaire link a reminder carries. One place on purpose: when the
- * vendor link gains a private key (#360), only this function changes.
- */
-export function reminderPortalUrl(baseUrl: string, assessmentId: string): string {
-  return `${baseUrl}/portal/${encodeURIComponent(assessmentId)}`;
 }
 
 function days(n: number): string {
@@ -130,7 +129,7 @@ type AssessmentData = {
   submittedAt?: unknown;
   completedAt?: unknown;
   correctionReopenedAt?: unknown;
-  inviteEmail?: unknown;
+  portalLinkProtected?: unknown;
   sentAt?: unknown;
   vendorId?: unknown;
   vendorName?: unknown;
@@ -216,24 +215,62 @@ export type VendorMailTarget = { recipient: string; vendor: Record<string, unkno
  * The vendor record is the authority, exactly as for a manual reminder: its
  * current primary contact, and only when the vendor still exists in the same
  * organization. A contact the customer removed, a deleted vendor or a vendor
- * of another organization means no email. The address copied at creation is
- * used only by an assessment with no vendor.
+ * of another organization means no email. An assessment with no vendor record
+ * gets no automatic email: the address copied onto the assessment can be
+ * edited from an organization browser, so nothing automatic may mail it.
  */
 export async function resolveVendorMailTarget(
   db: Db,
   organizationId: string,
-  data: { vendorId?: unknown; inviteEmail?: unknown },
+  data: { vendorId?: unknown },
 ): Promise<VendorMailTarget | null> {
   const vendorId = typeof data.vendorId === 'string' ? data.vendorId.trim() : '';
-  if (!vendorId) {
-    const fallback = validEmail(data.inviteEmail);
-    return fallback ? { recipient: fallback, vendor: {} } : null;
-  }
+  if (!vendorId) return null;
   const vendorSnap = await db.collection('vendors').doc(vendorId).get();
   const vendorData = vendorSnap.exists ? vendorSnap.data() || {} : null;
   if (!vendorData || vendorData.organizationId !== organizationId) return null;
   const recipient = validEmail(vendorData.primaryContactEmail);
   return recipient ? { recipient, vendor: vendorData } : null;
+}
+
+/**
+ * The questionnaire link an automatic email may carry to `recipient`, or null
+ * when no link may be sent. Read at send time, never cached: an administrator
+ * can re-address the link, which changes its key.
+ *
+ * - A link record exists: it must belong to the same organization, hold a key,
+ *   and name `recipient` as the address fixed on the server. A worker is never
+ *   an administrator, so a changed contact means no email until an
+ *   administrator re-addresses the link.
+ * - No record and the assessment is marked `portalLinkProtected`: nothing is
+ *   sent (the record was lost; the portal stays shut).
+ * - No record otherwise: the assessment predates private links and keeps the
+ *   link that is already in the vendor's inbox.
+ */
+export async function resolveVendorPortalUrl(
+  db: Db,
+  input: {
+    baseUrl: string;
+    assessmentId: string;
+    organizationId: string;
+    recipient: string;
+    assessmentProtected: boolean;
+  },
+): Promise<string | null> {
+  const linkSnap = await db.collection(PORTAL_LINK_COLLECTION).doc(input.assessmentId).get();
+  if (!linkSnap.exists) {
+    return input.assessmentProtected ? null : buildPortalUrl(input.baseUrl, input.assessmentId, null);
+  }
+  const record = linkSnap.data() || {};
+  if (record.organizationId !== input.organizationId) return null;
+  const key = storedPortalLinkKey(record);
+  if (!key) return null;
+  const decision = portalLinkMailDecision({
+    storedRecipient: storedPortalLinkRecipient(record),
+    currentRecipient: input.recipient,
+    senderIsAdmin: false,
+  });
+  return decision === 'send' ? buildPortalUrl(input.baseUrl, input.assessmentId, key) : null;
 }
 
 type AssessmentSnap = {
@@ -260,6 +297,15 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   if (!target) return false;
   const { recipient, vendor } = target;
 
+  const portalUrl = await resolveVendorPortalUrl(db, {
+    baseUrl,
+    assessmentId: docSnap.id,
+    organizationId,
+    recipient,
+    assessmentProtected: data.portalLinkProtected === true,
+  });
+  if (!portalUrl) return false;
+
   let organizationName = cleanLabel(data.requesterOrgName, '');
   if (!organizationName) {
     const orgSnap = await db.collection('organizations').doc(organizationId).get();
@@ -273,7 +319,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
     contactName: cleanLabel(vendor.primaryContactName, '', 80),
     frameworkName: cleanLabel(data.frameworkName, 'a security assessment', 160),
     dueDay: dueDayOf(data, dueMs),
-    portalUrl: reminderPortalUrl(baseUrl, docSnap.id),
+    portalUrl,
   });
   const input = { to: recipient, subject: mail.subject, text: mail.text };
   if (validateMailInput(input)) return false;
