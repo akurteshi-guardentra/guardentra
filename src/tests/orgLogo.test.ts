@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PNG } from 'pngjs';
 import {
   ORG_LOGO_MAX_VERSIONS,
   handleOrgLogoRemove,
@@ -8,6 +7,7 @@ import {
 } from '../../server/lib/orgLogo';
 import { buildPortalAssessmentView } from '../../server/lib/portalAssessmentView';
 import { orgLogoPath, parseOrgLogoPath, safeOrgLogoPath } from '../lib/orgLogo';
+import { parsePng, solidPng } from './orgLogoPngFixture';
 
 function fakeDb(seed: Record<string, Record<string, unknown>>) {
   const rows = new Map(Object.entries(seed));
@@ -53,6 +53,9 @@ function fakeDb(seed: Record<string, Record<string, unknown>>) {
     },
     orderBy(field: string, direction: 'asc' | 'desc') {
       return {
+        select() {
+          return this;
+        },
         async get() {
           const docs = [...rows.entries()]
             .filter(([key]) => key.startsWith(`${path}/`) && !key.slice(path.length + 1).includes('/'))
@@ -109,9 +112,7 @@ function mockRes() {
 }
 
 function pngBytes(width = 32, height = 16, seed = 7): Buffer {
-  const png = new PNG({ width, height });
-  for (let i = 0; i < width * height; i += 1) png.data.set([seed, 90, 200, 255], i * 4);
-  return PNG.sync.write(png);
+  return solidPng(width, height, [seed, 90, 200, 255]);
 }
 
 function upload(body: unknown, token: string | null = 'good', extraHeaders: Record<string, string> = {}) {
@@ -254,7 +255,9 @@ describe('#359 logo upload', () => {
     ['an empty body', Buffer.alloc(0), 415, 'unsupported_type'],
     ['an SVG', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 415, 'unsupported_type'],
     ['a truncated PNG', pngBytes().subarray(0, 30), 415, 'invalid_image'],
-    ['an oversized file', Buffer.concat([pngBytes(), Buffer.alloc(1024 * 1024)]), 413, 'file_too_large'],
+    ['a JPG', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]), 415, 'unsupported_type'],
+    ['a picture over 512 pixels', pngBytes(513, 4), 413, 'image_too_large'],
+    ['an oversized body', Buffer.concat([pngBytes(), Buffer.alloc(1536 * 1024)]), 413, 'file_too_large'],
   ])('refuses %s and writes nothing', async (_label, body, status, code) => {
     const { db, rows } = fakeDb(seed());
     const before = JSON.stringify([...rows.entries()]);
@@ -263,6 +266,51 @@ describe('#359 logo upload', () => {
     expect(res.statusCode).toBe(status);
     expect(res.body.code).toBe(code);
     expect(JSON.stringify([...rows.entries()])).toBe(before);
+  });
+
+  it('asks for a smaller picture when the result is too big to store', async () => {
+    const { db, rows } = fakeDb(seed());
+    const before = JSON.stringify([...rows.entries()]);
+    // Random pixels do not compress: about 1 MB at 512 x 512.
+    const noise = Buffer.alloc((1 + 512 * 4) * 512);
+    let state = 0x9e3779b9;
+    for (let i = 0; i < noise.length; i += 1) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      noise[i] = state & 0xff;
+    }
+    for (let y = 0; y < 512; y += 1) noise[y * (1 + 512 * 4)] = 0;
+    const { pngChunk, pngFile, pngHeader } = await import('./orgLogoPngFixture');
+    const { deflateSync } = await import('node:zlib');
+    const file = pngFile([pngHeader(512, 512), pngChunk('IDAT', deflateSync(noise)), pngChunk('IEND')]);
+    const res = mockRes();
+    await handleOrgLogoUpload(upload(file), res, { db, ...asUser('admin-1') });
+    expect(res.statusCode).toBe(413);
+    expect(res.body.code).toBe('image_too_detailed');
+    expect(JSON.stringify([...rows.entries()])).toBe(before);
+  });
+
+  it('never prunes a version that a sent assessment was created with', async () => {
+    const { db, rows } = fakeDb(seed());
+    const first = mockRes();
+    await handleOrgLogoUpload(upload(pngBytes(32, 16, 200)), first, {
+      db,
+      verifyIdToken: vi.fn(async () => ({ uid: 'admin-1' } as any)),
+      now: () => new Date(Date.UTC(2026, 11, 19)),
+    });
+    const kept = parseOrgLogoPath(first.body.logoUrl)!;
+    rows.set('assessments/sent', { organizationId: 'org-1', requesterLogoUrl: first.body.logoUrl });
+    for (let i = 0; i < ORG_LOGO_MAX_VERSIONS + 2; i += 1) {
+      await handleOrgLogoUpload(upload(pngBytes(32, 16, i)), mockRes(), {
+        db,
+        verifyIdToken: vi.fn(async () => ({ uid: 'admin-1' } as any)),
+        now: () => new Date(Date.UTC(2026, 11, 20, 12, 0, i)),
+      });
+    }
+    expect(rows.has(`org_logos/org-1/versions/${kept.version}`)).toBe(true);
+    const versions = [...rows.keys()].filter((key) => key.startsWith('org_logos/org-1/versions/'));
+    expect(versions).toHaveLength(ORG_LOGO_MAX_VERSIONS + 1);
   });
 
   it('keeps earlier versions up to the cap and prunes the oldest', async () => {
@@ -302,7 +350,7 @@ describe('#359 logo serving and removal', () => {
     expect(res.headers['content-type']).toBe('image/png');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['cache-control']).toBe('public, max-age=86400');
-    expect(PNG.sync.read(res.body).width).toBe(32);
+    expect(parsePng(res.body).width).toBe(32);
   });
 
   it.each([

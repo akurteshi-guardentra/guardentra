@@ -95,6 +95,8 @@ test('B1 an admin uploads a logo in Settings and it shows in the app header', as
   ]);
   expect(saved.status(), await saved.text()).toBe(200);
   await expect(page.getByText('Logo saved.')).toBeVisible();
+  // What went to the server is the browser's own PNG copy.
+  expect(saved.request().headers()['content-type']).toBe('image/png');
 
   const stored = String((await getDocFields(`organizations/${orgId}`)).logoUrl || '');
   expect(stored).toMatch(LOGO_ADDRESS);
@@ -113,6 +115,45 @@ test('B1 an admin uploads a logo in Settings and it shows in the app header', as
   expect(image.headers()['content-type']).toBe('image/png');
   expect(image.headers()['x-content-type-options']).toBe('nosniff');
   expect((await image.body()).subarray(1, 4).toString('latin1')).toBe('PNG');
+});
+
+test('B1b a large JPG is shrunk in the browser and saved as a PNG', async ({ page }) => {
+  expect(orgId, 'B1 must run first').not.toBe('');
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await signIn(page);
+  await page.goto('/settings');
+  await expect(page.getByRole('button', { name: 'Replace logo' })).toBeVisible();
+  // A real 2400 x 1200 JPG, made by this browser so the test needs no image file.
+  const jpgBase64 = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 2400;
+    canvas.height = 1200;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#c81e1e';
+    context.fillRect(0, 0, 2400, 1200);
+    context.fillStyle = '#ffffff';
+    context.fillRect(300, 300, 1800, 600);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  });
+  const jpg = Buffer.from(jpgBase64, 'base64');
+  expect(jpg.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+
+  const [saved] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/org/logo') && r.request().method() === 'POST'),
+    page.getByTestId('org-logo-file').setInputFiles({ name: 'logo.jpg', mimeType: 'image/jpeg', buffer: jpg }),
+  ]);
+  expect(saved.status(), await saved.text()).toBe(200);
+  expect(saved.request().headers()['content-type']).toBe('image/png');
+  const body = await saved.json();
+  expect([body.width, body.height]).toEqual([512, 256]);
+  const headerLogo = page.getByTestId('org-brand-logo');
+  await expect(headerLogo).toHaveAttribute('src', body.logoUrl);
+  await expectImageLoaded(headerLogo);
+  expect(await headerLogo.evaluate((img) => [img.naturalWidth, img.naturalHeight])).toEqual([512, 256]);
 });
 
 test('B2 the server refuses what is not a logo from an admin', async ({ page }) => {
@@ -144,9 +185,28 @@ test('B2 the server refuses what is not a logo from an admin', async ({ page }) 
   });
   expect(link.status()).toBe(415);
 
+  // A JPG sent straight to the server is refused: only the browser's PNG copy is read.
+  const jpg = await post(
+    { ...auth, 'Content-Type': 'image/jpeg' },
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]),
+  );
+  expect(jpg.status()).toBe(415);
+
+  const tooWide = await post({ ...auth, 'Content-Type': 'image/png' }, solidPng(513, 4));
+  expect(tooWide.status()).toBe(413);
+  expect((await tooWide.json()).code).toBe('image_too_large');
+
+  // Image data cut short: refused, never served with unwritten pixels.
+  const cut = solidPng(64, 64);
+  const short = await post(
+    { ...auth, 'Content-Type': 'image/png' },
+    Buffer.concat([cut.subarray(0, 45), cut.subarray(cut.length - 12)]),
+  );
+  expect(short.status()).toBe(415);
+
   const tooBig = await post(
     { ...auth, 'Content-Type': 'image/png' },
-    Buffer.concat([solidPng(8, 8), Buffer.alloc(1024 * 1024 + 1)]),
+    Buffer.concat([solidPng(8, 8), Buffer.alloc(1536 * 1024 + 1)]),
   );
   expect(tooBig.status()).toBe(413);
   expect((await tooBig.json()).code).toBe('file_too_large');
@@ -246,5 +306,22 @@ test('B4 removing the logo clears the header but a sent questionnaire keeps its 
 
   const stamped = String((await getDocFields(`assessments/${assessmentId}`)).requesterLogoUrl || '');
   expect(stamped).toMatch(LOGO_ADDRESS);
+  expect((await page.request.get(stamped)).status()).toBe(200);
+
+  // A logo no questionnaire was sent with is taken down when it is removed.
+  const [saved] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/org/logo') && r.request().method() === 'POST'),
+    page.getByTestId('org-logo-file').setInputFiles({
+      name: 'second.png',
+      mimeType: 'image/png',
+      buffer: solidPng(120, 60),
+    }),
+  ]);
+  const unused = String((await saved.json()).logoUrl);
+  expect(unused).not.toBe(stamped);
+  expect((await page.request.get(unused)).status()).toBe(200);
+  await page.getByRole('button', { name: 'Remove logo' }).click();
+  await expect(page.getByText(/Logo removed/)).toBeVisible();
+  expect((await page.request.get(unused)).status()).toBe(404);
   expect((await page.request.get(stamped)).status()).toBe(200);
 });

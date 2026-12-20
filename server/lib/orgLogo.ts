@@ -5,7 +5,7 @@ import type { Request, Response } from 'express';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getAdminDb } from './adminDb.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
-import { OrgLogoImageError, reencodeLogo, sniffLogoType } from './orgLogoImage.ts';
+import { OrgLogoImageError, isPng, reencodeLogo } from './orgLogoImage.ts';
 import {
   ORG_LOGO_MAX_UPLOAD_BYTES,
   orgLogoPath,
@@ -19,17 +19,29 @@ import {
  * a collection no security rule opens, so only this server reads or writes it.
  * It is kept well under the Firestore document limit and served from this
  * application's origin. Earlier versions stay, because an assessment keeps the
- * logo it was created with (#303); only the oldest beyond a small cap are pruned.
+ * logo it was created with (#303); beyond a small cap, the oldest that no sent
+ * assessment uses are pruned.
  */
 
 export const ORG_LOGOS_COLLECTION = 'org_logos';
-/** Stored PNG ceiling; a larger result is re-encoded at half the size. */
+/** Stored PNG ceiling, well under the Firestore document limit. The browser retries smaller. */
 export const ORG_LOGO_MAX_STORED_BYTES = 400 * 1024;
 /** Versions kept per company. */
 export const ORG_LOGO_MAX_VERSIONS = 20;
 
 function versionsRef(db: Firestore, organizationId: string) {
   return db.collection(ORG_LOGOS_COLLECTION).doc(organizationId).collection('versions');
+}
+
+/** Whether an assessment of this company was created with this logo version. */
+async function logoInUse(db: Firestore, organizationId: string, version: string): Promise<boolean> {
+  const hit = await db
+    .collection('assessments')
+    .where('organizationId', '==', organizationId)
+    .where('requesterLogoUrl', '==', orgLogoPath(organizationId, version))
+    .limit(1)
+    .get();
+  return !hit.empty;
 }
 
 export class OrgLogoError extends Error {
@@ -108,7 +120,10 @@ function sendError(res: Response, err: unknown, label: string, fallback: string)
   res.status(500).json({ error: fallback });
 }
 
-/** POST /api/org/logo with the raw image as the body (image/png or image/jpeg). */
+/**
+ * POST /api/org/logo with a PNG as the raw body: the canvas copy the browser made
+ * of the chosen image. See orgLogoImage.ts for the one shape that is accepted.
+ */
 export async function handleOrgLogoUpload(
   req: Request,
   res: Response,
@@ -121,16 +136,15 @@ export async function handleOrgLogoUpload(
       throw new OrgLogoError(415, 'unsupported_type', 'Upload a PNG or JPG image.');
     }
     if (body.length > ORG_LOGO_MAX_UPLOAD_BYTES) {
-      throw new OrgLogoError(413, 'file_too_large', 'The logo file must be 1 MB or smaller.');
+      throw new OrgLogoError(413, 'file_too_large', 'The logo image is too large.');
     }
     // The declared Content-Type is not trusted; the bytes decide.
-    if (!sniffLogoType(body)) {
+    if (!isPng(body)) {
       throw new OrgLogoError(415, 'unsupported_type', 'Upload a PNG or JPG image.');
     }
     let logo;
     try {
       logo = reencodeLogo(body);
-      if (logo.png.length > ORG_LOGO_MAX_STORED_BYTES) logo = reencodeLogo(body, 256);
     } catch (err) {
       if (err instanceof OrgLogoImageError) {
         throw new OrgLogoError(err.code === 'image_too_large' ? 413 : 415, err.code, err.message);
@@ -138,7 +152,7 @@ export async function handleOrgLogoUpload(
       throw err;
     }
     if (logo.png.length > ORG_LOGO_MAX_STORED_BYTES) {
-      throw new OrgLogoError(413, 'image_too_large', 'The image is too detailed. Use a simpler logo.');
+      throw new OrgLogoError(413, 'image_too_detailed', 'The image is too detailed. Use a simpler logo.');
     }
 
     const version = createHash('sha256').update(logo.png).digest('hex').slice(0, 16);
@@ -163,10 +177,17 @@ export async function handleOrgLogoUpload(
       tx.update(orgRef, { logoUrl, logoUpdatedAt: at, logoUpdatedBy: uid });
     });
     // Best effort: a failed prune must not fail an upload that already saved.
+    // Only the upload times are read, and a version a sent assessment was created
+    // with is never pruned (#303), so the cap can be exceeded by versions in use.
     try {
-      const all = await versionsRef(db, organizationId).orderBy('uploadedAt', 'desc').get();
+      const all = await versionsRef(db, organizationId)
+        .orderBy('uploadedAt', 'desc')
+        .select('uploadedAt')
+        .get();
       const stale = all.docs.filter((doc) => doc.id !== version).slice(ORG_LOGO_MAX_VERSIONS - 1);
-      await Promise.all(stale.map((doc) => doc.ref.delete()));
+      for (const doc of stale) {
+        if (!(await logoInUse(db, organizationId, doc.id))) await doc.ref.delete();
+      }
     } catch (err) {
       console.warn('[org-logo] prune failed', err);
     }
@@ -201,13 +222,9 @@ export async function handleOrgLogoRemove(
     // Best effort: when the check cannot run, the image is kept.
     if (previous && previous.organizationId === organizationId) {
       try {
-        const inUse = await db
-          .collection('assessments')
-          .where('organizationId', '==', organizationId)
-          .where('requesterLogoUrl', '==', orgLogoPath(organizationId, previous.version))
-          .limit(1)
-          .get();
-        if (inUse.empty) await versionsRef(db, organizationId).doc(previous.version).delete();
+        if (!(await logoInUse(db, organizationId, previous.version))) {
+          await versionsRef(db, organizationId).doc(previous.version).delete();
+        }
       } catch (err) {
         console.warn('[org-logo] could not check whether the removed logo is in use', err);
       }

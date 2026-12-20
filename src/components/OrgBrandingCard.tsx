@@ -224,7 +224,7 @@ export function OrgBrandingCard() {
                     ) : null}
                   </div>
                 ) : null}
-                <p className="text-xs text-slate-500">PNG or JPG, up to 1 MB.</p>
+                <p className="text-xs text-slate-500">PNG or JPG, up to 5 MB.</p>
                 {logoMessage ? (
                   <p role="status" className="text-xs text-slate-400">{logoMessage}</p>
                 ) : null}

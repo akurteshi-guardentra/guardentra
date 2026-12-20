@@ -8,8 +8,14 @@
  * an assessment and returns to the portal) and the browser (what it puts in src).
  */
 
-export const ORG_LOGO_MAX_UPLOAD_BYTES = 1024 * 1024;
+/** Files an admin may choose. The browser redraws them; the server never reads them. */
 export const ORG_LOGO_ACCEPTED_TYPES = ['image/png', 'image/jpeg'] as const;
+export const ORG_LOGO_MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Longest side of the PNG the browser uploads, and the smaller size it falls back to. */
+export const ORG_LOGO_MAX_DIMENSION = 512;
+export const ORG_LOGO_FALLBACK_DIMENSION = 256;
+/** Largest request body the upload route reads (a 512 x 512 PNG with no compression fits). */
+export const ORG_LOGO_MAX_UPLOAD_BYTES = 1536 * 1024;
 
 const ORG_ID = '[A-Za-z0-9_-]{1,128}';
 const VERSION = '[a-f0-9]{16}';

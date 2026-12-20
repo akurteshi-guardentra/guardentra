@@ -4,7 +4,9 @@ import { db } from '../firebase';
 import { authHeaders } from './authHeaders';
 import {
   ORG_LOGO_ACCEPTED_TYPES,
-  ORG_LOGO_MAX_UPLOAD_BYTES,
+  ORG_LOGO_FALLBACK_DIMENSION,
+  ORG_LOGO_MAX_DIMENSION,
+  ORG_LOGO_MAX_FILE_BYTES,
   safeOrgLogoPath,
 } from './orgLogo';
 
@@ -21,7 +23,7 @@ export function orgLogoFileProblem(file: { type: string; size: number }): string
   if (!(ORG_LOGO_ACCEPTED_TYPES as readonly string[]).includes(file.type)) {
     return 'Choose a PNG or JPG image.';
   }
-  if (file.size > ORG_LOGO_MAX_UPLOAD_BYTES) return 'The logo file must be 1 MB or smaller.';
+  if (file.size > ORG_LOGO_MAX_FILE_BYTES) return 'The logo file must be 5 MB or smaller.';
   if (file.size === 0) return 'That file is empty.';
   return '';
 }
@@ -45,12 +47,55 @@ export function announceOrgName(name: string): void {
   announce({ name });
 }
 
+/**
+ * Redraws the chosen image in this browser as a PNG no longer than `maxDimension`
+ * on its long side. The server only ever receives this redrawn copy, never the
+ * chosen file, so it has no need to read image formats a stranger can craft.
+ */
+export async function renderLogoPng(file: Blob, maxDimension: number): Promise<Blob> {
+  const unreadable = () => new OrgLogoUploadError('That file could not be read as an image.');
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw unreadable();
+  }
+  try {
+    if (!bitmap.width || !bitmap.height) throw unreadable();
+    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw unreadable();
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!png) throw unreadable();
+    return png;
+  } finally {
+    bitmap.close();
+  }
+}
+
+type UploadDeps = { render?: (file: Blob, maxDimension: number) => Promise<Blob> };
+
 /** Uploads the logo and returns its new address on this site. */
-export async function uploadOrgLogo(file: File): Promise<string> {
+export async function uploadOrgLogo(file: File, deps: UploadDeps = {}): Promise<string> {
   const problem = orgLogoFileProblem(file);
   if (problem) throw new OrgLogoUploadError(problem);
-  const headers = await authHeaders({ 'Content-Type': file.type });
-  const res = await fetch('/api/org/logo', { method: 'POST', headers, body: file });
+  const render = deps.render || renderLogoPng;
+  const send = async (maxDimension: number) =>
+    fetch('/api/org/logo', {
+      method: 'POST',
+      headers: await authHeaders({ 'Content-Type': 'image/png' }),
+      body: await render(file, maxDimension),
+    });
+  let res = await send(ORG_LOGO_MAX_DIMENSION);
+  if (res.status === 413) {
+    // A very detailed picture can be too big to store at full size; a smaller one always fits.
+    res = await send(ORG_LOGO_FALLBACK_DIMENSION);
+  }
   if (!res.ok) {
     throw new OrgLogoUploadError(
       await readError(res, 'Could not save the logo. Check your connection and try again.'),
