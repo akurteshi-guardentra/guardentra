@@ -83,7 +83,7 @@ Preparatory work is in-repo; dual Firebase projects are still required before li
 | Piece | Status |
 |-------|--------|
 | `organizations.dataRegion` (`eu`\|`us`) | Set on org create (`us` default); immutable in Firestore rules |
-| Settings one-time pin | [`DataRegionCard`](../src/components/DataRegionCard.tsx) when unset |
+| Settings data region | [`DataRegionCard`](../src/components/DataRegionCard.tsx) is read-only since 20 Dec 2026: it states the deployment's region (see [ADR](./adr/one-deployment-per-region.md)); the one-time pin was removed because it recorded a preference without moving data |
 | Server registry | [`server/lib/regionRouter.ts`](../server/lib/regionRouter.ts) — trusted org region only |
 | Isolation tests | `assertRegionIsolation('eu','us')` fails (vitest) |
 | Live dual projects | Blocked until paid `guardentra-eu` / `guardentra-us` (or equivalent) exist |
