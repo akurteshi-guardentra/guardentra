@@ -150,13 +150,21 @@ function reviewForAssessment(
 /** What the browser gets: no uids, plus whether the answers changed or the record is locked. */
 export function toReviewView(review: StoredAiReview, assessment: Record<string, unknown>) {
   const current = sourceHashOf(assessment);
+  const answersChanged = current.hash !== review.sourceHash;
+  const methodChanged =
+    !hasTerminalOrgDecision(assessment) && review.promptVersion !== AI_REVIEW_PROMPT_VERSION;
   return {
     reviewId: review.reviewId,
     createdAt: review.createdAt,
     createdByName: review.createdByName,
     model: review.model,
     promptVersion: review.promptVersion,
-    stale: current.hash !== review.sourceHash,
+    // Out of date when the vendor's answers changed, or when the review method (prompt and
+    // server checks) changed since it ran. Either way it can be run again and not decided on.
+    // Once the assessment decision is recorded the review is a closed record: a later method
+    // change does not mark it.
+    stale: answersChanged || methodChanged,
+    staleReason: answersChanged ? ('answers' as const) : methodChanged ? ('method' as const) : null,
     locked: hasTerminalOrgDecision(assessment),
     coverage: review.coverage,
     discarded: droppedCount(review.stats),
@@ -395,6 +403,12 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
         throw new HttpError(
           409,
           "The vendor's answers changed after this AI review ran. Run it again before accepting or rejecting findings.",
+        );
+      }
+      if (review.promptVersion !== AI_REVIEW_PROMPT_VERSION) {
+        throw new HttpError(
+          409,
+          'The AI review method was updated after this review ran. Run it again before accepting or rejecting findings.',
         );
       }
       const index = review.findings.findIndex((f) => f.id === findingId);

@@ -23,7 +23,7 @@ function review(overrides: Partial<AiReviewViewModel> = {}): AiReviewViewModel {
     createdAt: '2026-12-20T10:00:00.000Z',
     createdByName: 'Ada Admin',
     model: 'gemini-test',
-    promptVersion: 'evidence-review-v1',
+    promptVersion: 'evidence-review-v2',
     stale: false,
     locked: false,
     coverage: { sourcesReviewed: 1, sourcesOmitted: 0, truncatedFields: 0 },
@@ -171,6 +171,27 @@ describe('AiEvidenceReviewCard', () => {
     fireEvent.click(await screen.findByRole('button', { name: /review answers with ai/i }));
     expect((await screen.findByRole('alert')).textContent).toContain('AI generation failed');
     expect(screen.queryByTestId('ai-finding-f1')).toBeNull();
+  });
+
+  it('says the review method was updated when that is why a review is out of date', async () => {
+    mockFetch({ get: () => ({ body: { review: review({ stale: true, staleReason: 'method' }) } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    expect(await screen.findByText(/review method was updated after this review ran/i)).toBeTruthy();
+    expect(screen.queryByText(/answers changed/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /finding:/i })).toBeNull();
+    expect(screen.getByText('AI draft, not reviewed (review method updated since)')).toBeTruthy();
+  });
+
+  it('still lets findings accepted before a method update go into the decision notes', async () => {
+    const old = review({ stale: true, staleReason: 'method' });
+    old.findings[0] = { ...old.findings[0], decision: { decision: 'accepted', decidedByName: 'Ada Admin', decidedAt: '', note: '' } };
+    mockFetch({ get: () => ({ body: { review: old } }) });
+    const onAddToNotes = vi.fn();
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} onAddToNotes={onAddToNotes} />);
+    fireEvent.click(await screen.findByRole('button', { name: /add accepted findings to decision notes/i }));
+    expect(onAddToNotes).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /finding:/i })).toBeNull();
   });
 
   it('flags a stale review, offers a new run and no longer lets findings be decided', async () => {
