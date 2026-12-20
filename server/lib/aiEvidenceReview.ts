@@ -351,7 +351,6 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
             findingsProposed: stats.proposed,
             findingsKept: stats.kept,
             findingsDiscarded: droppedCount(stats),
-            findingsAddedByServerCheck: stats.addedInstructionFindings || 0,
             replacedReviewId: prior?.reviewId || null,
           },
         },
