@@ -22,6 +22,7 @@ import { useAuth } from '../lib/AuthContext';
 import { logOut } from '../lib/firebase-utils';
 import { VerificationBanner } from './VerificationBanner';
 import { UserGuide } from './UserGuide';
+import { useFirstVisitGuide } from '../lib/firstVisitGuide';
 import { titleForPath, usePageTitle } from '../lib/pageTitle';
 import { BackButton } from './BackButton';
 import { AICopilotPanel } from './AICopilotPanel';
@@ -60,14 +61,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [isCopilotOpen, setIsCopilotOpen] = React.useState(false);
   const { user, profile } = useAuth();
 
-  React.useEffect(() => {
-    const hasSeenGuide = localStorage.getItem('guardentra_guide_seen');
-    if (!hasSeenGuide) {
-      const timer = setTimeout(() => setIsUserGuideOpen(true), 2000);
-      localStorage.setItem('guardentra_guide_seen', 'true');
-      return () => clearTimeout(timer);
-    }
-  }, []);
+  useFirstVisitGuide(isUserGuideOpen, () => setIsUserGuideOpen(true));
 
   // Escape closes the mobile navigation drawer (WCAG 2.2: dismissible overlay).
   React.useEffect(() => {
