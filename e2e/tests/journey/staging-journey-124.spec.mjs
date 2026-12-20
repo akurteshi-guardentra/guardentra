@@ -201,6 +201,18 @@ async function describeCover(page) {
   return Object.entries(facts).map(([k, v]) => `${k}=${typeof v === 'boolean' || typeof v === 'number' ? v : safe(v)}`).join(' ');
 }
 
+// A fresh browser gets the first-visit User Guide 2 seconds after the first signed-in page
+// loads (src/components/Layout.tsx). It opens on top of whatever the journey is doing at that
+// moment; on 20 Dec 2026 it covered the Add Vendor form and step 3 timed out. The guide is
+// not part of the #124 walkthrough, so mark it as seen before the app starts.
+function markUserGuideSeen() {
+  try {
+    localStorage.setItem('guardentra_guide_seen', 'true');
+  } catch {
+    /* storage unavailable: the guide may appear; step 3 still recovers by reloading */
+  }
+}
+
 async function signIn(page) {
   await page.goto('/login');
   await page.getByPlaceholder('Email Address').fill(email);
@@ -295,6 +307,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     }
 
     phase = '1';
+    await page.addInitScript(markUserGuideSeen);
     await signIn(page);
     mark('1', 'PASS');
 
@@ -603,6 +616,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await page.getByTitle('Log out').click();
     await page.waitForURL((url) => !/^\/(dashboard|assessments)/.test(url.pathname), { timeout: 30_000 });
     reloginContext = await browser.newContext({ baseURL: target.baseURL });
+    await reloginContext.addInitScript(markUserGuideSeen);
     reloginPage = await reloginContext.newPage();
     await signIn(reloginPage);
     await openReview(reloginPage, vendorName);
