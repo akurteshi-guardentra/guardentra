@@ -515,6 +515,7 @@
         ],
         "replayKept": [
           "risk:S1",
+          "risk:S1",
           "gap:S2"
         ],
         "replayDiscarded": 2
@@ -970,6 +971,7 @@
           }
         ],
         "replayKept": [
+          "risk:S1",
           "risk:S1"
         ],
         "replayDiscarded": 4

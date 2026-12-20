@@ -517,6 +517,17 @@ describe('human approval of findings', () => {
     expect(read.body.review.findings).toHaveLength(1);
   });
 
+  it('leaves a review on a decided assessment as a closed record when the review method changes later', async () => {
+    const w = world();
+    await generate(w);
+    w.reviews.a1 = { ...w.reviews.a1, promptVersion: 'evidence-review-v1' };
+    w.assessments.a1 = { ...w.assessments.a1, decisionOutcome: 'approved' };
+    expect((await get(w)).body.review).toMatchObject({ locked: true, stale: false, staleReason: null });
+    // Changed answers are still reported on a decided assessment.
+    w.assessments.a1 = { ...w.assessments.a1, answers: { q1: 'No', q2: 'Partially' } };
+    expect((await get(w)).body.review).toMatchObject({ locked: true, stale: true, staleReason: 'answers' });
+  });
+
   it('never writes to the assessment itself', async () => {
     const w = world();
     const before = JSON.stringify(w.assessments.a1);
