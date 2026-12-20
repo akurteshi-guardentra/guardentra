@@ -25,13 +25,13 @@ function memoryStore(seed: { users?: Record<string, Data>; orgs?: Record<string,
   const memberships = new Map<string, Data>();
   const byPair = (p: string, c: string, limit: number) =>
     [...memberships.entries()]
-      .filter(([, d]) => d.partnerOrgId === p && d.organizationId === c)
+      .filter(([, d]) => d.partnerOrgId === p && d.organizationId === c && d.status === 'active')
       .slice(0, limit)
       .map(([id, data]) => ({ id, data }));
   const tx: PartnerTx = {
     getLink: async (id) => links.get(id) || null,
     getMembership: async (id) => memberships.get(id) || null,
-    listMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
+    listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
     setLink: (id, data) => void links.set(id, data),
     setMembership: (id, data) => void memberships.set(id, data),
   };
@@ -40,9 +40,9 @@ function memoryStore(seed: { users?: Record<string, Data>; orgs?: Record<string,
     getOrganization: async (id) => orgs.get(id) || null,
     getLink: tx.getLink,
     getMembership: tx.getMembership,
-    listLinksByClient: async (c, limit) => [...links.values()].filter((l) => l.clientOrgId === c).slice(0, limit),
-    listLinksByPartner: async (p, limit) => [...links.values()].filter((l) => l.partnerOrgId === p).slice(0, limit),
-    listMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
+    listLinksByClient: async (c, limit) => [...links.values()].filter((l) => l.clientOrgId === c && l.status === 'active').slice(0, limit),
+    listLinksByPartner: async (p, limit) => [...links.values()].filter((l) => l.partnerOrgId === p && l.status === 'active').slice(0, limit),
+    listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
     listMembershipsByUid: async (uid, limit) => [...memberships.values()].filter((m) => m.uid === uid).slice(0, limit),
     transaction: (run) => run(tx),
   };
@@ -131,12 +131,13 @@ describe('partner links: the client decides', () => {
   });
 });
 
+async function linked() {
+  const t = setup();
+  await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+  return t;
+}
+
 describe('memberships: per person, per client, member only', () => {
-  async function linked() {
-    const t = setup();
-    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
-    return t;
-  }
 
   it('a partner admin assigns own staff to a client that accepted the partner', async () => {
     const t = await linked();
@@ -215,6 +216,79 @@ describe('memberships: per person, per client, member only', () => {
     expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(404);
     await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
     expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(false);
+  });
+});
+
+describe('ended records are kept and never get in the way', () => {
+  it('many ended memberships do not hide active ones from the cap, the removal or a new acceptance', async () => {
+    const t = await linked();
+    // 300 people assigned and taken off again, ahead of the active ones in store order.
+    for (let i = 0; i < 300; i += 1) {
+      t.memberships.set(`old${i}_client1`, {
+        uid: `old${i}`, organizationId: 'client1', partnerOrgId: 'partner1', role: 'member', status: 'removed',
+      });
+    }
+    for (let i = 0; i < MAX_PARTNER_STAFF_PER_CLIENT; i += 1) {
+      t.users.set(`s${i}`, { organizationId: 'partner1', role: 'member' });
+      expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: `s${i}` }, t.deps)).status).toBe(200);
+    }
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).body.code).toBe('staff_limit');
+    const overview = await partnerOverview(as('clientAdmin'), t.deps);
+    expect((overview.body.partners as Data[])[0].staffCount).toBe(MAX_PARTNER_STAFF_PER_CLIENT);
+
+    const removed = await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(removed.body.membershipsEnded).toBe(MAX_PARTNER_STAFF_PER_CLIENT);
+    expect([...t.memberships.values()].filter((m) => m.status === 'active')).toHaveLength(0);
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(await canAct(t, 's0', 'partner1', 'client1')).toBe(false);
+    expect(await canAct(t, 's49', 'partner1', 'client1')).toBe(false);
+  });
+
+  it('many removed links do not hide an active one in the overview', async () => {
+    const t = setup();
+    for (let i = 0; i < 150; i += 1) {
+      t.links.set(`gone${i}_client1`, { partnerOrgId: `gone${i}`, clientOrgId: 'client1', status: 'removed' });
+      t.links.set(`partner1_gone${i}`, { partnerOrgId: 'partner1', clientOrgId: `gone${i}`, status: 'removed' });
+    }
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(((await partnerOverview(as('clientAdmin'), t.deps)).body.partners as Data[]).map((p) => p.partnerOrgId)).toEqual(['partner1']);
+    expect(((await partnerOverview(as('partnerAdmin'), t.deps)).body.clients as Data[]).map((c) => c.clientOrgId)).toEqual(['client1']);
+  });
+
+  it('accepting or assigning again keeps when and by whom the earlier one was ended', async () => {
+    const t = await linked();
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    expect(t.memberships.get('partnerStaff_client1')).toMatchObject({
+      status: 'active', lastRemovedBy: 'partnerAdmin', lastRemovedAt: '2026-12-20T16:00:00.000Z',
+    });
+    expect(t.memberships.get('partnerStaff_client1')).not.toHaveProperty('removedAt');
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(true);
+
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(t.links.get('partner1_client1')).toMatchObject({ status: 'active', lastRemovedBy: 'clientAdmin' });
+    expect(t.links.get('partner1_client1')).not.toHaveProperty('removedAt');
+  });
+
+  it('a person who moved to another partner can be assigned by the new one; the old record granted nothing', async () => {
+    const t = await linked();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner2' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    // The person leaves partner1 and joins partner2.
+    t.users.set('partnerStaff', { organizationId: 'partner2', role: 'member' });
+    expect(await canAct(t, 'partnerStaff', 'partner2', 'client1')).toBe(false);
+    // The old partner can no longer assign them; the new one can.
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(400);
+    expect((await assignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(200);
+    expect(t.memberships.get('partnerStaff_client1')).toMatchObject({
+      partnerOrgId: 'partner2', previousPartnerOrgId: 'partner1', status: 'active',
+    });
+    expect(await canAct(t, 'partnerStaff', 'partner2', 'client1')).toBe(true);
+    // Removing the old partner does not touch the new partner's membership.
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(await canAct(t, 'partnerStaff', 'partner2', 'client1')).toBe(true);
   });
 });
 

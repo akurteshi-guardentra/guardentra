@@ -32,6 +32,7 @@ export function firestorePartnerStore(): PartnerStore {
     db().collection('org_memberships')
       .where('partnerOrgId', '==', partnerOrgId)
       .where('organizationId', '==', clientOrgId)
+      .where('status', '==', 'active')
       .limit(limit);
   return {
     getUser: (uid) => one('users', uid),
@@ -39,12 +40,12 @@ export function firestorePartnerStore(): PartnerStore {
     getLink: (id) => one('partner_links', id),
     getMembership: (id) => one('org_memberships', id),
     listLinksByClient: async (clientOrgId, limit) =>
-      (await db().collection('partner_links').where('clientOrgId', '==', clientOrgId).limit(limit).get())
+      (await db().collection('partner_links').where('clientOrgId', '==', clientOrgId).where('status', '==', 'active').limit(limit).get())
         .docs.map((d) => (d.data() as Data) || {}),
     listLinksByPartner: async (partnerOrgId, limit) =>
-      (await db().collection('partner_links').where('partnerOrgId', '==', partnerOrgId).limit(limit).get())
+      (await db().collection('partner_links').where('partnerOrgId', '==', partnerOrgId).where('status', '==', 'active').limit(limit).get())
         .docs.map((d) => (d.data() as Data) || {}),
-    listMembershipsByPair: async (partnerOrgId, clientOrgId, limit) =>
+    listActiveMembershipsByPair: async (partnerOrgId, clientOrgId, limit) =>
       (await pairQuery(partnerOrgId, clientOrgId, limit).get()).docs.map((d) => ({ id: d.id, data: (d.data() as Data) || {} })),
     listMembershipsByUid: async (uid, limit) =>
       (await db().collection('org_memberships').where('uid', '==', uid).limit(limit).get())
@@ -62,7 +63,7 @@ export function firestorePartnerStore(): PartnerStore {
             const snap = await tx.get(memberships.doc(id));
             return snap.exists ? (snap.data() as Data) || {} : null;
           },
-          listMembershipsByPair: async (partnerOrgId, clientOrgId, limit) =>
+          listActiveMembershipsByPair: async (partnerOrgId, clientOrgId, limit) =>
             (await tx.get(pairQuery(partnerOrgId, clientOrgId, limit))).docs.map((d) => ({
               id: d.id,
               data: (d.data() as Data) || {},

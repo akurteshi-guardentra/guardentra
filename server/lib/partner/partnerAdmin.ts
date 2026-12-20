@@ -32,13 +32,19 @@ type Data = Record<string, unknown>;
 
 /** A partner may assign at most this many of its staff to one client. */
 export const MAX_PARTNER_STAFF_PER_CLIENT = 50;
-/** Lists are capped; an organization with more links than this sees the first ones only. */
+/** Lists are capped; an organization with more ACTIVE links than this sees the first ones only. */
 export const PARTNER_LIST_LIMIT = 100;
+/** Active memberships read per partner and client pair; above the staff cap so a count is never cut short. */
+const PAIR_SCAN_LIMIT = MAX_PARTNER_STAFF_PER_CLIENT * 2;
 
+/**
+ * The list methods return ACTIVE records only (the store filters on status), so
+ * ended records, which are kept, can never crowd active ones out of a capped list.
+ */
 export interface PartnerTx {
   getLink(id: string): Promise<Data | null>;
   getMembership(id: string): Promise<Data | null>;
-  listMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
+  listActiveMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
   setLink(id: string, data: Data): void;
   setMembership(id: string, data: Data): void;
 }
@@ -50,7 +56,7 @@ export interface PartnerStore {
   getMembership(id: string): Promise<Data | null>;
   listLinksByClient(clientOrgId: string, limit: number): Promise<Data[]>;
   listLinksByPartner(partnerOrgId: string, limit: number): Promise<Data[]>;
-  listMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
+  listActiveMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
   listMembershipsByUid(uid: string, limit: number): Promise<Data[]>;
   transaction<T>(run: (tx: PartnerTx) => Promise<T>): Promise<T>;
 }
@@ -93,6 +99,15 @@ async function loadCaller(
   return { uid, organizationId, isAdmin: role === 'admin' || role === 'owner' };
 }
 
+/** What a replaced record keeps: when and by whom it was last ended. */
+function history(previous: Data | null): Data {
+  if (!previous) return {};
+  const kept: Data = {};
+  if (previous.removedAt || previous.lastRemovedAt) kept.lastRemovedAt = previous.removedAt || previous.lastRemovedAt;
+  if (previous.removedBy || previous.lastRemovedBy) kept.lastRemovedBy = previous.removedBy || previous.lastRemovedBy;
+  return kept;
+}
+
 const isResult = (value: Caller | PartnerResult): value is PartnerResult => 'status' in value;
 const ADMIN_ONLY = () => fail(403, 'Only an organization admin can do this.', 'admin_required');
 const DISABLED = () => fail(404, 'Not found.', 'partner_workspaces_disabled');
@@ -128,6 +143,7 @@ export async function acceptPartner(principal: Principal, body: { partnerOrgId?:
       return;
     }
     tx.setLink(id, {
+      ...history(existing),
       partnerOrgId,
       clientOrgId: caller.organizationId,
       status: 'active',
@@ -158,11 +174,11 @@ export async function removePartner(principal: Principal, body: { partnerOrgId?:
   const outcome = await deps.store.transaction(async (tx) => {
     const link = await tx.getLink(id);
     if (!link || link.partnerOrgId !== partnerOrgId || link.clientOrgId !== caller.organizationId) return null;
-    const memberships = await tx.listMembershipsByPair(partnerOrgId, caller.organizationId, MAX_PARTNER_STAFF_PER_CLIENT * 4);
+    const memberships = await tx.listActiveMembershipsByPair(partnerOrgId, caller.organizationId, PAIR_SCAN_LIMIT);
     tx.setLink(id, { ...link, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
     let ended = 0;
     for (const m of memberships) {
-      if (m.data.status === 'removed') continue;
+      if (m.data.status !== 'active') continue;
       tx.setMembership(m.id, { ...m.data, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
       ended += 1;
     }
@@ -196,25 +212,28 @@ export async function assignPartnerStaff(
   const at = (deps.now || (() => new Date()))().toISOString();
   const linkId = partnerLinkDocId(caller.organizationId, clientOrgId);
   const membershipId = orgMembershipDocId(staffUid, clientOrgId);
-  const outcome = await deps.store.transaction(async (tx): Promise<'ok' | 'no_link' | 'full' | 'taken'> => {
+  const outcome = await deps.store.transaction(async (tx): Promise<'ok' | 'no_link' | 'full'> => {
     const link = await tx.getLink(linkId);
     if (!link || link.status !== 'active' ||
       link.partnerOrgId !== caller.organizationId || link.clientOrgId !== clientOrgId) {
       return 'no_link';
     }
     const existing = await tx.getMembership(membershipId);
-    if (existing && existing.partnerOrgId !== caller.organizationId && existing.status === 'active') {
-      // The same person cannot hold a membership in one client through two partners.
-      return 'taken';
-    }
+    // A record for this person and client through ANOTHER partner is replaced: the
+    // person's home organization was just read as the caller's, and the access
+    // decision only honours a membership whose partner is the person's home, so
+    // that record no longer grants anything. The earlier partner is kept on the record.
+    const replaced = existing && existing.partnerOrgId !== caller.organizationId ? existing : null;
     if (existing && existing.status === 'active' && existing.partnerOrgId === caller.organizationId &&
       existing.uid === staffUid && existing.organizationId === clientOrgId && existing.role === 'member') {
       return 'ok';
     }
-    const current = await tx.listMembershipsByPair(caller.organizationId, clientOrgId, MAX_PARTNER_STAFF_PER_CLIENT * 4);
+    const current = await tx.listActiveMembershipsByPair(caller.organizationId, clientOrgId, PAIR_SCAN_LIMIT);
     const active = current.filter((m) => m.data.status === 'active' && m.id !== membershipId).length;
     if (active >= MAX_PARTNER_STAFF_PER_CLIENT) return 'full';
     tx.setMembership(membershipId, {
+      ...history(existing),
+      ...(replaced ? { previousPartnerOrgId: text(replaced.partnerOrgId) } : {}),
       uid: staffUid,
       organizationId: clientOrgId,
       partnerOrgId: caller.organizationId,
@@ -228,7 +247,6 @@ export async function assignPartnerStaff(
   });
   // "Not accepted" and "no such client" read the same to the partner.
   if (outcome === 'no_link') return fail(404, 'This client has not accepted your organization as a partner.', 'no_partner_link');
-  if (outcome === 'taken') return fail(409, 'This person already has access to that client another way.', 'membership_conflict');
   if (outcome === 'full') {
     return fail(409, `At most ${MAX_PARTNER_STAFF_PER_CLIENT} people can be assigned to one client.`, 'staff_limit');
   }
@@ -285,30 +303,38 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
   const partners: Data[] = [];
   const clients: Data[] = [];
   if (caller.isAdmin) {
-    for (const link of await store.listLinksByClient(home, PARTNER_LIST_LIMIT)) {
+    const asClient = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT))
+      .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'active');
+    partners.push(...await Promise.all(asClient.map(async (link) => {
       const partnerOrgId = text(link.partnerOrgId);
-      if (link.clientOrgId !== home || !isSafeWorkspaceId(partnerOrgId) || link.status !== 'active') continue;
-      const staff = await store.listMembershipsByPair(partnerOrgId, home, MAX_PARTNER_STAFF_PER_CLIENT * 4);
-      partners.push({
+      const [staff, org] = await Promise.all([
+        store.listActiveMembershipsByPair(partnerOrgId, home, PAIR_SCAN_LIMIT),
+        store.getOrganization(partnerOrgId),
+      ]);
+      return {
         partnerOrgId,
-        partnerName: orgName(await store.getOrganization(partnerOrgId)),
+        partnerName: orgName(org),
         acceptedAt: text(link.acceptedAt) || null,
         // Counts only: the client sees how many partner staff have access, named in the activity history later.
         staffCount: staff.filter((m) => m.data.status === 'active').length,
-      });
-    }
-    for (const link of await store.listLinksByPartner(home, PARTNER_LIST_LIMIT)) {
+      };
+    })));
+    const asPartner = (await store.listLinksByPartner(home, PARTNER_LIST_LIMIT))
+      .filter((link) => link.partnerOrgId === home && isSafeWorkspaceId(text(link.clientOrgId)) && link.status === 'active');
+    clients.push(...await Promise.all(asPartner.map(async (link) => {
       const clientOrgId = text(link.clientOrgId);
-      if (link.partnerOrgId !== home || !isSafeWorkspaceId(clientOrgId) || link.status !== 'active') continue;
-      const staff = await store.listMembershipsByPair(home, clientOrgId, MAX_PARTNER_STAFF_PER_CLIENT * 4);
-      clients.push({
+      const [staff, org] = await Promise.all([
+        store.listActiveMembershipsByPair(home, clientOrgId, PAIR_SCAN_LIMIT),
+        store.getOrganization(clientOrgId),
+      ]);
+      return {
         clientOrgId,
-        clientName: orgName(await store.getOrganization(clientOrgId)),
+        clientName: orgName(org),
         staff: staff
           .filter((m) => m.data.status === 'active' && m.data.partnerOrgId === home && m.data.organizationId === clientOrgId)
           .map((m) => ({ uid: text(m.data.uid), assignedAt: text(m.data.assignedAt) || null })),
-      });
-    }
+      };
+    })));
   }
 
   const workspaces: Data[] = [];

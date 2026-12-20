@@ -89,5 +89,14 @@ collections then return to closed-by-default. No data migration is involved.
 - Still grants **no** tenant data access: no data route and no rule accepts a
   membership. Every `/api/partner` route answers 404 while
   `PARTNER_WORKSPACES_ENABLED` is not `true`, which is the state everywhere.
+- Ended links and memberships are kept. Lists, the 50-person count and the
+  removal read active records only, so ended ones cannot crowd active ones out.
+  A record that is made active again keeps when and by whom it was last ended.
+- A person who moves from one partner to another can be assigned by the new
+  partner; the old record granted nothing once their home organization changed.
 - Known limits: a client admin who types a valid organization id learns that
-  organization's name; lists are capped at 100 links.
+  organization's name; lists are capped at 100 active links.
+- Open before the switch goes on anywhere: the partner has no step to confirm or
+  decline being named by a client (the client's chosen name then shows in the
+  partner admins' client list); these actions are not in the audit trail until
+  P2b; the request limit is per address and per server process.
