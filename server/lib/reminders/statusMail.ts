@@ -21,7 +21,7 @@ import {
   cleanLabel,
   isAlreadyExistsError,
   productionLike,
-  reminderPortalUrl,
+  resolveVendorPortalUrl,
   resolveVendorMailTarget,
   validEmail,
   type Db,
@@ -222,9 +222,24 @@ async function announceDecision(db: Db, docSnap: AssessmentSnap, baseUrl: string
 
   const target = await resolveVendorMailTarget(db, organizationId, {
     vendorId: data.vendorId,
-    inviteEmail: data.inviteEmail,
   });
   if (!target) return 0;
+
+  // Only a remediation request carries the questionnaire link. When that link
+  // may not go to the current contact, nothing is sent and the event stays
+  // unmarked: an administrator who re-addresses the link within the window
+  // still gets the email out.
+  let portalUrl: string | null = null;
+  if (outcome === 'remediate') {
+    portalUrl = await resolveVendorPortalUrl(db, {
+      baseUrl,
+      assessmentId: docSnap.id,
+      organizationId,
+      recipient: target.recipient,
+      assessmentProtected: data.portalLinkProtected === true,
+    });
+    if (!portalUrl) return 0;
+  }
 
   let organizationName = cleanLabel(data.requesterOrgName, '');
   if (!organizationName) {
@@ -237,7 +252,7 @@ async function announceDecision(db: Db, docSnap: AssessmentSnap, baseUrl: string
     vendorName: cleanLabel(target.vendor.name ?? data.vendorName, 'your organization'),
     contactName: cleanLabel(target.vendor.primaryContactName, '', 80),
     frameworkName: cleanLabel(data.frameworkName, 'a security assessment', 160),
-    portalUrl: outcome === 'remediate' ? reminderPortalUrl(baseUrl, docSnap.id) : null,
+    portalUrl,
   });
   const input = { to: target.recipient, subject: mail.subject, text: mail.text };
   if (validateMailInput(input)) return 0;

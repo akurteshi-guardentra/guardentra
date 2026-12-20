@@ -16,6 +16,7 @@ import {
   type PortalLinkReaddressResult,
 } from '../../server/lib/portalLinkIssue';
 import { resolveNotificationIntent, type NotificationAuthorityStore } from '../../server/lib/notificationIntent';
+import { requirePortalAssessment } from '../../server/lib/evidenceAccess';
 import { portalLinkKeyFromLocation } from '../lib/vendor/portalLinkKey';
 
 describe('vendor portal private link key', () => {
@@ -261,7 +262,7 @@ describe('POST /api/org/portal-link', () => {
     ['an administrator of another organization (same answer as an unknown id)', { user: { organizationId: 'org-b', role: 'admin' } }, 404],
     ['an invite that has not claimed its seat', { user: { organizationId: 'org-a', role: 'admin', seatCountApplied: false } }, 403],
     ['an account with no profile (same answer as an unknown id)', { user: null }, 404],
-    ['a vendor portal session', { token: { portalAssessmentId: 'asm_1' } }, 403],
+    ['a vendor portal session (same answer as an unknown id)', { token: { portalAssessmentId: 'asm_1' } }, 404],
   ])('refuses %s and reads no key', async (_who, opts, status) => {
     const { deps, linkStore, recordIssue } = setup(opts as any);
     const res = mockRes();
@@ -332,10 +333,12 @@ describe('POST /api/org/portal-link-recipient', () => {
   }
   const now = () => new Date('2026-12-20T12:00:00.000Z');
 
-  it('an administrator re-addresses the link to the confirmed address', async () => {
+  it('an administrator re-addresses the link to the confirmed address and earlier sessions are ended', async () => {
     const { deps, readdress } = setup();
     const res = mockRes();
-    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now);
+    const endSessions = vi.fn(async () => {});
+    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now, endSessions);
+    expect(endSessions).toHaveBeenCalledWith('asm_1');
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ changed: true });
     expect(readdress).toHaveBeenCalledWith({
@@ -351,11 +354,11 @@ describe('POST /api/org/portal-link-recipient', () => {
     ['an ordinary member', { user: { organizationId: 'org-a', role: 'member' } }, 403],
     ['an administrator of another organization', { user: { organizationId: 'org-b', role: 'admin' } }, 404],
     ['an account with no profile', { user: null }, 404],
-    ['a vendor portal session', { token: { portalAssessmentId: 'asm_1' } }, 403],
+    ['a vendor portal session (same answer as an unknown id)', { token: { portalAssessmentId: 'asm_1' } }, 404],
   ])('refuses %s and changes nothing', async (_who, opts, status) => {
     const { deps, readdress } = setup(opts as any);
     const res = mockRes();
-    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now);
+    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now, async () => {});
     expect(res.statusCode).toBe(status);
     expect(readdress).not.toHaveBeenCalled();
   });
@@ -364,11 +367,14 @@ describe('POST /api/org/portal-link-recipient', () => {
     [{ assessmentId: 'asm_1' }],
     [{ assessmentId: 'asm_1', recipientEmail: 'not-an-address' }],
     [{ assessmentId: 'asm_1', recipientEmail: { $ne: null } }],
+    // Cyrillic letters that look like Latin ones.
+    [{ assessmentId: 'asm_1', recipientEmail: 'vendor@ex\u0430mple.com' }],
+    [{ assessmentId: 'asm_1', recipientEmail: 'v\u0435ndor@example.com' }],
     [{ recipientEmail: 'new@example.com' }],
   ])('refuses a request without an explicit, valid address: %j', async (body) => {
     const { deps, readdress } = setup();
     const res = mockRes();
-    await handleOrgPortalLinkRecipient(req(body as any), res, deps, { readdress }, now);
+    await handleOrgPortalLinkRecipient(req(body as any), res, deps, { readdress }, now, async () => {});
     expect(res.statusCode).toBe(400);
     expect(readdress).not.toHaveBeenCalled();
   });
@@ -380,7 +386,7 @@ describe('POST /api/org/portal-link-recipient', () => {
   ])('reports %j without a change', async (result, status) => {
     const { deps, readdress } = setup({ result: result as PortalLinkReaddressResult });
     const res = mockRes();
-    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now);
+    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now, async () => {});
     expect(res.statusCode).toBe(status);
     expect(res.body.changed).toBeUndefined();
   });
@@ -408,5 +414,26 @@ describe('POST /api/org/portal-link-recipient', () => {
       expect(decidePortalLinkReaddress({ ...base, assessment: { organizationId: 'org-a', status: 'Under Review' } })).toBe('closed');
       expect(decidePortalLinkReaddress({ ...base, assessment: { organizationId: 'org-a', status: 'Completed' } })).toBe('closed');
     });
+  });
+});
+
+describe('a portal session is bound to the version of its link', () => {
+  const token = (extra: Record<string, unknown> = {}) => ({ uid: 'portal_a', portalAssessmentId: 'a', ...extra }) as any;
+  it('accepts the session whose version is current', async () => {
+    await expect(requirePortalAssessment(token(), 'a', async () => 0)).resolves.toBeUndefined();
+    await expect(requirePortalAssessment(token({ portalLinkVersion: 2 }), 'a', async () => 2)).resolves.toBeUndefined();
+  });
+  it('refuses a session opened with an earlier link', async () => {
+    await expect(requirePortalAssessment(token(), 'a', async () => 1)).rejects.toMatchObject({ status: 403 });
+    await expect(requirePortalAssessment(token({ portalLinkVersion: 1 }), 'a', async () => 2)).rejects.toMatchObject({ status: 403 });
+  });
+  it('refuses a forged or malformed version', async () => {
+    await expect(requirePortalAssessment(token({ portalLinkVersion: '1' }), 'a', async () => 1)).rejects.toMatchObject({ status: 403 });
+    await expect(requirePortalAssessment(token({ portalLinkVersion: 3 }), 'a', async () => 1)).rejects.toMatchObject({ status: 403 });
+  });
+  it('still refuses another assessment before reading any version', async () => {
+    const reader = vi.fn(async () => 0);
+    await expect(requirePortalAssessment(token(), 'b', reader)).rejects.toMatchObject({ status: 403 });
+    expect(reader).not.toHaveBeenCalled();
   });
 });

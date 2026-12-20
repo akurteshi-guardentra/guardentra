@@ -1293,13 +1293,13 @@ router.post('/propose-answers', async (req, res) => {
       const { ensureAdmin } = await import('../middleware/requireFirebaseAuth.ts');
       const { getAuth } = await import('firebase-admin/auth');
       const { getAdminDb } = await import('../lib/adminDb.ts');
-      const { authorizePortalAi, HttpError, trustedNamesForAi } = await import(
+      const { authorizePortalAi, HttpError, livePortalLinkVersion, trustedNamesForAi } = await import(
         '../lib/evidenceAccess.ts'
       );
       ensureAdmin();
       const decoded = await getAuth().verifyIdToken(token);
       try {
-        await authorizePortalAi(decoded, assessmentId);
+        await authorizePortalAi(decoded, assessmentId, livePortalLinkVersion);
       } catch (authErr) {
         if (authErr instanceof HttpError) {
           return res.status(authErr.status).json({ error: authErr.message, proposals: [] });
