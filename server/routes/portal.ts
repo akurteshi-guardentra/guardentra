@@ -13,6 +13,7 @@ import {
   HttpError,
 } from '../lib/evidenceAccess.ts';
 import { buildPortalAssessmentView, hasPrivateReviewerFields, portalAssessmentReadable } from '../lib/portalAssessmentView';
+import { buildPreviousAnswerSuggestions, vendorAnswerReuseEnabled } from '../lib/portalPreviousAnswers';
 
 const router = Router();
 const evidenceDeps = liveEvidenceDeps();
@@ -163,6 +164,61 @@ router.post('/assessment-view', assessmentViewLimiter, async (req, res) => {
     return res.json({ assessment: buildPortalAssessmentView(data) });
   } catch {
     return res.status(503).json({ error: 'Assessment temporarily unavailable.' });
+  }
+});
+
+// Vendor answer reuse (slice 1): the vendor's own earlier answers to the same
+// questions for the SAME requesting organization, as suggestions only. Same
+// scoped identity as assessment-view. Off unless the server switch is on and
+// the requesting organization opted in for this assessment; when off the
+// answer is an empty result, so the portal needs no special case.
+const previousAnswersLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
+const EMPTY_PREVIOUS_ANSWERS = { sourceSubmittedAt: null, suggestions: {} };
+router.post('/previous-answers', previousAnswersLimiter, async (req, res) => {
+  const header = req.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) return res.status(401).json({ error: 'Authentication required' });
+  let decoded;
+  try {
+    ensureAdmin();
+    decoded = await getAuth().verifyIdToken(token);
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+  const assessmentId = String(req.body?.assessmentId || '').trim();
+  if (!assessmentId || assessmentId.length > 128 || /[/.\s]/.test(assessmentId)) {
+    return res.status(400).json({ error: 'A valid assessmentId is required.' });
+  }
+  try {
+    await authorizePortalAi(decoded, assessmentId);
+  } catch (err) {
+    return res.status(err instanceof HttpError ? err.status : 403).json({ error: 'Portal assessment access denied.' });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  const enabled = vendorAnswerReuseEnabled();
+  if (!enabled) return res.json(EMPTY_PREVIOUS_ANSWERS);
+  try {
+    const db = getAdminDb();
+    const snap = await db.collection('assessments').doc(assessmentId).get();
+    if (!snap.exists) return res.status(404).json({ error: 'This assessment link is not available.' });
+    const data = snap.data() || {};
+    // Cheap exits before the second read; the builder re-checks all of them.
+    if (data.allowAnswerReuse !== true || data.portalOpen !== true ||
+      typeof data.organizationId !== 'string' || typeof data.vendorId !== 'string') {
+      return res.json(EMPTY_PREVIOUS_ANSWERS);
+    }
+    const earlier = await db.collection('assessments')
+      .where('organizationId', '==', data.organizationId)
+      .where('vendorId', '==', data.vendorId)
+      .limit(25)
+      .get();
+    return res.json(buildPreviousAnswerSuggestions({
+      current: { id: assessmentId, data },
+      earlier: earlier.docs.map((doc) => ({ id: doc.id, data: doc.data() || {} })),
+      enabled,
+    }));
+  } catch {
+    return res.status(503).json({ error: 'Previous answers are temporarily unavailable.' });
   }
 });
 
