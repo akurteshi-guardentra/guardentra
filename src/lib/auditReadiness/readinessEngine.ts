@@ -155,6 +155,8 @@ const SEVERE: Set<string> = new Set<RiskLevel>(['Critical', 'High']);
 
 /** Weights are fixed and documented on the page so a score can be explained to a customer. */
 export const READINESS_WEIGHTS = { controls: 0.5, vendors: 0.3, hygiene: 0.2 } as const;
+/** Highest score a report can get while no control has been measured (one below "Ready"). */
+export const UNMEASURED_SCORE_CAP = 84;
 
 export function packForDisplayName(displayName: string) {
   return (
@@ -436,8 +438,9 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
   // When no pack control was in any submitted questionnaire, control coverage is unknown,
   // not zero. It is then left out of the score and the other two parts keep their ratio.
   const controlsMeasured = measured > 0;
-  const weights = scoreWeights(controlsMeasured);
-  const readinessScore =
+  // A framework without a pack has no controls at all and scores 0 below; keep the normal weights there.
+  const weights = scoreWeights(controlsMeasured || controls.length === 0);
+  const rawScore =
     activeVendors.length === 0 || controls.length === 0
       ? 0
       : Math.round(
@@ -445,9 +448,11 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
             vendorCoveragePercent * weights.vendors +
             hygienePercent * weights.hygiene
         );
-  // Without a single measured control the report can never read "Ready".
-  const scoreStatus = statusForScore(readinessScore);
-  const status: ReadinessStatus = !controlsMeasured && scoreStatus === 'Ready' ? 'Near Ready' : scoreStatus;
+  // Without a single measured control the report can never read "Ready": the score stops
+  // just below the Ready line, so every screen that shows the number agrees with the status.
+  const scoreCapped = !controlsMeasured && controls.length > 0 && rawScore > UNMEASURED_SCORE_CAP;
+  const readinessScore = scoreCapped ? UNMEASURED_SCORE_CAP : rawScore;
+  const status = statusForScore(readinessScore);
 
   // Evidence gaps: control "No" answers first, then evidence-review gaps.
   const reviewGaps: EvidenceGapResult[] = (input.evidenceGaps || [])
@@ -529,6 +534,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
           : 'Control coverage is not measured yet, so it is left out of the score. Score = ') +
         `${Math.round(weights.vendors * 100)}% vendor coverage (${vendorCoveragePercent}%) + ` +
         `${Math.round(weights.hygiene * 100)}% follow-up hygiene (${hygienePercent}%). ` +
+        (scoreCapped ? `The score stops at ${UNMEASURED_SCORE_CAP}% until at least one control is measured. ` : '') +
         'This is a Guardentra readiness estimate from your own assessment data, not an audit opinion.';
 
   return {
@@ -572,10 +578,13 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
  * names, answer comments or contact data (red flags name vendors, so they stay out).
  */
 export function readinessFactsForAi(report: ReadinessReport): string {
+  const controlsMeasured = report.metrics.totalControls > report.metrics.notAskedControls;
   return JSON.stringify({
     framework: report.framework,
     readinessScore: report.readinessScore,
-    coveragePercent: report.coveragePercent,
+    // Unknown is sent as null so the notes never call it "0% coverage".
+    coveragePercent: controlsMeasured ? report.coveragePercent : null,
+    controlsMeasured,
     status: report.status,
     metrics: report.metrics,
     openControls: report.controlCoverage

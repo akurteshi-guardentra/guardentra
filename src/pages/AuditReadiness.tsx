@@ -354,6 +354,7 @@ export function AuditReadiness() {
           const prompt = `Act as a readiness reviewer for a Guardentra-authored assessment pack labelled ${resolvedFramework}. You are not an auditor of record; do not claim an audit or a compliance determination, and do not invent publisher control IDs.
 The numbers below were computed from the organization's own vendor assessments and are final. Do not change or re-estimate them.
 Facts: ${readinessFactsForAi(report)}
+If controlsMeasured is false, say control coverage is not measured yet; never call it 0%.
 Write 3-6 short sentences of plain-language readiness notes: what the score means, the biggest third-party risk to fix first, and what to do next.`;
           const response = await fetch('/api/ai/generate', {
             method: 'POST',
@@ -427,6 +428,10 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
       setMainView('audits');
       if (skipped.length) {
         setScanNotice(`Report saved without ${skipped.join(', ')} (could not be read). Compliance status was not updated.`);
+      } else if (!controlsMeasured && matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0) {
+        setScanNotice(
+          'Report saved. Compliance status was not updated because no submitted questionnaire contains the controls of this pack yet.'
+        );
       } else if (!aiNotes && report.metrics.activeVendors > 0) {
         setScanNotice('Report saved. AI notes were unavailable, so the summary is shown instead.');
       }
@@ -554,7 +559,9 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                   <span
                     className={cn(
                       'font-mono text-xs',
-                      audit.readinessScore > 80
+                      nothingMeasured(audit)
+                        ? 'text-amber-400'
+                        : audit.readinessScore > 80
                         ? 'text-emerald-400'
                         : audit.readinessScore > 50
                           ? 'text-amber-400'
@@ -665,11 +672,20 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     <p
                       className={cn(
                         'font-mono text-4xl font-bold',
-                        selectedAudit.readinessScore > 80 ? 'text-emerald-400' : 'text-rose-400'
+                        nothingMeasured(selectedAudit)
+                          ? 'text-amber-400'
+                          : selectedAudit.readinessScore > 80
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
                       )}
                     >
                       {selectedAudit.readinessScore}%
                     </p>
+                    {nothingMeasured(selectedAudit) && (
+                      <p className="text-xs text-amber-300" data-testid="score-controls-not-measured">
+                        Controls not measured yet
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
