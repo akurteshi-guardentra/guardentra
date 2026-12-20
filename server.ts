@@ -14,6 +14,7 @@ import brandingRoutes from "./server/routes/branding.ts";
 import orgEvidenceRoutes from "./server/routes/orgEvidence.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
+import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
 import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/types.ts";
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
 import { requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
@@ -55,6 +56,11 @@ export async function createApp() {
 
   // Stripe webhook requires raw body for signature verification
   app.use("/api/stripe/webhook", express.raw({ type: "application/json" }));
+
+  // Browser error reports. Open on purpose (sign-in page, public pages and the
+  // vendor portal report too). Mounted before the global JSON parser so its own
+  // rate limit runs before any body is read, with its own 8 KB body cap.
+  app.use("/api/client-errors", createClientErrorRouter());
 
   app.use(express.json());
 
