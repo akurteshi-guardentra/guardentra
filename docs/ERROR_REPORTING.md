@@ -28,12 +28,17 @@ and unknown fields in the request are dropped. From the free text (message and
 stack) the server removes, before any length cut: email addresses, the path
 segment after words such as `organizations/`, `vendors/`, `assessments/` and
 `portal/`, UUIDs, any run of 12 or more letters and digits that mixes both
-(document ids, keys, token pieces), runs of 7 or more digits, IPv4 addresses,
-and query strings and hashes (`server/lib/clientErrorReport.ts`).
+(document ids, keys, token pieces), runs of 7 or more digits and numbers
+written with spaces, dashes or brackets, IPv4 addresses, and query strings and
+hashes (`server/lib/clientErrorReport.ts`). The list of words whose following
+path segment is treated as an id is fixed in that file; a new collection or
+id-carrying route must be added there.
 
 This is best-effort removal, not a guarantee. An error message is free text:
 a person's name, a company name or an address written in words can still be in
-it, and an email written as "jane (at) example.com" is not recognised. Treat
+it, an email written as "jane (at) example.com" is not recognised, and short
+or unusual identifiers (under 12 characters, IPv6 addresses, file names) can
+pass. The user agent header is cut to length but not scrubbed. Treat
 the log as possibly containing personal data and keep its access and retention
 as for other application logs.
 

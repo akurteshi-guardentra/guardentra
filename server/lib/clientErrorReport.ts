@@ -7,6 +7,7 @@
  * the line carries no user id, organization id or IP address field, and the
  * free text (message, stack) goes through best-effort removal of email
  * addresses, ids, keys, tokens, long numbers, IP addresses and query strings.
+ * The user agent header is the sender's own text: it is cut, not scrubbed.
  * Best effort means exactly that: an error message is free text and can still
  * hold a name or other words this code cannot recognise. The page path is
  * reduced to known route words; everything else becomes ":id".
@@ -40,13 +41,30 @@ export interface ClientErrorLogEntry {
 
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 const QUERY_OR_HASH_RE = /[?#][^\s)'"]*/g;
-/** Anything@anything, any script. Greedy on purpose: over-removal is fine. */
-const EMAIL_RE = /[^\s@<>()"',;:]+@[^\s@<>()"',;:]+/g;
+/** Anything@anything, any script. Greedy on purpose: over-removal is fine. Bounded so it stays fast. */
+// "name@https://…" is a Firefox or Safari stack frame, not an address: left alone here.
+const EMAIL_RE = /[^\s@<>()"',;:]{1,64}@(?!(?:https?|file|blob|webpack|resource|[a-z]+-extension):)[^\s@<>()"',;:]{1,255}/g;
 const UUID_RE = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
 const IPV4_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
-/** The segment after a collection or id-carrying route word is an id. */
-const ID_AFTER_WORD_RE =
-  /\b(organizations|vendors|vendor_assessments|vendor_invites|assessments|portal|users|org_invites|org_memberships|partner_links|evidence|documents)\/(?!:id\b)[^\s/?#)'"]+/gi;
+/** Phone, card and account numbers written with spaces, dots, dashes or brackets. */
+const FORMATTED_NUMBER_RE = /\+?\d[\d ().-]{7,}\d/g;
+/**
+ * Collection names and id-carrying route words. The path segment after one of
+ * them is an id, unless it is itself one of these words (as in
+ * documents/organizations/<id>, where "organizations" must stay so that the
+ * segment after it is caught).
+ */
+const ID_CARRYING_WORDS = [
+  'organizations', 'orgs', 'users', 'members', 'vendors', 'vendor_assessments', 'vendor_invites',
+  'vendor_triage', 'assessments', 'assessment_reviews', 'assessment_responses', 'portal',
+  'org_invites', 'org_memberships', 'partner_links', 'evidence', 'evidence_reviews', 'risks',
+  'policies', 'incidents', 'compliance', 'remediations', 'connectors', 'mail', 'audit_readiness',
+  'audit_material_intents', 'calendar_events', 'contract_audits', 'executive_reports',
+  'identities', 'versions', 'logo', 'system',
+];
+const ID_CARRYING_SET = new Set(ID_CARRYING_WORDS);
+const ID_AFTER_WORD_RE = new RegExp(
+  `(?<=\\b(?:${ID_CARRYING_WORDS.join('|')})\\/)(?!:id\\b)[^\\s/?#)'"]+`, 'gi');
 /** Letters and digits only: "-", "_" and "." split tokens, so file names keep their words. */
 const ALNUM_RUN_RE = /[A-Za-z0-9]+/g;
 
@@ -56,14 +74,14 @@ function redactRun(run: string): string {
   // Ids, keys and token pieces mix letters and digits (a 20-character document
   // id, a JWT segment). Build hashes in file names are 8 characters and stay.
   if (hasLetter && hasDigit && run.length >= 12) return '[redacted]';
-  // Phone numbers, account numbers. Line and column numbers are shorter.
+  // Long unbroken digit runs. Line and column numbers are shorter.
   if (!hasLetter && run.length >= 7) return '[number]';
   // Very long unbroken text is never a word.
   if (run.length >= 40) return '[redacted]';
   return run;
 }
 
-/** Cuts to max and drops a word that the cut split in half. */
+/** Cuts to max and drops a word that the cut split in half. Used before scrubbing only. */
 function cutClean(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
@@ -74,7 +92,8 @@ function cutClean(text: string, max: number): string {
 
 /**
  * Best-effort removal of personal data and secret-shaped text. Everything is
- * removed BEFORE the length cut, so a cut can never expose half a token.
+ * removed BEFORE the final length cut, so that cut can never expose half a
+ * token: by then the text holds only what survived removal.
  */
 export function scrubClientText(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
@@ -85,9 +104,10 @@ export function scrubClientText(value: unknown, max: number): string {
     .replace(EMAIL_RE, '[email]')
     .replace(UUID_RE, '[redacted]')
     .replace(IPV4_RE, '[ip]')
-    .replace(ID_AFTER_WORD_RE, (_m, word: string) => `${word}/:id`)
+    .replace(ID_AFTER_WORD_RE, (segment) => (ID_CARRYING_SET.has(segment.toLowerCase()) ? segment : ':id'))
+    .replace(FORMATTED_NUMBER_RE, '[number]')
     .replace(ALNUM_RUN_RE, redactRun);
-  return cutClean(scrubbed, max).trim();
+  return scrubbed.slice(0, max).trim();
 }
 
 /** Every static route word in the app. Anything else in a path is treated as an id. */
@@ -132,7 +152,8 @@ export function buildClientErrorLogEntry(
   return {
     severity: 'ERROR',
     '@type': 'type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent',
-    message: stack || summary,
+    // Firefox and Safari stacks hold frames only: keep the error text on top.
+    message: (stack ? (stack.startsWith(summary) ? stack : `${summary}\n${stack}`) : summary).slice(0, MAX_STACK),
     serviceContext: { service: 'guardentra-web', version },
     context: { reportLocation: { filePath: 'browser', functionName: kind } },
     clientError: {

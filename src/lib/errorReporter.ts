@@ -40,7 +40,8 @@ function cutClean(text: string, max: number): string {
   const cut = text.slice(0, max);
   if (/\s/.test(text[max])) return cut;
   const lastSpace = cut.search(/\s\S*$/);
-  return lastSpace > 0 ? cut.slice(0, lastSpace) : '';
+  // One unbroken run longer than the limit is not prose: say so, send none of it.
+  return lastSpace > 0 ? cut.slice(0, lastSpace) : '[long unbroken text]';
 }
 
 const SAFE_LABEL = /^[A-Za-z][\w./-]{0,59}$/;

@@ -48,6 +48,39 @@ describe('server: scrubbing a browser error report', () => {
     expect(scrubClientText(`organizations/${DOC_ID}/vendors/acme-corp`, 300)).toBe('organizations/:id/vendors/:id');
   });
 
+  it('catches the id after every collection word, also in a full database path', () => {
+    const id2 = 'KjHgFdSaQwErTyUiOpLk'; // 20 letters, no digit: only the word rule can catch it
+    expect(scrubClientText(`projects/x/databases/(default)/documents/organizations/${id2}/vendors/acme-corp`, 500))
+      .toBe('projects/x/databases/(default)/documents/organizations/:id/vendors/:id');
+    expect(scrubClientText('organizations/acme/members/jane.doe/policies/hr-policy-jane', 300))
+      .toBe('organizations/:id/members/:id/policies/:id');
+    expect(scrubClientText(`GET https://app.test/api/branding/logo/${id2}/logo.png failed`, 300)).not.toContain(id2);
+    expect(scrubClientText(`evidence/orgs/acme/assessments/${id2}/file.pdf`, 300)).toBe('evidence/orgs/:id/assessments/:id/file.pdf');
+    for (const word of ['risks', 'incidents', 'remediations', 'mail', 'audit_readiness', 'calendar_events', 'vendor_triage', 'executive_reports']) {
+      expect(scrubClientText(`${word}/${id2}`, 300)).toBe(`${word}/:id`);
+    }
+  });
+
+  it('removes numbers written with spaces, dashes or brackets', () => {
+    for (const n of ['+355 69 123 4567', '(415) 555-2671', '4111 1111 1111 1111', '4111-1111-1111-1111', '123-45-6789']) {
+      const out = scrubClientText(`value ${n} end`, 300);
+      expect(out).not.toMatch(/\d{3}/);
+      expect(out).toContain('[number]');
+    }
+    expect(scrubClientText('at file.js:120:45', 300)).toBe('at file.js:120:45');
+  });
+
+  it('stays fast on hostile input and puts the error text above a frames-only stack', () => {
+    const started = Date.now();
+    for (const hostile of ['a'.repeat(8000), 'a.'.repeat(4000), '1 '.repeat(4000), 'x/'.repeat(4000), '@'.repeat(8000)]) {
+      scrubClientText(hostile, 4000);
+    }
+    expect(Date.now() - started).toBeLessThan(1500);
+    const entry = buildClientErrorLogEntry({ kind: 'error', message: 'TypeError: x is null', stack: 'render@https://app.test/assets/a.js:1:2' }, {});
+    expect(entry!.message).toBe('TypeError: x is null\nrender@https://app.test/assets/a.js:1:2');
+    expect(scrubClientText('jane@https.example.com wrote', 300)).toBe('[email] wrote');
+  });
+
   it('removes phone-length numbers, IP addresses, query strings, hashes and control characters', () => {
     const out = scrubClientText('call +38344123456 from 203.0.113.7 at /x?token=abc#frag\u0007 line 120:45', 300);
     expect(out).not.toMatch(/38344123456|203\.0\.113\.7|token=abc|frag|\u0007/);
@@ -71,6 +104,7 @@ describe('server: scrubbing a browser error report', () => {
     const huge = `${'x '.repeat(9000)}SECRETSECRETSECRETSECRET12345`;
     expect(scrubClientText(huge, 4000)).not.toContain('SECRET');
     expect(scrubClientText('a'.repeat(500), 300)).toBe('[redacted]');
+    expect(scrubClientText(`${'ab cd '.repeat(60)}`, 300).length).toBeLessThanOrEqual(300);
   });
 
   it('caps length and returns empty for non-strings', () => {
