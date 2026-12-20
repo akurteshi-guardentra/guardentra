@@ -41,7 +41,7 @@ const LIVE = [
     name: 'Pricing',
     path: '/pricing',
     icon: CreditCard,
-    desc: 'Starter, Growth, and Gov plans.',
+    desc: 'Free, Starter, Growth, and Gov plans.',
   },
 ];
 
@@ -98,9 +98,9 @@ export function Documentation() {
             Vendor portal loop
           </CardTitle>
           <CardDescription>
-            Create a vendor with a contact email → New Assessment → copy the portal URL → open it in
-            an incognito window (keeps your org session intact) → vendor answers → Review on
-            Assessments.
+            Add a vendor with a contact email, then start a new assessment. The vendor answers through a
+            private link and needs no account. When the answers are in, review them on Assessments. An
+            administrator can open the vendor's link from the Assessments list to see what the vendor sees.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
