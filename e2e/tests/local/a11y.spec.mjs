@@ -177,3 +177,33 @@ test('A4 phone Assessments shows cards and does not scroll sideways', async ({ b
   await expectAccessible(page, 'phone assessments');
   await context.close();
 });
+
+test('A5 the first-visit guide waits while another dialog is open', async ({ browser }) => {
+  // No guardentra_guide_seen flag: this is a first visit.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  // Stand-in for a form the person opened straight away (Add vendor, Invite, ...).
+  await page.evaluate(() => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Stand-in dialog');
+    el.id = 'stand-in-dialog';
+    document.body.appendChild(el);
+  });
+  const guide = page.getByRole('dialog', { name: 'Quick guide' });
+  await page.waitForTimeout(4_000);
+  await expect(guide).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('guardentra_guide_seen'))).toBeNull();
+
+  // Once that dialog closes, the guide opens, and only once.
+  await page.evaluate(() => document.getElementById('stand-in-dialog')?.remove());
+  await expect(guide).toBeVisible({ timeout: 5_000 });
+  expect(await page.evaluate(() => localStorage.getItem('guardentra_guide_seen'))).toBe('true');
+  await context.close();
+});
