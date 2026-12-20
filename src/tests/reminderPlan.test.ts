@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAY_MS,
+  MAX_OVERDUE_HORIZON_DAYS,
   overdueHorizonDays,
   overdueSteps,
   planReminder,
@@ -26,7 +27,9 @@ describe('#365 reminder plan', () => {
     expect(overdueSteps(3)).toEqual([3, 7, 14]);
     expect(overdueSteps(7)).toEqual([7, 14]);
     expect(overdueSteps(10)).toEqual([10, 14]);
-    expect(overdueSteps(20)).toEqual([20]);
+    // A first step later than the last follow-up is capped, so the scan window always covers it.
+    expect(overdueSteps(20)).toEqual([14]);
+    expect(overdueSteps(60)).toEqual([14]);
     expect(overdueSteps(0)).toEqual([]);
     expect(overdueSteps(undefined)).toEqual([]);
     expect(overdueSteps('x')).toEqual([]);
@@ -36,6 +39,9 @@ describe('#365 reminder plan', () => {
   it('stops looking one window after the last step', () => {
     expect(overdueHorizonDays(3)).toBe(21);
     expect(overdueHorizonDays(0)).toBe(1);
+    for (const first of [1, 3, 7, 14, 20, 60]) {
+      expect(overdueHorizonDays(first)).toBeLessThanOrEqual(MAX_OVERDUE_HORIZON_DAYS);
+    }
   });
 
   it('sends the before reminder only inside its one-day window', () => {
@@ -46,8 +52,26 @@ describe('#365 reminder plan', () => {
     expect(at(-0.5)).toBeNull();
   });
 
+  it('skips the before reminder when the invitation is less than a day old', () => {
+    const plan = (sentMs: number | null | undefined) =>
+      planReminder({ nowMs: DUE - 3 * DAY_MS, dueMs: DUE, schedule: FULL, sentMs });
+    expect(plan(DUE - 3 * DAY_MS - 60_000)).toBeNull();
+    expect(plan(DUE - 4 * DAY_MS + 1)).toBeNull();
+    expect(plan(DUE - 4 * DAY_MS)?.kind).toBe('before_3');
+    expect(plan(null)?.kind).toBe('before_3');
+    expect(plan(undefined)?.kind).toBe('before_3');
+    expect(plan(Number.NaN)?.kind).toBe('before_3');
+    // Only the before reminder is held back; a late invitation still gets its overdue mail.
+    expect(
+      planReminder({ nowMs: DUE + 3 * DAY_MS, dueMs: DUE, schedule: FULL, sentMs: DUE + 3 * DAY_MS - 1 })?.kind,
+    ).toBe('after_3');
+  });
+
   it('sends the due-day reminder for one day from the due moment', () => {
-    expect(at(0)).toEqual({ kind: 'on_due', phase: 'due' });
+    expect(at(0)).toEqual({ kind: 'on_due', phase: 'due', dueIsToday: true });
+    // DUE is 09:00 UTC: 14 hours later is still the due day, 16 hours later is the next day.
+    expect(at(14 / 24)).toEqual({ kind: 'on_due', phase: 'due', dueIsToday: true });
+    expect(at(16 / 24)).toEqual({ kind: 'on_due', phase: 'due', dueIsToday: false });
     expect(at(0.99)?.kind).toBe('on_due');
     expect(at(1)).toBeNull();
     expect(at(2.9)).toBeNull();
@@ -90,6 +114,7 @@ describe('#365 reminder plan', () => {
   it('returns nothing for an unreadable clock or due date', () => {
     expect(planReminder({ nowMs: Number.NaN, dueMs: DUE, schedule: FULL })).toBeNull();
     expect(planReminder({ nowMs: DUE, dueMs: Number.NaN, schedule: FULL })).toBeNull();
+    expect(planReminder({ nowMs: 9e15, dueMs: 9e15, schedule: FULL })).toBeNull();
   });
 
   it('gives each moment at most one kind, and kinds only move forward', () => {

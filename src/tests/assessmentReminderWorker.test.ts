@@ -76,7 +76,7 @@ function assessment(overrides: Fields = {}, id = 'asm_123') {
       reminderSchedule: { daysBeforeDue: 3, onDue: true, daysAfterDue: 3 },
       ...overrides,
     }),
-    ref: { set: h.markerSet },
+    ref: { update: h.markerSet },
   };
 }
 
@@ -148,10 +148,10 @@ describe('#152 assessment reminder idempotency', () => {
       },
     });
     expect(h.markerSet).toHaveBeenCalledTimes(1);
-    expect(h.markerSet).toHaveBeenCalledWith(
-      { lastReminderKind: 'on_due', lastReminderAt: new Date(NOW).toISOString() },
-      { merge: true },
-    );
+    expect(h.markerSet).toHaveBeenCalledWith({
+      lastReminderKind: 'on_due',
+      lastReminderAt: new Date(NOW).toISOString(),
+    });
     expect(h.mailCreate.mock.invocationCallOrder[0]).toBeLessThan(
       h.markerSet.mock.invocationCallOrder[0],
     );
@@ -309,7 +309,7 @@ describe('#365 overdue reminders', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
   });
 
-  it("never mails another organization's vendor contact", async () => {
+  it('queues nothing when the vendor record belongs to another organization', async () => {
     h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
     h.vendorGet.mockResolvedValue({
       exists: true,
@@ -320,27 +320,73 @@ describe('#365 overdue reminders', () => {
         primaryContactName: 'Mallory',
       }),
     });
-    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
-    const mail = queuedMail();
-    expect(mail.to).toEqual(['vendor@example.com']);
-    expect(mail.message.text).not.toContain('Mallory');
-    expect(mail.message.text).not.toContain('Other Org Vendor');
-    expect(mail.message.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete');
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).not.toHaveBeenCalled();
   });
 
-  it('falls back to the address stored at creation when the vendor has none', async () => {
+  it('queues nothing when the vendor record was deleted', async () => {
     h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
-    h.vendorGet.mockResolvedValue({
-      exists: true,
-      data: () => ({ organizationId: 'org_123', name: 'Example Vendor Inc', primaryContactEmail: '' }),
-    });
+    h.vendorGet.mockResolvedValue({ exists: false, data: () => undefined });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([[''], [null], ['not an address']])(
+    'does not fall back to the old address when the customer removed the contact (%j)',
+    async (primaryContactEmail) => {
+      h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
+      h.vendorGet.mockResolvedValue({
+        exists: true,
+        data: () => ({ organizationId: 'org_123', name: 'Example Vendor Inc', primaryContactEmail }),
+      });
+      await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+      expect(h.mailCreate).not.toHaveBeenCalled();
+      expect(h.markerSet).not.toHaveBeenCalled();
+    },
+  );
+
+  it('uses the address stored at creation only for an assessment with no vendor', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { vendorId: '' })] });
     await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.vendorGet).not.toHaveBeenCalled();
     expect(queuedMail().to).toEqual(['vendor@example.com']);
+    expect(queuedMail().message.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete');
+  });
+
+  it('does not send "due in 3 days" right after the invitation', async () => {
+    const dueMs = NOW + 3 * DAY - 60_000;
+    const fresh = assessment({
+      dueAt: new Date(dueMs).toISOString(),
+      dueDate: new Date(dueMs).toISOString().slice(0, 10),
+      sentAt: new Date(NOW - 5 * 60_000).toISOString(),
+    });
+    h.assessmentGet.mockResolvedValue({ docs: [fresh] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+
+    const older = assessment({ ...fresh.data(), sentAt: new Date(NOW - 11 * DAY).toISOString() });
+    h.assessmentGet.mockResolvedValue({ docs: [older] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_before_3');
+  });
+
+  it('does not say "due today" once the due day is over', async () => {
+    // Due late on 19 Dec UTC; the tick comes at noon on 20 Dec, still inside the 24 hour window.
+    const late = assessment({ dueAt: '2026-12-19T22:00:00.000Z', dueDate: '2026-12-19' });
+    h.assessmentGet.mockResolvedValue({ docs: [late] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due');
+    const { message } = queuedMail();
+    expect(message.subject).toBe('Due 2026-12-19: security assessment for Northwind Health');
+    expect(message.text).toContain('It was due on 2026-12-19.');
+    expect(message.text).not.toContain('today');
   });
 
   it('queues nothing without any usable address', async () => {
-    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { inviteEmail: 'not an address' })] });
-    h.vendorGet.mockResolvedValue({ exists: false, data: () => undefined });
+    h.assessmentGet.mockResolvedValue({
+      docs: [overdue(3, { vendorId: '', inviteEmail: 'not an address' })],
+    });
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.mailCreate).not.toHaveBeenCalled();
     expect(h.markerSet).not.toHaveBeenCalled();
@@ -430,7 +476,10 @@ describe('#365 reminder wording', () => {
     expect(before.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete SOC 2 readiness. It is due on 2026-12-23, in 3 days.');
     expect(before.text).toContain(`Complete it here: ${base.portalUrl}`);
 
-    const due = buildReminderMail({ ...base, planned: { kind: 'on_due', phase: 'due' } });
+    const due = buildReminderMail({
+      ...base,
+      planned: { kind: 'on_due', phase: 'due', dueIsToday: true },
+    });
     expect(due.subject).toBe('Due today: security assessment for Northwind Health');
     expect(due.text).toContain('It is due today.');
     expect(due.text).toContain(`Complete it here: ${base.portalUrl}`);

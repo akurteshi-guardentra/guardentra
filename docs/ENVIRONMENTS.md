@@ -72,6 +72,8 @@ public address there is no questionnaire link, and nothing is queued.
 
 - Per assessment schedule (chosen in the send step): 3 days before, on the due
   date, then 3, 7 and 14 days overdue. Each is queued once (deterministic queue id).
+  The recipient is the vendor's current primary contact; a removed contact or a
+  deleted vendor means no email.
   Before and due-day reminders have a one-day window; an overdue step stays due
   until the next one starts, and nothing is sent from 21 days after the due date.
 - Reminders stop when the vendor submits, the portal closes or the schedule is "none".

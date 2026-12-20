@@ -4,15 +4,20 @@ import { resolvePublicAppUrl } from '../notificationIntent.ts';
 import {
   DAY_MS,
   MAX_DAYS_BEFORE_DUE,
-  OVERDUE_FOLLOW_UP_DAYS,
-  OVERDUE_LAST_STEP_WINDOW_DAYS,
+  MAX_OVERDUE_HORIZON_DAYS,
   planReminder,
   type PlannedReminder,
 } from './plan.ts';
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/** Assessments read per page and pages per tick: a bounded, ordered scan by due date. */
+/**
+ * Assessments read per page and pages per tick: a bounded scan, oldest due date
+ * first. Every tick starts from the oldest again, so the limit is a hard one:
+ * with more than PAGE_SIZE x MAX_PAGES assessments due inside the scan window,
+ * the later due dates are not reached until older ones leave the window. That
+ * is far above today's volume; raise it, or filter the query, before it is not.
+ */
 const PAGE_SIZE = 200;
 const MAX_PAGES = 10;
 
@@ -96,11 +101,14 @@ export function buildReminderMail(input: ReminderMailInput): { subject: string; 
     };
   }
   if (planned.phase === 'due') {
+    const today = planned.dueIsToday || !dueDay;
     return {
-      subject: `Due today: security assessment for ${organizationName}`,
+      subject: today
+        ? `Due today: security assessment for ${organizationName}`
+        : `Due ${dueDay}: security assessment for ${organizationName}`,
       text:
         `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
-        `It is due today.\n\n${link}\n\n${saved}`,
+        `${today ? 'It is due today.' : `It was due on ${dueDay}.`}\n\n${link}\n\n${saved}`,
     };
   }
   const closing = planned.isLast
@@ -123,6 +131,7 @@ type AssessmentData = {
   completedAt?: unknown;
   correctionReopenedAt?: unknown;
   inviteEmail?: unknown;
+  sentAt?: unknown;
   vendorId?: unknown;
   vendorName?: unknown;
   frameworkName?: unknown;
@@ -158,8 +167,7 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
 
     // Only due dates a schedule can still act on. `dueAt` is an ISO string, so a
     // string range on its single-field index is a date range; no composite index.
-    const lastFollowUp = OVERDUE_FOLLOW_UP_DAYS[OVERDUE_FOLLOW_UP_DAYS.length - 1];
-    const oldest = new Date(nowMs - (lastFollowUp + OVERDUE_LAST_STEP_WINDOW_DAYS + 1) * DAY_MS).toISOString();
+    const oldest = new Date(nowMs - (MAX_OVERDUE_HORIZON_DAYS + 1) * DAY_MS).toISOString();
     const newest = new Date(nowMs + (MAX_DAYS_BEFORE_DUE + 1) * DAY_MS).toISOString();
 
     let queued = 0;
@@ -187,7 +195,7 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
       if (snap.docs.length < PAGE_SIZE) break;
       cursor = snap.docs[snap.docs.length - 1];
       if (page === MAX_PAGES - 1) {
-        console.warn('[reminder-worker] scan limit reached; remaining assessments wait for the next tick');
+        console.warn('[reminder-worker] scan limit reached; later due dates were not checked this tick (raise PAGE_SIZE x MAX_PAGES)');
       }
     }
     if (queued) console.log(`[reminder-worker] queued ${queued} reminder(s)`);
@@ -202,7 +210,7 @@ type Db = ReturnType<typeof getAdminDb>;
 type AssessmentSnap = {
   id: string;
   data: () => unknown;
-  ref: { set: (data: Record<string, unknown>, options: { merge: boolean }) => Promise<unknown> };
+  ref: { update: (data: Record<string, unknown>) => Promise<unknown> };
 };
 
 async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl: string): Promise<boolean> {
@@ -212,23 +220,30 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const dueMs = Date.parse(data.dueAt);
   if (!Number.isFinite(dueMs)) return false;
 
-  const planned = planReminder({ nowMs, dueMs, schedule: data.reminderSchedule });
+  const sentMs = typeof data.sentAt === 'string' ? Date.parse(data.sentAt) : Number.NaN;
+  const planned = planReminder({ nowMs, dueMs, schedule: data.reminderSchedule, sentMs });
   if (!planned || data.lastReminderKind === planned.kind) return false;
 
   const organizationId = typeof data.organizationId === 'string' ? data.organizationId : '';
   if (!organizationId) return false;
 
-  // The vendor's current primary contact is the authority, as for a manual
-  // reminder. It must belong to the same organization; the address copied at
-  // creation is only the fallback when the vendor record has none.
+  // The vendor record is the authority for who gets mail, exactly as for a
+  // manual reminder: its current primary contact, and only when the vendor
+  // still exists in the same organization. A contact the customer removed, a
+  // deleted vendor or a vendor of another organization means no email. The
+  // address copied at creation is used only by an assessment with no vendor.
   let vendor: Record<string, unknown> = {};
+  let recipient: string | null;
   const vendorId = typeof data.vendorId === 'string' ? data.vendorId.trim() : '';
   if (vendorId) {
     const vendorSnap = await db.collection('vendors').doc(vendorId).get();
-    const vendorData = vendorSnap.exists ? vendorSnap.data() || {} : {};
-    if (vendorData.organizationId === organizationId) vendor = vendorData;
+    const vendorData = vendorSnap.exists ? vendorSnap.data() || {} : null;
+    if (!vendorData || vendorData.organizationId !== organizationId) return false;
+    vendor = vendorData;
+    recipient = validEmail(vendor.primaryContactEmail);
+  } else {
+    recipient = validEmail(data.inviteEmail);
   }
-  const recipient = validEmail(vendor.primaryContactEmail) || validEmail(data.inviteEmail);
   if (!recipient) return false;
 
   let organizationName = cleanLabel(data.requesterOrgName, '');
@@ -272,10 +287,12 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   // Marker repair is intentionally after the durable queue create. If this write
   // fails, the next cycle reuses the same deterministic queue id, observes the
   // existing mail intent, and retries only the marker instead of sending twice.
-  await docSnap.ref.set(
-    { lastReminderKind: planned.kind, lastReminderAt: new Date(nowMs).toISOString() },
-    { merge: true }
-  );
+  // `update`, not a merging `set`: an assessment deleted since it was read must
+  // stay deleted rather than come back as a two-field stub.
+  await docSnap.ref.update({
+    lastReminderKind: planned.kind,
+    lastReminderAt: new Date(nowMs).toISOString(),
+  });
   return created;
 }
 

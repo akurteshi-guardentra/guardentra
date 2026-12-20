@@ -17,6 +17,12 @@ export const OVERDUE_LAST_STEP_WINDOW_DAYS = 7;
 /** Widest look-ahead any schedule may ask for; bounds the worker's due-date scan. */
 export const MAX_DAYS_BEFORE_DUE = 30;
 
+/** Latest first overdue step a schedule may ask for; with the window above it bounds the scan. */
+export const MAX_FIRST_OVERDUE_DAY = OVERDUE_FOLLOW_UP_DAYS[OVERDUE_FOLLOW_UP_DAYS.length - 1];
+
+/** Furthest past due date the worker ever acts on, in days. */
+export const MAX_OVERDUE_HORIZON_DAYS = MAX_FIRST_OVERDUE_DAY + OVERDUE_LAST_STEP_WINDOW_DAYS;
+
 export type ReminderScheduleInput = {
   daysBeforeDue?: unknown;
   onDue?: unknown;
@@ -25,7 +31,7 @@ export type ReminderScheduleInput = {
 
 export type PlannedReminder =
   | { kind: string; phase: 'before'; daysUntilDue: number }
-  | { kind: 'on_due'; phase: 'due' }
+  | { kind: 'on_due'; phase: 'due'; dueIsToday: boolean }
   | { kind: string; phase: 'overdue'; daysLate: number; step: number; isLast: boolean };
 
 function wholeDays(value: unknown, max: number): number {
@@ -39,7 +45,7 @@ function wholeDays(value: unknown, max: number): number {
  * follow-ups that come after it. A schedule without an overdue step has none.
  */
 export function overdueSteps(daysAfterDue: unknown): number[] {
-  const first = wholeDays(daysAfterDue, 60);
+  const first = wholeDays(daysAfterDue, MAX_FIRST_OVERDUE_DAY);
   if (!first) return [];
   return [first, ...OVERDUE_FOLLOW_UP_DAYS.filter((d) => d > first)];
 }
@@ -51,13 +57,21 @@ export function overdueHorizonDays(daysAfterDue: unknown): number {
   return steps[steps.length - 1] + OVERDUE_LAST_STEP_WINDOW_DAYS;
 }
 
+function utcDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
 export function planReminder(input: {
   nowMs: number;
   dueMs: number;
   schedule: ReminderScheduleInput;
+  /** When the invitation went out, if known. */
+  sentMs?: number | null;
 }): PlannedReminder | null {
   const { nowMs, dueMs } = input;
   if (!Number.isFinite(nowMs) || !Number.isFinite(dueMs)) return null;
+  // Bounds chosen so the ISO strings below always exist.
+  if (Math.abs(nowMs) > 8.6e14 || Math.abs(dueMs) > 8.6e14) return null;
 
   const daysBefore = wholeDays(input.schedule?.daysBeforeDue, MAX_DAYS_BEFORE_DUE);
   const onDue = input.schedule?.onDue === true;
@@ -69,10 +83,16 @@ export function planReminder(input: {
     nowMs >= dueMs - daysBefore * DAY_MS &&
     nowMs < dueMs - (daysBefore - 1) * DAY_MS
   ) {
+    // An invitation that went out less than a day ago already says when it is
+    // due; a "due in N days" minutes later would only be a second email.
+    const sentMs = input.sentMs;
+    if (typeof sentMs === 'number' && Number.isFinite(sentMs) && nowMs - sentMs < DAY_MS) return null;
     return { kind: `before_${daysBefore}`, phase: 'before', daysUntilDue: daysBefore };
   }
   if (onDue && nowMs >= dueMs && nowMs < dueMs + DAY_MS) {
-    return { kind: 'on_due', phase: 'due' };
+    // The window is 24 hours from the due moment, so it can run past midnight
+    // UTC. The wording must not say "today" once the calendar day has moved on.
+    return { kind: 'on_due', phase: 'due', dueIsToday: utcDay(nowMs) === utcDay(dueMs) };
   }
 
   // Overdue reminders catch up: a step stays due until the next one starts, so
