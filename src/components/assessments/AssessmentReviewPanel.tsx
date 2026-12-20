@@ -791,7 +791,7 @@ function AssessmentDecisionBar({
         </select>
       </label>
       {(decisionOutcome === 'conditional' || decisionOutcome === 'remediate') && (
-        <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="mb-3 grid grid-cols-1 gap-3">
           <label className="text-xs font-semibold text-slate-300">
             Remediation owner
             <input
@@ -799,7 +799,7 @@ function AssessmentDecisionBar({
               value={remediationOwner}
               onChange={(e) => onRemediationOwnerChange(e.target.value)}
               placeholder="Accountable owner"
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-400"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-3 text-sm text-white placeholder:text-slate-400"
             />
           </label>
           <label className="text-xs font-semibold text-slate-300">
@@ -808,7 +808,7 @@ function AssessmentDecisionBar({
               type="date"
               value={remediationDueDate}
               onChange={(e) => onRemediationDueDateChange(e.target.value)}
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-400"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-3 text-sm text-white [color-scheme:dark] placeholder:text-slate-400"
             />
           </label>
         </div>
