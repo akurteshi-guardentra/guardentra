@@ -114,6 +114,18 @@ describe('partner workspace access', () => {
     await expect(resolve({ uid: 'u_1' }).result).resolves.toEqual({ allowed: false, reason: 'invalid_organization' });
   });
 
+  it('never allows when a record cannot be read: the promise rejects', async () => {
+    const boom = async () => { throw new Error('firestore unavailable'); };
+    await expect(resolveWorkspaceAccess({
+      uid: UID, homeOrganizationId: PARTNER, requestedOrganizationId: CLIENT, enabled: true,
+      loadMembership: boom, loadPartnerLink: async () => goodLink,
+    })).rejects.toThrow('firestore unavailable');
+    await expect(resolveWorkspaceAccess({
+      uid: UID, homeOrganizationId: PARTNER, requestedOrganizationId: CLIENT, enabled: true,
+      loadMembership: async () => goodMembership, loadPartnerLink: boom,
+    })).rejects.toThrow('firestore unavailable');
+  });
+
   it('builds document ids only from safe parts', () => {
     expect(orgMembershipDocId('u1', 'o1')).toBe('u1_o1');
     expect(partnerLinkDocId('p1', 'c1')).toBe('p1_c1');
@@ -122,7 +134,7 @@ describe('partner workspace access', () => {
     expect(() => partnerLinkDocId('same', 'same')).toThrow();
   });
 
-  it('server switch is on only for exactly "true"', () => {
+  it('server switch is on only for "true"', () => {
     expect(partnerWorkspacesEnabled({})).toBe(false);
     expect(partnerWorkspacesEnabled({ PARTNER_WORKSPACES_ENABLED: '1' })).toBe(false);
     expect(partnerWorkspacesEnabled({ PARTNER_WORKSPACES_ENABLED: 'false' })).toBe(false);

@@ -2345,6 +2345,41 @@ async function main() {
   await check('portal session with the same uid CANNOT read the membership', () => assertFails(getDoc(doc(pwPortal, 'org_memberships', MEMBERSHIP))));
   await check('anonymous CANNOT read the membership', () => assertFails(getDoc(doc(anon, 'org_memberships', MEMBERSHIP))));
 
+  // Cases a fresh review asked to pin (PR 355).
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const fs = ctx.firestore();
+    await setDoc(doc(fs, 'users/pmoved'), { organizationId: X_ORG, role: 'member' });
+    await setDoc(doc(fs, 'org_memberships', `pmoved_${ORG}`), { ...membershipData, uid: 'pmoved' });
+    await setDoc(doc(fs, 'org_memberships', `punclaimed_${ORG}`), { ...membershipData, uid: 'punclaimed' });
+    await setDoc(doc(fs, 'org_memberships', `nobody_${ORG}`), { ...membershipData, uid: 'nobody' });
+    await setDoc(doc(fs, 'users/cunclaimed'), { organizationId: ORG, role: 'admin', seatCountApplied: false });
+  });
+  const pMoved = testEnv.authenticatedContext('pmoved', { email: 'pm@example.com' }).firestore();
+  const cUnclaimed = testEnv.authenticatedContext('cunclaimed', { email: 'cu@example.com' }).firestore();
+  const adminPortal = testEnv.authenticatedContext('member-1', { portalAssessmentId: 'any-assessment' }).firestore();
+  await check('a person who left the partner CANNOT read the leftover own membership', () =>
+    assertFails(getDoc(doc(pMoved, 'org_memberships', `pmoved_${ORG}`))));
+  await check('a person with an unclaimed seat CANNOT read the own membership', () =>
+    assertFails(getDoc(doc(pUnclaimed, 'org_memberships', `punclaimed_${ORG}`))));
+  await check('a signed-in user without a profile CANNOT read the own membership', () =>
+    assertFails(getDoc(doc(noProfile, 'org_memberships', `nobody_${ORG}`))));
+  await check('client admin with an unclaimed seat CANNOT read a membership', () =>
+    assertFails(getDoc(doc(cUnclaimed, 'org_memberships', MEMBERSHIP))));
+  await check('portal session on an admin uid CANNOT read the partner link', () =>
+    assertFails(getDoc(doc(adminPortal, 'partner_links', LINK))));
+  await check('portal session on an admin uid CANNOT list partner links', () =>
+    assertFails(getDocs(query(collection(adminPortal, 'partner_links'), where('clientOrgId', '==', ORG)))));
+  await check('portal session on an admin uid CANNOT list memberships', () =>
+    assertFails(getDocs(query(collection(adminPortal, 'org_memberships'), where('organizationId', '==', ORG)))));
+  for (const [who, fs] of [['client admin', clientAdmin], ['partner admin', pAdmin], ['partner staff', pStaff]]) {
+    await check(`${who} CANNOT list all partner links unfiltered`, () => assertFails(getDocs(collection(fs, 'partner_links'))));
+    await check(`${who} CANNOT list all memberships unfiltered`, () => assertFails(getDocs(collection(fs, 'org_memberships'))));
+  }
+  await check('client admin CANNOT list links by partner (would include other clients)', () =>
+    assertFails(getDocs(query(collection(clientAdmin, 'partner_links'), where('partnerOrgId', '==', P_ORG)))));
+  await check('the named person CAN list the own memberships by uid and partner', () =>
+    assertSucceeds(getDocs(query(collection(pStaff, 'org_memberships'), where('uid', '==', 'pstaff'), where('partnerOrgId', '==', P_ORG)))));
+
   for (const [who, fs] of [
     ['client admin', clientAdmin], ['partner admin', pAdmin], ['partner staff', pStaff],
     ['unrelated admin', xAdmin], ['anonymous', anon],

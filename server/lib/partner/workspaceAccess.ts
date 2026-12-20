@@ -82,7 +82,7 @@ export function partnerLinkDocId(partnerOrgId: string, clientOrgId: string): str
   return `${partnerOrgId}_${clientOrgId}`;
 }
 
-/** Server switch. Off unless set to exactly "true". Off in every environment today. */
+/** Server switch. Off unless set to "true" (case and surrounding spaces ignored). Off in every environment today. */
 export function partnerWorkspacesEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
@@ -106,6 +106,9 @@ export interface ResolveWorkspaceInput {
  * The home organization is always allowed and never touches the partner
  * records, so existing behaviour is unchanged when the switch is off or the
  * request names no organization.
+ *
+ * A loader that throws makes this promise reject. It never resolves to
+ * allowed on a failed read; callers must treat a rejection as a refusal.
  */
 export async function resolveWorkspaceAccess(
   input: ResolveWorkspaceInput,

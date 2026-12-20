@@ -33,8 +33,8 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 4. **Every server call names its organization** and is checked by
    `server/lib/partner/workspaceAccess.ts` (`resolveWorkspaceAccess`). Nothing
    relies on a remembered current workspace.
-5. **Two switches, both off:** server `PARTNER_WORKSPACES_ENABLED` (exactly
-   `true`) and web `VITE_FEATURE_PARTNER_WORKSPACES`.
+5. **Two switches, both off:** server `PARTNER_WORKSPACES_ENABLED` (`true`,
+   ignoring case and surrounding spaces) and web `VITE_FEATURE_PARTNER_WORKSPACES`.
 
 ## Slices
 
