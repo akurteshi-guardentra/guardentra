@@ -108,6 +108,13 @@ async function describeStep3(page, step3, answer) {
     parts.push(`saving=${body.includes('Saving…')}`);
     parts.push(`formOpen=${await page.locator('form').filter({ hasText: 'Add Vendor' }).isVisible().catch(() => false)}`);
     parts.push(`clicked=${step3.clicked === true}`);
+    // The boot-recovery notice (public/boot-recovery.js) is fixed at the bottom of the page
+    // and can sit on top of the dialog; say whether it is there and what failed to load.
+    parts.push(`recoveryNotice=${(await page.locator('#guardentra-boot-recovery').count()) > 0}`);
+    if (step3.signals) {
+      const sig = step3.signals;
+      parts.push(`assetFailures=${JSON.stringify((sig.assetFailures || []).slice(0, 8))} consoleKinds=${JSON.stringify((sig.consoleKinds || []).slice(0, 8))} otherError=${JSON.stringify(sig.otherError || null)} pageErrors=${JSON.stringify((sig.pageErrors || []).slice(0, 5))} failedRequests=${sig.failedRequests || 0} navigations=${sig.navigations || 0}`);
+    }
     // Why a click on Create would not submit: an invalid field (fixed field names only), a
     // message in the form (fixed app messages only), or another element on top of the button.
     const formState = await page.evaluate(() => {
@@ -372,7 +379,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await form.locator('input[name="name"]').fill(vendorName);
     await form.locator('input[name="primaryContactName"]').fill('E2E Journey');
     await form.locator('input[name="primaryContactEmail"]').fill(process.env.E2E_MAIL_TO);
-    const step3 = { requests: 0 };
+    const step3 = { requests: 0, signals: step2Signals };
     const createUrl = new URL('/api/org/vendor-create', target.baseURL).href;
     const onCreateRequest = (r) => {
       if (r.url() === createUrl && r.method() === 'POST') step3.requests += 1;
