@@ -26,3 +26,18 @@ export function assertJourneyRun({ target, sha, workflowSha, ref, mailTo } = {})
   }
   return { expectedSha: expected, mailTo: to };
 }
+
+/**
+ * Optional pause between the vendor's submit and the reviewer's decision, in whole
+ * minutes (0 to 10). A submission that stays undecided for more than one worker cycle
+ * is what makes the "Answers are in" email go out; without a pause the journey decides
+ * first. Blank means no pause.
+ */
+export function journeyHoldMinutes(raw) {
+  const text = String(raw ?? '').trim();
+  if (text === '') return 0;
+  if (!/^\d{1,2}$/.test(text) || Number(text) > 10) {
+    throw new Error('hold_minutes must be a whole number from 0 to 10.');
+  }
+  return Number(text);
+}

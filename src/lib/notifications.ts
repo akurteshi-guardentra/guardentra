@@ -3,7 +3,8 @@ import { authHeaders } from './authHeaders';
 export type NotificationIntentType =
   | 'vendor_welcome'
   | 'assessment_invite'
-  | 'assessment_reminder';
+  | 'assessment_reminder'
+  | 'team_invite';
 
 export interface NotificationIntentInput {
   intentType: NotificationIntentType;

@@ -101,6 +101,9 @@ service cloud.firestore {
         && request.resource.data.inviteId is string
         && exists(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId))
         && pendingInviteData().status == 'pending'
+        // Joining uses the invitation up in the same write, in this person's name.
+        && getAfter(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId)).data.get('acceptedByUid', null) == request.auth.uid
         && hasVerifiedEmail(pendingInviteData().email)
         && pendingInviteData().organizationId == request.resource.data.organizationId
         && exists(/databases/$(database)/documents/organizations/$(request.resource.data.organizationId))
@@ -298,6 +301,8 @@ service cloud.firestore {
         || (request.resource.data.seatCount is int
             && resource.data.seatCount is int
             && request.resource.data.seatCount == resource.data.seatCount + 1
+            // The claim is where a seat is actually taken, so the cap is held here.
+            && request.resource.data.seatCount <= (resource.data.get('seatCap', 3) is int ? resource.data.get('seatCap', 3) : 3)
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('seatCountApplied', null) == false
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('seatCountApplied', null) == true);
     }
@@ -401,16 +406,24 @@ service cloud.firestore {
         && request.resource.data.email is string
         && request.resource.data.role is string
         && isAllowedBootstrapRole(request.resource.data.role)
+        && request.resource.data.status == 'pending'
         && orgField(request.resource.data.organizationId, 'seatCount', 1) <
         orgField(request.resource.data.organizationId, 'seatCap', 3);
-      allow update: if isOrganizationPrincipal() && (
+      // An invitation is used once: the invitee may only take a pending one to
+      // accepted, and an administrator may only revoke a pending one. Nobody can
+      // make a used or closed invitation pending again or point it at another
+      // address (that would be a second seat without a new invitation).
+      allow update: if isOrganizationPrincipal() && resource.data.status == 'pending' && (
         (hasVerifiedEmail(resource.data.email) &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt']) &&
+         request.resource.data.status == 'accepted' &&
+         request.resource.data.get('acceptedByUid', null) == request.auth.uid &&
          request.resource.data.organizationId == resource.data.organizationId &&
          request.resource.data.role == resource.data.role &&
          request.resource.data.email == resource.data.email) ||
         (isDocOrgMember() && isAdmin()
-          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'role'])
+          && request.resource.data.status in ['pending', 'revoked']
           && isAllowedBootstrapRole(request.resource.data.role))
       );
       allow delete: if isDocOrgMember() && isAdmin();
