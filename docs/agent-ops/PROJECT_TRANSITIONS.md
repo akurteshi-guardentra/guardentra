@@ -1013,3 +1013,24 @@ switched on" where the audit trail is off, as in production), #346 proposed ADR
 `docs/adr/one-deployment-per-region.md` with a read-only Data region card that
 makes no residency statement. Remaining owner decisions: the A4 rollout, the
 audit database option, acceptance of the ADR.
+
+
+## 2026-12-20 — Release 2 (19 Dec) and Release 3 (20 Dec) deployed to production
+
+- 19 Dec 2026 21:49Z to 21:54Z: `main` fast-forwarded `a6035a9` to `b19dc0e`
+  (no force); production app `build-2026-12-19-002` and rules (Firestore
+  `edcbb999-f227-4e7e-9bda-931fbde47adf`, Storage
+  `21e5f158-0729-48b5-aecb-6266a8436a80`) published; smoke run 50544625740 12/12.
+  Owner approval by card and typed message. #124 comment 7875410853.
+- 20 Dec 2026 13:51Z: staging Firestore rules moved to the f65d189 rules
+  (`710441e2-84ae-4a6c-9208-a16e30e429af` to
+  `4216a7e9-3af5-44a5-915e-4222513cf46c`); staging QA and journey passed.
+- 20 Dec 2026 about 14:00Z to 14:10Z: keep policy `keep-rollback-b19dc0e` added;
+  `main` fast-forwarded `b19dc0e` to `f65d189` (no force); production app
+  `build-2026-12-20-001`; rules Firestore `d52701b2-792e-4db9-b9a6-945695b67348`,
+  Storage `dbea0827-c14f-4c23-92ae-70cedc9b5e91`; smoke run 50635280910 12/12.
+  Owner approval by card 13:50Z and typed message 13:51Z. #124 comment 7888187679.
+- Impact: #358 closes two same-organization rule gaps in production. Limitation:
+  production evidence is smoke only. Rollback (unused): rules `edcbb999` /
+  `21e5f158`, then `build-2026-12-19-002`. Remaining owner decisions: own look at
+  production, #340 phone sign-in tap on staging, optional required check.
