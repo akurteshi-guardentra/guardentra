@@ -283,7 +283,16 @@ test('B3 the vendor sees the logo on the questionnaire and it prints on the PDF 
       imageHosts.add(new URL(request.url()).host);
     }
   });
-  await vendorPage.goto(`/portal/${assessmentId}`);
+  // The vendor's link is private (#360): the id alone does not open the portal.
+  // The signed-in administrator fetches the link the invitation email carries.
+  const issued = await page.request.post('/api/org/portal-link', {
+    data: { assessmentId },
+    headers: { Authorization: (await created.request().allHeaders()).authorization || '' },
+  });
+  expect(issued.status()).toBe(200);
+  const vendorLink = new URL(String((await issued.json()).url));
+  expect(vendorLink.hash).toMatch(/^#k=/);
+  await vendorPage.goto(vendorLink.pathname + vendorLink.hash);
   await expectImageLoaded(vendorPage.getByTestId('portal-requester-logo').first());
   await expect(vendorPage.getByTestId('portal-requester-logo').first()).toHaveAttribute('src', stamped);
   expect([...imageHosts]).toEqual([new URL(vendorPage.url()).host]);

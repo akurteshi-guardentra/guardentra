@@ -26,6 +26,7 @@ function store(overrides: Partial<NotificationAuthorityStore> = {}): Notificatio
       status: 'Pending',
     }),
     getOrganization: async () => ({ name: 'Customer Co' }),
+    getPortalLink: async () => null,
     ...overrides,
   };
 }

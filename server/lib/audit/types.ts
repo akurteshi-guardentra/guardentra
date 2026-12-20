@@ -9,6 +9,7 @@ export type AuditEventType =
   | 'triage.completed'
   | 'assessment.created'
   | 'assessment.sent'
+  | 'assessment.link_recipient_changed'
   | 'answer.saved'
   | 'evidence.uploaded'
   | 'answer.proposed'

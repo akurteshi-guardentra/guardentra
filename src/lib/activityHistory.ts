@@ -80,6 +80,8 @@ export function activityAction(item: ActivityItem): string {
       return `created an assessment${forVendor(item)}`;
     case 'assessment.sent':
       return `sent the assessment${item.objectName ? ` to ${item.objectName}` : ''}`;
+    case 'assessment.link_recipient_changed':
+      return `confirmed a new contact address for the vendor link${forVendor(item)}`;
     case 'answer.saved':
       return `saved an answer${forVendor(item)}`;
     case 'answer.proposed':

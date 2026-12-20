@@ -1,4 +1,5 @@
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
+import { buildPortalUrl, portalLinkMailDecision } from './portalLink.ts';
 
 export type NotificationIntentType =
   | 'vendor_welcome'
@@ -32,6 +33,7 @@ export type NotificationAuthorityAssessment = {
   dueDate?: unknown;
   status?: unknown;
   inviteEmail?: unknown;
+  portalLinkProtected?: unknown;
 };
 
 export type NotificationAuthorityOrganization = {
@@ -43,6 +45,14 @@ export interface NotificationAuthorityStore {
   getVendor(id: string): Promise<NotificationAuthorityVendor | null>;
   getAssessment(id: string): Promise<NotificationAuthorityAssessment | null>;
   getOrganization(id: string): Promise<NotificationAuthorityOrganization | null>;
+  /**
+   * Private key and fixed recipient of the vendor's portal link, or null for
+   * an assessment created before private links. Read from the server-only
+   * store, never from the assessment document a member can read.
+   */
+  getPortalLink(
+    assessmentId: string,
+  ): Promise<{ key: string; recipientEmail: string | null; version: number } | null>;
 }
 
 export type ResolvedNotificationIntent = {
@@ -62,12 +72,15 @@ const ALLOWED_ROLES = new Set(['admin', 'member']);
 export class NotificationIntentError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Extra response fields. Only ever set for an administrator. */
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
     super(message);
     this.name = 'NotificationIntentError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -254,7 +267,43 @@ export async function resolveNotificationIntent(input: {
   const frameworkName = cleanLabel(assessment.frameworkName, 'Guardentra security assessment', 160);
   const due = dateLabel(assessment.dueAt ?? assessment.dueDate);
   const baseUrl = resolvePublicAppUrl(input.publicAppUrl, input.productionLike ?? true);
-  const portalUrl = `${baseUrl}/portal/${encodeURIComponent(intent.objectId)}`;
+  const portalLink = await store.getPortalLink(intent.objectId);
+  if (!portalLink && assessment.portalLinkProtected === true) {
+    // The id-only link would not open; do not email a dead link.
+    throw new NotificationIntentError(409, 'portal_link_unavailable', 'The vendor link for this assessment is unavailable');
+  }
+  const portalUrl = buildPortalUrl(baseUrl, intent.objectId, portalLink ? portalLink.key : null);
+
+  // The email carries the private link. The contact address on the vendor
+  // document can be edited from an organization browser, so a member must not
+  // be able to point the email at an address of their choice.
+  if (portalLink) {
+    const decision = portalLinkMailDecision({
+      storedRecipient: portalLink.recipientEmail,
+      currentRecipient: recipient,
+      senderIsAdmin: role === 'admin',
+    });
+    if (decision === 'refuse') {
+      throw new NotificationIntentError(
+        403,
+        'recipient_changed',
+        "The vendor's contact email changed after this assessment was created. Ask an administrator to send it.",
+      );
+    }
+    if (decision === 'confirm') {
+      // Nothing is sent and nothing changes. The administrator sees both
+      // addresses and decides in a separate, recorded step.
+      throw new NotificationIntentError(
+        409,
+        'recipient_confirmation_required',
+        "The vendor's contact email changed after this assessment was created. Confirm the new address before the link is sent to it.",
+        { recipientChange: { from: portalLink.recipientEmail, to: recipient } },
+      );
+    }
+  }
+  // After a re-address the link is new: a message carrying it must not be
+  // dropped as a duplicate of one queued with the old link.
+  const retargetSuffix = portalLink && portalLink.version > 0 ? `_v${portalLink.version}` : '';
 
   if (intent.intentType === 'assessment_reminder') {
     if (typeof assessment.status === 'string' && assessment.status.toLowerCase() === 'completed') {
@@ -271,7 +320,7 @@ export async function resolveNotificationIntent(input: {
       text:
         `${greeting},\n\nThis is a reminder from ${organizationName} that ${frameworkName} is still awaiting your response.\n\n` +
         `Complete it here: ${portalUrl}\n${dueLine}\nYour progress saves automatically.`,
-      queueId: `notify_assessment_reminder_${intent.objectId}_${reminderDay(input.now || new Date())}`,
+      queueId: `notify_assessment_reminder_${intent.objectId}_${reminderDay(input.now || new Date())}${retargetSuffix}`,
     };
   }
 
@@ -285,6 +334,6 @@ export async function resolveNotificationIntent(input: {
     text:
       `${greeting},\n\n${organizationName} has asked ${vendorName} to complete ${frameworkName}.\n\n` +
       `Complete it here: ${portalUrl}\n${dueLine}\nYour progress saves automatically and this link remains tied to this assessment.`,
-    queueId: `notify_assessment_invite_${intent.objectId}`,
+    queueId: `notify_assessment_invite_${intent.objectId}${retargetSuffix}`,
   };
 }

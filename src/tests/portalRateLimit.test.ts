@@ -4,11 +4,12 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-const boundary = vi.hoisted(() => ({ verify: vi.fn(), read: vi.fn(), transaction: vi.fn(), mint: vi.fn() }));
+const boundary = vi.hoisted(() => ({ verify: vi.fn(), read: vi.fn(), link: vi.fn(), transaction: vi.fn(), mint: vi.fn() }));
 vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ verifyIdToken: boundary.verify, createCustomToken: boundary.mint }) }));
 vi.mock('../../server/middleware/requireFirebaseAuth', () => ({ ensureAdmin: vi.fn() }));
 vi.mock('../../server/lib/adminDb', () => ({ getAdminDb: () => ({
-  collection: () => ({ doc: () => ({ get: boundary.read }) }),
+  // The private link record has its own reader: these assessments predate private links.
+  collection: (name: string) => ({ doc: () => ({ get: name === 'assessment_portal_links' ? boundary.link : boundary.read }) }),
 }) }));
 vi.mock('../../server/lib/evidenceAccess', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../server/lib/evidenceAccess')>(),
@@ -43,6 +44,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   boundary.verify.mockResolvedValue({ uid: 'portal_a', portalAssessmentId: 'a' });
   boundary.read.mockResolvedValue({ exists: true, data: () => current });
+  boundary.link.mockResolvedValue({ exists: false, data: () => undefined });
   boundary.mint.mockResolvedValue('synthetic-custom-token');
   // Synthetic transaction boundary: this is not hosted audit/persistence acceptance.
   boundary.transaction.mockImplementation(async (_id, updater) => updater(current));

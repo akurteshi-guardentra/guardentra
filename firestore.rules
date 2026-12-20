@@ -620,28 +620,54 @@ service cloud.firestore {
     // whenever it is set, so an org browser must not be able to stamp it.
     function orgDeniesClientMaterialTransitionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt']);
+        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected']);
     }
 
-    // What the vendor submitted is the vendor's statement. Once a submission
-    // exists, an org browser cannot change the live answers, comments,
-    // attestations, file references or AI answer suggestions that review and
-    // sign-off read. A correction goes through the reopen, and then only the
-    // vendor's portal session edits them. Older records in review or completed
-    // without a stored snapshot are covered by their status.
+    // The vendor's statement belongs to the vendor. An org browser can never
+    // change the answers, comments, attestations, file references, AI answer
+    // suggestions or progress on an assessment, before or after submission:
+    // only the vendor's portal session and the server write them. Sign-off
+    // reads these fields, and progress decides whether sign-off is offered.
+    function vendorStatementKeys() {
+      return ['answers', 'comments', 'attestations', 'evidenceByQuestion',
+              'answerProposals', 'confirmedAnswerIds', 'progressPct', 'progress'];
+    }
+
+    // One narrow exception: rebuilding a questionnaire whose stored question
+    // snapshot is empty (Assessments.tsx, buildRecoverEmptyAssessmentPatch).
+    // Nothing can have been answered against an empty snapshot, so the rebuild
+    // may reset the maps to empty and progress to zero. It can never write a
+    // value, touch an attestation, or run once a submission exists.
+    function orgResetsEmptySnapshotOnly() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return (!('questions' in resource.data) || resource.data.questions.size() == 0)
+        && !('submittedSnapshot' in resource.data)
+        && resource.data.get('status', '') != 'Under Review'
+        && resource.data.get('status', '') != 'Completed'
+        && !affected.hasAny(['attestations', 'answerProposals', 'confirmedAnswerIds'])
+        && request.resource.data.get('answers', {}).size() == 0
+        && request.resource.data.get('comments', {}).size() == 0
+        && (!affected.hasAny(['evidenceByQuestion'])
+          || request.resource.data.get('evidenceByQuestion', {}).size() == 0)
+        && request.resource.data.get('progressPct', 0) == 0
+        && request.resource.data.get('progress', 0) == 0;
+    }
+
     function orgPreservesVendorSubmission() {
-      return (!('submittedSnapshot' in resource.data)
-          && resource.data.get('status', '') != 'Under Review'
-          && resource.data.get('status', '') != 'Completed')
-        || !request.resource.data.diff(resource.data).affectedKeys()
-          .hasAny([
-            'answers',
-            'comments',
-            'attestations',
-            'evidenceByQuestion',
-            'answerProposals',
-            'confirmedAnswerIds'
-          ]);
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(vendorStatementKeys())
+        || orgResetsEmptySnapshotOnly();
+    }
+
+    // The questionnaire lock is server-set, and a stamped questionnaire is
+    // never emptied from an org browser. Otherwise a member could unlock and
+    // empty a questionnaire the vendor is answering, and then use the
+    // empty-snapshot rebuild to wipe the vendor's draft.
+    function orgKeepsQuestionnaireLock() {
+      let had = resource.data.get('questions', null) is list && resource.data.questions.size() > 0;
+      let has = request.resource.data.get('questions', null) is list
+        && request.resource.data.questions.size() > 0;
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['versionLocked'])
+        && (!had || has);
     }
 
     function orgCannotMintSentStatus() {
@@ -657,22 +683,20 @@ service cloud.firestore {
         || resource.data.get('decisionOutcome', '') == 'rejected';
     }
 
-    // Org browser clients may keep lifecycle state unchanged, or explicitly reopen
-    // a nonterminal submission for correction. A terminal outcome cannot be reopened
-    // from the client. Under Review / Completed / Sent stay server-authoritative.
+    // Lifecycle state (status, portalOpen) is server-authoritative. An org
+    // browser cannot change it: a client-side "reopen for correction" let a
+    // member reopen a submission and then alter it through the vendor's link.
+    // Remediate through POST /api/org/assessment-decision is the reopen path.
+    // One exception: rebuilding a questionnaire whose snapshot is empty (and
+    // was never submitted) stamps the questions and opens the portal for it.
     function orgLifecycleTransitionAllowed() {
-      let lifecycleChanged = request.resource.data.status != resource.data.status
-        || request.resource.data.portalOpen != resource.data.portalOpen;
-      return !lifecycleChanged || (
-        !orgDecisionIsTerminal()
-        && request.resource.data.status == 'In Progress'
-        && request.resource.data.portalOpen == true
-        && request.resource.data.keys().hasAll([
-          'correctionReopenedAt',
-          'correctionReopenedBy',
-          'correctionReason'
-        ])
-      );
+      return request.resource.data.get('status', null) == resource.data.get('status', null)
+        && (request.resource.data.get('portalOpen', null) == resource.data.get('portalOpen', null)
+          || (request.resource.data.portalOpen == true
+            && orgResetsEmptySnapshotOnly()
+            && request.resource.data.get('questions', []).size() > 0))
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['correctionReopenedAt', 'correctionReopenedBy', 'correctionReason']);
     }
 
     // After send, org members cannot silently rewrite the questionnaire snapshot
@@ -745,6 +769,7 @@ service cloud.firestore {
           && parentVendorUnchanged()
           && childVendorBoundIfPresent()
           && orgPreservesSentSnapshot()
+          && orgKeepsQuestionnaireLock()
           && orgPreservesFinalDecision()
           && orgPreservesTerminalSubmission()
           && orgPreservesVendorSubmission()
@@ -760,6 +785,12 @@ service cloud.firestore {
           && portalAutosaveStateValid()
           && evidenceReferencesAllowed());
       allow delete: if isDocOrgMember() && isAdmin();
+    }
+
+    // The private key of a vendor's portal link. Server/Admin-only: an org
+    // member who could read it could open the vendor's portal as the vendor.
+    match /assessment_portal_links/{assessmentId} {
+      allow read, write: if false;
     }
 
     // Reviewer notes, identity, residual risk, and remediation owner are not
