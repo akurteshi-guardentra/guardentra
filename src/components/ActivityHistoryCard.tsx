@@ -25,7 +25,12 @@ type View =
  * Settings, "Audit trail": who did what and when, newest first. Read-only.
  * Shows a plain "not switched on" note where the audit trail is off.
  */
-export function ActivityHistoryCard() {
+export function ActivityHistoryCard({
+  onTrailState,
+}: {
+  /** Told after each first-page load whether the audit trail is on, off, or could not be told. */
+  onTrailState?: (state: 'on' | 'off' | 'unknown') => void;
+} = {}) {
   const { profile } = useAuth();
   const orgId = profile?.organizationId;
   const [filter, setFilter] = useState<ActivityFilterValue>('main');
@@ -37,6 +42,8 @@ export function ActivityHistoryCard() {
   const [announce, setAnnounce] = useState('');
   // A newer request (filter change, reload) makes older answers irrelevant.
   const requestRef = useRef(0);
+  const onTrailStateRef = useRef(onTrailState);
+  onTrailStateRef.current = onTrailState;
 
   const loadFirst = useCallback(async () => {
     if (!orgId) return;
@@ -48,6 +55,7 @@ export function ActivityHistoryCard() {
     setAnnounce('');
     const result = await fetchActivityPage({ tenantId: orgId, filter }, await authHeaders());
     if (request !== requestRef.current) return;
+    onTrailStateRef.current?.(result.state === 'ok' ? 'on' : result.state === 'off' ? 'off' : 'unknown');
     if (result.state === 'ok') {
       setItems(result.page.items);
       setNextCursor(result.page.nextCursor);
