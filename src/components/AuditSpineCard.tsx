@@ -135,7 +135,7 @@ export function AuditSpineCard({ trail = 'unknown' }: { trail?: AuditTrailState 
             or export. The buttons for checking and exporting appear here once it is switched on.
           </p>
         ) : trail === 'checking' ? (
-          <p className="flex items-center gap-2 text-sm text-slate-400" aria-live="polite">
+          <p className="flex items-center gap-2 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             Checking whether the audit trail is switched on
           </p>

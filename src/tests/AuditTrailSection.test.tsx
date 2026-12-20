@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AuditTrailSection } from '../components/AuditTrailSection';
+import { AuditTrailSection, CHECK_WAIT_MS } from '../components/AuditTrailSection';
 import { AuditSpineCard } from '../components/AuditSpineCard';
 
 vi.mock('../lib/AuthContext', () => ({
@@ -41,6 +41,21 @@ describe('Settings audit trail section', () => {
     render(<AuditTrailSection />);
     expect(buttonsShown()).toBe(0);
     expect(screen.getByText(/Checking whether the audit trail is switched on/)).toBeInTheDocument();
+  });
+
+  it('offers the buttons again when the answer never comes', () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockReturnValue(new Promise(() => {}));
+      render(<AuditTrailSection />);
+      expect(buttonsShown()).toBe(0);
+      act(() => {
+        vi.advanceTimersByTime(CHECK_WAIT_MS + 1);
+      });
+      expect(buttonsShown()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers the buttons when the audit trail is on', async () => {
