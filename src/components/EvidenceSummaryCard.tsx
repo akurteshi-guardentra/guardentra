@@ -130,7 +130,7 @@ export function EvidenceSummaryCard({
         {/* Signal Panel */}
         <div className="p-4 rounded-xl bg-white/[0.01] border border-white/5 flex flex-col justify-between">
           <div>
-            <span className="text-[8px] uppercase font-bold text-slate-500 tracking-wider font-mono">Compliance Signal</span>
+            <span className="text-[8px] uppercase font-bold text-slate-400 tracking-wider font-mono">Compliance Signal</span>
             <div className="flex items-center gap-2 mt-1">
               <Badge className={`${style.bg} ${style.text} border-transparent text-xs font-bold font-mono px-2 py-0.5 rounded-md`}>
                 {complianceSignal.toUpperCase()}
@@ -145,7 +145,7 @@ export function EvidenceSummaryCard({
         {/* Expiration and Dates */}
         <div className="p-4 rounded-xl bg-white/[0.01] border border-white/5 flex flex-col justify-between">
           <div className="space-y-1">
-            <span className="text-[8px] uppercase font-bold text-slate-500 tracking-wider font-mono">Validity Status</span>
+            <span className="text-[8px] uppercase font-bold text-slate-400 tracking-wider font-mono">Validity Status</span>
             <div className="flex items-center gap-1.5 mt-1">
               <Calendar className="h-4 w-4 text-slate-400" />
               <span className="text-xs font-mono font-bold text-white">
@@ -153,14 +153,14 @@ export function EvidenceSummaryCard({
               </span>
             </div>
           </div>
-          <div className="text-[10px] text-slate-500 font-mono mt-2">
+          <div className="text-[10px] text-slate-400 font-mono mt-2">
             SCAN DATE: <span className="text-slate-400">{scannedAt}</span>
           </div>
         </div>
 
         {/* Fast Metrics Panel */}
         <div className="p-4 rounded-xl bg-white/[0.01] border border-white/5 flex flex-col justify-between">
-          <span className="text-[8px] uppercase font-bold text-slate-500 tracking-wider font-mono">Extracted GRC Violations</span>
+          <span className="text-[8px] uppercase font-bold text-slate-400 tracking-wider font-mono">Extracted GRC Violations</span>
           <div className="grid grid-cols-3 gap-2 mt-1.5 font-mono">
             <div className="text-center p-1 bg-rose-500/5 rounded border border-rose-500/10">
               <div className="text-sm font-bold text-rose-400">{getSeverityCount('Critical')}</div>

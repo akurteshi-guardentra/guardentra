@@ -1,3 +1,4 @@
+import { submittedTimeOf } from './vendor/submittedTime';
 import { assessmentDueDay, formatDueDay } from './vendor/dueDate';
 
 export type AttentionKind = 'review' | 'overdue';
@@ -10,6 +11,10 @@ export type AttentionItem = {
   /** Short reason shown next to the vendor name. */
   detail: string;
   href: string;
+  /** What pressing the row does, in the reader's words. */
+  action: string;
+  /** Whole days this has been waiting (review) or is late (overdue); null when the dates do not say. */
+  waitingDays: number | null;
 };
 
 type AssessmentRow = {
@@ -20,7 +25,28 @@ type AssessmentRow = {
   dueDate?: unknown;
   dueAt?: unknown;
   decisionOutcome?: unknown;
+  completedAt?: unknown;
+  submittedSnapshot?: unknown;
 };
+
+const DAY_MS = 86_400_000;
+
+/** Whole UTC days from `from` (a day or an ISO time) to the `today` calendar day; null when unusable or in the future. */
+function daysBetween(from: unknown, today: string): number | null {
+  if (typeof from !== 'string' || from.length < 10) return null;
+  const start = Date.parse(`${from.slice(0, 10)}T00:00:00.000Z`);
+  const end = Date.parse(`${today}T00:00:00.000Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return null;
+  return Math.round((end - start) / DAY_MS);
+}
+
+/** "today", "1 day", "12 days". */
+export function formatWaiting(item: Pick<AttentionItem, 'kind' | 'waitingDays'>): string | null {
+  if (item.waitingDays === null) return null;
+  const days = `${item.waitingDays} ${item.waitingDays === 1 ? 'day' : 'days'}`;
+  if (item.kind === 'overdue') return `${days} late`;
+  return item.waitingDays === 0 ? 'Came in today' : `Waiting ${days}`;
+}
 
 
 /**
@@ -41,12 +67,12 @@ export function deriveAttentionItems(rows: AssessmentRow[], today: string): Atte
     if (status === 'Under Review') {
       // After a "remediate" decision the row stays Under Review while the vendor follows up.
       if (row.decisionOutcome === 'remediate') continue;
-      review.push({ id: row.id, kind: 'review', vendorId, vendorName, detail: 'Answers are in. Ready for your review.', href });
+      review.push({ id: row.id, kind: 'review', vendorId, vendorName, detail: 'Answers are in. Ready for your review.', href, action: 'Review answers', waitingDays: daysBetween(submittedTimeOf(row), today) });
       continue;
     }
     const due = assessmentDueDay(row);
     if (due && due < today) {
-      overdue.push({ id: row.id, kind: 'overdue', vendorId, vendorName, detail: `${status === 'Not Started' ? 'Questionnaire not started' : 'Vendor has not finished'}. Was due ${formatDueDay(due, 'en-US')}.`, href, due });
+      overdue.push({ id: row.id, kind: 'overdue', vendorId, vendorName, detail: `${status === 'Not Started' ? 'Questionnaire not started' : 'Vendor has not finished'}. Was due ${formatDueDay(due, 'en-US')}.`, href, action: 'Open questionnaire', waitingDays: daysBetween(due, today), due });
     }
   }
   overdue.sort((a, b) => a.due.localeCompare(b.due));

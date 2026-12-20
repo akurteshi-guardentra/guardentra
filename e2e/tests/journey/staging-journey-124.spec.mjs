@@ -583,20 +583,25 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     phase = '12';
     await openReview(page, vendorName);
-    await expect(page.getByText('Decision Terminal')).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
     await probeAiReview(page, target.baseURL);
     await page.getByRole('button', { name: 'Conditional', exact: true }).click();
     await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
     await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
     const dueDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
     await page.getByLabel('Due date').fill(dueDate);
-    await page.getByLabel('Residual risk').selectOption('Medium');
+    const residual = page.getByRole('combobox', { name: 'Residual risk' });
+    if ((await residual.getAttribute('data-value')) !== 'Medium') {
+      await residual.click();
+      await page.getByRole('option', { name: 'Medium', exact: true }).click();
+    }
+    await expect(residual).toHaveAttribute('data-value', 'Medium');
     const [decided] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-decision'),
       page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
     ]);
     if (decided.status() !== 200) throw new Error('Decision request did not succeed.');
-    await expect(page.getByText('Decision Terminal')).toBeHidden({ timeout: 15_000 });
+    await expect(page.getByText('Your decision', { exact: true })).toBeHidden({ timeout: 15_000 });
     await openReview(page, vendorName);
     await expectRecordedDecision(page, dueDate);
     mark('12', 'PASS');

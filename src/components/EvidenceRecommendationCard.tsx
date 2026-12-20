@@ -52,7 +52,7 @@ export function EvidenceRecommendationCard({
       </div>
 
       {recommendations.length === 0 ? (
-        <div className="py-8 text-center text-slate-500 text-xs border border-dashed border-white/5 rounded-xl">
+        <div className="py-8 text-center text-slate-400 text-xs border border-dashed border-white/5 rounded-xl">
           No prescriptive next steps are recommended at this time.
         </div>
       ) : (
@@ -71,12 +71,12 @@ export function EvidenceRecommendationCard({
                   </p>
                   
                   <div className="flex flex-wrap items-center gap-3">
-                    <span className="flex items-center text-[10px] text-slate-500 gap-1 font-mono font-bold">
+                    <span className="flex items-center text-[10px] text-slate-400 gap-1 font-mono font-bold">
                       <Clock className="h-3 w-3 text-indigo-400" />
                       TIMEFRAME: <span className="text-slate-300">{item.timeframe}</span>
                     </span>
 
-                    <span className="text-[10px] text-slate-500 font-mono font-bold flex items-center gap-1">
+                    <span className="text-[10px] text-slate-400 font-mono font-bold flex items-center gap-1">
                       <Info className="h-3 w-3 text-indigo-400" />
                       DIFFICULTY:
                       <Badge className={`text-[8px] font-bold uppercase py-0.5 px-1.5 border hover:bg-transparent ${getDifficultyColor(item.difficulty)}`}>
