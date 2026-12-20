@@ -211,6 +211,30 @@ export function checkApproval(input: {
     : { block: null };
 }
 
+/**
+ * The exceptions a reviewer is shown and that go on the exported summary and PDF.
+ *
+ * While evidence uploads are switched off a vendor cannot attach a file, so a
+ * required question with no file at all is not something the vendor left out.
+ * Listing each of those as "Missing evidence" flagged every answered question
+ * (35 of 35) and buried the answers that do need a look. With uploads off those
+ * rows are left out here. Files that exist but are not trusted (quarantined,
+ * scan failed, pending, unreadable) always stay, as do unanswered and
+ * No / Partially answers.
+ *
+ * Display only: the approval guard (`checkApproval`) and the audit record keep
+ * using the full list from `listAssessmentExceptions`.
+ */
+export function exceptionsForReviewDisplay(
+  exceptions: AssessmentException[],
+  uploads: 'on' | 'off' | 'unknown',
+): AssessmentException[] {
+  if (uploads !== 'off') return exceptions;
+  return exceptions.filter(
+    (e) => !(e.reason === 'missing_evidence' && (e.evidenceStatus ?? 'none') === 'none'),
+  );
+}
+
 /** One reviewer-facing row per question, carrying every reason it was flagged. */
 export interface GroupedAssessmentException {
   id: string;

@@ -45,6 +45,7 @@ import {
   APPROVAL_UNVERIFIED_EVIDENCE,
   checkApproval,
   exceptionReasonsLabel,
+  exceptionsForReviewDisplay,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
   type DecisionOutcome,
@@ -487,7 +488,7 @@ export function Assessments() {
               }),
             }
           : { outcome: null }),
-        exceptions: groupExceptionsByQuestion(reviewExceptions).map((e) => ({
+        exceptions: groupExceptionsByQuestion(shownExceptions).map((e) => ({
           question: e.question,
           reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
           answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
@@ -579,6 +580,13 @@ export function Assessments() {
       });
     }
   };
+
+  // What the reviewer sees and exports. The approval guard below and the audit
+  // record keep the full list.
+  const shownExceptions = useMemo(
+    () => exceptionsForReviewDisplay(reviewExceptions, uploadsState),
+    [reviewExceptions, uploadsState],
+  );
 
   const approval = checkApproval({
     exceptions: reviewExceptions,
@@ -979,7 +987,7 @@ export function Assessments() {
             reviewAiLoading={reviewAiLoading}
             reviewFilter={reviewFilter}
             onReviewFilterChange={setReviewFilter}
-            reviewExceptions={reviewExceptions}
+            reviewExceptions={shownExceptions}
             approvalNotice={
               !approval.block && approval.basis ? ANSWERS_ONLY_APPROVAL_NOTICE : undefined
             }
