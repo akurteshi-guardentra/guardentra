@@ -54,11 +54,34 @@ function isoTime(value: unknown): string | null {
   return null;
 }
 
-/** The vendor finished and sent it: only those are a source. */
-function submittedAt(data: Data): string | null {
-  const done = data.status === 'Completed' || data.status === 'Under Review' || Boolean(data.completedAt);
-  if (!done) return null;
-  return isoTime(data.completedAt) || isoTime(data.updatedAt);
+interface Submission {
+  at: string;
+  answers: Data;
+  comments: Data;
+}
+
+/**
+ * What the vendor actually sent, or null when this record is not a source.
+ *
+ * - The frozen `submittedSnapshot` is used whenever it exists: after a correction
+ *   reopen the live `answers` are an unsent draft, and `completedAt` is later
+ *   overwritten by the reviewer's decision time.
+ * - A record without a snapshot (older data) counts only while its status says it
+ *   was sent and not reopened, and then its live fields are what was sent.
+ * - A record the organization archived is never a source.
+ */
+function submission(data: Data): Submission | null {
+  if (data.archivedAt) return null;
+  const snapshot = object(data.submittedSnapshot);
+  if (Object.keys(snapshot).length > 0) {
+    const at = isoTime(snapshot.submittedAt);
+    if (!at) return null;
+    return { at, answers: object(snapshot.answers), comments: object(snapshot.comments) };
+  }
+  if (data.status !== 'Completed' && data.status !== 'Under Review') return null;
+  const at = isoTime(data.completedAt) || isoTime(data.updatedAt);
+  if (!at) return null;
+  return { at, answers: object(data.answers), comments: object(data.comments) };
 }
 
 const norm = (value: unknown): string =>
@@ -128,9 +151,9 @@ export function buildPreviousAnswerSuggestions(input: PreviousAnswersInput): Pre
       id !== input.current.id &&
       data.organizationId === orgId &&
       data.vendorId === vendorId)
-    .map(({ data }) => ({ data, at: submittedAt(data) }))
-    .filter((s): s is { data: Data; at: string } => s.at !== null)
-    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    .map(({ data }) => ({ data, sent: submission(data) }))
+    .filter((s): s is { data: Data; sent: Submission } => s.sent !== null)
+    .sort((a, b) => (a.sent.at < b.sent.at ? 1 : a.sent.at > b.sent.at ? -1 : 0));
   const source = sources[0];
   if (!source) return EMPTY;
 
@@ -138,8 +161,8 @@ export function buildPreviousAnswerSuggestions(input: PreviousAnswersInput): Pre
   for (const q of readQuestions(source.data)) {
     if (!earlierByKey.has(q.key)) earlierByKey.set(q.key, q);
   }
-  const earlierAnswers = object(source.data.answers);
-  const earlierComments = object(source.data.comments);
+  const earlierAnswers = source.sent.answers;
+  const earlierComments = source.sent.comments;
 
   const suggestions: Record<string, PreviousAnswerSuggestion> = {};
   for (const q of readQuestions(current)) {
@@ -155,5 +178,87 @@ export function buildPreviousAnswerSuggestions(input: PreviousAnswersInput): Pre
     suggestions[q.id] = suggestion;
   }
   if (Object.keys(suggestions).length === 0) return EMPTY;
-  return { sourceSubmittedAt: source.at, suggestions };
+  return { sourceSubmittedAt: source.sent.at, suggestions };
+}
+
+/** At most this many of the vendor's assessments for the organization are looked at. */
+export const PREVIOUS_ANSWERS_SCAN_LIMIT = 50;
+
+interface Snap { exists: boolean; data(): Data | undefined }
+interface PreviousAnswersDb {
+  collection(name: string): {
+    doc(id: string): { get(): Promise<Snap> };
+    where(field: string, op: '==', value: string): {
+      where(field: string, op: '==', value: string): {
+        limit(n: number): { get(): Promise<{ docs: Array<{ id: string; data(): Data | undefined }> }> };
+      };
+    };
+  };
+}
+
+export interface PreviousAnswersHandlerDeps {
+  /** Resolves to the decoded token or rejects. */
+  verifyIdToken(token: string): Promise<unknown>;
+  /** Rejects (optionally with a numeric `status`) unless the token is the portal session of this assessment. */
+  authorize(decoded: unknown, assessmentId: string): Promise<unknown>;
+  db(): PreviousAnswersDb;
+  enabled(): boolean;
+}
+
+interface Req { headers: { authorization?: string }; body?: { assessmentId?: unknown } }
+interface Res {
+  status(code: number): Res;
+  json(body: unknown): unknown;
+  setHeader(name: string, value: string): unknown;
+}
+
+/** POST /api/portal/previous-answers. Read-only; never writes to any assessment. */
+export async function handlePreviousAnswers(req: Req, res: Res, deps: PreviousAnswersHandlerDeps): Promise<unknown> {
+  const header = req.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) return res.status(401).json({ error: 'Authentication required' });
+  let decoded: unknown;
+  try {
+    decoded = await deps.verifyIdToken(token);
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+  const assessmentId = String(req.body?.assessmentId || '').trim();
+  if (!assessmentId || assessmentId.length > 128 || /[/.\s]/.test(assessmentId)) {
+    return res.status(400).json({ error: 'A valid assessmentId is required.' });
+  }
+  try {
+    await deps.authorize(decoded, assessmentId);
+  } catch (err) {
+    const status = Number((err as { status?: unknown })?.status);
+    return res.status(status >= 400 && status < 500 ? status : 403).json({ error: 'Portal assessment access denied.' });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  // Switch off: no database read at all.
+  if (!deps.enabled()) return res.json(EMPTY);
+  try {
+    const db = deps.db();
+    const snap = await db.collection('assessments').doc(assessmentId).get();
+    if (!snap.exists) return res.status(404).json({ error: 'This assessment link is not available.' });
+    const data = snap.data() || {};
+    // Cheap exits before the second read; the builder re-checks all of them.
+    if (data.allowAnswerReuse !== true || data.portalOpen !== true ||
+      typeof data.organizationId !== 'string' || !data.organizationId ||
+      typeof data.vendorId !== 'string' || !data.vendorId) {
+      return res.json(EMPTY);
+    }
+    // Organization and vendor come from the stored assessment, never from the request.
+    const earlier = await db.collection('assessments')
+      .where('organizationId', '==', data.organizationId)
+      .where('vendorId', '==', data.vendorId)
+      .limit(PREVIOUS_ANSWERS_SCAN_LIMIT)
+      .get();
+    return res.json(buildPreviousAnswerSuggestions({
+      current: { id: assessmentId, data },
+      earlier: earlier.docs.map((doc) => ({ id: doc.id, data: doc.data() || {} })),
+      enabled: true,
+    }));
+  } catch {
+    return res.status(503).json({ error: 'Previous answers are temporarily unavailable.' });
+  }
 }

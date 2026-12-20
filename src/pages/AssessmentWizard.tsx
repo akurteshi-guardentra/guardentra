@@ -56,6 +56,7 @@ import { isTriageTier, parseFrameworksParam } from '../lib/vendor/fastTrackTriag
 import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
 import { emitAuditBestEffort } from '../lib/auditClient';
 import {
+  DEFAULT_REMINDER_SCHEDULE_ID,
   REMINDER_SCHEDULES,
   reminderScheduleById,
   type ReminderScheduleId,
@@ -82,7 +83,7 @@ export function AssessmentWizard() {
   );
   const [reviewCadence, setReviewCadence] = useState<string | null>(null);
   const [dueInDays, setDueInDays] = useState(14);
-  const [reminderId, setReminderId] = useState<ReminderScheduleId>('before_and_due');
+  const [reminderId, setReminderId] = useState<ReminderScheduleId>(DEFAULT_REMINDER_SCHEDULE_ID);
   // Answer reuse: off unless the sender ticks it, and the box only shows when the feature is on.
   const answerReuseOn = isFeatureEnabled('vendorAnswerReuse');
   const [allowAnswerReuse, setAllowAnswerReuse] = useState(false);

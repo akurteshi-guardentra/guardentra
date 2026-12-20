@@ -18,12 +18,15 @@ import {
 } from '../../src/lib/vendor/frameworkPacks.ts';
 import { FRAMEWORK_CATALOG } from '../../src/lib/vendor/constants.ts';
 import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
+import { vendorAnswerReuseEnabled } from './portalPreviousAnswers.ts';
 import type { FrameworkId } from '../../src/lib/vendor/types.ts';
 
 export type AssessmentCreateDeps = {
   db?: Firestore;
   verifyIdToken?: (token: string) => Promise<DecodedIdToken>;
   now?: () => Date;
+  /** Server switch for vendor answer reuse; defaults to VENDOR_ANSWER_REUSE_ENABLED. */
+  answerReuseEnabled?: () => boolean;
 };
 
 class AssessmentCreateError extends Error {
@@ -145,6 +148,7 @@ export async function handleAssessmentCreate(
       return getAdminDb();
     })();
     const now = deps.now || (() => new Date());
+    const answerReuseEnabled = deps.answerReuseEnabled || (() => vendorAnswerReuseEnabled());
 
     const userRef = db.collection('users').doc(decoded.uid);
     const userSnap = await userRef.get();
@@ -254,8 +258,9 @@ export async function handleAssessmentCreate(
         reviewCadence: optionalString(req.body?.reviewCadence) || null,
         reminderScheduleId: optionalString(req.body?.reminderScheduleId) || null,
         reminderSchedule: reminderSchedule || null,
-        // The sender's own choice for this one assessment; only exactly true counts.
-        allowAnswerReuse: req.body?.allowAnswerReuse === true,
+        // The sender's own choice for this one assessment; only exactly true counts,
+        // and only while the server switch is on, so nothing is marked ahead of time.
+        allowAnswerReuse: req.body?.allowAnswerReuse === true && answerReuseEnabled(),
         inviteEmail: optionalString(vendor.primaryContactEmail) || null,
         requesterOrgName: optionalString(org.name) || null,
         // Only a logo this server stored for this company; never an outside link (#359).
@@ -280,6 +285,8 @@ export async function handleAssessmentCreate(
           frameworks,
           triageTier: fields.triageTier || null,
           questionCount: fields.questionCount,
+          // Recorded only when the sender allowed answer reuse for this assessment.
+          ...(fields.allowAnswerReuse === true ? { allowAnswerReuse: true } : {}),
         },
         createdAt: at,
       });

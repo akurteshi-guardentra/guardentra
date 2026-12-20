@@ -397,6 +397,8 @@ export function VendorPortal() {
   const [previousAnswers, setPreviousAnswers] = useState<PreviousAnswers>(NO_PREVIOUS_ANSWERS);
   useEffect(() => {
     if (!isFeatureEnabled('vendorAnswerReuse')) return;
+    // A different questionnaire never keeps the last one's suggestions.
+    setPreviousAnswers(NO_PREVIOUS_ANSWERS);
     if (!assessmentId || !assessmentLoaded || portalAccess !== 'ready' || isSuccess) return;
     let disposed = false;
     void fetchPreviousAnswers(assessmentId, getPortalAuthHeaders).then((result) => {
