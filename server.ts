@@ -13,6 +13,7 @@ import portalRoutes from "./server/routes/portal.ts";
 import orgEvidenceRoutes from "./server/routes/orgEvidence.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
+import clientErrorRoutes from "./server/routes/clientErrors.ts";
 import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/types.ts";
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
 import { requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
@@ -79,6 +80,9 @@ export async function createApp() {
   // Internal malware scanner (shared secret). Not behind Firebase Auth —
   // Eventarc/PubSub and post-validate enqueue use EVIDENCE_SCANNER_SECRET.
   app.use("/api/internal", scannerRoutes);
+  // Browser error reports. Open on purpose (sign-in page, public pages and the
+  // vendor portal report too): rate limited, size capped, log line only.
+  app.use("/api/client-errors", clientErrorRoutes);
   // Unknown /api paths must not fall through to the SPA shell (HTML 200).
   app.use("/api", apiNotFound);
 
