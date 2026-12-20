@@ -12,6 +12,7 @@ import notifyRoutes from "./server/routes/notify.ts";
 import portalRoutes from "./server/routes/portal.ts";
 import brandingRoutes from "./server/routes/branding.ts";
 import orgEvidenceRoutes from "./server/routes/orgEvidence.ts";
+import { createPartnerRouter } from "./server/routes/partner.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
 import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
@@ -84,6 +85,9 @@ export async function createApp() {
   // verifies the assessment is open itself. See server/routes/portal.ts.
   app.use("/api/portal", portalRoutes);
   app.use("/api/org", orgEvidenceRoutes);
+  // Partner (MSP) links and memberships. Verifies the ID token itself; answers 404
+  // while PARTNER_WORKSPACES_ENABLED is not "true" (the state in every environment).
+  app.use("/api/partner", createPartnerRouter());
   // Public company-logo images shown to vendors (#359); serves only PNGs this server encoded.
   app.use("/api/branding", brandingRoutes);
   // Internal malware scanner (shared secret). Not behind Firebase Auth —
