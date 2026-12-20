@@ -28,9 +28,28 @@ function fakeDb(seed: Record<string, Record<string, unknown>>) {
     },
   });
 
+  const makeQuery = (path: string, filters: Array<[string, unknown]>) => ({
+    where(field: string, _op: '==', value: unknown) {
+      return makeQuery(path, [...filters, [field, value]]);
+    },
+    limit() {
+      return this;
+    },
+    async get() {
+      const hit = [...rows.entries()].some(
+        ([key, data]) =>
+          key.startsWith(`${path}/`) && filters.every(([field, value]) => data[field] === value),
+      );
+      return { empty: !hit };
+    },
+  });
+
   const makeCollection = (path: string) => ({
     doc(id: string) {
       return makeRef(`${path}/${id}`);
+    },
+    where(field: string, op: '==', value: unknown) {
+      return makeQuery(path, []).where(field, op, value);
     },
     orderBy(field: string, direction: 'asc' | 'desc') {
       return {
@@ -282,7 +301,7 @@ describe('#359 logo serving and removal', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('image/png');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
-    expect(res.headers['cache-control']).toContain('immutable');
+    expect(res.headers['cache-control']).toBe('public, max-age=86400');
     expect(PNG.sync.read(res.body).width).toBe(32);
   });
 
@@ -304,8 +323,43 @@ describe('#359 logo serving and removal', () => {
     expect(res.headers['content-type']).toBeUndefined();
   });
 
+  it('removal takes the image down when no sent assessment carries it', async () => {
+    const { db, rows, parsed } = await uploaded();
+    // Another company's assessment that names this address must not keep it alive.
+    rows.set('assessments/other', {
+      organizationId: 'org-2',
+      requesterLogoUrl: orgLogoPath('org-1', parsed.version),
+    });
+    const res = mockRes();
+    await handleOrgLogoRemove(upload(undefined), res, { db, ...asUser('admin-1') });
+    expect(res.statusCode).toBe(200);
+    expect(rows.get('organizations/org-1')?.logoUrl).toBeNull();
+    expect(rows.has(`org_logos/org-1/versions/${parsed.version}`)).toBe(false);
+    const served = mockRes();
+    await handleOrgLogoServe(serveReq('org-1', `${parsed.version}.png`), served, { db });
+    expect(served.statusCode).toBe(404);
+  });
+
+  it('removal keeps the image while the in-use check cannot run', async () => {
+    const { db, rows, parsed } = await uploaded();
+    const collection = db.collection.bind(db);
+    db.collection = (name: string) => {
+      if (name === 'assessments') throw new Error('synthetic query failure');
+      return collection(name);
+    };
+    const res = mockRes();
+    await handleOrgLogoRemove(upload(undefined), res, { db, ...asUser('admin-1') });
+    expect(res.statusCode).toBe(200);
+    expect(rows.get('organizations/org-1')?.logoUrl).toBeNull();
+    expect(rows.has(`org_logos/org-1/versions/${parsed.version}`)).toBe(true);
+  });
+
   it('removal clears the company logo but keeps the version sent assessments point at', async () => {
     const { db, rows, parsed } = await uploaded();
+    rows.set('assessments/sent', {
+      organizationId: 'org-1',
+      requesterLogoUrl: orgLogoPath('org-1', parsed.version),
+    });
     const res = mockRes();
     await handleOrgLogoRemove(upload(undefined), res, { db, ...asUser('admin-1') });
     expect(res.statusCode).toBe(200);

@@ -177,8 +177,8 @@ export async function handleOrgLogoUpload(
 }
 
 /**
- * DELETE /api/org/logo. Clears the company's current logo. Stored versions stay
- * so assessments already sent keep the logo they were created with.
+ * DELETE /api/org/logo. Clears the company's current logo and deletes the image
+ * unless an assessment already sent was created with it (#303 keeps that one).
  */
 export async function handleOrgLogoRemove(
   req: Request,
@@ -189,13 +189,29 @@ export async function handleOrgLogoRemove(
     const { db, uid, organizationId } = await requireOrgAdmin(req, deps);
     const orgRef = db.collection('organizations').doc(organizationId);
     const at = (deps.now?.() || new Date()).toISOString();
-    await db.runTransaction(async (tx) => {
+    const previous = await db.runTransaction(async (tx) => {
       const orgSnap = await tx.get(orgRef);
       if (!orgSnap.exists) {
         throw new OrgLogoError(404, 'organization_missing', 'Organization not found.');
       }
       tx.update(orgRef, { logoUrl: null, logoUpdatedAt: at, logoUpdatedBy: uid });
+      return parseOrgLogoPath(orgSnap.data()?.logoUrl);
     });
+    // Take the image itself down unless a questionnaire already sent carries it.
+    // Best effort: when the check cannot run, the image is kept.
+    if (previous && previous.organizationId === organizationId) {
+      try {
+        const inUse = await db
+          .collection('assessments')
+          .where('organizationId', '==', organizationId)
+          .where('requesterLogoUrl', '==', orgLogoPath(organizationId, previous.version))
+          .limit(1)
+          .get();
+        if (inUse.empty) await versionsRef(db, organizationId).doc(previous.version).delete();
+      } catch (err) {
+        console.warn('[org-logo] could not check whether the removed logo is in use', err);
+      }
+    }
     res.json({ ok: true, logoUrl: null });
   } catch (err) {
     sendError(res, err, 'remove', 'Could not remove the logo. Please try again.');
@@ -234,8 +250,8 @@ export async function handleOrgLogoServe(
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', 'inline; filename="logo.png"');
-    // The address changes with the content, so a cached copy never goes stale.
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    // A day, not forever: a logo an admin removes should stop showing soon.
+    res.setHeader('Cache-Control', 'public, max-age=86400');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.end(Buffer.from(png.buffer, png.byteOffset, png.byteLength));
   } catch (err) {

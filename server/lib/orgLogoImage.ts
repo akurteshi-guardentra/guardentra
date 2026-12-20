@@ -11,7 +11,8 @@ import jpeg from 'jpeg-js';
  */
 
 export const LOGO_MAX_SOURCE_DIMENSION = 4096;
-export const LOGO_MAX_SOURCE_PIXELS = 8_000_000;
+/** Kept low enough that the largest accepted JPG decodes inside the decoder's memory ceiling. */
+export const LOGO_MAX_SOURCE_PIXELS = 5_000_000;
 export const LOGO_OUTPUT_MAX_DIMENSION = 512;
 
 export class OrgLogoImageError extends Error {
@@ -50,12 +51,42 @@ function checkDimensions(width: number, height: number): void {
   }
 }
 
-/** Size from the PNG header, read before any pixel memory is allocated. */
-function pngHeaderSize(bytes: Buffer): { width: number; height: number } {
-  if (bytes.length < 24 || bytes.toString('latin1', 12, 16) !== 'IHDR') {
-    throw new OrgLogoImageError('invalid_image', 'The file is not a readable image.');
+/**
+ * Walks the PNG chunk list before any pixel memory is allocated and returns the
+ * image size. The decoder is only handed a file whose one and only IHDR is the
+ * first chunk and is not interlaced: a second IHDR would replace the size that
+ * was checked, and the decoder inflates an interlaced image with no output limit.
+ */
+function pngHeaderSize(bytes: Buffer): { width: number; height: number; end: number } {
+  const invalid = () => new OrgLogoImageError('invalid_image', 'The file is not a readable image.');
+  let offset = 8;
+  let size: { width: number; height: number } | null = null;
+  let sawEnd = false;
+  while (offset + 12 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const type = bytes.toString('latin1', offset + 4, offset + 8);
+    const next = offset + 12 + length;
+    if (next > bytes.length) throw invalid();
+    if (type === 'IHDR') {
+      if (size || offset !== 8 || length !== 13) throw invalid();
+      if (bytes[offset + 8 + 12] !== 0) {
+        throw new OrgLogoImageError(
+          'unsupported_type',
+          'Interlaced PNG images are not supported. Save the logo as a standard PNG.',
+        );
+      }
+      size = { width: bytes.readUInt32BE(offset + 8), height: bytes.readUInt32BE(offset + 12) };
+    } else if (!size) {
+      throw invalid();
+    }
+    offset = next;
+    if (type === 'IEND') {
+      sawEnd = true;
+      break;
+    }
   }
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  if (!size || !sawEnd) throw invalid();
+  return { ...size, end: offset };
 }
 
 /** Size from the first JPEG frame header, read before any pixel memory is allocated. */
@@ -89,11 +120,13 @@ function decode(bytes: Buffer): Pixels {
   if (!type) {
     throw new OrgLogoImageError('unsupported_type', 'Upload a PNG or JPG image.');
   }
-  const header = type === 'png' ? pngHeaderSize(bytes) : jpegHeaderSize(bytes);
+  const pngHeader = type === 'png' ? pngHeaderSize(bytes) : null;
+  const header = pngHeader || jpegHeaderSize(bytes);
   checkDimensions(header.width, header.height);
   try {
     if (type === 'png') {
-      const png = PNG.sync.read(bytes);
+      // Only the validated chunk list is decoded; bytes after IEND are dropped.
+      const png = PNG.sync.read(bytes.subarray(0, pngHeader?.end));
       checkDimensions(png.width, png.height);
       return { width: png.width, height: png.height, data: png.data };
     }
@@ -101,12 +134,16 @@ function decode(bytes: Buffer): Pixels {
       useTArray: true,
       formatAsRGBA: true,
       maxResolutionInMP: LOGO_MAX_SOURCE_PIXELS / 1_000_000,
-      maxMemoryUsageInMB: 128,
+      maxMemoryUsageInMB: 160,
     });
     checkDimensions(image.width, image.height);
     return { width: image.width, height: image.height, data: image.data };
   } catch (err) {
     if (err instanceof OrgLogoImageError) throw err;
+    // The JPG decoder's own ceilings: report them as size, not as a broken file.
+    if (/maxMemoryUsageInMB|maxResolutionInMP/.test(String((err as Error)?.message))) {
+      throw new OrgLogoImageError('image_too_large', 'The image is too large. Use a smaller logo.');
+    }
     throw new OrgLogoImageError('invalid_image', 'The file is not a readable image.');
   }
 }

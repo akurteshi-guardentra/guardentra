@@ -104,6 +104,62 @@ describe('#359 logo re-encoding', () => {
     );
   });
 
+  function pngChunk(type: string, data: Buffer): Buffer {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    // The checksum is deliberately left zero: these files must be refused before it matters.
+    return Buffer.concat([head, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+  }
+
+  it('refuses a PNG with a second header that swaps in a huge size', () => {
+    const honest = solidPng(16, 16, [0, 0, 0, 255]);
+    const second = Buffer.alloc(13);
+    second.writeUInt32BE(20000, 0);
+    second.writeUInt32BE(20000, 4);
+    second.set([8, 6, 0, 0, 0], 8);
+    const firstEnd = 8 + 12 + 13;
+    const crafted = Buffer.concat([
+      honest.subarray(0, firstEnd),
+      pngChunk('IHDR', second),
+      honest.subarray(firstEnd),
+    ]);
+    const before = process.memoryUsage().rss;
+    expect(codeOf(() => reencodeLogo(crafted))).toBe('invalid_image');
+    // Refused from the chunk list: no gigabyte pixel buffer was ever allocated.
+    expect(process.memoryUsage().rss - before).toBeLessThan(200 * 1024 * 1024);
+  });
+
+  it('refuses an interlaced PNG, which the decoder would inflate without a limit', () => {
+    const interlaced = Buffer.from(solidPng(16, 16, [0, 0, 0, 255]));
+    interlaced[8 + 8 + 12] = 1;
+    expect(codeOf(() => reencodeLogo(interlaced))).toBe('unsupported_type');
+  });
+
+  it('refuses a PNG whose chunks are out of order, cut short or never end', () => {
+    const png = solidPng(16, 16, [0, 0, 0, 255]);
+    const signature = png.subarray(0, 8);
+    const rest = png.subarray(8);
+    // A chunk before the header.
+    expect(
+      codeOf(() => reencodeLogo(Buffer.concat([signature, pngChunk('tEXt', Buffer.from('x')), rest]))),
+    ).toBe('invalid_image');
+    // A chunk length that runs past the end of the file.
+    const overrun = Buffer.from(png);
+    overrun.writeUInt32BE(0x7fffffff, 8 + 12 + 13);
+    expect(codeOf(() => reencodeLogo(overrun))).toBe('invalid_image');
+    // No IEND.
+    expect(codeOf(() => reencodeLogo(png.subarray(0, png.length - 12)))).toBe('invalid_image');
+  });
+
+  it('decodes the largest JPG the limits allow', () => {
+    const out = reencodeLogo(solidJpeg(2500, 2000));
+    expect([out.width, out.height]).toEqual([512, 410]);
+  });
+
+  it('reports a JPG over the pixel limit as too large, not as a broken file', () => {
+    expect(codeOf(() => reencodeLogo(solidJpeg(3000, 2000)))).toBe('image_too_large');
+  });
+
   it('refuses an image whose header claims a huge size, before decoding it', () => {
     const bomb = Buffer.from(solidPng(8, 8, [0, 0, 0, 255]));
     bomb.writeUInt32BE(30000, 16);
