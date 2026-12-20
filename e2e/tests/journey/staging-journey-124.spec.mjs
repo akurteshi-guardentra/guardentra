@@ -107,6 +107,42 @@ async function describeStep3(page, step3, answer) {
     parts.push(`loadFailedNotice=${body.includes('Unable to load vendors from the cloud')}`);
     parts.push(`saving=${body.includes('Saving…')}`);
     parts.push(`formOpen=${await page.locator('form').filter({ hasText: 'Add Vendor' }).isVisible().catch(() => false)}`);
+    parts.push(`clicked=${step3.clicked === true}`);
+    // Why a click on Create would not submit: an invalid field (fixed field names only), a
+    // message in the form (fixed app messages only), or another element on top of the button.
+    const formState = await page.evaluate(() => {
+      const form = Array.from(document.querySelectorAll('form')).find((f) => /Add Vendor/.test(f.textContent || ''));
+      if (!form) return null;
+      const fields = ['name', 'category', 'criticality', 'primaryContactName', 'primaryContactEmail'];
+      const invalid = fields.filter((n) => {
+        const el = form.elements.namedItem(n);
+        return el && typeof el.checkValidity === 'function' && !el.checkValidity();
+      });
+      const alert = form.querySelector('[role="alert"]');
+      const button = Array.from(form.querySelectorAll('button')).find((b) => b.type === 'submit');
+      let cover = 'no-button';
+      if (button) {
+        const r = button.getBoundingClientRect();
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (!top) cover = 'offscreen';
+        else if (top === button || button.contains(top)) cover = 'none';
+        else cover = `${top.tagName.toLowerCase()}${top.getAttribute('role') ? `[${top.getAttribute('role')}]` : ''}${form.contains(top) ? ':in-form' : ''}`;
+      }
+      return {
+        invalid,
+        alert: alert ? (alert.textContent || '').trim() : '',
+        disabled: button ? button.disabled : null,
+        cover,
+        viewport: `${window.innerWidth}x${window.innerHeight}`,
+        buttonBottom: button ? Math.round(button.getBoundingClientRect().bottom) : null,
+      };
+    }).catch(() => null);
+    if (formState) {
+      const knownAlert = /^(Vendor name is required\.|Vendor name must be at least 2 characters\.|Category is required\.|Criticality is required\.|Primary contact email is invalid\.|Failed to create vendor\.|Could not create vendor\.|Unable to save this vendor to the cloud\. It was not saved\. Check your connection and try again\.|No organization on your profile — cannot save vendors\.)$/;
+      const alertLabel = !formState.alert ? 'none' : knownAlert.test(formState.alert) ? JSON.stringify(formState.alert) : `<other:${formState.alert.length}>`;
+      const cover = /^[a-z0-9]{1,12}(\[[a-z]{1,20}\])?(:in-form)?$|^(none|offscreen|no-button)$/.test(formState.cover) ? formState.cover : '<other>';
+      parts.push(`invalid=${JSON.stringify(formState.invalid)} formAlert=${alertLabel} submitDisabled=${formState.disabled} cover=${cover} viewport=${/^\d{1,5}x\d{1,5}$/.test(formState.viewport) ? formState.viewport : '?'} buttonBottom=${Number(formState.buttonBottom) || 0}`);
+    }
   } catch {
     parts.push('page=unreadable');
   }
@@ -348,7 +384,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     try {
       [vendorCreated] = await Promise.all([
         waitForPost(page, target.baseURL, '/api/org/vendor-create'),
-        form.getByRole('button', { name: 'Create', exact: true }).click(),
+        form.getByRole('button', { name: 'Create', exact: true }).click().then(() => { step3.clicked = true; }),
       ]);
       vendor = await vendorCreated.json().catch(() => ({}));
     } catch (err) {
