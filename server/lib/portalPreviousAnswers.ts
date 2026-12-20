@@ -68,6 +68,8 @@ interface Submission {
  *   overwritten by the reviewer's decision time.
  * - A record without a snapshot (older data) counts only while its status says it
  *   was sent and not reopened, and then its live fields are what was sent.
+ *   Known limit: its date is `completedAt`, which for a decided record is the
+ *   decision time, so the date shown and the ordering can be later than the send.
  * - A record the organization archived is never a source.
  */
 function submission(data: Data): Submission | null {
@@ -181,7 +183,11 @@ export function buildPreviousAnswerSuggestions(input: PreviousAnswersInput): Pre
   return { sourceSubmittedAt: source.sent.at, suggestions };
 }
 
-/** At most this many of the vendor's assessments for the organization are looked at. */
+/**
+ * At most this many of the vendor's assessments for the organization are looked at.
+ * Known limit: the search has no order (an ordered one needs a new index), so past
+ * this many assessments for one vendor the latest submission can be missed.
+ */
 export const PREVIOUS_ANSWERS_SCAN_LIMIT = 50;
 
 interface Snap { exists: boolean; data(): Data | undefined }
