@@ -68,3 +68,25 @@ describe('dashboard "needs your attention" list', () => {
     expect(items[2]).toMatchObject({ id: 'c', kind: 'overdue' });
   });
 });
+
+describe('work queue waiting time and action', () => {
+  it('says how long answers have waited and how late a questionnaire is', async () => {
+    const { deriveAttentionItems, formatWaiting } = await import('../lib/dashboardAttention');
+    const items = deriveAttentionItems(
+      [
+        { id: 'r3', status: 'Under Review', vendorId: 'v1', vendorName: 'Acme', submittedAt: '2026-12-16T22:10:00.000Z' },
+        { id: 'r0', status: 'Under Review', vendorId: 'v2', vendorName: 'Borealis', submittedAt: '2026-12-19T01:00:00.000Z' },
+        { id: 'r?', status: 'Under Review', vendorId: 'v3', vendorName: 'Cobalt' },
+        { id: 'late', status: 'Sent', vendorId: 'v4', vendorName: 'Delta', dueDate: '2026-12-18' },
+      ],
+      '2026-12-19',
+    );
+    const by = Object.fromEntries(items.map((i) => [i.id, i]));
+    expect(by.r3).toMatchObject({ action: 'Review answers', waitingDays: 3 });
+    expect(formatWaiting(by.r3)).toBe('Waiting 3 days');
+    expect(formatWaiting(by.r0)).toBe('Came in today');
+    expect(formatWaiting(by['r?'])).toBeNull();
+    expect(by.late).toMatchObject({ action: 'Open questionnaire', waitingDays: 1 });
+    expect(formatWaiting(by.late)).toBe('1 day late');
+  });
+});
