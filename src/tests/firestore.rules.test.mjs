@@ -2676,12 +2676,92 @@ async function main() {
       assertFails(setDoc(doc(goneDb, 'users/gone-1'), {
         organizationId: ORG, role: 'admin', inviteId: 'removed-member-inv', seatCountApplied: false,
       })));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      // An invitation the removal did not find: still carries the address.
+      for (const status of ['accepted', 'revoked']) {
+        await setDoc(doc(ctx.firestore(), `org_invites/missed-${status}`), {
+          organizationId: ORG, email: 'gone@example.com', role: 'admin', status, acceptedByUid: 'decoy',
+        });
+      }
+    });
+    for (const status of ['accepted', 'revoked']) {
+      await check(`removed member CANNOT reopen a ${status} invitation that the removal missed`, () =>
+        assertFails(updateDoc(doc(goneDb, `org_invites/missed-${status}`), { status: 'pending' })));
+      await check(`removed member CANNOT rejoin with a ${status} invitation that the removal missed`, () =>
+        assertFails(setDoc(doc(goneDb, 'users/gone-1'), {
+          organizationId: ORG, role: 'admin', inviteId: `missed-${status}`, seatCountApplied: false,
+        })));
+      await check(`removed member CANNOT reopen and rejoin in one batch (${status})`, () => {
+        const batch = writeBatch(goneDb);
+        batch.update(doc(goneDb, `org_invites/missed-${status}`), { status: 'pending' });
+        batch.set(doc(goneDb, 'users/gone-1'), { organizationId: ORG, role: 'admin', inviteId: `missed-${status}`, seatCountApplied: false });
+        return assertFails(batch.commit());
+      });
+    }
     await check('removed member CANNOT rejoin by reopening and joining in one batch', () => {
       const batch = writeBatch(goneDb);
       batch.update(doc(goneDb, 'org_invites/removed-member-inv'), { status: 'pending' });
       batch.set(doc(goneDb, 'users/gone-1'), { organizationId: ORG, role: 'admin', inviteId: 'removed-member-inv', seatCountApplied: false });
       return assertFails(batch.commit());
     });
+  }
+
+  {
+    // Seat limit: the cap holds where the seat is taken, and an invitation is used once.
+    const S_ORG = 'seat-org';
+    const seed = async (seatCount, seatCap = 3) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const fs = ctx.firestore();
+      await setDoc(doc(fs, 'organizations', S_ORG), { name: 'Seats', planId: 'starter', seatCount, seatCap, vendorCount: 0, vendorCap: 25 });
+      await setDoc(doc(fs, 'users/seat-admin'), { organizationId: S_ORG, role: 'admin' });
+      await setDoc(doc(fs, 'users/seat-joiner'), { organizationId: S_ORG, role: 'member', inviteId: 'seat-inv', seatCountApplied: false });
+      for (const status of ['pending', 'accepted', 'revoked', 'removed']) {
+        await setDoc(doc(fs, `org_invites/seat-${status}`), { organizationId: S_ORG, email: 'joiner@seat.test', role: 'member', status });
+      }
+    });
+    const sAdmin = testEnv.authenticatedContext('seat-admin', { email: 'admin@seat.test', email_verified: true }).firestore();
+    const sJoiner = testEnv.authenticatedContext('seat-joiner', { email: 'joiner@seat.test', email_verified: true }).firestore();
+    const claim = (from) => {
+      const batch = writeBatch(sJoiner);
+      batch.update(doc(sJoiner, 'organizations', S_ORG), { seatCount: from + 1 });
+      batch.update(doc(sJoiner, 'users/seat-joiner'), { seatCountApplied: true });
+      return batch.commit();
+    };
+    await seed(3);
+    await check('seat limit: an invited person CANNOT claim a seat when the organization is full (3 of 3)', () => assertFails(claim(3)));
+    await seed(5, 3);
+    await check('seat limit: an invited person CANNOT claim a seat when the count is already over the cap', () => assertFails(claim(5)));
+    await seed(2);
+    await check('seat limit: an invited person CAN claim the last free seat (2 of 3)', () => assertSucceeds(claim(2)));
+    await seed(2);
+    for (const status of ['accepted', 'revoked', 'removed']) {
+      await check(`seat limit: admin CANNOT make a ${status} invitation pending again`, () =>
+        assertFails(updateDoc(doc(sAdmin, `org_invites/seat-${status}`), { status: 'pending' })));
+      await check(`seat limit: admin CANNOT point a ${status} invitation at another address`, () =>
+        assertFails(updateDoc(doc(sAdmin, `org_invites/seat-${status}`), { email: 'second@seat.test', status: 'pending' })));
+      await check(`seat limit: the invitee CANNOT accept a ${status} invitation`, () =>
+        assertFails(updateDoc(doc(sJoiner, `org_invites/seat-${status}`), { status: 'accepted', acceptedByUid: 'seat-joiner' })));
+    }
+    await check('seat limit: admin CANNOT point a pending invitation at another address', () =>
+      assertFails(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { email: 'second@seat.test' })));
+    await check('seat limit: admin CANNOT mark a pending invitation accepted', () =>
+      assertFails(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { status: 'accepted' })));
+    await check('seat limit: the invitee CANNOT set a pending invitation to anything but accepted', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'pending', acceptedByUid: 'x' })));
+    await check('seat limit: admin CANNOT create an invitation that is already accepted', () =>
+      assertFails(setDoc(doc(sAdmin, 'org_invites/seat-new-accepted'), { organizationId: S_ORG, email: 'x@seat.test', role: 'member', status: 'accepted' })));
+    await check('seat limit: admin CAN create a pending invitation below the cap', () =>
+      assertSucceeds(setDoc(doc(sAdmin, 'org_invites/seat-new'), { organizationId: S_ORG, email: 'x@seat.test', role: 'member', status: 'pending' })));
+    await check('seat limit: the invitee CANNOT accept in the name of another account', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted', acceptedByUid: 'decoy' })));
+    await check('seat limit: the invitee CANNOT accept without saying who accepted', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted' })));
+    await check('seat limit: the invitee CANNOT change who accepted a used invitation', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-accepted'), { acceptedByUid: 'decoy' })));
+    await check('seat limit: the invitee CAN accept a pending invitation', () =>
+      assertSucceeds(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted', acceptedByUid: 'seat-joiner', acceptedAt: 'now' })));
+    await seed(2);
+    await check('seat limit: admin CAN revoke a pending invitation', () =>
+      assertSucceeds(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { status: 'revoked' })));
   }
 
   await testEnv.cleanup();

@@ -126,12 +126,26 @@ export function liveMemberChangeStore(
         // Every invitation of this person in this organization, whatever its
         // status: found by the sign-in address and by who accepted it.
         const invites = db.collection('org_invites').where('organizationId', '==', organizationId);
-        const [byEmail, byAcceptor] = await Promise.all([
+        const profileInviteId = text(target.inviteId);
+        const [byEmail, byAcceptor, byProfile] = await Promise.all([
           memberEmail ? tx.get(invites.where('email', '==', memberEmail)) : Promise.resolve(null),
           tx.get(invites.where('acceptedByUid', '==', targetUid)),
+          profileInviteId && !/[/]/.test(profileInviteId)
+            ? tx.get(db.collection('org_invites').doc(profileInviteId))
+            : Promise.resolve(null),
         ]);
+        // The invitation named on the profile counts only when it is this
+        // organization's and was accepted by this person (the profile field is
+        // written by the member and could point at a colleague's invitation).
+        const fromProfile =
+          byProfile?.exists &&
+          text(byProfile.data()?.organizationId) === organizationId &&
+          text(byProfile.data()?.status) === 'accepted' &&
+          (!memberEmail || text(byProfile.data()?.email).toLowerCase() === memberEmail)
+            ? [byProfile]
+            : [];
         const inviteDocs = new Map(
-          [...(byEmail?.docs ?? []), ...byAcceptor.docs].map((d) => [d.ref.path, d] as const),
+          [...(byEmail?.docs ?? []), ...byAcceptor.docs, ...fromProfile].map((d) => [d.ref.path, d] as const),
         );
         const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
           eventId: materialAuditEventId([organizationId, 'member.removed', targetUid, at]),
@@ -147,13 +161,14 @@ export function liveMemberChangeStore(
         // With the profile gone, firestore.rules and every server route refuse
         // this account for the organization's data.
         tx.delete(targetRef);
-        // Closed for good: without its address an invitation matches nobody, so
-        // the rules give the removed person no way to reopen it and rejoin.
+        // Without its address a closed invitation matches nobody. firestore.rules
+        // also keep every used or closed invitation unchangeable, so one this
+        // transaction did not find cannot be reopened either.
         for (const invite of inviteDocs.values()) {
           tx.update(invite.ref, {
             status: 'removed',
             email: '',
-            removedEmail: text(invite.data().email) || null,
+            removedEmail: text(invite.data()?.email) || null,
             removedAt: at,
             removedBy: actorUid,
           });
@@ -170,12 +185,19 @@ export function liveMemberChangeStore(
   };
 }
 
+/**
+ * The member's sign-in address, only when the identity provider has verified
+ * it. `null` means the account has no verified address. A failed lookup throws:
+ * a removal must not go ahead without knowing whose invitations to close.
+ */
 async function signInEmailOf(uid: string): Promise<string | null> {
   ensureAdmin();
   try {
-    return (await getAuth().getUser(uid)).email || null;
-  } catch {
-    return null;
+    const record = await getAuth().getUser(uid);
+    return record.emailVerified === true && record.email ? record.email : null;
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === 'auth/user-not-found') return null;
+    throw err;
   }
 }
 
@@ -206,7 +228,7 @@ function parseTargetUid(body: unknown): string {
 async function handle(
   req: Request,
   res: Response,
-  deps: Pick<EvidenceDeps, 'verifyIdToken'>,
+  deps: Pick<EvidenceDeps, 'verifyIdToken' | 'getUser'>,
   store: MemberChangeStore,
   now: () => Date,
   endSessions: (uid: string) => Promise<void>,
@@ -221,12 +243,28 @@ async function handle(
     }
     const targetUid = parseTargetUid(req.body);
     const action = parseAction(req.body);
+    // Checked again inside the transaction; this early check keeps anyone but
+    // an administrator from causing an identity-provider lookup.
+    const actor = await deps.getUser(decoded.uid);
+    if (!actor || text(actor.role) !== 'admin' || inviteSeatUnclaimed(actor)) {
+      throw new HttpError(403, REFUSALS.not_admin.error);
+    }
+    let targetSignInEmail: string | null;
+    try {
+      targetSignInEmail = await signInEmail(targetUid);
+    } catch {
+      if (action.type === 'remove') {
+        // Fail closed: nobody is removed while their invitations cannot be found.
+        throw new HttpError(503, 'The member could not be removed right now. Try again in a moment.');
+      }
+      targetSignInEmail = null;
+    }
     const result = await store.apply({
       actorUid: decoded.uid,
       targetUid,
       action,
       at: now().toISOString(),
-      targetSignInEmail: await signInEmail(targetUid),
+      targetSignInEmail,
     });
     res.setHeader('Cache-Control', 'no-store');
     if (result.outcome === 'changed') {
@@ -259,7 +297,7 @@ async function handle(
 export function handleOrgMemberRole(
   req: Request,
   res: Response,
-  deps: Pick<EvidenceDeps, 'verifyIdToken'>,
+  deps: Pick<EvidenceDeps, 'verifyIdToken' | 'getUser'>,
   store: MemberChangeStore = liveMemberChangeStore(),
   now: () => Date = () => new Date(),
   signInEmail: (uid: string) => Promise<string | null> = signInEmailOf,
@@ -284,7 +322,7 @@ export function handleOrgMemberRole(
 export function handleOrgMemberRemove(
   req: Request,
   res: Response,
-  deps: Pick<EvidenceDeps, 'verifyIdToken'>,
+  deps: Pick<EvidenceDeps, 'verifyIdToken' | 'getUser'>,
   store: MemberChangeStore = liveMemberChangeStore(),
   now: () => Date = () => new Date(),
   endSessions: (uid: string) => Promise<void> = endMemberSessions,

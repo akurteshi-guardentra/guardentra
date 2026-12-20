@@ -62,7 +62,13 @@ describe('who may remove a member or change a role', () => {
 function call(
   handler: typeof handleOrgMemberRole | typeof handleOrgMemberRemove,
   body: unknown,
-  opts: { token?: Record<string, unknown> | null; outcome?: string; endSessions?: (uid: string) => Promise<void> } = {},
+  opts: {
+    token?: Record<string, unknown> | null;
+    outcome?: string;
+    endSessions?: (uid: string) => Promise<void>;
+    actor?: Record<string, unknown> | null;
+    signInEmail?: (uid: string) => Promise<string | null>;
+  } = {},
 ) {
   const apply = vi.fn(async () => ({ outcome: opts.outcome ?? 'changed' }));
   const store = { apply } as unknown as MemberChangeStore;
@@ -74,7 +80,9 @@ function call(
     json(payload: unknown) { this.body = payload; return this; },
   };
   const req = { headers: opts.token === null ? {} : { authorization: 'Bearer t' }, body } as unknown as Request;
+  const signInEmail = vi.fn(opts.signInEmail ?? (async () => 'signin@example.test'));
   const deps = {
+    getUser: async () => (opts.actor === undefined ? { organizationId: 'org-a', role: 'admin' } : opts.actor),
     verifyIdToken: async () => {
       if (opts.token === undefined) return { uid: 'a1' };
       return opts.token as never;
@@ -83,9 +91,9 @@ function call(
   const endSessions = opts.endSessions ?? vi.fn(async () => undefined);
   const done =
     handler === handleOrgMemberRemove
-      ? handleOrgMemberRemove(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'), endSessions, async () => 'signin@example.test')
-      : handleOrgMemberRole(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'), async () => 'signin@example.test');
-  return done.then(() => ({ res, apply, endSessions }));
+      ? handleOrgMemberRemove(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'), endSessions, signInEmail)
+      : handleOrgMemberRole(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'), signInEmail);
+  return done.then(() => ({ res, apply, endSessions, signInEmail }));
 }
 
 describe('POST /api/org/member-role and /member-remove', () => {
@@ -151,5 +159,27 @@ describe('POST /api/org/member-role and /member-remove', () => {
       expect(r.res.statusCode, outcome).toBe(status);
     }
     expect((await call(handleOrgMemberRole, { uid: 'm1', role: 'admin' }, { outcome: 'unchanged' })).res.body).toEqual({ changed: false });
+  });
+
+  it('only an administrator causes a lookup of the member, and a non-administrator is refused first', async () => {
+    for (const actor of [null, { organizationId: 'org-a', role: 'member' }, { organizationId: 'org-a', role: 'admin', seatCountApplied: false }]) {
+      for (const handler of [handleOrgMemberRemove, handleOrgMemberRole]) {
+        const r = await call(handler, { uid: 'm1', role: 'admin' }, { actor });
+        expect(r.res.statusCode).toBe(403);
+        expect(r.signInEmail).not.toHaveBeenCalled();
+        expect(r.apply).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it('removes nobody when the member lookup fails; a role change goes on without the address', async () => {
+    const failing = async () => { throw new Error('unavailable'); };
+    const removal = await call(handleOrgMemberRemove, { uid: 'm1' }, { signInEmail: failing });
+    expect(removal.res.statusCode).toBe(503);
+    expect(removal.apply).not.toHaveBeenCalled();
+    expect(removal.endSessions).not.toHaveBeenCalled();
+    const role = await call(handleOrgMemberRole, { uid: 'm1', role: 'admin' }, { signInEmail: failing });
+    expect(role.res.statusCode).toBe(200);
+    expect(role.apply).toHaveBeenCalledWith(expect.objectContaining({ targetSignInEmail: null }));
   });
 });
