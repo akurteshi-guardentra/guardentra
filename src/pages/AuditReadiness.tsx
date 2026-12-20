@@ -389,7 +389,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
 
       // A partial report (some sources unreadable) must not move the compliance status,
       // or a missing remediation list could mark a framework Compliant.
-      if (matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0 && !skipped.length) {
+      // Neither may a report in which no control was measured: its score has no control part.
+      const controlsMeasured = report.metrics.totalControls > report.metrics.notAskedControls;
+      if (
+        matchingCompliance?.id &&
+        report.packId &&
+        report.metrics.activeVendors > 0 &&
+        !skipped.length &&
+        controlsMeasured
+      ) {
         try {
           await updateDoc(doc(db, 'compliance', matchingCompliance.id), {
             progress: report.readinessScore,
@@ -903,6 +911,8 @@ function NotAskedControls({ items }: { items: ControlCoverageItem[] }) {
 
 function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
   const measured = metrics.totalControls - (metrics.notAskedControls ?? 0);
+  // Reports saved before the score change (no scoreWeights) keep the weights they were scored with.
+  const weights = metrics.scoreWeights ?? READINESS_WEIGHTS;
   const tiles: { label: string; value: string; tone?: 'bad' | 'warn' | 'good' }[] = [
     {
       label: 'Vendors assessed',
@@ -950,9 +960,12 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
         ))}
       </div>
       <p className="text-xs text-slate-400">
-        How the score is calculated: {Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage +{' '}
-        {Math.round(READINESS_WEIGHTS.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
-        count double) + {Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
+        How the score is calculated:{' '}
+        {weights.controls > 0
+          ? `${Math.round(weights.controls * 100)}% control coverage + `
+          : 'control coverage is not measured yet and is left out, so it is '}
+        {Math.round(weights.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
+        count double) + {Math.round(weights.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
         A readiness estimate from your own data, not an audit opinion.
       </p>
     </div>

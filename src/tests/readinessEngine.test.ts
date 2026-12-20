@@ -232,6 +232,53 @@ describe('Audit Lab readiness engine', () => {
     expect(r.controlCoverage.find((c) => c.status === 'Not asked')!.evidenceHint).toMatch(/Not in any submitted/);
   });
 
+  it('leaves control coverage out of the score when no control was measured, instead of counting it as zero', () => {
+    const { questions } = packQuestions();
+    // Submitted, but the questionnaire holds none of the pack's Yes/No controls.
+    const noControls = assessment('a1', 'v1', 'Yes', { questions: questions.filter((q) => q.type !== 'yesno').slice(0, 1) });
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
+      assessments: [noControls],
+      now: NOW,
+    });
+    expect(r.metrics.notAskedControls).toBe(r.metrics.totalControls);
+    expect(r.metrics.vendorCoveragePercent).toBe(100);
+    expect(r.metrics.hygienePercent).toBe(100);
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0, vendors: 0.6, hygiene: 0.4 });
+    // 60% x 100 + 40% x 100. Under the old weighting this was 50.
+    expect(r.readinessScore).toBe(100);
+    // Never "Ready" without one measured control.
+    expect(r.status).toBe('Near Ready');
+    expect(r.redFlags.join(' ')).toMatch(/control coverage is not measured/);
+    expect(r.summary).toMatch(/left out of the score\. Score = 60% vendor coverage \(100%\) \+ 40% follow-up hygiene/);
+    expect(JSON.parse(readinessFactsForAi(r)).readinessScore).toBe(100);
+  });
+
+  it('still counts controls as open gaps (full weights) when no vendor has submitted anything', () => {
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
+      assessments: [],
+      now: NOW,
+    });
+    expect(r.metrics.notAskedControls).toBe(0);
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0.5, vendors: 0.3, hygiene: 0.2 });
+    expect(r.readinessScore).toBe(Math.round(r.metrics.hygienePercent * 0.2));
+    expect(r.status).toBe('Not Ready');
+  });
+
+  it('keeps the 50/30/20 weights as soon as one control is measured', () => {
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
+      assessments: [assessment('a1', 'v1', 'Yes')],
+      now: NOW,
+    });
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0.5, vendors: 0.3, hygiene: 0.2 });
+    expect(r.summary).toMatch(/Score = 50% control coverage/);
+  });
+
   it('measures only Yes/No controls, not single or multiple choice profile questions', () => {
     const { questions } = packQuestions();
     const r = computeReadiness({ framework: FRAMEWORK, vendors: [], assessments: [], now: NOW });

@@ -197,7 +197,7 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
   let restore: () => void = () => undefined;
   afterEach(() => restore());
 
-  function showReport(metrics: Record<string, number>, controlCoverage: Record<string, unknown>[]) {
+  function showReport(metrics: Record<string, unknown>, controlCoverage: Record<string, unknown>[]) {
     const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
     const original = onSnapshot.getMockImplementation() as (...args: unknown[]) => unknown;
     const collectionMock = firestore.collection as unknown as ReturnType<typeof vi.fn>;
@@ -248,6 +248,25 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
     partialControls: 0, gapControls: 0,
   };
   const notAsked = (id: string) => ({ id, name: `Control ${id}`, status: 'Not asked', evidenceHint: 'x', category: 'Access Control' });
+
+  it('explains that control coverage is left out of the score when the report was scored that way', async () => {
+    showReport(
+      { ...base, totalControls: 2, notAskedControls: 2, metControls: 0, scoreWeights: { controls: 0, vendors: 0.6, hygiene: 0.4 } },
+      [notAsked('a'), notAsked('b')]
+    );
+    const strip = await screen.findByTestId('readiness-metrics');
+    expect(strip.textContent).toMatch(/control coverage is not measured yet and is left out, so it is 60% vendors assessed \(50%, Critical\/High\s+count double\) \+ 40% follow-up hygiene/);
+    expect(strip.textContent).not.toMatch(/50% control coverage/);
+  });
+
+  it('keeps the old 50/30/20 wording for a report saved before the score change', async () => {
+    showReport(
+      { ...base, totalControls: 2, notAskedControls: 2, metControls: 0 },
+      [notAsked('a'), notAsked('b')]
+    );
+    const strip = await screen.findByTestId('readiness-metrics');
+    expect(strip.textContent).toMatch(/50% control coverage \+\s+30% vendors assessed/);
+  });
 
   it('says "Not measured yet" instead of 0% and folds never-asked controls into one list', async () => {
     showReport(
