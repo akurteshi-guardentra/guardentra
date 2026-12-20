@@ -583,7 +583,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     phase = '12';
     await openReview(page, vendorName);
-    await expect(page.getByText('Decision Terminal')).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
     await probeAiReview(page, target.baseURL);
     await page.getByRole('button', { name: 'Conditional', exact: true }).click();
     await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
@@ -596,7 +596,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
     ]);
     if (decided.status() !== 200) throw new Error('Decision request did not succeed.');
-    await expect(page.getByText('Decision Terminal')).toBeHidden({ timeout: 15_000 });
+    await expect(page.getByText('Your decision', { exact: true })).toBeHidden({ timeout: 15_000 });
     await openReview(page, vendorName);
     await expectRecordedDecision(page, dueDate);
     mark('12', 'PASS');

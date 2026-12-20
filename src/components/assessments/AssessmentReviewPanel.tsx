@@ -195,7 +195,7 @@ export function AssessmentReviewPanel({
               {reviewAssessment.vendorName}
             </h2>
             <p className="text-xs font-medium text-slate-400">
-              {frameworkLabel(reviewAssessment)} · Exceptions-first review
+              {frameworkLabel(reviewAssessment)} · Answers that need a closer look come first
             </p>
             <p className="mt-1 text-xs text-slate-400">
               Due {dueLabel(reviewAssessment)}
@@ -207,7 +207,7 @@ export function AssessmentReviewPanel({
           </div>
           <Button
             variant="ghost"
-            size="sm"
+            size="icon"
             onClick={onClose}
             aria-label="Close review"
             className="shrink-0 text-slate-400 hover:text-white"
@@ -239,7 +239,7 @@ export function AssessmentReviewPanel({
                 <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">
                   {hasEmptyQuestionSnapshot(reviewAssessment)
                     ? 'Empty Snapshot Recovery'
-                    : 'Response Intelligence'}
+                    : 'Vendor answers'}
                 </h3>
                 {!hasEmptyQuestionSnapshot(reviewAssessment) && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -708,7 +708,7 @@ function AssessmentDecisionBar({
     return (
       <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
         <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
-          Decision Terminal
+          Your decision
         </h4>
         <p className="text-xs text-slate-300">
           {reviewerFields === 'error'
@@ -721,7 +721,7 @@ function AssessmentDecisionBar({
   return (
     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
       <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
-        Decision Terminal
+        Your decision
       </h4>
       <fieldset className="mb-3">
       <legend className="mb-2 text-xs font-semibold text-slate-300">Outcome</legend>
