@@ -49,7 +49,7 @@ service cloud.firestore {
     // Partner (MSP) workspaces, slice 3 (docs/adr/partner-workspaces.md).
     // Assigned partner staff may read and work on a client's vendors and
     // assessments like a team member of that client. Nothing else opens:
-    // only the rules that name isDocPartnerStaff() accept it, and none of the
+    // only the rules that name isDocWorkspaceMember() accept it, and none of the
     // administrator, billing, team or settings rules do. isAdmin() is only
     // ever combined with membership of the caller's HOME organization, so a
     // partner administrator gains no administrator rights in a client.
@@ -980,8 +980,9 @@ service cloud.firestore {
 
     // Partner (MSP) workspaces, slice 1 (docs/adr/partner-workspaces.md, proposed).
     // These two collections only RECORD that a client organization accepted a
-    // partner and which partner staff may act there. No rule in this file grants
-    // tenant data access from them: isOrgMember() and friends are unchanged.
+    // partner and which partner staff may act there. The only rules that grant
+    // tenant data access from them are the ones that name isDocWorkspaceMember()
+    // (slice 3, behind system/partner_access); isOrgMember() and friends are unchanged.
     // Every write is server-only (Admin SDK). A client that could write either
     // record could grant itself a way into another tenant.
     match /partner_links/{linkId} {

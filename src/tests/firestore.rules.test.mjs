@@ -2792,6 +2792,35 @@ async function main() {
     await check('after every record is restored, partner staff CAN read the client vendor again', () =>
       assertSucceeds(readVendor(pStaff)));
 
+    // Organization ids may contain "_", so two different pairs can share a
+    // document id: (home "pw_a", client "b") and (home "pw", client "a_b")
+    // both give partner_links/pw_a_b. The fields inside the records decide.
+    await admin(async (fs) => {
+      await setDoc(doc(fs, 'users/pw-under'), { organizationId: 'pw', role: 'member' });
+      await setDoc(doc(fs, 'vendors/pw-under-vendor'), { organizationId: 'a_b', name: 'Underscore client vendor' });
+      await setDoc(doc(fs, 'partner_links/pw_a_b'), { partnerOrgId: 'pw_a', clientOrgId: 'b', status: 'active' });
+      await setDoc(doc(fs, 'org_memberships/pw-under_a_b'), { uid: 'pw-under', organizationId: 'a_b', partnerOrgId: 'pw', role: 'member', status: 'active' });
+    });
+    const pUnder = testEnv.authenticatedContext('pw-under', { email: 'under@example.com' }).firestore();
+    await check('a link stored under the same id for ANOTHER pair does not open the client', () =>
+      assertFails(getDoc(doc(pUnder, 'vendors/pw-under-vendor'))));
+    await admin((fs) => setDoc(doc(fs, 'partner_links/pw_a_b'), { partnerOrgId: 'pw', clientOrgId: 'a_b', status: 'active' }));
+    await check('the link for the right pair under that id does open the client', () =>
+      assertSucceeds(getDoc(doc(pUnder, 'vendors/pw-under-vendor'))));
+
+    // The longest path through the heaviest rule: rebuilding a questionnaire
+    // whose snapshot is empty stamps the questions and opens the portal.
+    await admin((fs) => setDoc(doc(fs, 'assessments/pw-empty-snapshot'), {
+      organizationId: ORG, vendorId: 'pw-client-vendor', vendorName: 'Client vendor', status: 'Draft',
+      portalOpen: false, answers: {}, comments: {}, questions: [],
+    }));
+    const rebuild = (fs) => updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), {
+      questions: [{ id: 'q1', question: 'MFA?', required: true }], portalOpen: true,
+    });
+    await check('partner staff CAN rebuild an empty questionnaire snapshot like a member', () => assertSucceeds(rebuild(pStaff)));
+    await admin((fs) => updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), { questions: [], portalOpen: false }));
+    await check('the client member CAN still rebuild an empty questionnaire snapshot', () => assertSucceeds(rebuild(clientMember)));
+
     await setSwitch(null);
     await check('switch removed again: partner staff CANNOT read the client vendor', () => assertFails(readVendor(pStaff)));
   }
