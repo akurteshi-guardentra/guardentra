@@ -18,6 +18,8 @@ export { DEFAULT_SEAT_CAP };
 interface NewProfileFields {
   email: string | null;
   displayName: string;
+  /** Company name typed at sign-up. Used only as the name of a newly created workspace. */
+  companyName?: string;
   /** Firebase Auth emailVerified. An invite only lets a verified address join (rules: hasVerifiedEmail). */
   emailVerified?: boolean;
 }
@@ -77,7 +79,16 @@ export function resolveBootstrapJoinRole(inviteRole: unknown): BootstrapJoinRole
 const inflightBootstraps = new Map<string, Promise<void>>();
 const inflightSeatClaims = new Map<string, Promise<void>>();
 const finishedSeatClaims = new Set<string>();
-let pendingSignupProfile: { email: string; displayName: string } | null = null;
+let pendingSignupProfile: { email: string; displayName: string; companyName?: string } | null = null;
+
+/** Longest company name kept from the sign-up form. */
+export const COMPANY_NAME_MAX = 120;
+
+/** Trim, collapse inner whitespace and cap the length of a typed company name. */
+export function cleanCompanyName(raw: string | null | undefined): string {
+  // Array.from keeps a character made of two code units (an emoji) whole at the cut.
+  return Array.from(String(raw || '').replace(/\s+/g, ' ').trim()).slice(0, COMPANY_NAME_MAX).join('').trim();
+}
 
 function normalizeEmail(email: string | null | undefined): string {
   return (email || '').trim().toLowerCase();
@@ -94,10 +105,12 @@ function normalizeEmail(email: string | null | undefined): string {
  * Call this before createUserWithEmailAndPassword so whichever caller runs the
  * bootstrap uses the name the person actually typed.
  */
-export function rememberSignupProfile(email: string, displayName: string): void {
+export function rememberSignupProfile(email: string, displayName: string, companyName?: string): void {
   const normalized = normalizeEmail(email);
   const name = displayName.trim();
-  pendingSignupProfile = normalized && name ? { email: normalized, displayName: name } : null;
+  const company = cleanCompanyName(companyName);
+  pendingSignupProfile =
+    normalized && name ? { email: normalized, displayName: name, ...(company ? { companyName: company } : {}) } : null;
 }
 
 export function clearSignupProfile(): void {
@@ -107,7 +120,11 @@ export function clearSignupProfile(): void {
 function resolveProfileFields(fields: NewProfileFields): NewProfileFields {
   const pending = pendingSignupProfile;
   if (pending && pending.email === normalizeEmail(fields.email)) {
-    return { email: fields.email, displayName: pending.displayName };
+    return {
+      email: fields.email,
+      displayName: pending.displayName,
+      companyName: pending.companyName || fields.companyName,
+    };
   }
   return fields;
 }
@@ -258,7 +275,9 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
     const orgRef = doc(collection(db, 'organizations'));
     const starter = PLANS[DEFAULT_PLAN_ID];
     batch.set(orgRef, {
-      name: `${fields.displayName || 'User'}'s Organization`,
+      // The name the vendor sees on the questionnaire, the emails and the report.
+      // The placeholder is only for sign-ups that never asked (Google sign-in).
+      name: cleanCompanyName(fields.companyName) || `${fields.displayName || 'User'}'s Organization`,
       createdAt: new Date().toISOString(),
       autoCreated: true,
       // Fixed today; immutable in rules. A second regional deployment must take this from

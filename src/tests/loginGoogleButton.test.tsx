@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   whenReady: vi.fn(),
   warm: vi.fn(() => () => {}),
   signIn: vi.fn(),
+  signUp: vi.fn(),
 }));
 
 vi.mock('../lib/AuthContext', () => ({ useAuth: () => h.auth }));
@@ -20,7 +21,7 @@ vi.mock('../lib/googleSignInWarmup', () => ({
 vi.mock('../lib/firebase-utils', () => ({
   signInWithGoogle: h.signIn,
   signInWithEmail: vi.fn(),
-  signUpWithEmail: vi.fn(),
+  signUpWithEmail: h.signUp,
   resetPassword: vi.fn(),
 }));
 
@@ -41,6 +42,7 @@ beforeEach(() => {
   h.whenReady.mockReset().mockImplementation(() => new Promise<void>((resolve) => (h.settle = resolve)));
   h.warm.mockClear();
   h.signIn.mockReset();
+  h.signUp.mockReset().mockResolvedValue(undefined);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -132,5 +134,32 @@ describe('sign-up link from the public pages', () => {
     renderLogin();
     expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Full Name')).toBeNull();
+  });
+
+  it('asks for the company name at sign-up and passes it on', async () => {
+    h.ready = true;
+    h.whenReady.mockResolvedValue(undefined);
+    render(
+      <MemoryRouter initialEntries={['/login?signup=1']}>
+        <Login />
+      </MemoryRouter>,
+    );
+    const company = screen.getByLabelText('Company name');
+    expect(company).toBeRequired();
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Dana Smith' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dana@example.test' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'synthetic-pass' } });
+
+    // Spaces only: stopped before any account is created.
+    fireEvent.change(company, { target: { value: '   ' } });
+    fireEvent.submit(company.closest('form')!);
+    expect(await screen.findByText('Company name is required for registration')).toBeInTheDocument();
+    expect(h.signUp).not.toHaveBeenCalled();
+
+    fireEvent.change(company, { target: { value: ' Northwind Health ' } });
+    fireEvent.submit(company.closest('form')!);
+    await waitFor(() =>
+      expect(h.signUp).toHaveBeenCalledWith('dana@example.test', 'synthetic-pass', 'Dana Smith', 'Northwind Health'),
+    );
   });
 });

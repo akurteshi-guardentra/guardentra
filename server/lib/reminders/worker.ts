@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import { safeMailLabel } from '../mailText.ts';
 import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
@@ -8,6 +9,7 @@ import {
   portalLinkMailDecision,
   storedPortalLinkKey,
   storedPortalLinkRecipient,
+  storedPortalLinkVersion,
 } from '../portalLink.ts';
 import {
   DAY_MS,
@@ -48,8 +50,17 @@ export function productionLike(): boolean {
   return env === 'production' || env === 'prod' || env === 'staging';
 }
 
-export function assessmentReminderQueueId(assessmentId: string, kind: string): string {
-  return `assessment-reminder_${assessmentId}_${kind}`;
+/**
+ * Suffix for a queue id after an administrator re-addressed the link, the
+ * same form the manual send uses. Without it, a queue entry written for the
+ * old address would count as "already sent" for the new one.
+ */
+export function linkVersionSuffix(version: number): string {
+  return Number.isInteger(version) && version > 0 ? `_v${version}` : '';
+}
+
+export function assessmentReminderQueueId(assessmentId: string, kind: string, linkVersion = 0): string {
+  return `assessment-reminder_${assessmentId}_${kind}${linkVersionSuffix(linkVersion)}`;
 }
 
 export function isAlreadyExistsError(err: unknown): boolean {
@@ -128,6 +139,7 @@ type AssessmentData = {
   completedAt?: unknown;
   correctionReopenedAt?: unknown;
   portalLinkProtected?: unknown;
+  vendorMailHeld?: unknown;
   sentAt?: unknown;
   vendorId?: unknown;
   vendorName?: unknown;
@@ -231,6 +243,16 @@ export async function resolveVendorMailTarget(
   return recipient ? { recipient, vendor: vendorData } : null;
 }
 
+export type VendorMailHoldReason =
+  | 'link_record_missing'
+  | 'link_other_organization'
+  | 'link_no_key'
+  | 'contact_changed';
+
+export type VendorPortalLink =
+  | { ok: true; url: string; version: number }
+  | { ok: false; reason: VendorMailHoldReason };
+
 /**
  * The questionnaire link an automatic email may carry to `recipient`, or null
  * when no link may be sent. Read at send time, never cached: an administrator
@@ -254,21 +276,46 @@ export async function resolveVendorPortalUrl(
     recipient: string;
     assessmentProtected: boolean;
   },
-): Promise<string | null> {
+): Promise<VendorPortalLink> {
   const linkSnap = await db.collection(PORTAL_LINK_COLLECTION).doc(input.assessmentId).get();
   if (!linkSnap.exists) {
-    return input.assessmentProtected ? null : buildPortalUrl(input.baseUrl, input.assessmentId, null);
+    return input.assessmentProtected
+      ? { ok: false, reason: 'link_record_missing' }
+      : { ok: true, url: buildPortalUrl(input.baseUrl, input.assessmentId, null), version: 0 };
   }
   const record = linkSnap.data() || {};
-  if (record.organizationId !== input.organizationId) return null;
+  if (record.organizationId !== input.organizationId) return { ok: false, reason: 'link_other_organization' };
   const key = storedPortalLinkKey(record);
-  if (!key) return null;
+  if (!key) return { ok: false, reason: 'link_no_key' };
   const decision = portalLinkMailDecision({
     storedRecipient: storedPortalLinkRecipient(record),
     currentRecipient: input.recipient,
     senderIsAdmin: false,
   });
-  return decision === 'send' ? buildPortalUrl(input.baseUrl, input.assessmentId, key) : null;
+  if (decision !== 'send') return { ok: false, reason: 'contact_changed' };
+  return {
+    ok: true,
+    url: buildPortalUrl(input.baseUrl, input.assessmentId, key),
+    version: storedPortalLinkVersion(record),
+  };
+}
+
+/**
+ * Records why an automatic vendor email is being held back, once per reason:
+ * one log line (assessment id and reason code, never an address) and the
+ * reason on the assessment, so a later screen can tell the customer that
+ * emails to this vendor are paused. Written only when the reason changes, so
+ * a paused assessment costs no write and no log line on later passes.
+ */
+export async function noteVendorMailHeld(
+  tag: string,
+  docSnap: { id: string; ref: { update: (data: Record<string, unknown>) => Promise<unknown> } },
+  current: unknown,
+  reason: VendorMailHoldReason,
+): Promise<void> {
+  if (current === reason) return;
+  console.warn(`[${tag}] assessment ${docSnap.id}: vendor email held (${reason})`);
+  await docSnap.ref.update({ vendorMailHeld: reason });
 }
 
 type AssessmentSnap = {
@@ -279,7 +326,11 @@ type AssessmentSnap = {
 
 async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl: string): Promise<boolean> {
   const data = (docSnap.data() || {}) as AssessmentData;
-  if (!awaitingVendor(data) || data.reminderScheduleId === 'none') return false;
+  if (!awaitingVendor(data) || data.reminderScheduleId === 'none') {
+    // Nothing is due to this vendor any more, so a noted hold would be stale.
+    if (data.vendorMailHeld) await docSnap.ref.update({ vendorMailHeld: FieldValue.delete() });
+    return false;
+  }
   if (typeof data.dueAt !== 'string') return false;
   const dueMs = Date.parse(data.dueAt);
   if (!Number.isFinite(dueMs)) return false;
@@ -295,14 +346,18 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   if (!target) return false;
   const { recipient, vendor } = target;
 
-  const portalUrl = await resolveVendorPortalUrl(db, {
+  const link = await resolveVendorPortalUrl(db, {
     baseUrl,
     assessmentId: docSnap.id,
     organizationId,
     recipient,
     assessmentProtected: data.portalLinkProtected === true,
   });
-  if (!portalUrl) return false;
+  if (!link.ok) {
+    await noteVendorMailHeld('reminder-worker', docSnap, data.vendorMailHeld, link.reason);
+    return false;
+  }
+  const portalUrl = link.url;
 
   let organizationName = cleanLabel(data.requesterOrgName, '');
   if (!organizationName) {
@@ -322,7 +377,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const input = { to: recipient, subject: mail.subject, text: mail.text };
   if (validateMailInput(input)) return false;
 
-  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind));
+  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version));
   let created = false;
   try {
     // Same builder (and therefore the same `source`) as /api/notify/mail: the
@@ -350,6 +405,9 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   await docSnap.ref.update({
     lastReminderKind: planned.kind,
     lastReminderAt: new Date(nowMs).toISOString(),
+    // Always cleared, not only when this pass read a hold: the other worker
+    // may have noted one since the document was read.
+    vendorMailHeld: FieldValue.delete(),
   });
   return created;
 }

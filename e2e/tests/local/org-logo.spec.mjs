@@ -74,6 +74,7 @@ test('B1 an admin uploads a logo in Settings and it shows in the app header', as
   await page.goto('/login');
   await page.getByRole('button', { name: 'Create one' }).click();
   await page.getByPlaceholder('Full Name').fill('Synthetic Brand Admin');
+  await page.getByLabel('Company name').fill('Synthetic Company');
   await page.getByPlaceholder('Email Address').fill(email);
   await page.getByPlaceholder('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create Account' }).click();
