@@ -10,6 +10,8 @@ export type AuditEventType =
   | 'assessment.created'
   | 'assessment.sent'
   | 'assessment.link_recipient_changed'
+  | 'member.role_changed'
+  | 'member.removed'
   | 'answer.saved'
   | 'evidence.uploaded'
   | 'answer.proposed'

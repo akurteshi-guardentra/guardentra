@@ -44,6 +44,8 @@ const EVENT_OBJECT_TYPE = new Map<string, 'vendor' | 'assessment' | 'organizatio
   ['exception.reviewed', 'assessment'],
   ['decision.finalized', 'assessment'],
   ['report.exported', 'assessment'],
+  ['member.role_changed', 'organization'],
+  ['member.removed', 'organization'],
   ['audit.chain_verified', 'organization'],
   ['audit.chain_verification_failed', 'organization'],
 ]);
