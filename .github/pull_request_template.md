@@ -16,6 +16,20 @@
 
 Missing or inconsistent fields fail the completion-evidence gate. Commit, push, PR, merge, and deployment are separate states.
 
+## QA path (mandatory, every change)
+
+See [docs/release/PER_CHANGE_QA.md](../docs/release/PER_CHANGE_QA.md). Use `PASS`, `FAIL`, `SKIPPED (not affected)` with the reason, or `BLOCKED/NOT RUN` with what it waits on. Stages 3-7 name the environment and commit.
+
+| # | Stage | Result | Link |
+|---|---|---|---|
+| 1 | CI (`verify`, `dispatcher`) | | |
+| 2 | Flaky check (`flaky-check`) | | |
+| 3 | Staging rollout (`promote-staging`, `/api/health` sourceSha) | | |
+| 4 | Staging smoke S1-S12 | | |
+| 5 | Signed-in regression R1-R5 | | |
+| 6 | E2E journey (#124, manual dispatch) | | |
+| 7 | Prod post-release smoke (after owner-approved prod rollout) | | |
+
 ## Impact and review
 
 - Security/privacy/data/migration impact:
