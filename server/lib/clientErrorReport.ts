@@ -1,11 +1,15 @@
 /**
  * Browser error reports (strategy review bet 8: know when the product breaks
  * for a user). No third-party service and no new spend: a report becomes one
- * structured log line on stdout, which the hosting platform already collects.
+ * structured log line, which the hosting platform already collects.
  *
- * Privacy rules, enforced here and not in the browser (the browser is not
- * trusted): no user id, no email address, no IP address, no query strings, no
- * id-like path segments (vendor ids, portal links), and hard length caps.
+ * Privacy, enforced here and not in the browser (the browser is not trusted):
+ * the line carries no user id, organization id or IP address field, and the
+ * free text (message, stack) goes through best-effort removal of email
+ * addresses, ids, keys, tokens, long numbers, IP addresses and query strings.
+ * Best effort means exactly that: an error message is free text and can still
+ * hold a name or other words this code cannot recognise. The page path is
+ * reduced to known route words; everything else becomes ":id".
  */
 
 export const CLIENT_ERROR_MAX_BODY_BYTES = 8 * 1024;
@@ -13,6 +17,8 @@ const MAX_MESSAGE = 300;
 const MAX_STACK = 4000;
 const MAX_PATH = 200;
 const MAX_UA = 200;
+/** Nothing longer than this is even looked at (the route caps the body at 8 KB). */
+const MAX_INPUT = 16 * 1024;
 
 export type ClientErrorKind = 'error' | 'unhandledrejection' | 'react';
 const KINDS: readonly ClientErrorKind[] = ['error', 'unhandledrejection', 'react'];
@@ -32,36 +38,74 @@ export interface ClientErrorLogEntry {
   };
 }
 
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-/** JWTs, portal tokens, API keys, document ids: any long unbroken token. */
-const LONG_TOKEN_RE = /[A-Za-z0-9_\-]{24,}/g;
-const QUERY_OR_HASH_RE = /[?#][^\s)'"]*/g;
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+const QUERY_OR_HASH_RE = /[?#][^\s)'"]*/g;
+/** Anything@anything, any script. Greedy on purpose: over-removal is fine. */
+const EMAIL_RE = /[^\s@<>()"',;:]+@[^\s@<>()"',;:]+/g;
+const UUID_RE = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
+const IPV4_RE = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
+/** The segment after a collection or id-carrying route word is an id. */
+const ID_AFTER_WORD_RE =
+  /\b(organizations|vendors|vendor_assessments|vendor_invites|assessments|portal|users|org_invites|org_memberships|partner_links|evidence|documents)\/(?!:id\b)[^\s/?#)'"]+/gi;
+/** Letters and digits only: "-", "_" and "." split tokens, so file names keep their words. */
+const ALNUM_RUN_RE = /[A-Za-z0-9]+/g;
 
-/** Removes personal data and secrets-shaped text, then caps the length. */
-export function scrubClientText(value: unknown, max: number): string {
-  if (typeof value !== 'string') return '';
-  return value
-    .slice(0, max * 2)
-    .replace(CONTROL_RE, ' ')
-    .replace(QUERY_OR_HASH_RE, '')
-    .replace(EMAIL_RE, '[email]')
-    .replace(LONG_TOKEN_RE, '[redacted]')
-    .slice(0, max)
-    .trim();
+function redactRun(run: string): string {
+  const hasLetter = /[A-Za-z]/.test(run);
+  const hasDigit = /[0-9]/.test(run);
+  // Ids, keys and token pieces mix letters and digits (a 20-character document
+  // id, a JWT segment). Build hashes in file names are 8 characters and stay.
+  if (hasLetter && hasDigit && run.length >= 12) return '[redacted]';
+  // Phone numbers, account numbers. Line and column numbers are shorter.
+  if (!hasLetter && run.length >= 7) return '[number]';
+  // Very long unbroken text is never a word.
+  if (run.length >= 40) return '[redacted]';
+  return run;
+}
+
+/** Cuts to max and drops a word that the cut split in half. */
+function cutClean(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  if (/\s/.test(text[max])) return cut;
+  const lastSpace = cut.search(/\s\S*$/);
+  return lastSpace > 0 ? cut.slice(0, lastSpace) : '';
 }
 
 /**
- * Keeps the route shape and drops anything id-like:
- * /vendors/Ab12Cd34Ef56 -> /vendors/:id, /portal/<token> -> /portal/:id.
+ * Best-effort removal of personal data and secret-shaped text. Everything is
+ * removed BEFORE the length cut, so a cut can never expose half a token.
  */
+export function scrubClientText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return '';
+  const scrubbed = cutClean(value, MAX_INPUT)
+    .replace(CONTROL_RE, ' ')
+    .replace(/%40/gi, '@')
+    .replace(QUERY_OR_HASH_RE, '')
+    .replace(EMAIL_RE, '[email]')
+    .replace(UUID_RE, '[redacted]')
+    .replace(IPV4_RE, '[ip]')
+    .replace(ID_AFTER_WORD_RE, (_m, word: string) => `${word}/:id`)
+    .replace(ALNUM_RUN_RE, redactRun);
+  return cutClean(scrubbed, max).trim();
+}
+
+/** Every static route word in the app. Anything else in a path is treated as an id. */
+const ROUTE_WORDS = new Set([
+  'ai-assistant', 'assessments', 'new', 'triage', 'audit-readiness', 'calendar', 'compliance',
+  'connectors', 'contract-negotiator', 'dashboard', 'devices', 'docs', 'executive-reports',
+  'gmail-audit', 'gov-intel', 'health', 'incidents', 'login', 'onboarding', 'policies',
+  'draftsman', 'portal', 'pricing', 'risks', 'settings', 'trust-intelligence', 'trust-vault',
+  'vendors', 'impact', 'legacy', 'status',
+]);
+
+/** /vendors/Ab12 -> /vendors/:id, /vendors/acme-corp -> /vendors/:id, /portal/<token> -> /portal/:id. */
 export function scrubClientPath(value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/')) return '';
-  const pathOnly = value.split(/[?#]/)[0].slice(0, MAX_PATH * 2);
-  const segments = pathOnly.split('/').map((segment, index) => {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '';
+  const pathOnly = cutClean(value.split(/[?#]/)[0], MAX_PATH * 2);
+  const segments = pathOnly.split('/').slice(0, 12).map((segment, index) => {
     if (index === 0 || segment === '') return segment;
-    // Route words are short lowercase words with dashes. Everything else is an id.
-    return /^[a-z][a-z-]{0,30}$/.test(segment) ? segment : ':id';
+    return ROUTE_WORDS.has(segment) ? segment : ':id';
   });
   return segments.join('/').slice(0, MAX_PATH);
 }
@@ -95,7 +139,11 @@ export function buildClientErrorLogEntry(
       kind,
       summary,
       page: scrubClientPath(input.page),
-      userAgent: scrubClientText(ctx.userAgent, MAX_UA),
+      // Browser names and versions only need dots and digits; a user agent is
+      // not scrubbed like free text, it is cut and stripped of control characters.
+      userAgent: typeof ctx.userAgent === 'string'
+        ? ctx.userAgent.replace(CONTROL_RE, ' ').replace(EMAIL_RE, '[email]').slice(0, MAX_UA)
+        : '',
     },
   };
 }

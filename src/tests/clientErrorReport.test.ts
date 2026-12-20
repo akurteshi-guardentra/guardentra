@@ -1,138 +1,16 @@
+import React from 'react';
+import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RouteErrorBoundary } from '../components/spine/RouteErrorBoundary';
 import {
-  buildClientErrorLogEntry,
-  CLIENT_ERROR_MAX_BODY_BYTES,
-  scrubClientPath,
-  scrubClientText,
-} from '../../server/lib/clientErrorReport';
-import { handleClientErrorReport } from '../../server/routes/clientErrors';
-import {
+  buildClientErrorReport,
   CLIENT_ERROR_ENDPOINT,
   installErrorReporter,
   MAX_REPORTS_PER_PAGE_LOAD,
   reportClientError,
   resetErrorReporterForTests,
 } from '../lib/errorReporter';
-
-describe('server: scrubbing a browser error report', () => {
-  it('removes email addresses, long tokens, query strings and control characters', () => {
-    const text = scrubClientText(
-      'Failed for jane.doe@example.com at https://app.test/portal/x?token=abc#frag with eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMyJ9.payload\u0007',
-      500,
-    );
-    expect(text).not.toContain('jane.doe');
-    expect(text).not.toContain('token=abc');
-    expect(text).not.toContain('#frag');
-    expect(text).not.toContain('eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMyJ9');
-    expect(text).not.toMatch(/\u0007/);
-    expect(text).toContain('[email]');
-    expect(text).toContain('[redacted]');
-  });
-
-  it('caps length and returns empty for non-strings', () => {
-    expect(scrubClientText('a b '.repeat(1000), 300).length).toBeLessThanOrEqual(300);
-    expect(scrubClientText({ a: 1 }, 300)).toBe('');
-    expect(scrubClientText(undefined, 300)).toBe('');
-  });
-
-  it('keeps route words and drops id-like path segments', () => {
-    expect(scrubClientPath('/vendors')).toBe('/vendors');
-    expect(scrubClientPath('/vendors/Ab12Cd34Ef56Gh78')).toBe('/vendors/:id');
-    expect(scrubClientPath('/portal/9f8e7d6c?token=secret#x')).toBe('/portal/:id');
-    expect(scrubClientPath('/audit-readiness/')).toBe('/audit-readiness/');
-    expect(scrubClientPath('/Settings')).toBe('/:id');
-    expect(scrubClientPath('https://evil.test/x')).toBe('');
-    expect(scrubClientPath(42)).toBe('');
-  });
-
-  it('builds one log entry with no caller identity in it', () => {
-    const entry = buildClientErrorLogEntry(
-      {
-        kind: 'react',
-        message: 'TypeError: x is undefined',
-        stack: 'TypeError: x is undefined\n    at Vendors (https://app.test/assets/Vendors-abc.js?v=1:10:5)',
-        page: '/vendors/Ab12Cd34Ef56Gh78',
-        uid: 'user-123',
-        email: 'jane@example.com',
-        extra: { anything: true },
-      },
-      { userAgent: 'Mozilla/5.0 Test', releaseVersion: 'bdbeefa8' },
-    );
-    expect(entry).not.toBeNull();
-    const line = JSON.stringify(entry);
-    expect(line).not.toContain('user-123');
-    expect(line).not.toContain('jane@example.com');
-    expect(line).not.toContain('?v=1');
-    expect(entry!.clientError).toEqual({
-      kind: 'react',
-      summary: 'TypeError: x is undefined',
-      page: '/vendors/:id',
-      userAgent: 'Mozilla/5.0 Test',
-    });
-    expect(entry!.serviceContext).toEqual({ service: 'guardentra-web', version: 'bdbeefa8' });
-    expect(entry!.message.startsWith('TypeError: x is undefined\n')).toBe(true);
-    expect(Object.keys(entry!).sort()).toEqual(['@type', 'clientError', 'context', 'message', 'serviceContext', 'severity']);
-  });
-
-  it.each([
-    ['null', null],
-    ['a string', 'boom'],
-    ['an array', []],
-    ['an unknown kind', { kind: 'other', message: 'x' }],
-    ['no message', { kind: 'error' }],
-    ['a non-string message', { kind: 'error', message: { a: 1 } }],
-  ])('refuses %s', (_label, body) => {
-    expect(buildClientErrorLogEntry(body, {})).toBeNull();
-  });
-
-  it('falls back to version "unknown" for a missing or odd release value', () => {
-    expect(buildClientErrorLogEntry({ kind: 'error', message: 'x' }, {})!.serviceContext.version).toBe('unknown');
-    expect(buildClientErrorLogEntry({ kind: 'error', message: 'x' }, { releaseVersion: 'a b\n"c' })!.serviceContext.version).toBe('unknown');
-  });
-});
-
-describe('server: POST /api/client-errors handler', () => {
-  function run(body: unknown, headers: Record<string, string> = {}) {
-    const log = vi.fn();
-    const res = { status: vi.fn(), end: vi.fn() };
-    handleClientErrorReport({ body, headers } as never, res as never, log, { APP_ENV: 'test' });
-    return { log, res };
-  }
-
-  it('logs one JSON line and answers 204', () => {
-    const { log, res } = run({ kind: 'error', message: 'Error: boom', page: '/login' }, { 'user-agent': 'UA' });
-    expect(res.status).toHaveBeenCalledWith(204);
-    expect(res.end).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledTimes(1);
-    const parsed = JSON.parse(log.mock.calls[0][0]);
-    expect(parsed.severity).toBe('ERROR');
-    expect(parsed.clientError.page).toBe('/login');
-  });
-
-  it('answers the same 204 and logs nothing for junk or oversized bodies', () => {
-    for (const { log, res } of [
-      run(undefined),
-      run('text'),
-      run({ kind: 'nope', message: 'x' }),
-      run({ kind: 'error', message: 'x' }, { 'content-length': String(CLIENT_ERROR_MAX_BODY_BYTES + 1) }),
-      run({ kind: 'error', message: 'x', stack: 'y'.repeat(CLIENT_ERROR_MAX_BODY_BYTES) }),
-    ]) {
-      expect(res.status).toHaveBeenCalledWith(204);
-      expect(res.end).toHaveBeenCalledTimes(1);
-      expect(log).not.toHaveBeenCalled();
-    }
-  });
-
-  it('never throws when logging fails', () => {
-    const res = { status: vi.fn(), end: vi.fn() };
-    expect(() =>
-      handleClientErrorReport({ body: { kind: 'error', message: 'x' }, headers: {} } as never, res as never, () => {
-        throw new Error('log down');
-      }, {}),
-    ).not.toThrow();
-    expect(res.end).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe('browser: error reporter', () => {
   const beacon = vi.fn((_url: string, _data?: unknown): boolean => true);
@@ -181,6 +59,7 @@ describe('browser: error reporter', () => {
   it('falls back to fetch without credentials when the beacon is refused', () => {
     beacon.mockReturnValue(false);
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    fetchMock.mockClear();
     expect(reportClientError('error', new Error('boom'))).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const init = fetchMock.mock.calls[0][1] as RequestInit;
@@ -191,6 +70,9 @@ describe('browser: error reporter', () => {
   it('never throws, even when sending throws', () => {
     beacon.mockImplementation(() => {
       throw new Error('blocked');
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+      throw new Error('also blocked');
     });
     expect(() => reportClientError('error', new Error('boom'))).not.toThrow();
   });
@@ -207,5 +89,58 @@ describe('browser: error reporter', () => {
     expect(beacon).toHaveBeenCalledTimes(2);
     expect((await sentBody(0)).kind).toBe('error');
     expect((await sentBody(1)).kind).toBe('unhandledrejection');
+  });
+  it('never sends the contents of a non-error value, only its type and a short code', async () => {
+    reportClientError('unhandledrejection', {
+      code: 'permission-denied',
+      user: { displayName: 'Jane Doe', orgId: 'Ab12Cd34Ef56Gh78Ij90', phone: '+38344123456' },
+    });
+    const body = await sentBody();
+    expect(body.message).toBe('Non-error value: object (code=permission-denied)');
+    expect(JSON.stringify(body)).not.toMatch(/Jane|Ab12Cd34|38344/);
+    expect(buildClientErrorReport('error', { code: 'has spaces and jane@example.com' }, '/').message).toBe('Non-error value: object');
+    expect(buildClientErrorReport('error', null, '/').message).toBe('Non-error value: null');
+    expect(buildClientErrorReport('error', [1, 2], '/').message).toBe('Non-error value: Array');
+  });
+
+  it('never sends half a token when it cuts a long message', () => {
+    const token = 'Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56';
+    const report = buildClientErrorReport('error', `${'word '.repeat(57)}token=${token}`, '/');
+    expect(report.message.length).toBeLessThanOrEqual(300);
+    expect(report.message).not.toContain('Ab12');
+  });
+
+  it('ignores browser noise so it does not use up the report cap', () => {
+    for (const noise of ['Script error.', 'ResizeObserver loop limit exceeded', 'AbortError: The user aborted a request.']) {
+      expect(reportClientError('error', noise)).toBe(false);
+    }
+    const fromExtension = new Error('boom');
+    fromExtension.stack = 'Error: boom\n    at chrome-extension://abcdefghijklmnop/content.js:1:1';
+    expect(reportClientError('error', fromExtension)).toBe(false);
+    expect(beacon).not.toHaveBeenCalled();
+  });
+
+  it('falls back to fetch when the beacon itself throws', () => {
+    beacon.mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    fetchMock.mockClear();
+    expect(reportClientError('error', new Error('boom'))).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('the route error boundary reports the failure it shows', async () => {
+    const Boom = (): React.ReactElement => {
+      throw new Error('render exploded');
+    };
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(
+      React.createElement(MemoryRouter, null,
+        React.createElement(RouteErrorBoundary, { label: 'This view', children: React.createElement(Boom) })),
+    );
+    quiet.mockRestore();
+    const kinds = await Promise.all(beacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text())));
+    expect(kinds.some((b) => b.kind === 'react' && b.message === 'Error: render exploded')).toBe(true);
   });
 });

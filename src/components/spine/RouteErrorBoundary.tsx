@@ -31,7 +31,7 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
 
   componentDidCatch(error: Error) {
-    // Tell the server a page broke (stale-chunk reloads are filtered out there).
+    // Tell the server a page broke. reportClientError itself skips stale-file errors.
     reportClientError('react', error);
     // One guarded automatic reload; after that the manual Reload button below.
     // While that reload is in flight, render nothing instead of flashing the card.
