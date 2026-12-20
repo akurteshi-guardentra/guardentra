@@ -1,4 +1,10 @@
-import { deflateSync, inflateSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { deflate, inflate } from 'node:zlib';
+
+// Both run on the worker pool, not the event loop: compression time depends on
+// the picture (up to a few hundred milliseconds for 512 x 512 low-entropy noise).
+const inflateAsync = promisify(inflate);
+const deflateAsync = promisify(deflate);
 
 /**
  * Turns an uploaded logo into a clean PNG (#359).
@@ -14,7 +20,8 @@ import { deflateSync, inflateSync } from 'node:zlib';
  * writes a new file from those rows: its own header, its own compression, no
  * other chunk. Metadata, text, colour profiles and trailing data cannot survive.
  * That is why a logo does not wait for the malware scanner the way evidence
- * files do. Every size is checked before memory is allocated for it.
+ * files do. Every size is checked before memory is allocated for it, and the
+ * decompression and compression run off the event loop.
  */
 
 export const LOGO_MAX_DIMENSION = 512;
@@ -70,7 +77,7 @@ export type ReencodedLogo = { png: Buffer; width: number; height: number };
  * Checks that `bytes` is a PNG of the accepted shape and returns a new PNG built
  * from its pixel rows. Throws OrgLogoImageError for anything else.
  */
-export function reencodeLogo(bytes: Buffer): ReencodedLogo {
+export async function reencodeLogo(bytes: Buffer): Promise<ReencodedLogo> {
   if (!isPng(bytes)) {
     throw new OrgLogoImageError('unsupported_type', 'Upload a PNG or JPG image.');
   }
@@ -139,7 +146,7 @@ export function reencodeLogo(bytes: Buffer): ReencodedLogo {
   let rows: Buffer;
   try {
     // Never produces more than the image needs: a larger stream is an error.
-    rows = inflateSync(Buffer.concat(data), { maxOutputLength: expected });
+    rows = await inflateAsync(Buffer.concat(data), { maxOutputLength: expected });
   } catch {
     throw invalid();
   }
@@ -156,7 +163,8 @@ export function reencodeLogo(bytes: Buffer): ReencodedLogo {
   const png = Buffer.concat([
     PNG_SIGNATURE,
     chunk('IHDR', header),
-    chunk('IDAT', deflateSync(rows, { level: 9 })),
+    // Default level: level 9 is many times slower on some pictures for little gain.
+    chunk('IDAT', await deflateAsync(rows)),
     chunk('IEND', Buffer.alloc(0)),
   ]);
   return { png, width, height };

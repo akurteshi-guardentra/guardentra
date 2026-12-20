@@ -11,9 +11,9 @@ import {
   solidRows,
 } from './orgLogoPngFixture';
 
-function codeOf(fn: () => unknown): string {
+async function codeOf(fn: () => Promise<unknown>): Promise<string> {
   try {
-    fn();
+    await fn();
   } catch (err) {
     expect(err).toBeInstanceOf(OrgLogoImageError);
     return (err as OrgLogoImageError).code;
@@ -22,11 +22,11 @@ function codeOf(fn: () => unknown): string {
 }
 
 /** Runs `fn` and returns how long it blocked and how much memory the process gained. */
-function cost(fn: () => unknown): { ms: number; mb: number } {
+async function cost(fn: () => Promise<unknown>): Promise<{ ms: number; mb: number }> {
   const before = process.memoryUsage().rss;
   const started = performance.now();
   try {
-    fn();
+    await fn();
   } catch {
     /* the outcome is asserted by the caller */
   }
@@ -40,25 +40,25 @@ const idat = (rows: Buffer) => pngChunk('IDAT', deflateSync(rows));
 const MARKER = 'HIDDEN-PAYLOAD-<script>alert(1)</script>';
 
 describe('#359 logo re-encoding: what is accepted', () => {
-  it('writes a new RGBA PNG with the same pixels and only the three needed chunks', () => {
-    const out = reencodeLogo(solidPng(40, 20, [10, 120, 240, 255]));
+  it('writes a new RGBA PNG with the same pixels and only the three needed chunks', async () => {
+    const out = await reencodeLogo(solidPng(40, 20, [10, 120, 240, 255]));
     const parsed = parsePng(out.png);
     expect([out.width, out.height, parsed.colorType]).toEqual([40, 20, 6]);
     expect(parsed.chunkTypes).toEqual(['IHDR', 'IDAT', 'IEND']);
     expect(parsed.rows.equals(solidRows(40, 20, [10, 120, 240, 255]))).toBe(true);
   });
 
-  it('accepts an RGB PNG, which some browsers write for an opaque canvas', () => {
-    const out = reencodeLogo(solidPng(8, 8, [200, 30, 30]));
+  it('accepts an RGB PNG, which some browsers write for an opaque canvas', async () => {
+    const out = await reencodeLogo(solidPng(8, 8, [200, 30, 30]));
     const parsed = parsePng(out.png);
     expect(parsed.colorType).toBe(2);
     expect(parsed.rows.equals(solidRows(8, 8, [200, 30, 30]))).toBe(true);
   });
 
-  it('accepts the largest allowed size and image data split across chunks', () => {
+  it('accepts the largest allowed size and image data split across chunks', async () => {
     const rows = solidRows(LOGO_MAX_DIMENSION, LOGO_MAX_DIMENSION, [1, 2, 3, 255]);
     const packed = deflateSync(rows);
-    const out = reencodeLogo(
+    const out = await reencodeLogo(
       pngFile([
         pngHeader(LOGO_MAX_DIMENSION, LOGO_MAX_DIMENSION),
         pngChunk('IDAT', packed.subarray(0, 10)),
@@ -69,20 +69,20 @@ describe('#359 logo re-encoding: what is accepted', () => {
     expect(parsePng(out.png).rows.equals(rows)).toBe(true);
   });
 
-  it('keeps every valid row filter and refuses an unknown one', () => {
+  it('keeps every valid row filter and refuses an unknown one', async () => {
     const rows = solidRows(4, 5, [9, 9, 9, 255]);
     for (let y = 0; y < 5; y += 1) rows[y * 17] = y; // filters 0..4
-    const ok = reencodeLogo(pngFile([pngHeader(4, 5), idat(rows), pngChunk('IEND')]));
+    const ok = await reencodeLogo(pngFile([pngHeader(4, 5), idat(rows), pngChunk('IEND')]));
     expect(parsePng(ok.png).rows.equals(rows)).toBe(true);
     rows[0] = 5;
-    expect(codeOf(() => reencodeLogo(pngFile([pngHeader(4, 5), idat(rows), pngChunk('IEND')])))).toBe(
+    expect(await codeOf(() => reencodeLogo(pngFile([pngHeader(4, 5), idat(rows), pngChunk('IEND')])))).toBe(
       'invalid_image',
     );
   });
 
-  it('drops everything in the upload that is not pixels', () => {
+  it('drops everything in the upload that is not pixels', async () => {
     const rows = solidRows(16, 16, [1, 2, 3, 255]);
-    const out = reencodeLogo(
+    const { png: out } = await reencodeLogo(
       Buffer.concat([
         pngFile([
           pngHeader(16, 16),
@@ -94,14 +94,14 @@ describe('#359 logo re-encoding: what is accepted', () => {
         ]),
         Buffer.from(MARKER, 'latin1'),
       ]),
-    ).png;
+    );
     expect(out.includes(Buffer.from('HIDDEN-PAYLOAD', 'latin1'))).toBe(false);
     expect(parsePng(out).chunkTypes).toEqual(['IHDR', 'IDAT', 'IEND']);
   });
 });
 
 describe('#359 logo re-encoding: what is refused', () => {
-  it('refuses anything that is not a PNG, including a JPG', () => {
+  it('refuses anything that is not a PNG, including a JPG', async () => {
     for (const bytes of [
       Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
       Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1'),
@@ -110,7 +110,7 @@ describe('#359 logo re-encoding: what is refused', () => {
       Buffer.alloc(0),
       PNG_SIGNATURE.subarray(0, 7),
     ]) {
-      expect(codeOf(() => reencodeLogo(bytes))).toBe('unsupported_type');
+      expect(await codeOf(() => reencodeLogo(bytes))).toBe('unsupported_type');
     }
   });
 
@@ -122,21 +122,21 @@ describe('#359 logo re-encoding: what is refused', () => {
     ['interlaced', { interlace: 1 }],
     ['unknown compression', { compression: 1 }],
     ['unknown filter method', { filter: 1 }],
-  ])('refuses a %s PNG', (_label, options) => {
+  ])('refuses a %s PNG', async (_label, options) => {
     const file = pngFile([pngHeader(8, 8, options), idat(solidRows(8, 8, [0, 0, 0, 255])), pngChunk('IEND')]);
-    expect(codeOf(() => reencodeLogo(file))).toBe('unsupported_type');
+    expect(await codeOf(() => reencodeLogo(file))).toBe('unsupported_type');
   });
 
-  it('refuses a palette chunk or any critical chunk it does not know', () => {
+  it('refuses a palette chunk or any critical chunk it does not know', async () => {
     const rows = idat(solidRows(8, 8, [0, 0, 0, 255]));
     for (const extra of [pngChunk('PLTE', Buffer.alloc(3)), pngChunk('ZZZZ', Buffer.alloc(1))]) {
-      expect(codeOf(() => reencodeLogo(pngFile([pngHeader(8, 8), extra, rows, pngChunk('IEND')])))).toBe(
+      expect(await codeOf(() => reencodeLogo(pngFile([pngHeader(8, 8), extra, rows, pngChunk('IEND')])))).toBe(
         'unsupported_type',
       );
     }
   });
 
-  it('refuses a size over the limit from the header alone, quickly and without memory', () => {
+  it('refuses a size over the limit from the header alone, quickly and without memory', async () => {
     for (const [w, h] of [
       [LOGO_MAX_DIMENSION + 1, 1],
       [1, LOGO_MAX_DIMENSION + 1],
@@ -145,19 +145,19 @@ describe('#359 logo re-encoding: what is refused', () => {
     ]) {
       const file = pngFile([pngHeader(w, h), idat(Buffer.alloc(16)), pngChunk('IEND')]);
       let code = '';
-      const used = cost(() => {
-        code = codeOf(() => reencodeLogo(file));
+      const used = await cost(async () => {
+        code = await codeOf(() => reencodeLogo(file));
       });
       expect(code).toBe('image_too_large');
       expect(used.ms).toBeLessThan(200);
       expect(used.mb).toBeLessThan(50);
     }
-    expect(codeOf(() => reencodeLogo(pngFile([pngHeader(0, 8), idat(Buffer.alloc(1)), pngChunk('IEND')])))).toBe(
+    expect(await codeOf(() => reencodeLogo(pngFile([pngHeader(0, 8), idat(Buffer.alloc(1)), pngChunk('IEND')])))).toBe(
       'invalid_image',
     );
   });
 
-  it('refuses a second header that swaps in a huge size, without allocating for it', () => {
+  it('refuses a second header that swaps in a huge size, without allocating for it', async () => {
     const file = pngFile([
       pngHeader(16, 16),
       pngHeader(20000, 20000),
@@ -165,14 +165,14 @@ describe('#359 logo re-encoding: what is refused', () => {
       pngChunk('IEND'),
     ]);
     let code = '';
-    const used = cost(() => {
-      code = codeOf(() => reencodeLogo(file));
+    const used = await cost(async () => {
+      code = await codeOf(() => reencodeLogo(file));
     });
     expect(code).toBe('invalid_image');
     expect(used.mb).toBeLessThan(50);
   });
 
-  it('refuses image data that is missing, empty or cut short, so no unwritten pixel is ever served', () => {
+  it('refuses image data that is missing, empty or cut short, so no unwritten pixel is ever served', async () => {
     const full = deflateSync(solidRows(512, 1, [7, 7, 7, 255]));
     const files = [
       pngFile([pngHeader(512, 1), pngChunk('IEND')]), // no IDAT
@@ -187,12 +187,12 @@ describe('#359 logo re-encoding: what is refused', () => {
     for (let i = 0; i < 200; i += 1) Buffer.allocUnsafe(4096).fill('Authorization: Bearer SECRET-TOKEN ');
     for (let round = 0; round < 20; round += 1) {
       for (const file of files) {
-        expect(codeOf(() => reencodeLogo(file))).toBe('invalid_image');
+        expect(await codeOf(() => reencodeLogo(file))).toBe('invalid_image');
       }
     }
   });
 
-  it('refuses image data that inflates past the picture, without inflating all of it', () => {
+  it('refuses image data that inflates past the picture, without inflating all of it', async () => {
     const bomb = pngFile([
       pngHeader(16, 16),
       pngChunk('IDAT', deflateSync(Buffer.alloc(512 * 1024 * 1024), { level: 9 })),
@@ -200,20 +200,20 @@ describe('#359 logo re-encoding: what is refused', () => {
     ]);
     expect(bomb.length).toBeLessThan(1024 * 1024);
     let code = '';
-    const used = cost(() => {
-      code = codeOf(() => reencodeLogo(bomb));
+    const used = await cost(async () => {
+      code = await codeOf(() => reencodeLogo(bomb));
     });
     expect(code).toBe('invalid_image');
     expect(used.ms).toBeLessThan(500);
     expect(used.mb).toBeLessThan(50);
     // One byte too many is also refused.
     const over = Buffer.concat([solidRows(4, 4, [0, 0, 0, 255]), Buffer.alloc(1)]);
-    expect(codeOf(() => reencodeLogo(pngFile([pngHeader(4, 4), idat(over), pngChunk('IEND')])))).toBe(
+    expect(await codeOf(() => reencodeLogo(pngFile([pngHeader(4, 4), idat(over), pngChunk('IEND')])))).toBe(
       'invalid_image',
     );
   });
 
-  it('refuses chunks that are out of order, cut short, overlong or never end', () => {
+  it('refuses chunks that are out of order, cut short, overlong or never end', async () => {
     const rows = idat(solidRows(16, 16, [0, 0, 0, 255]));
     const good = pngFile([pngHeader(16, 16), rows, pngChunk('IEND')]);
     const overrun = Buffer.from(good);
@@ -229,11 +229,44 @@ describe('#359 logo re-encoding: what is refused', () => {
       pngFile([pngHeader(16, 16), rows, pngChunk('IEND', Buffer.alloc(8))]),
       PNG_SIGNATURE,
     ]) {
-      expect(codeOf(() => reencodeLogo(file))).toBe('invalid_image');
+      expect(await codeOf(() => reencodeLogo(file))).toBe('invalid_image');
     }
   });
 
-  it('stays fast on a file made of very many tiny chunks', () => {
+  it('does not hold up the server while it compresses a slow-to-compress picture', async () => {
+    // Every byte randomly 0 or 1: the worst case found for the compressor.
+    const rows = Buffer.alloc((1 + 512 * 4) * 512);
+    let state = 0x2545f491;
+    for (let i = 0; i < rows.length; i += 1) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      rows[i] = (state >>> 7) & 1;
+    }
+    for (let y = 0; y < 512; y += 1) rows[y * (1 + 512 * 4)] = 0;
+    const file = pngFile([pngHeader(512, 512), idat(rows), pngChunk('IEND')]);
+
+    // A timer due every 5 ms measures the longest stretch the event loop was held.
+    let longestGap = 0;
+    let last = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      longestGap = Math.max(longestGap, now - last);
+      last = now;
+    }, 5);
+    const started = performance.now();
+    last = started;
+    const out = await reencodeLogo(file);
+    const total = performance.now() - started;
+    clearInterval(timer);
+
+    expect(parsePng(out.png).rows.equals(rows)).toBe(true);
+    // Level 9 on the event loop took about 3.6 s here; the loop must stay free.
+    expect(longestGap).toBeLessThan(150);
+    expect(total).toBeLessThan(1500);
+  });
+
+  it('stays fast on a file made of very many tiny chunks', async () => {
     const packed = deflateSync(solidRows(16, 16, [0, 0, 0, 255]));
     const parts = [pngHeader(16, 16)];
     for (let i = 0; i < 60_000; i += 1) parts.push(pngChunk('tEXt', Buffer.from('k\0v')));
@@ -242,8 +275,8 @@ describe('#359 logo re-encoding: what is refused', () => {
     const file = pngFile(parts);
     expect(file.length).toBeLessThan(1536 * 1024);
     let ok = false;
-    const used = cost(() => {
-      ok = reencodeLogo(file).width === 16;
+    const used = await cost(async () => {
+      ok = (await reencodeLogo(file)).width === 16;
     });
     expect(ok).toBe(true);
     expect(used.ms).toBeLessThan(1000);

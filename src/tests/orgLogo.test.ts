@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ORG_LOGO_MAX_VERSIONS,
+  ORG_LOGO_UPLOADS_PER_MINUTE,
   handleOrgLogoRemove,
   handleOrgLogoServe,
   handleOrgLogoUpload,
@@ -8,89 +9,7 @@ import {
 import { buildPortalAssessmentView } from '../../server/lib/portalAssessmentView';
 import { orgLogoPath, parseOrgLogoPath, safeOrgLogoPath } from '../lib/orgLogo';
 import { parsePng, solidPng } from './orgLogoPngFixture';
-
-function fakeDb(seed: Record<string, Record<string, unknown>>) {
-  const rows = new Map(Object.entries(seed));
-
-  const makeRef = (path: string) => ({
-    id: path.split('/').pop() as string,
-    key: path,
-    ref: undefined as unknown,
-    async get() {
-      const data = rows.get(path);
-      return { exists: Boolean(data), data: () => (data ? { ...data } : undefined) };
-    },
-    async delete() {
-      rows.delete(path);
-    },
-    collection(name: string) {
-      return makeCollection(`${path}/${name}`);
-    },
-  });
-
-  const makeQuery = (path: string, filters: Array<[string, unknown]>) => ({
-    where(field: string, _op: '==', value: unknown) {
-      return makeQuery(path, [...filters, [field, value]]);
-    },
-    limit() {
-      return this;
-    },
-    async get() {
-      const hit = [...rows.entries()].some(
-        ([key, data]) =>
-          key.startsWith(`${path}/`) && filters.every(([field, value]) => data[field] === value),
-      );
-      return { empty: !hit };
-    },
-  });
-
-  const makeCollection = (path: string) => ({
-    doc(id: string) {
-      return makeRef(`${path}/${id}`);
-    },
-    where(field: string, op: '==', value: unknown) {
-      return makeQuery(path, []).where(field, op, value);
-    },
-    orderBy(field: string, direction: 'asc' | 'desc') {
-      return {
-        select() {
-          return this;
-        },
-        async get() {
-          const docs = [...rows.entries()]
-            .filter(([key]) => key.startsWith(`${path}/`) && !key.slice(path.length + 1).includes('/'))
-            .sort(([, a], [, b]) => String(a[field]).localeCompare(String(b[field])))
-            .map(([key]) => ({ id: key.split('/').pop() as string, ref: makeRef(key) }));
-          return { docs: direction === 'desc' ? docs.reverse() : docs };
-        },
-      };
-    },
-  });
-
-  const db: any = {
-    collection: (name: string) => makeCollection(name),
-    async runTransaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
-      const writes: Array<() => void> = [];
-      const tx = {
-        get: (target: any) => target.get(),
-        set(target: any, data: Record<string, unknown>) {
-          writes.push(() => rows.set(target.key, { ...data }));
-        },
-        update(target: any, patch: Record<string, unknown>) {
-          writes.push(() => {
-            const current = rows.get(target.key);
-            if (!current) throw new Error(`missing ${target.key}`);
-            rows.set(target.key, { ...current, ...patch });
-          });
-        },
-      };
-      const result = await fn(tx);
-      writes.forEach((write) => write());
-      return result;
-    },
-  };
-  return { db, rows };
-}
+import { fakeDb } from './orgLogoFakeDb';
 
 function mockRes() {
   const res: any = { statusCode: 200, headers: {} as Record<string, string>, body: undefined };
@@ -134,6 +53,8 @@ const seed = () => ({
 const asUser = (uid: string) => ({
   verifyIdToken: vi.fn(async () => ({ uid } as any)),
   now: () => new Date('2026-12-20T12:00:00.000Z'),
+  // The per-company allowance has its own test; the others must not share its counter.
+  allowUpload: () => true,
 });
 
 describe('#359 logo addresses', () => {
@@ -291,6 +212,30 @@ describe('#359 logo upload', () => {
     expect(JSON.stringify([...rows.entries()])).toBe(before);
   });
 
+  it('limits how many images one company can have re-encoded per minute', async () => {
+    const { db } = fakeDb({
+      ...seed(),
+      'users/admin-3': { organizationId: 'org-limit', role: 'admin' },
+      'organizations/org-limit': { name: 'Limit Co' },
+    });
+    const deps = { db, verifyIdToken: vi.fn(async () => ({ uid: 'admin-3' } as any)) };
+    const statuses: number[] = [];
+    for (let i = 0; i < ORG_LOGO_UPLOADS_PER_MINUTE + 2; i += 1) {
+      const res = mockRes();
+      await handleOrgLogoUpload(upload(pngBytes(8, 8, i)), res, deps);
+      statuses.push(res.statusCode);
+    }
+    expect(statuses.slice(0, ORG_LOGO_UPLOADS_PER_MINUTE).every((code) => code === 200)).toBe(true);
+    expect(statuses.slice(ORG_LOGO_UPLOADS_PER_MINUTE)).toEqual([429, 429]);
+    // Another company is not affected.
+    const other = mockRes();
+    await handleOrgLogoUpload(upload(pngBytes()), other, {
+      db,
+      verifyIdToken: vi.fn(async () => ({ uid: 'admin-2' } as any)),
+    });
+    expect(other.statusCode).toBe(200);
+  });
+
   it('never prunes a version that a sent assessment was created with', async () => {
     const { db, rows } = fakeDb(seed());
     const first = mockRes();
@@ -306,6 +251,7 @@ describe('#359 logo upload', () => {
         db,
         verifyIdToken: vi.fn(async () => ({ uid: 'admin-1' } as any)),
         now: () => new Date(Date.UTC(2026, 11, 20, 12, 0, i)),
+        allowUpload: () => true,
       });
     }
     expect(rows.has(`org_logos/org-1/versions/${kept.version}`)).toBe(true);
@@ -321,6 +267,7 @@ describe('#359 logo upload', () => {
         db,
         verifyIdToken: vi.fn(async () => ({ uid: 'admin-1' } as any)),
         now: () => new Date(Date.UTC(2026, 11, 20, 12, 0, i)),
+        allowUpload: () => true,
       });
       expect(res.statusCode).toBe(200);
     }

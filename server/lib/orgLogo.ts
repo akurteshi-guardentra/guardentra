@@ -34,14 +34,16 @@ function versionsRef(db: Firestore, organizationId: string) {
 }
 
 /** Whether an assessment of this company was created with this logo version. */
-async function logoInUse(db: Firestore, organizationId: string, version: string): Promise<boolean> {
-  const hit = await db
+function logoInUseQuery(db: Firestore, organizationId: string, version: string) {
+  return db
     .collection('assessments')
     .where('organizationId', '==', organizationId)
     .where('requesterLogoUrl', '==', orgLogoPath(organizationId, version))
-    .limit(1)
-    .get();
-  return !hit.empty;
+    .limit(1);
+}
+
+async function logoInUse(db: Firestore, organizationId: string, version: string): Promise<boolean> {
+  return !(await logoInUseQuery(db, organizationId, version).get()).empty;
 }
 
 export class OrgLogoError extends Error {
@@ -59,7 +61,33 @@ export type OrgLogoDeps = {
   db?: Firestore;
   verifyIdToken?: (token: string) => Promise<DecodedIdToken>;
   now?: () => Date;
+  /** Per-company upload allowance; defaults to ORG_LOGO_UPLOADS_PER_MINUTE. */
+  allowUpload?: (organizationId: string) => boolean;
 };
+
+export type OrgLogoAdmin = { db: Firestore; uid: string; organizationId: string };
+
+/** Images one company may have re-encoded per minute, whatever address they come from. */
+export const ORG_LOGO_UPLOADS_PER_MINUTE = 10;
+const recentUploads = new Map<string, number[]>();
+
+function allowUploadNow(organizationId: string): boolean {
+  const now = Date.now();
+  const recent = (recentUploads.get(organizationId) || []).filter((t) => now - t < 60_000);
+  if (recent.length >= ORG_LOGO_UPLOADS_PER_MINUTE) {
+    recentUploads.set(organizationId, recent);
+    return false;
+  }
+  recent.push(now);
+  recentUploads.set(organizationId, recent);
+  // Keep the map from growing with companies that uploaded once.
+  if (recentUploads.size > 5000) {
+    for (const [key, times] of recentUploads) {
+      if (!times.some((t) => now - t < 60_000)) recentUploads.delete(key);
+    }
+  }
+  return true;
+}
 
 function bearer(req: Request): string {
   const value = req.headers.authorization;
@@ -73,10 +101,7 @@ function resolveDb(deps: OrgLogoDeps): Firestore {
 }
 
 /** The caller must be a signed-in admin of a company; returns that company. */
-async function requireOrgAdmin(
-  req: Request,
-  deps: OrgLogoDeps,
-): Promise<{ db: Firestore; uid: string; organizationId: string }> {
+export async function requireOrgAdmin(req: Request, deps: OrgLogoDeps = {}): Promise<OrgLogoAdmin> {
   const token = bearer(req);
   if (!token) throw new OrgLogoError(401, 'authentication_required', 'Authentication required.');
   const verify =
@@ -111,6 +136,27 @@ async function requireOrgAdmin(
   return { db, uid: decoded.uid, organizationId };
 }
 
+/**
+ * Route middleware: checks the caller before the request body is read, so only
+ * a company admin can make the server buffer an upload. The result is kept for
+ * the handler, which otherwise checks for itself.
+ */
+export function orgLogoAuth(deps: OrgLogoDeps = {}) {
+  return async (req: Request, res: Response, next: (err?: unknown) => void): Promise<void> => {
+    try {
+      res.locals.orgLogoAdmin = await requireOrgAdmin(req, deps);
+      next();
+    } catch (err) {
+      sendError(res, err, 'auth', 'Could not check your sign-in. Please try again.');
+    }
+  };
+}
+
+async function callerAdmin(req: Request, res: Response, deps: OrgLogoDeps): Promise<OrgLogoAdmin> {
+  const known = res.locals?.orgLogoAdmin as OrgLogoAdmin | undefined;
+  return known || requireOrgAdmin(req, deps);
+}
+
 function sendError(res: Response, err: unknown, label: string, fallback: string): void {
   if (err instanceof OrgLogoError) {
     res.status(err.status).json({ error: err.message, code: err.code });
@@ -130,7 +176,7 @@ export async function handleOrgLogoUpload(
   deps: OrgLogoDeps = {},
 ): Promise<void> {
   try {
-    const { db, uid, organizationId } = await requireOrgAdmin(req, deps);
+    const { db, uid, organizationId } = await callerAdmin(req, res, deps);
     const body: unknown = req.body;
     if (!Buffer.isBuffer(body) || !body.length) {
       throw new OrgLogoError(415, 'unsupported_type', 'Upload a PNG or JPG image.');
@@ -142,9 +188,12 @@ export async function handleOrgLogoUpload(
     if (!isPng(body)) {
       throw new OrgLogoError(415, 'unsupported_type', 'Upload a PNG or JPG image.');
     }
+    if (!(deps.allowUpload || allowUploadNow)(organizationId)) {
+      throw new OrgLogoError(429, 'too_many_uploads', 'Too many logo uploads. Try again in a minute.');
+    }
     let logo;
     try {
-      logo = reencodeLogo(body);
+      logo = await reencodeLogo(body);
     } catch (err) {
       if (err instanceof OrgLogoImageError) {
         throw new OrgLogoError(err.code === 'image_too_large' ? 413 : 415, err.code, err.message);
@@ -200,6 +249,7 @@ export async function handleOrgLogoUpload(
 /**
  * DELETE /api/org/logo. Clears the company's current logo and deletes the image
  * unless an assessment already sent was created with it (#303 keeps that one).
+ * A browser that already loaded the image may keep its copy for up to a day.
  */
 export async function handleOrgLogoRemove(
   req: Request,
@@ -207,27 +257,32 @@ export async function handleOrgLogoRemove(
   deps: OrgLogoDeps = {},
 ): Promise<void> {
   try {
-    const { db, uid, organizationId } = await requireOrgAdmin(req, deps);
+    const { db, uid, organizationId } = await callerAdmin(req, res, deps);
     const orgRef = db.collection('organizations').doc(organizationId);
     const at = (deps.now?.() || new Date()).toISOString();
-    const previous = await db.runTransaction(async (tx) => {
-      const orgSnap = await tx.get(orgRef);
-      if (!orgSnap.exists) {
-        throw new OrgLogoError(404, 'organization_missing', 'Organization not found.');
-      }
-      tx.update(orgRef, { logoUrl: null, logoUpdatedAt: at, logoUpdatedBy: uid });
-      return parseOrgLogoPath(orgSnap.data()?.logoUrl);
-    });
-    // Take the image itself down unless a questionnaire already sent carries it.
-    // Best effort: when the check cannot run, the image is kept.
-    if (previous && previous.organizationId === organizationId) {
-      try {
-        if (!(await logoInUse(db, organizationId, previous.version))) {
-          await versionsRef(db, organizationId).doc(previous.version).delete();
+    // One transaction, so an upload of the same picture at the same moment cannot
+    // end with the company pointing at an image this just deleted.
+    const clear = (takeDown: boolean) =>
+      db.runTransaction(async (tx) => {
+        const orgSnap = await tx.get(orgRef);
+        if (!orgSnap.exists) {
+          throw new OrgLogoError(404, 'organization_missing', 'Organization not found.');
         }
-      } catch (err) {
-        console.warn('[org-logo] could not check whether the removed logo is in use', err);
-      }
+        const previous = parseOrgLogoPath(orgSnap.data()?.logoUrl);
+        // Take the image itself down unless a questionnaire already sent carries it.
+        if (takeDown && previous && previous.organizationId === organizationId) {
+          const inUse = await tx.get(logoInUseQuery(db, organizationId, previous.version));
+          if (inUse.empty) tx.delete(versionsRef(db, organizationId).doc(previous.version));
+        }
+        tx.update(orgRef, { logoUrl: null, logoUpdatedAt: at, logoUpdatedBy: uid });
+      });
+    try {
+      await clear(true);
+    } catch (err) {
+      if (err instanceof OrgLogoError) throw err;
+      // When the in-use check cannot run, clear the logo and keep the image.
+      console.warn('[org-logo] could not check whether the removed logo is in use', err);
+      await clear(false);
     }
     res.json({ ok: true, logoUrl: null });
   } catch (err) {
