@@ -2613,6 +2613,52 @@ async function main() {
   await check('partner staff still CANNOT write a client vendor', () =>
     assertFails(updateDoc(doc(pStaff, 'vendors/pw-client-vendor'), { name: 'changed' })));
 
+  // Private link version (#360 follow-up): after an administrator re-addresses
+  // the vendor's link, a session opened with the earlier link loses the
+  // assessment at once.
+  {
+    const LV = 'asm-link-version';
+    const seedLv = (fields) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `assessments/${LV}`), {
+        organizationId: ORG, vendorId: 'v1', vendorName: 'Link Co', status: 'In Progress', portalOpen: true,
+        answers: {}, comments: {}, versionLocked: true, sentAt: '2026-08-01T00:00:00.000Z',
+        questions: [{ id: 'q1', question: 'MFA?', required: true }], ...fields,
+      });
+    });
+    const v0 = testEnv.authenticatedContext('portal_lv', { portalAssessmentId: LV }).firestore();
+    const v1 = testEnv.authenticatedContext('portal_lv', { portalAssessmentId: LV, portalLinkVersion: 1 }).firestore();
+    const v2 = testEnv.authenticatedContext('portal_lv', { portalAssessmentId: LV, portalLinkVersion: 2 }).firestore();
+    const answer = (fs) => updateDoc(doc(fs, 'assessments', LV), { answers: { q1: 'Yes' } });
+    const read = (fs) => getDoc(doc(fs, 'assessments', LV));
+
+    await seedLv({});
+    await check('link version: a session from the original link CAN read and answer before any re-address', async () => {
+      await assertSucceeds(read(v0));
+      await assertSucceeds(answer(v0));
+    });
+    await check('link version: a session claiming a newer version than the assessment CANNOT read or answer', async () => {
+      await assertFails(read(v1));
+      await assertFails(answer(v1));
+    });
+    await seedLv({ portalLinkVersion: 1 });
+    await check('link version: after a re-address the earlier session CANNOT read the assessment', () => assertFails(read(v0)));
+    await check('link version: after a re-address the earlier session CANNOT answer', () => assertFails(answer(v0)));
+    await check('link version: the session from the new link CAN read and answer', async () => {
+      await assertSucceeds(read(v1));
+      await assertSucceeds(answer(v1));
+    });
+    await seedLv({ portalLinkVersion: 2 });
+    await check('link version: after a second re-address the first new session CANNOT answer', () => assertFails(answer(v1)));
+    await check('link version: the newest session CAN answer', () => assertSucceeds(answer(v2)));
+    for (const [who, fs] of [['portal session', v2], ['org member', memberDb], ['org admin', db]]) {
+      await check(`link version: ${who} CANNOT change portalLinkVersion`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', LV), { portalLinkVersion: 0 })));
+    }
+    await seedLv({ questions: { a: 1 }, versionLocked: false, answers: { q1: 'Yes' } });
+    await check('org member CANNOT empty a questionnaire stored in an unexpected shape', () =>
+      assertFails(updateDoc(doc(memberDb, 'assessments', LV), { questions: [] })));
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
