@@ -1025,7 +1025,7 @@ audit database option, acceptance of the ADR.
 - 20 Dec 2026 13:51Z: staging Firestore rules moved to the f65d189 rules
   (`710441e2-84ae-4a6c-9208-a16e30e429af` to
   `4216a7e9-3af5-44a5-915e-4222513cf46c`); staging QA and journey passed.
-- 20 Dec 2026 about 14:00Z to 14:06Z: keep policy `keep-rollback-b19dc0e` added;
+- 20 Dec 2026 about 14:00Z to 14:10Z: keep policy `keep-rollback-b19dc0e` added;
   `main` fast-forwarded `b19dc0e` to `f65d189` (no force); production app
   `build-2026-12-20-001`; rules Firestore `d52701b2-792e-4db9-b9a6-945695b67348`,
   Storage `dbea0827-c14f-4c23-92ae-70cedc9b5e91`; smoke run 50635280910 12/12.

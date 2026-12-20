@@ -4,15 +4,16 @@
 
 **Production (`guardentra-prod`), Verified 20 Dec 2026 about 14:06Z:** guardentra.com
 serves `f65d189e66e772502b9034e48f9b20ce6a1b7dee` (build `build-2026-12-20-001`,
-rollout SUCCEEDED, 100% traffic). `main` = RC = `deploy/staging` = the same commit
-(main fast-forwarded, no force). Rules from the same commit are live and read back
+rollout SUCCEEDED, 100% traffic). At release time `main` = RC = `deploy/staging` =
+the same commit (main fast-forwarded, no force); RC and `deploy/staging` have since
+moved on (#362 onward), which is not in production. Rules from the same commit are live and read back
 as matching: Firestore ruleset `d52701b2-792e-4db9-b9a6-945695b67348`, Storage
 ruleset `dbea0827-c14f-4c23-92ae-70cedc9b5e91`. Read-only production smoke run
-50635280910 pinned to the commit: 12/12 passed. Owner approval: decision card
+50635280910 pinned to the commit: 12/12 passed (finished 14:10Z). Owner approval: decision card
 13:50Z and typed approval 13:51Z in the project chat. Evidence: #124 comment
 7888187679.
 
-Release 3 contents (21 commits over Release 2): UI slices (#327, #339, #357),
+Release 3 contents (21 commits over Release 2): UI slices (#327, #357), pricing page and homepage copy (#339),
 page speed (#330), dependency audit fix (#332), AI evidence review (#338, #343),
 Free plan limit with start `2026-12-23T00:00:00Z` (#337), phone sign-in start-up
 (#340), upload screens with uploads still off (#342), activity history (#344),
