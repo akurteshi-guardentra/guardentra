@@ -2789,6 +2789,31 @@ async function main() {
       assertSucceeds(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { status: 'revoked' })));
   }
 
+  {
+    // An assessment that was sent is a record and cannot be deleted from a browser.
+    const seedDel = (id, data) => testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'assessments', id), { organizationId: ORG, vendorId: 'v-del', ...data }));
+    const kept = {
+      'del-sent': { status: 'Sent', sentAt: 't' },
+      'del-progress': { status: 'In Progress', sentAt: 't' },
+      'del-review': { status: 'Under Review', sentAt: 't', submittedAt: 't' },
+      'del-approved': { status: 'Completed', sentAt: 't', submittedAt: 't', completedAt: 't', decision: 'approved' },
+      'del-relabelled': { status: 'Not Started', sentAt: 't' },
+      'del-decided-draft': { status: 'Not Started', decision: 'approved' },
+      'del-no-status': {},
+    };
+    for (const [id, data] of Object.entries(kept)) {
+      await seedDel(id, data);
+      await check(`org admin CANNOT delete an assessment that left draft (${id})`, () =>
+        assertFails(deleteDoc(doc(db, 'assessments', id))));
+    }
+    await seedDel('del-draft', { status: 'Not Started' });
+    await check('org member CANNOT delete a draft assessment', () =>
+      assertFails(deleteDoc(doc(memberDb, 'assessments', 'del-draft'))));
+    await check('org admin CAN delete a draft assessment that was never sent', () =>
+      assertSucceeds(deleteDoc(doc(db, 'assessments', 'del-draft'))));
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

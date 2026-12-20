@@ -808,7 +808,12 @@ service cloud.firestore {
           && onlyPortalAssessmentFieldsChanged()
           && portalAutosaveStateValid()
           && evidenceReferencesAllowed());
-      allow delete: if isDocOrgMember() && isAdmin();
+      // Only a draft that never went to the vendor can be deleted from a
+      // browser. Once sent, an assessment is a record: it stays, and nothing
+      // can remove an approved review without a trace.
+      allow delete: if isDocOrgMember() && isAdmin()
+        && resource.data.get('status', '') == 'Not Started'
+        && !resource.data.keys().hasAny(['sentAt', 'submittedAt', 'completedAt', 'decidedAt', 'decision', 'submittedSnapshot']);
     }
 
     // The private key of a vendor's portal link. Server/Admin-only: an org
