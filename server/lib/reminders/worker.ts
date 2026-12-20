@@ -1,4 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
+import { safeMailLabel } from '../mailText.ts';
 import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
@@ -67,11 +68,8 @@ export function isAlreadyExistsError(err: unknown): boolean {
   return code === 6 || code === 'already-exists';
 }
 
-export function cleanLabel(value: unknown, fallback: string, max = 120): string {
-  if (typeof value !== 'string') return fallback;
-  const cleaned = value.replace(/\s+/g, ' ').trim();
-  return cleaned ? cleaned.slice(0, max) : fallback;
-}
+/** Names typed by customers never carry a link into an email (see mailText.ts). */
+export const cleanLabel = safeMailLabel;
 
 export function validEmail(value: unknown): string | null {
   if (typeof value !== 'string') return null;
