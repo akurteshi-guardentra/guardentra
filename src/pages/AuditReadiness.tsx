@@ -54,7 +54,7 @@ const RemediationBoard = React.lazy(() =>
 interface ControlCoverageItem {
   id: string;
   name: string;
-  status: 'Met' | 'Partial' | 'Gap';
+  status: 'Met' | 'Partial' | 'Gap' | 'Not asked';
   evidenceHint: string;
   category?: string;
 }
@@ -639,9 +639,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
                         Estimated coverage
                       </p>
-                      <p className="font-mono text-2xl font-bold text-sky-300">
-                        {selectedAudit.coveragePercent}%
-                      </p>
+                      {nothingMeasured(selectedAudit) ? (
+                        <p className="text-sm font-semibold text-slate-300" title="No submitted questionnaire contains this pack's controls yet">
+                          Not measured yet
+                        </p>
+                      ) : (
+                        <p className="font-mono text-2xl font-bold text-sky-300">
+                          {selectedAudit.coveragePercent}%
+                        </p>
+                      )}
                     </div>
                   )}
                   <div className="text-right">
@@ -681,8 +687,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                         <ListChecks className="h-4 w-4" />
                         Estimated coverage
                       </h3>
+                      {nothingMeasured(selectedAudit) && (
+                        <p className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-slate-300">
+                          No submitted vendor questionnaire contains the controls of this pack yet, so
+                          coverage cannot be measured. Send a {selectedAudit.framework} assessment to a
+                          vendor; coverage appears here once they submit it.
+                        </p>
+                      )}
                       <div className="grid gap-3 md:grid-cols-2">
-                        {selectedAudit.controlCoverage!.map((c) => (
+                        {selectedAudit.controlCoverage!.filter((c) => c.status !== 'Not asked').map((c) => (
                           <div
                             key={c.id}
                             className={cn('rounded-xl border p-4', coverageStatusClass(c.status))}
@@ -700,6 +713,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                           </div>
                         ))}
                       </div>
+                      <NotAskedControls items={selectedAudit.controlCoverage!.filter((c) => c.status === 'Not asked')} />
                     </div>
                   )}
 
@@ -860,6 +874,33 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
   );
 }
 
+/** True when a scan ran but no submitted questionnaire contained any control of the pack. */
+function nothingMeasured(audit: AuditAssessment): boolean {
+  const m = audit.metrics;
+  return Boolean(m && m.totalControls > 0 && (m.notAskedControls ?? 0) >= m.totalControls);
+}
+
+/** Controls no vendor was asked: one collapsed list instead of a wall of identical cards. */
+function NotAskedControls({ items }: { items: ControlCoverageItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="rounded-xl border border-white/10 bg-white/5 p-4">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-200">
+        {items.length} {items.length === 1 ? 'control was' : 'controls were'} not in any submitted
+        questionnaire (left out of coverage)
+      </summary>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-400">
+        {items.map((c) => (
+          <li key={c.id}>
+            {c.name}
+            {c.category ? ` (${c.category})` : ''}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
   const tiles: { label: string; value: string; tone?: 'bad' | 'warn' | 'good' }[] = [
     {
@@ -869,7 +910,11 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
     },
     {
       label: 'Controls met',
-      value: `${metrics.metControls}/${metrics.totalControls}`,
+      // Out of the controls that could be measured; never-asked controls are listed separately.
+      value:
+        metrics.totalControls - (metrics.notAskedControls ?? 0) > 0
+          ? `${metrics.metControls}/${metrics.totalControls - (metrics.notAskedControls ?? 0)}`
+          : '—',
       tone: metrics.gapControls === 0 && metrics.totalControls > 0 ? 'good' : 'warn',
     },
     { label: 'Open controls', value: String(metrics.gapControls), tone: metrics.gapControls ? 'bad' : 'good' },

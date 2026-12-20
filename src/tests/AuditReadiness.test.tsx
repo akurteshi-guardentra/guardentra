@@ -192,3 +192,79 @@ describe('Audit Lab compliance sync guard (review of #315)', () => {
     (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
   });
 });
+
+describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
+  function showReport(metrics: Record<string, number>, controlCoverage: Record<string, unknown>[]) {
+    const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
+    const original = onSnapshot.getMockImplementation() as (...args: unknown[]) => unknown;
+    const docs = [
+      {
+        id: 'r1',
+        data: () => ({
+          framework: 'SOC 2',
+          source: 'assessments',
+          readinessScore: 28,
+          coveragePercent: 0,
+          status: 'Not Ready',
+          createdAt: '2026-12-20T10:00:00Z',
+          redFlags: [],
+          recommendations: [],
+          auditorOpinion: 'summary',
+          metrics,
+          controlCoverage,
+        }),
+      },
+    ];
+    (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (_db: unknown, name: string) => ({ collectionName: name })
+    );
+    (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation((ref: unknown) => ref);
+    onSnapshot.mockImplementation((ref: { collectionName?: string }, a: unknown, b: unknown) => {
+      if (ref?.collectionName === 'audit_readiness') {
+        const cb = (typeof a === 'function' ? a : b) as (s: unknown) => void;
+        cb({ docs, size: 1, forEach: (fn: (d: unknown) => void) => docs.forEach(fn) });
+        return vi.fn();
+      }
+      return original(ref, a, b);
+    });
+    renderAuditLab();
+    return () => {
+      onSnapshot.mockImplementation(original);
+      (firestore.collection as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+      (firestore.query as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => undefined);
+    };
+  }
+  const base = {
+    activeVendors: 2, assessedVendors: 1, criticalUnassessed: 0, pendingDecisions: 0, overdueAssessments: 0,
+    overdueReviews: 0, openRemediations: 0, overdueRemediations: 0, vendorCoveragePercent: 50, hygienePercent: 100,
+    partialControls: 0, gapControls: 0,
+  };
+  const notAsked = (id: string) => ({ id, name: `Control ${id}`, status: 'Not asked', evidenceHint: 'x', category: 'Access Control' });
+
+  it('says "Not measured yet" instead of 0% and folds never-asked controls into one list', async () => {
+    const restore = showReport(
+      { ...base, totalControls: 2, notAskedControls: 2, metControls: 0 },
+      [notAsked('a'), notAsked('b')]
+    );
+    expect(await screen.findByText('Not measured yet')).toBeInTheDocument();
+    expect(screen.getByText(/coverage cannot be measured/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 controls were not in any submitted questionnaire/i)).toBeInTheDocument();
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+    restore();
+  });
+
+  it('keeps the percentage and counts met controls out of the measured ones', async () => {
+    const restore = showReport(
+      { ...base, totalControls: 3, notAskedControls: 1, metControls: 2 },
+      [
+        { id: 'm1', name: 'Control m1', status: 'Met', evidenceHint: 'Met by 1 vendor.', category: 'Access Control' },
+        { id: 'm2', name: 'Control m2', status: 'Met', evidenceHint: 'Met by 1 vendor.', category: 'Access Control' },
+        notAsked('c'),
+      ]
+    );
+    expect(await screen.findByText('2/2')).toBeInTheDocument();
+    expect(screen.queryByText('Not measured yet')).not.toBeInTheDocument();
+    expect(screen.getByText(/1 control was not in any submitted questionnaire/i)).toBeInTheDocument();
+    restore();
+  });
+});
