@@ -20,6 +20,7 @@ import {
   type OrgInviteRow,
 } from '../lib/orgInvites';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
+import { sendNotificationIntent } from '../lib/notifications';
 import { FrameworkPacksCard } from '../components/FrameworkPacksCard';
 import { AuditTrailSection } from '../components/AuditTrailSection';
 import { DataRegionCard } from '../components/DataRegionCard';
@@ -36,7 +37,8 @@ function TeamMembersCard() {
   const [role, setRole] = useState<OrgInviteRole>('member');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<false | 'emailed' | 'saved'>(false);
+  const [mailNote, setMailNote] = useState('');
 
   useEffect(() => {
     if (!profile?.organizationId) return;
@@ -46,6 +48,7 @@ function TeamMembersCard() {
   const handleInvite = async () => {
     setError('');
     setSent(false);
+    setMailNote('');
     const trimmed = email.trim();
     if (!trimmed) {
       setError('Enter an email address.');
@@ -58,14 +61,21 @@ function TeamMembersCard() {
     if (!profile?.organizationId) return;
     setSending(true);
     try {
-      await createOrgInvite({
+      const inviteId = await createOrgInvite({
         organizationId: profile.organizationId,
         email: trimmed,
         role,
         invitedByEmail: user?.email || undefined,
       });
       setEmail('');
-      setSent(true);
+      try {
+        await sendNotificationIntent({ intentType: 'team_invite', objectId: inviteId });
+        setSent('emailed');
+      } catch (mailEx: unknown) {
+        // The invitation itself is saved; only the email was refused.
+        setSent('saved');
+        setMailNote(mailEx instanceof Error ? mailEx.message : '');
+      }
     } catch (e: any) {
       setError(e?.message || 'Could not send invite.');
     } finally {
@@ -116,7 +126,17 @@ function TeamMembersCard() {
           </div>
         )}
         {error && <p className="text-xs text-rose-400">{error}</p>}
-        {sent && <p className="text-xs text-emerald-400">Invite created. Ask them to sign up using this exact email.</p>}
+        {sent === 'emailed' && (
+          <p className="text-xs text-emerald-400">
+            Invitation emailed. They join this workspace when they sign up with this exact email address.
+          </p>
+        )}
+        {sent === 'saved' && (
+          <p className="text-xs text-amber-400">
+            Invitation saved, but the email was not sent{mailNote ? ` (${mailNote})` : ''}. Ask them to sign up using
+            this exact email address.
+          </p>
+        )}
 
         {isAdmin && invites.length > 0 && (
           <div className="space-y-2 pt-2">

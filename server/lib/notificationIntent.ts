@@ -1,10 +1,18 @@
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
 import { buildPortalUrl, portalLinkMailDecision } from './portalLink.ts';
+import { safeMailLabel } from './mailText.ts';
 
 export type NotificationIntentType =
   | 'vendor_welcome'
   | 'assessment_invite'
-  | 'assessment_reminder';
+  | 'assessment_reminder'
+  | 'team_invite';
+
+export type NotificationAuthorityInvite = {
+  organizationId?: unknown;
+  email?: unknown;
+  status?: unknown;
+};
 
 export type NotificationIntentRequest = {
   intentType: NotificationIntentType;
@@ -45,6 +53,8 @@ export interface NotificationAuthorityStore {
   getVendor(id: string): Promise<NotificationAuthorityVendor | null>;
   getAssessment(id: string): Promise<NotificationAuthorityAssessment | null>;
   getOrganization(id: string): Promise<NotificationAuthorityOrganization | null>;
+  /** A teammate invitation (org_invites). */
+  getInvite(id: string): Promise<NotificationAuthorityInvite | null>;
   /**
    * Private key and fixed recipient of the vendor's portal link, or null for
    * an assessment created before private links. Read from the server-only
@@ -84,12 +94,7 @@ export class NotificationIntentError extends Error {
   }
 }
 
-function cleanLabel(value: unknown, fallback: string, max = 120): string {
-  if (typeof value !== 'string') return fallback;
-  const cleaned = value.replace(/\s+/g, ' ').trim();
-  if (!cleaned) return fallback;
-  return cleaned.slice(0, max);
-}
+const cleanLabel = safeMailLabel;
 
 function validEmail(value: unknown): string {
   if (typeof value !== 'string') {
@@ -138,7 +143,8 @@ export function parseNotificationIntentRequest(body: unknown): NotificationInten
   if (
     intentType !== 'vendor_welcome' &&
     intentType !== 'assessment_invite' &&
-    intentType !== 'assessment_reminder'
+    intentType !== 'assessment_reminder' &&
+    intentType !== 'team_invite'
   ) {
     throw new NotificationIntentError(400, 'invalid_intent_type', 'Unsupported notification intent');
   }
@@ -192,10 +198,23 @@ export async function resolveNotificationIntent(input: {
   publicAppUrl?: string;
   productionLike?: boolean;
   now?: Date;
+  /**
+   * The sender's sign-in email is verified (the `email_verified` claim of the
+   * verified ID token). Anyone can create an account with any address, so an
+   * unverified account must not be able to make Guardentra email other people.
+   */
+  senderEmailVerified: boolean;
 }): Promise<ResolvedNotificationIntent> {
   const { uid, intent, store } = input;
   if (!uid) {
     throw new NotificationIntentError(401, 'auth_required', 'Authentication required');
+  }
+  if (input.senderEmailVerified !== true) {
+    throw new NotificationIntentError(
+      403,
+      'sender_unverified',
+      'Verify your email address first. Guardentra only sends email for accounts with a verified address. If you have just verified it, sign out and sign in again.',
+    );
   }
 
   const actor = await store.getUser(uid);
@@ -218,6 +237,39 @@ export async function resolveNotificationIntent(input: {
     throw new NotificationIntentError(404, 'organization_missing', 'Authoritative organization no longer exists');
   }
   const organizationName = cleanLabel(organization.name, 'A Guardentra customer');
+
+  if (intent.intentType === 'team_invite') {
+    // Fixed text: the organization's name and the sign-in address, nothing the
+    // sender can write. Administrators only, one email per invitation.
+    if (role !== 'admin') {
+      throw new NotificationIntentError(403, 'role_not_authorized', 'Only an administrator can invite teammates');
+    }
+    const invite = await store.getInvite(intent.objectId);
+    if (!invite) {
+      throw new NotificationIntentError(404, 'object_unavailable', 'Notification object is unavailable');
+    }
+    assertSameTenant(invite.organizationId, organizationId);
+    if (invite.status !== 'pending') {
+      throw new NotificationIntentError(409, 'invite_not_pending', 'This invitation is no longer pending');
+    }
+    const recipient = validEmail(invite.email);
+    if (!/^[\x21-\x7e]+$/.test(recipient)) {
+      throw new NotificationIntentError(409, 'recipient_invalid', 'Authoritative recipient email is invalid');
+    }
+    const baseUrl = resolvePublicAppUrl(input.publicAppUrl, input.productionLike ?? true);
+    return {
+      intentType: intent.intentType,
+      objectId: intent.objectId,
+      organizationId,
+      recipient,
+      subject: `You're invited to join ${organizationName} on Guardentra`,
+      text:
+        `Hello,\n\n${organizationName} has invited you to join its workspace on Guardentra.\n\n` +
+        `Create your account with this email address (${recipient}) here: ${baseUrl}/login\n\n` +
+        'If you were not expecting this invitation, you can ignore this email.',
+      queueId: `notify_team_invite_${intent.objectId}`,
+    };
+  }
 
   if (intent.intentType === 'vendor_welcome') {
     const vendor = await store.getVendor(intent.objectId);
