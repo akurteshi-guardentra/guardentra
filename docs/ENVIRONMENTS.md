@@ -103,6 +103,8 @@ It is **off unless** `ASSESSMENT_STATUS_MAIL_ENABLED=true` (optional
 - Each event is queued once (deterministic queue id per submission / decision).
   Only events from the last 2 days are picked up, so switching it on does not
   email about old assessments, and a server that was down for longer skips them.
+  Each pass checks at most 1,000 events per kind in that window (a warning is logged
+  at the cap).
 - Same limits as reminders: the timer runs only while the instance has CPU, and
   queued is not delivered.
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging

@@ -68,7 +68,7 @@ function buildDb() {
     if (name === 'vendors') return { doc: (id: string) => ({ get: () => h.vendorGet(id) }) };
     if (name === 'organizations') return { doc: (id: string) => ({ get: () => h.orgGet(id) }) };
     if (name === 'users') {
-      return { where: () => ({ limit: () => ({ get: h.usersGet }) }) };
+      return { where: () => ({ where: () => ({ limit: () => ({ get: h.usersGet }) }) }) };
     }
     throw new Error(`unexpected collection ${name}`);
   });
@@ -199,6 +199,17 @@ describe('status mail switch and scan', () => {
 });
 
 describe('"answers are in" to the customer', () => {
+  it('leaves the submission unmarked when the sign-in lookup fails, so the next pass retries', async () => {
+    h.completedGet.mockResolvedValue({ docs: [submitted()] });
+    h.usersGet.mockResolvedValue(users([['u_admin', 'admin']]));
+    const failing: AdminLookup = async () => {
+      throw new Error('sign-in service unavailable');
+    };
+    await expect(processAssessmentStatusMail(NOW, failing)).resolves.toBe(0);
+    expect(h.mailDoc).not.toHaveBeenCalled();
+    expect(h.markerUpdate).not.toHaveBeenCalled();
+  });
+
   it('mails the verified sign-in address of each admin, then marks the submission', async () => {
     h.completedGet.mockResolvedValue({ docs: [submitted()] });
     h.usersGet.mockResolvedValue(
@@ -325,8 +336,9 @@ describe('review outcome to the vendor', () => {
       expect(message.subject).toBe('Review complete: security assessment for Northwind Health');
       expect(message.text).toBe(
         'Hi Dana,\n\nNorthwind Health has completed its review of the answers Acme Cloud Billing Inc gave to ' +
-          'SOC 2 readiness. Nothing more is needed from you for this assessment.\n\n' +
-          'For questions about the result, please contact Northwind Health directly.',
+          'SOC 2 readiness.\n\n' +
+          'Northwind Health will contact you about the result and any next steps. ' +
+          'For questions, please contact them directly.',
       );
       const all = `${message.subject}\n${message.text}`.toLowerCase();
       for (const secret of ['approv', 'reject', 'condition', 'internal', 'rbac', 'high', '/portal/']) {

@@ -98,8 +98,9 @@ export function buildDecisionMail(input: {
     subject: `Review complete: security assessment for ${input.organizationName}`,
     text:
       `${greeting},\n\n${input.organizationName} has completed its review of the answers ${input.vendorName} gave to ` +
-      `${input.frameworkName}. Nothing more is needed from you for this assessment.\n\n` +
-      `For questions about the result, please contact ${input.organizationName} directly.`,
+      `${input.frameworkName}.\n\n` +
+      `${input.organizationName} will contact you about the result and any next steps. ` +
+      `For questions, please contact them directly.`,
   };
 }
 
@@ -119,8 +120,11 @@ const authLookup: AdminLookup = async (uid) => {
   try {
     const user = await getAuth().getUser(uid);
     return { email: user.email, emailVerified: user.emailVerified, disabled: user.disabled };
-  } catch {
-    return null;
+  } catch (err) {
+    // Only a missing account means "no such admin". Any other failure is
+    // rethrown so the event stays unmarked and the next pass retries it.
+    if ((err as { code?: unknown } | null)?.code === 'auth/user-not-found') return null;
+    throw err;
   }
 };
 
@@ -134,7 +138,12 @@ export async function adminRecipients(
   organizationId: string,
   lookup: AdminLookup,
 ): Promise<Array<{ uid: string; email: string }>> {
-  const snap = await db.collection('users').where('organizationId', '==', organizationId).limit(100).get();
+  const snap = await db
+    .collection('users')
+    .where('organizationId', '==', organizationId)
+    .where('role', '==', 'admin')
+    .limit(100)
+    .get();
   const out: Array<{ uid: string; email: string }> = [];
   const admins = snap.docs
     .filter((d) => (d.data() || {}).role === 'admin')
@@ -274,6 +283,11 @@ async function scan(
     }
     if (snap.docs.length < PAGE_SIZE) break;
     cursor = snap.docs[snap.docs.length - 1];
+    if (page === MAX_PAGES - 1) {
+      console.warn(
+        `[status-mail] ${field} scan stopped at ${PAGE_SIZE * MAX_PAGES} assessments; older events in the window were not checked this pass`,
+      );
+    }
   }
   return queued;
 }
