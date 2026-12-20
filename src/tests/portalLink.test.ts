@@ -111,6 +111,7 @@ describe('vendor emails carry the private link', () => {
       primaryContactEmail: opts.current ?? 'vendor@example.com',
     }),
     getAssessment: async () => ({ organizationId: 'org-a', vendorId: 'vendor-1', status: opts.status ?? 'Sent' }),
+    getInvite: async () => null,
     getOrganization: async () => ({ name: 'Customer Co' }),
     getPortalLink: async () =>
       key
@@ -120,6 +121,7 @@ describe('vendor emails carry the private link', () => {
   const send = (s: NotificationAuthorityStore, intentType: 'assessment_invite' | 'assessment_reminder' = 'assessment_reminder') =>
     resolveNotificationIntent({
       uid: 'user-1',
+      senderEmailVerified: true,
       intent: { intentType, objectId: 'assessment-1' },
       store: s,
       publicAppUrl: 'https://app.guardentra.test',
@@ -151,7 +153,7 @@ describe('vendor emails carry the private link', () => {
 
   it('the resolver has no way to change the link record', () => {
     expect(Object.keys(store('KEY')).sort()).toEqual(
-      ['getAssessment', 'getOrganization', 'getPortalLink', 'getUser', 'getVendor'],
+      ['getAssessment', 'getInvite', 'getOrganization', 'getPortalLink', 'getUser', 'getVendor'],
     );
   });
 
@@ -178,6 +180,7 @@ describe('vendor emails carry the private link', () => {
     it(`${intentType} includes the key from the server-only store`, async () => {
       const resolved = await resolveNotificationIntent({
         uid: 'user-1',
+        senderEmailVerified: true,
         intent: { intentType, objectId: 'assessment-1' },
         store: store('KEY_abc-123'),
         publicAppUrl: 'https://app.guardentra.test',
@@ -189,6 +192,7 @@ describe('vendor emails carry the private link', () => {
   it('an assessment without a private link keeps the id-only link', async () => {
     const resolved = await resolveNotificationIntent({
       uid: 'user-1',
+      senderEmailVerified: true,
       intent: { intentType: 'assessment_reminder', objectId: 'assessment-1' },
       store: store(null),
       publicAppUrl: 'https://app.guardentra.test',
