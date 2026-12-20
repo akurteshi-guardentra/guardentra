@@ -139,7 +139,7 @@ export function BulkImportPanel({
               'Drop a .csv file here, or use Choose CSV'
             )}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-400">
             Columns: name, category, criticality, primaryContactName, primaryContactEmail
           </p>
         </div>
@@ -189,7 +189,7 @@ export function BulkImportPanel({
                 </tbody>
               </table>
               {bulkRows.length > 8 && (
-                <p className="border-t border-white/5 px-3 py-1.5 text-xs text-slate-500">
+                <p className="border-t border-white/5 px-3 py-1.5 text-xs text-slate-400">
                   +{bulkRows.length - 8} more row(s)
                 </p>
               )}

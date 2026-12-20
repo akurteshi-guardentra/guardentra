@@ -243,10 +243,14 @@ export function AssessmentReviewPanel({
                 </h3>
                 {!hasEmptyQuestionSnapshot(reviewAssessment) && (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
-                      {groupedExceptions.length} exception
-                      {groupedExceptions.length === 1 ? '' : 's'}
-                    </span>
+                    {(reviewAssessment.status === 'Under Review' ||
+                      reviewAssessment.status === 'Completed' ||
+                      progressOf(reviewAssessment) > 0) && (
+                      <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
+                        {groupedExceptions.length} exception
+                        {groupedExceptions.length === 1 ? '' : 's'}
+                      </span>
+                    )}
                     <div className="inline-flex rounded-lg border border-white/10 p-0.5" role="group" aria-label="Show answers">
                       <button
                         type="button"
@@ -375,7 +379,7 @@ export function AssessmentReviewPanel({
                     groupedExceptions.map((ex, idx) => (
                       <div key={ex.id} className="space-y-3">
                         <div className="flex gap-4">
-                          <span className="mt-1 font-mono text-xs text-slate-500" aria-hidden="true">
+                          <span className="mt-1 font-mono text-xs text-slate-400" aria-hidden="true">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <div className="flex-1">
@@ -420,7 +424,7 @@ export function AssessmentReviewPanel({
                   }[]).map((q, idx) => (
                     <div key={q.id || idx} className="space-y-3">
                       <div className="flex gap-4">
-                        <span className="mt-1 font-mono text-xs text-slate-500" aria-hidden="true">
+                        <span className="mt-1 font-mono text-xs text-slate-400" aria-hidden="true">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <div className="flex-1">
@@ -761,7 +765,7 @@ function AssessmentDecisionBar({
             ? 'Required: conditions / remediation notes…'
             : 'Optional notes for the audit trail…'
         }
-        className="mb-3 min-h-[88px] w-full rounded-xl border border-input bg-black/30 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+        className="mb-3 min-h-[88px] w-full rounded-xl border border-input bg-black/30 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
       />
       <label className="mb-3 block text-xs font-semibold text-slate-300">
         Residual risk
@@ -784,7 +788,7 @@ function AssessmentDecisionBar({
               value={remediationOwner}
               onChange={(e) => onRemediationOwnerChange(e.target.value)}
               placeholder="Accountable owner"
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-400"
             />
           </label>
           <label className="text-xs font-semibold text-slate-300">
@@ -793,7 +797,7 @@ function AssessmentDecisionBar({
               type="date"
               value={remediationDueDate}
               onChange={(e) => onRemediationDueDateChange(e.target.value)}
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-400"
             />
           </label>
         </div>
@@ -842,7 +846,7 @@ function AssessmentDecisionBar({
           >
             {recordedDecisionOutcome(assessment)
               ? 'Download decision PDF'
-              : 'Download draft summary (no decision yet)'}
+              : 'Download draft summary'}
           </Button>
         )}
         {onDownloadVendorReport && (
@@ -859,8 +863,13 @@ function AssessmentDecisionBar({
               ? 'Preparing PDF…'
               : recordedDecisionOutcome(assessment)
                 ? 'Download PDF report'
-                : 'Download draft PDF report (no decision yet)'}
+                : 'Download draft PDF report'}
           </Button>
+        )}
+        {!recordedDecisionOutcome(assessment) && (onDownloadDecisionPacket || onDownloadVendorReport) && (
+          <p className="text-xs text-slate-400" data-testid="draft-downloads-note">
+            Downloads are drafts until a decision is recorded.
+          </p>
         )}
         {assessment.status !== 'Under Review' && progressOf(assessment) <= 0 && (
           <p className="text-xs text-slate-400">

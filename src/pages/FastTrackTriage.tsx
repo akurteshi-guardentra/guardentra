@@ -181,9 +181,9 @@ export function FastTrackTriage() {
 
       {(!presetVendorId || !vendorId) && (
         <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <label htmlFor="triage-vendor" className="text-xs font-bold uppercase tracking-widest text-slate-500">Vendor</label>
+          <label htmlFor="triage-vendor" className="text-xs font-bold uppercase tracking-widest text-slate-400">Vendor</label>
           {loading ? (
-            <p className="mt-2 text-sm text-slate-500">Loading vendors…</p>
+            <p className="mt-2 text-sm text-slate-400">Loading vendors…</p>
           ) : (
             <select
               id="triage-vendor"
@@ -203,7 +203,7 @@ export function FastTrackTriage() {
       )}
 
       {presetVendorId && loading && (
-        <p className="text-sm text-slate-500">Loading vendor…</p>
+        <p className="text-sm text-slate-400">Loading vendor…</p>
       )}
 
       {presetVendorId && !loading && !selected && (
@@ -232,7 +232,7 @@ export function FastTrackTriage() {
       )}
 
       {!vendorId ? (
-        <p className="text-sm text-slate-500">Select a vendor to start triage.</p>
+        <p className="text-sm text-slate-400">Select a vendor to start triage.</p>
       ) : presetVendorId && !loading && !selected ? null : showingResult && recommendation ? (
         <div className="space-y-5 rounded-2xl border border-white/10 bg-slate-900/50 p-6">
           <div className="flex items-start gap-3">
@@ -259,7 +259,7 @@ export function FastTrackTriage() {
                       'rounded-lg border px-3 py-2 text-center text-xs',
                       recommendation.tier === row.tier
                         ? 'border-primary/50 bg-primary/15 text-white'
-                        : 'border-white/10 bg-black/20 text-slate-500'
+                        : 'border-white/10 bg-black/20 text-slate-400'
                     )}
                   >
                     <p className="font-semibold">{row.tier}</p>
@@ -280,7 +280,7 @@ export function FastTrackTriage() {
           </ul>
 
           <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-500">Frameworks</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Frameworks</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {recommendation.frameworks.map((id) => {
                 const name = FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id;
@@ -325,7 +325,7 @@ export function FastTrackTriage() {
         </div>
       ) : question ? (
           <div className="space-y-5 rounded-2xl border border-white/10 bg-slate-900/50 p-6">
-            <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
+            <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
               <span>
                 Question {step + 1} of {TRIAGE_QUESTIONS.length}
               </span>
@@ -401,11 +401,11 @@ export function FastTrackTriage() {
             </div>
 
             {!isTriageComplete(answers) && step === TRIAGE_QUESTIONS.length - 1 && (
-              <p className="text-xs text-slate-500">Answer every question to generate a recommendation.</p>
+              <p className="text-xs text-slate-400">Answer every question to generate a recommendation.</p>
             )}
           </div>
       ) : (
-        <p className="text-sm text-slate-500">Preparing triage…</p>
+        <p className="text-sm text-slate-400">Preparing triage…</p>
       )}
     </PageShell>
   );

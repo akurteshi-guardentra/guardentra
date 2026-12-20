@@ -127,7 +127,7 @@ export function OrgBrandingCard() {
       </CardHeader>
       <CardContent className="space-y-4 p-6">
         {loading ? (
-          <p className="text-sm text-slate-500">Loading…</p>
+          <p className="text-sm text-slate-400">Loading…</p>
         ) : loadError ? (
           <div role="alert" data-testid="org-profile-load-error" className="space-y-3">
             <p className="text-sm text-rose-200">{loadError}</p>
@@ -144,10 +144,10 @@ export function OrgBrandingCard() {
                 {logoUrl ? (
                   <img src={logoUrl} alt="" className="h-full w-full object-contain" />
                 ) : (
-                  <Building2 className="h-6 w-6 text-slate-500" />
+                  <Building2 className="h-6 w-6 text-slate-400" />
                 )}
               </div>
-              <p className="text-xs text-slate-500">Vendor-portal preview</p>
+              <p className="text-xs text-slate-400">Vendor-portal preview</p>
             </div>
             <label className="block text-sm text-slate-400">
               Company name
@@ -187,7 +187,7 @@ export function OrgBrandingCard() {
               {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Save organization profile
             </Button>
-            {!isAdmin ? <p className="text-xs text-slate-500">Only organization admins can change these shared settings.</p> : null}
+            {!isAdmin ? <p className="text-xs text-slate-400">Only organization admins can change these shared settings.</p> : null}
             {message ? <p className="text-xs text-slate-400">{message}</p> : null}
           </>
         )}

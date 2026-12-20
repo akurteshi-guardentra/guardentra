@@ -491,7 +491,7 @@ function RiskMatrixCard({ matrix }: { matrix: RiskMatrix }) {
                       className={cn(
                         "rounded-md px-2 py-2 text-center font-mono tabular-nums",
                         count === 0
-                          ? "bg-white/[0.02] text-slate-500"
+                          ? "bg-white/[0.02] text-slate-400"
                           : "bg-white/[0.07] text-white",
                         count > 0 &&
                           MATRIX_COLUMNS[i] === "Not reviewed" &&
@@ -598,7 +598,7 @@ function StatTile({
         <CardHeader className="pb-2">
           <CardDescription className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-400">
             {label}
-            <ChevronRight className="h-4 w-4 text-slate-500 transition-colors group-hover:text-white" aria-hidden="true" />
+            <ChevronRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-white" aria-hidden="true" />
           </CardDescription>
           <CardTitle
             as="p"

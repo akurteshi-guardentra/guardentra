@@ -33,7 +33,7 @@ export function InviteVendorDialog({
       >
         <div>
           <h2 id="invite-vendor-title" className="text-lg font-semibold text-white">Invite Vendor</h2>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-400">
             Adds the vendor to your register and queues a welcome email to their primary
             contact.
           </p>

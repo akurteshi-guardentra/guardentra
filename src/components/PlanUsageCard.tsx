@@ -66,14 +66,14 @@ export function PlanUsageCard() {
       </CardHeader>
       <CardContent className="space-y-4 p-6">
         {loading ? (
-          <p className="flex items-center gap-2 text-sm text-slate-500">
+          <p className="flex items-center gap-2 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading plan…
           </p>
         ) : (
           <>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
-                <p className="text-xs font-bold uppercase tracking-widest text-slate-500">Current plan</p>
+                <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Current plan</p>
                 <p className="mt-1 text-xl font-semibold text-white">{plan.name}</p>
               </div>
               {org?.subscriptionStatus && org.subscriptionStatus !== 'none' ? (

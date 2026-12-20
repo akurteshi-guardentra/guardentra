@@ -1059,7 +1059,7 @@ export function VendorPortal() {
                 ) : inProgress ? (
                   <Clock className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
                 ) : (
-                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
                 )}
                 <span className="min-w-0 flex-1 truncate max-lg:flex-none">{cat}</span>
                 <span
@@ -1133,7 +1133,7 @@ export function VendorPortal() {
                 </label>
                 <textarea
                   id="portal-comment"
-                  className="mt-1 w-full rounded-xl border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+                  className="mt-1 w-full rounded-xl border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
                   rows={3}
                   value={comments[currentQuestion.id] || ''}
                   onChange={(e) => setComment(currentQuestion.id, e.target.value)}
@@ -1295,7 +1295,7 @@ export function VendorPortal() {
                       value={attestedByName}
                       onChange={(e) => setAttestedByName(e.target.value)}
                       autoComplete="name"
-                      className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+                      className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
                       placeholder="Your name"
                     />
                   </label>

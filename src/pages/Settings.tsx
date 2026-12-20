@@ -91,7 +91,7 @@ function TeamMembersCard() {
         {isAdmin && (
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
-              <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+              <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
               <Input
                 type="email"
                 aria-label="Teammate email"
@@ -127,7 +127,7 @@ function TeamMembersCard() {
               >
                 <div>
                   <span className="text-slate-200">{inv.email}</span>{' '}
-                  <span className="text-slate-500">({inv.role})</span>
+                  <span className="text-slate-400">({inv.role})</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span
@@ -136,7 +136,7 @@ function TeamMembersCard() {
                         ? 'text-amber-400 text-xs'
                         : inv.status === 'accepted'
                         ? 'text-emerald-400 text-xs'
-                        : 'text-slate-500 text-xs'
+                        : 'text-slate-400 text-xs'
                     }
                   >
                     {inv.status}
@@ -145,7 +145,7 @@ function TeamMembersCard() {
                     <button
                       type="button"
                       onClick={() => revokeOrgInvite(inv.id)}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="text-slate-400 hover:text-rose-400"
                       aria-label="Revoke invite"
                     >
                       <X className="h-4 w-4" />
