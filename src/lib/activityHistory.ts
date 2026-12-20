@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole', string>
   >;
   sealed: boolean;
 }
@@ -82,6 +82,10 @@ export function activityAction(item: ActivityItem): string {
       return `sent the assessment${item.objectName ? ` to ${item.objectName}` : ''}`;
     case 'assessment.link_recipient_changed':
       return `confirmed a new contact address for the vendor link${forVendor(item)}`;
+    case 'member.role_changed':
+      return `changed ${d.memberEmail || 'a member'} to ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
+    case 'member.removed':
+      return `removed ${d.memberEmail || 'a member'} from the workspace`;
     case 'answer.saved':
       return `saved an answer${forVendor(item)}`;
     case 'answer.proposed':
