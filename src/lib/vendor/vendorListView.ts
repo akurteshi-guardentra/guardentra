@@ -122,3 +122,26 @@ export function sortVendorRows<T extends VendorSortRow>(
     })
     .map((entry) => entry.row);
 }
+
+/** One-press views for the questions a risk team asks most. Each sets existing filters only. */
+export const VENDOR_QUICK_VIEWS: { id: string; label: string; filters: Partial<Pick<VendorListView, 'risk' | 'status'>> }[] = [
+  { id: 'overdue', label: 'Review overdue', filters: { status: 'Overdue' } },
+  { id: 'due-soon', label: 'Review due soon', filters: { status: 'Due Soon' } },
+  { id: 'under-review', label: 'Answers to review', filters: { status: 'Under Review' } },
+  { id: 'critical', label: 'Critical risk', filters: { risk: 'Critical' } },
+  { id: 'high', label: 'High risk', filters: { risk: 'High' } },
+];
+
+export function isQuickViewActive(view: VendorListView, filters: Partial<Pick<VendorListView, 'risk' | 'status'>>): boolean {
+  return (Object.keys(filters) as (keyof typeof filters)[]).every((key) => view[key] === filters[key]);
+}
+
+/** Pressing an active quick view turns its filters off again; other filters and the sort order stay. */
+export function toggleQuickView(view: VendorListView, filters: Partial<Pick<VendorListView, 'risk' | 'status'>>): VendorListView {
+  if (isQuickViewActive(view, filters)) {
+    const cleared = { ...view };
+    for (const key of Object.keys(filters) as (keyof typeof filters)[]) cleared[key] = 'all';
+    return cleared;
+  }
+  return { ...view, ...filters };
+}

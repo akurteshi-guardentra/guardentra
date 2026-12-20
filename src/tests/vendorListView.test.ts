@@ -5,6 +5,9 @@ import {
   parseVendorListView,
   sortVendorRows,
   vendorListViewToParams,
+  isQuickViewActive,
+  toggleQuickView,
+  VENDOR_QUICK_VIEWS,
 } from '../lib/vendor/vendorListView';
 
 const rows = [
@@ -68,5 +71,25 @@ describe('vendor list view in the address', () => {
   it('ignores unknown sort columns and oversized values', () => {
     const parsed = parseVendorListView(new URLSearchParams(`sort=password&dir=sideways&risk=${'x'.repeat(500)}`));
     expect(parsed).toEqual(DEFAULT_VENDOR_LIST_VIEW);
+  });
+});
+
+describe('vendor quick views', () => {
+  it('turns its filters on, then off again, and leaves the rest of the view alone', () => {
+    const overdue = VENDOR_QUICK_VIEWS.find((q) => q.id === 'overdue')!;
+    const start = { ...DEFAULT_VENDOR_LIST_VIEW, search: 'acme', risk: 'High', sort: 'name' as const };
+    const on = toggleQuickView(start, overdue.filters);
+    expect(on).toEqual({ ...start, status: 'Overdue' });
+    expect(isQuickViewActive(on, overdue.filters)).toBe(true);
+    expect(toggleQuickView(on, overdue.filters)).toEqual(start);
+  });
+
+  it('only uses filter values the list already understands', () => {
+    for (const quick of VENDOR_QUICK_VIEWS) {
+      for (const [key, value] of Object.entries(quick.filters)) {
+        if (key === 'risk') expect(['Critical', 'High', 'Medium', 'Low']).toContain(value);
+        if (key === 'status') expect(['Overdue', 'Due Soon', 'Under Review']).toContain(value);
+      }
+    }
   });
 });

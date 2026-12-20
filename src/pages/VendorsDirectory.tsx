@@ -2,6 +2,9 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DEFAULT_VENDOR_LIST_VIEW,
+  VENDOR_QUICK_VIEWS,
+  isQuickViewActive,
+  toggleQuickView,
   nextSort,
   parseVendorListView,
   sortVendorRows,
@@ -776,6 +779,27 @@ export function VendorsDirectory() {
         <VendorsStatsGrid cards={vendorStatCards} />
 
         <PageBand>
+          <div className="flex flex-wrap items-center gap-2 px-4 pt-4 sm:px-6" role="group" aria-label="Quick views">
+            <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Quick views</span>
+            {VENDOR_QUICK_VIEWS.map((quick) => {
+              const active = isQuickViewActive(view, quick.filters);
+              return (
+                <button
+                  key={quick.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setView((v) => toggleQuickView(v, quick.filters))}
+                  className={
+                    active
+                      ? 'min-h-8 rounded-full border border-blue-400/60 bg-blue-500/20 px-3 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
+                      : 'min-h-8 rounded-full border border-white/10 bg-white/5 px-3 text-sm text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
+                  }
+                >
+                  {quick.label}
+                </button>
+              );
+            })}
+          </div>
           <VendorsFiltersBar
             search={search}
             setSearch={setSearch}
