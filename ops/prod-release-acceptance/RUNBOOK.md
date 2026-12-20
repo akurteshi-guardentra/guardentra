@@ -60,6 +60,7 @@ The pinned SHA must satisfy **all** of these. `01-readonly-prechecks.ps1 -Releas
 | E5 | `firestore.indexes.json` LF sha == `f2d695c0…` (the `-Set rc` file in #239) ✓auto | yes |
 | E6 | `storage.rules` LF sha == `c9629c78…` (== live prod Storage) ✓auto | yes |
 | E7 | No scanner/email/reminder switch is enabled in the prod yaml (`EVIDENCE_SCANNER_ENABLED`, `MAIL_WORKER_ENABLED`, `ASSESSMENT_REMINDER_WORKER_ENABLED`, `AUDIT_SPINE_ENABLED=true`) ✓auto | yes |
+| E7 (scanner rollout) | Only for the owner-approved scanner "A4" release (#73): run the pre-checks with `-ScannerRollout`. E7 then requires the complete scanner configuration (scanner on, secret reference, private ClamAV address, Cloud Tasks delivery on `guardentra-prod`, Direct VPC egress) in both production files, identical outside comments; email, reminder and spine switches must still be off. Without the flag, a release that would switch the scanner on fails E7. ✓auto | yes |
 | E8 | Staging `/api/health` `sourceSha` == the SHA ✓auto | yes, until the next RC merge |
 | E9 | The full #124 journey has been re-run on staging **on this exact SHA**, including the #236 retest (sign-up bootstrap, DRAFT decision packet). 16/16 or each non-pass owner-accepted | **NO**: pending "retest staging" |
 | E10 | Owner has decided what else goes in: #241 (P2 journey fixes; open riskScore question), #242 (lockfile dep fixes). Each one merged changes the SHA and restarts E1-E9 | open |
