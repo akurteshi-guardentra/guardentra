@@ -1,5 +1,14 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  DEFAULT_VENDOR_LIST_VIEW,
+  nextSort,
+  parseVendorListView,
+  sortVendorRows,
+  vendorListViewToParams,
+  type VendorListView,
+  type VendorSortKey,
+} from '../lib/vendor/vendorListView';
 import {
   collection,
   onSnapshot,
@@ -81,11 +90,23 @@ export function VendorsDirectory() {
   const [dataMode, setDataMode] = useState<'firestore' | 'local' | 'unavailable'>('firestore');
   const dataModeRef = useRef<'firestore' | 'local' | 'unavailable'>('firestore');
   const [dataError, setDataError] = useState('');
-  const [search, setSearch] = useState('');
-  const [riskFilter, setRiskFilter] = useState<string>('all');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [ownerFilter, setOwnerFilter] = useState('all');
+  // Search, filters and sort order live in the page address, so a view survives a
+  // reload and can be shared as a link.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [view, setView] = useState<VendorListView>(() => parseVendorListView(searchParams));
+  const { search, risk: riskFilter, category: categoryFilter, status: statusFilter, owner: ownerFilter } = view;
+  const setSearch = (value: string) => setView((v) => ({ ...v, search: value }));
+  const setRiskFilter = (value: string) => setView((v) => ({ ...v, risk: value }));
+  const setCategoryFilter = (value: string) => setView((v) => ({ ...v, category: value }));
+  const setStatusFilter = (value: string) => setView((v) => ({ ...v, status: value }));
+  const setOwnerFilter = (value: string) => setView((v) => ({ ...v, owner: value }));
+  const onSort = (key: VendorSortKey) => setView((v) => ({ ...v, ...nextSort(v, key) }));
+  useEffect(() => {
+    const next = vendorListViewToParams(view).toString();
+    if (next !== searchParams.toString()) setSearchParams(next, { replace: true });
+    // Only the view drives the address; reading searchParams here must not re-run this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -286,12 +307,21 @@ export function VendorsDirectory() {
     });
   }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, assessmentsByVendor]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const sorted = useMemo(
+    () =>
+      sortVendorRows(filtered, view.sort, view.dir, {
+        risk: (v) => effectiveRiskLevel(v),
+        status: (v) => deriveAssessmentStatus(v, assessmentsByVendor.get(v.id)),
+      }),
+    [filtered, view.sort, view.dir, assessmentsByVendor],
+  );
+
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const pageRows = sorted.slice((page - 1) * pageSize, page * pageSize);
 
   useEffect(() => {
     setPage(1);
-  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter]);
+  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter, view.sort, view.dir]);
 
   const kpis = useMemo(() => {
     const criticalHigh = activeVendors.filter((v) => {
@@ -309,13 +339,8 @@ export function VendorsDirectory() {
     return { total: activeVendors.length, criticalHigh, due, needsAttention };
   }, [activeVendors, assessmentsByVendor]);
 
-  const clearFilters = () => {
-    setSearch('');
-    setRiskFilter('all');
-    setCategoryFilter('all');
-    setStatusFilter('all');
-    setOwnerFilter('all');
-  };
+  // Clears search and filters; the chosen sort order stays.
+  const clearFilters = () => setView((v) => ({ ...DEFAULT_VENDOR_LIST_VIEW, sort: v.sort, dir: v.dir }));
 
   const handleArchiveVendor = async (vendor: Vendor) => {
     if (!orgId || !canArchiveVendor) return;
@@ -768,7 +793,7 @@ export function VendorsDirectory() {
             filteredCount={filtered.length}
             totalCount={activeVendors.length}
             clearFilters={clearFilters}
-            onExport={() => downloadVendorRegisterReport(filtered)}
+            onExport={() => downloadVendorRegisterReport(sorted)}
           />
 
           {archiveBanner && (
@@ -785,6 +810,9 @@ export function VendorsDirectory() {
           )}
 
           <VendorTable
+            sort={view.sort}
+            sortDir={view.dir}
+            onSort={onSort}
             loading={loading}
             pageRows={pageRows}
             vendorsTotal={activeVendors.length}

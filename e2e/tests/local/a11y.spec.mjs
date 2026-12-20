@@ -209,3 +209,27 @@ test('A5 the first-visit guide waits while another dialog is open', async ({ bro
   await expect(guide).toHaveCount(0);
   await context.close();
 });
+
+test('A6 the vendor list sorts by column and keeps the view in the address', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  await page.goto('/vendors?sort=risk&dir=desc');
+  const riskHeader = page.getByRole('columnheader', { name: 'Risk' });
+  await expect(riskHeader).toHaveAttribute('aria-sort', 'descending');
+
+  // First press on another column sorts it ascending and the address follows.
+  await page.getByRole('button', { name: 'Vendor', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Vendor', exact: true })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(page).toHaveURL(/\/vendors\?sort=name$/);
+  await expect(riskHeader).not.toHaveAttribute('aria-sort', /.+/);
+
+  // The view survives a reload.
+  await page.reload();
+  await expect(page.getByRole('columnheader', { name: 'Vendor', exact: true })).toHaveAttribute('aria-sort', 'ascending');
+  await expectAccessible(page, 'sorted vendor list');
+});

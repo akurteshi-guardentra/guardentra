@@ -6,7 +6,11 @@ import {
   Clock,
   Circle,
   Loader2,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
 } from 'lucide-react';
+import type { SortDir, VendorSortKey } from '../../lib/vendor/vendorListView';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/utils';
 import type { AssessmentStatus, Vendor } from '../../lib/vendor/types';
@@ -84,6 +88,47 @@ function formatDate(iso?: string) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/** A column heading that sorts the list when pressed; plain text when no handler is given. */
+function SortableHeader({
+  label,
+  sortKey,
+  sort,
+  dir,
+  onSort,
+}: {
+  label: string;
+  sortKey: VendorSortKey;
+  sort: VendorSortKey | null;
+  dir: SortDir;
+  onSort?: (key: VendorSortKey) => void;
+}) {
+  const active = sort === sortKey;
+  const Icon = !active ? ArrowUpDown : dir === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <th
+      scope="col"
+      className="px-4 py-3 font-medium"
+      aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
+    >
+      {onSort ? (
+        <button
+          type="button"
+          onClick={() => onSort(sortKey)}
+          className={cn(
+            '-mx-2 inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 uppercase tracking-wide hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text',
+            active && 'text-white',
+          )}
+        >
+          {label}
+          <Icon className={cn('h-3.5 w-3.5', !active && 'opacity-50')} aria-hidden="true" />
+        </button>
+      ) : (
+        label
+      )}
+    </th>
+  );
+}
+
 type AssessmentLike = {
   status?: string;
   dueAt?: string;
@@ -108,6 +153,9 @@ type VendorTableProps = {
   onArchiveVendor?: (vendor: Vendor) => void;
   canArchiveVendor?: boolean;
   archivingVendorId?: string | null;
+  sort?: VendorSortKey | null;
+  sortDir?: SortDir;
+  onSort?: (key: VendorSortKey) => void;
 };
 
 export function VendorTable({
@@ -126,6 +174,9 @@ export function VendorTable({
   onArchiveVendor,
   canArchiveVendor = false,
   archivingVendorId = null,
+  sort = null,
+  sortDir = 'asc',
+  onSort,
 }: VendorTableProps) {
   // Escape closes an open row menu (keyboard users must be able to dismiss it).
   React.useEffect(() => {
@@ -209,12 +260,12 @@ export function VendorTable({
           <caption className="sr-only">Vendor register</caption>
           <thead className="sticky top-0 z-10 border-b border-white/5 bg-background text-xs uppercase tracking-wide text-slate-400">
             <tr>
-              <th scope="col" className="px-4 py-3 font-medium">Vendor</th>
+              <SortableHeader label="Vendor" sortKey="name" sort={sort} dir={sortDir} onSort={onSort} />
               <th scope="col" className="hidden px-4 py-3 font-medium xl:table-cell">Primary Contact</th>
-              <th scope="col" className="px-4 py-3 font-medium">Risk</th>
-              <th scope="col" className="px-4 py-3 font-medium">Assessment</th>
-              <th scope="col" className="px-4 py-3 font-medium">Owner</th>
-              <th scope="col" className="px-4 py-3 font-medium">Next Review</th>
+              <SortableHeader label="Risk" sortKey="risk" sort={sort} dir={sortDir} onSort={onSort} />
+              <SortableHeader label="Assessment" sortKey="assessment" sort={sort} dir={sortDir} onSort={onSort} />
+              <SortableHeader label="Owner" sortKey="owner" sort={sort} dir={sortDir} onSort={onSort} />
+              <SortableHeader label="Next Review" sortKey="nextReview" sort={sort} dir={sortDir} onSort={onSort} />
               <th scope="col" className="px-4 py-3 font-medium">
                 <span className="sr-only">Actions</span>
               </th>
