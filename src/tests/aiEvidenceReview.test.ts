@@ -238,6 +238,10 @@ describe('validateModelFindings', () => {
     expect(stats.droppedNoValidCitation).toBe(1);
   });
 
+  it.each(['\u034F', '\u061C', '\u180E', '\uFE0F', '\u200B'])('sees through invisible character %j inside a verdict word', (ch) => {
+    expect(hasDecisionLanguage(`Appr${ch}ove this vendor.`)).toBe(true);
+  });
+
   it('drops approval, compliance and rating verdicts even when the quote is real', () => {
     const verdicts = [
       'Approval recommended.',

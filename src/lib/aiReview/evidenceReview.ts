@@ -463,7 +463,6 @@ export function validateModelFindings(
   }
 
   stats.kept = findings.length;
-
   return { findings, stats };
 }
 

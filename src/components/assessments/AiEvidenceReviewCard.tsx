@@ -322,7 +322,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
           {review.stale && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
               {review.staleReason === 'method'
-                ? 'The AI review method was updated after this review ran, so these findings can no longer be accepted or rejected.'
+                ? 'The AI review method was updated after this review ran, so these findings can no longer be accepted or rejected. Findings already accepted can still be added to the decision notes; do that before running again.'
                 : 'The vendor\u2019s answers changed after this review ran, so these findings can no longer be accepted or rejected.'}
               {canRun ? ' Run it again to review the current answers. This replaces the draft below.' : ''}
             </p>
@@ -450,7 +450,9 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
             })}
           </ul>
 
-          {!frozen && onAddToNotes && accepted > 0 && (
+          {/* After a method update the quotes still match the answers, so findings a reviewer
+              already accepted may still go into the notes. Not after changed answers or a decision. */}
+          {(!frozen || (!locked && review.staleReason === 'method')) && onAddToNotes && accepted > 0 && (
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 size="sm"

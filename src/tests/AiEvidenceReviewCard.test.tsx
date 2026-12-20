@@ -183,6 +183,17 @@ describe('AiEvidenceReviewCard', () => {
     expect(screen.getByText('AI draft, not reviewed (review method updated since)')).toBeTruthy();
   });
 
+  it('still lets findings accepted before a method update go into the decision notes', async () => {
+    const old = review({ stale: true, staleReason: 'method' });
+    old.findings[0] = { ...old.findings[0], decision: { decision: 'accepted', decidedByName: 'Ada Admin', decidedAt: '', note: '' } };
+    mockFetch({ get: () => ({ body: { review: old } }) });
+    const onAddToNotes = vi.fn();
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} onAddToNotes={onAddToNotes} />);
+    fireEvent.click(await screen.findByRole('button', { name: /add accepted findings to decision notes/i }));
+    expect(onAddToNotes).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /finding:/i })).toBeNull();
+  });
+
   it('flags a stale review, offers a new run and no longer lets findings be decided', async () => {
     const stale = review({ stale: true });
     stale.findings.push({
