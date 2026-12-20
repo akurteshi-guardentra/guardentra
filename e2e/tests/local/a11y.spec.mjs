@@ -61,6 +61,7 @@ test('A2 signed-in pages have no serious accessibility violations and distinct t
   await page.goto('/login');
   await page.getByRole('button', { name: 'Create one' }).click();
   await page.getByPlaceholder('Full Name').fill('Synthetic Accessibility');
+  await page.getByLabel('Company name').fill('Synthetic Company');
   await page.getByPlaceholder('Email Address').fill(email);
   await page.getByPlaceholder('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create Account' }).click();

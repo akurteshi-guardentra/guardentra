@@ -83,6 +83,7 @@ for (const [label, profile] of Object.entries(PROFILES)) {
       await signup.page.goto('/login');
       await signup.page.getByRole('button', { name: 'Create one' }).click();
       await signup.page.getByPlaceholder('Full Name').fill('Synthetic Frame Check');
+      await signup.page.getByLabel('Company name').fill('Synthetic Company');
       await signup.page.getByPlaceholder('Email Address').fill(email);
       await signup.page.getByPlaceholder('Password').fill(PASSWORD);
       await signup.page.getByRole('button', { name: 'Create Account' }).click();

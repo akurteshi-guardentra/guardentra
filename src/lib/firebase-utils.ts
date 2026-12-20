@@ -53,10 +53,10 @@ export const signInWithGoogle = async () => {
   }
 };
 
-export const signUpWithEmail = async (email: string, password: string, name: string) => {
+export const signUpWithEmail = async (email: string, password: string, name: string, companyName?: string) => {
   // Must be set before createUserWithEmailAndPassword: its onAuthStateChanged can start
   // AuthContext's bootstrap before updateProfile() below has stored the name.
-  rememberSignupProfile(email, name);
+  rememberSignupProfile(email, name, companyName);
   try {
     const result = await createUserWithEmailAndPassword(auth, email, password);
     const user = result.user;
@@ -69,6 +69,7 @@ export const signUpWithEmail = async (email: string, password: string, name: str
       await bootstrapUserProfile(user.uid, {
         email: user.email,
         displayName: name,
+        companyName,
         emailVerified: user.emailVerified,
       });
     } catch (e: any) {
