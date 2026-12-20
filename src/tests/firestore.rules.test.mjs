@@ -596,6 +596,21 @@ async function main() {
     ),
   );
 
+  // Answer reuse (#370): only the requesting organization decides; the vendor's
+  // portal session can never switch it on, alone or tucked into an autosave.
+  await check('portal session CANNOT switch answer reuse on for itself', () =>
+    assertFails(updateDoc(doc(portalDb, 'assessments', ASSESS), { allowAnswerReuse: true })),
+  );
+  await check('portal session CANNOT switch answer reuse on inside an otherwise valid autosave', () =>
+    assertFails(
+      updateDoc(doc(portalDb, 'assessments', ASSESS), {
+        answers: { q1: 'Yes', q2: 'No' },
+        allowAnswerReuse: true,
+        updatedAt: '2026-08-05T12:05:00.000Z',
+      }),
+    ),
+  );
+
   await check('org browser CANNOT mint sentAt directly', () =>
     assertFails(
       updateDoc(doc(db, 'assessments', ASSESS), {

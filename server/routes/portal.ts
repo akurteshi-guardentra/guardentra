@@ -15,6 +15,7 @@ import {
 } from '../lib/evidenceAccess.ts';
 import { PORTAL_LINK_COLLECTION, portalLinkAllowsSession } from '../lib/portalLink.ts';
 import { buildPortalAssessmentView, hasPrivateReviewerFields, portalAssessmentReadable } from '../lib/portalAssessmentView';
+import { handlePreviousAnswers, vendorAnswerReuseEnabled } from '../lib/portalPreviousAnswers';
 
 const router = Router();
 const evidenceDeps = liveEvidenceDeps();
@@ -185,6 +186,25 @@ router.post('/assessment-view', assessmentViewLimiter, async (req, res) => {
     return res.status(503).json({ error: 'Assessment temporarily unavailable.' });
   }
 });
+
+// Vendor answer reuse (slice 1): the vendor's own earlier answers to the same
+// questions for the SAME requesting organization, as suggestions only. Same
+// scoped identity as assessment-view. Off unless the server switch is on and
+// the requesting organization opted in for this assessment; when off the
+// answer is an empty result, so the portal needs no special case.
+const previousAnswersLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
+router.post('/previous-answers', previousAnswersLimiter, (req, res) =>
+  handlePreviousAnswers(req, res, {
+    verifyIdToken: async (token) => {
+      ensureAdmin();
+      return getAuth().verifyIdToken(token);
+    },
+    authorize: (decoded, assessmentId) =>
+      authorizePortalAi(decoded as Parameters<typeof authorizePortalAi>[0], assessmentId),
+    db: () => getAdminDb() as never,
+    enabled: () => vendorAnswerReuseEnabled(),
+  })
+);
 
 router.post('/submit', evidenceLimiter, (req, res) =>
   handlePortalSubmit(req, res, evidenceDeps)

@@ -120,6 +120,36 @@ const createBody = {
 };
 
 describe('#162 hosted assessment create authority', () => {
+  it('records answer reuse only for exactly true and only while the server switch is on', async () => {
+    const seed = () => fakeDb({
+      'users/user-1': { organizationId: 'org-1', role: 'admin' },
+      'vendors/vendor-1': { organizationId: 'org-1', name: 'Vendor One' },
+      'organizations/org-1': { name: 'Customer Co' },
+    });
+    const cases = [
+      [true, true, true],
+      [true, false, undefined],
+      ['true', true, undefined],
+      [1, true, undefined],
+      [undefined, true, undefined],
+    ] as const;
+    for (const [value, switchOn, expected] of cases) {
+      const { db, rows } = seed();
+      const res = mockRes();
+      await handleAssessmentCreate(request({ ...createBody, allowAnswerReuse: value }), res, {
+        db,
+        verifyIdToken: vi.fn(async () => ({ uid: 'user-1' } as any)),
+        now: () => new Date('2026-10-07T16:00:00.000Z'),
+        answerReuseEnabled: () => switchOn,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(rows.get(`assessments/${String(res.body.assessmentId)}`)?.allowAnswerReuse).toBe(expected);
+      const audit = [...rows.entries()].filter(([key]) => !key.startsWith('assessments/') && !key.startsWith('users/')
+        && !key.startsWith('vendors/') && !key.startsWith('organizations/'));
+      expect(JSON.stringify(audit).includes('"allowAnswerReuse":true')).toBe(expected === true);
+    }
+  });
+
   it('commits assessment, vendor state and durable audit intent together', async () => {
     const { db, rows } = fakeDb({
       'users/user-1': { organizationId: 'org-1', role: 'admin' },
