@@ -80,7 +80,7 @@ describe('review dialog tabs', () => {
     const tabs = screen.getAllByRole('tab');
     expect(tabs.map((t) => t.textContent)).toEqual(['Findings0', 'All answers2']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-    expect(document.getElementById('review-pane-decision')).not.toHaveClass('hidden');
+    expect(document.getElementById('review-pane-decision')).not.toHaveAttribute('hidden');
     expect(screen.getByText('Your decision')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: /^All answers\s*2$/ }));
@@ -88,7 +88,7 @@ describe('review dialog tabs', () => {
     expect(screen.getByRole('tab', { name: /^All answers\s*2$/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('MFA enforced?')).toBeInTheDocument();
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'review-tab-answers');
-    expect(document.getElementById('review-pane-decision')).not.toHaveClass('hidden');
+    expect(document.getElementById('review-pane-decision')).not.toHaveAttribute('hidden');
     expect(screen.getByText('Your decision')).toBeInTheDocument();
   });
 
@@ -113,21 +113,30 @@ describe('review dialog tabs', () => {
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Findings0', 'All answers2', 'Decision']);
     const answersPane = document.getElementById('review-pane-answers')!;
     const decisionPane = document.getElementById('review-pane-decision')!;
-    expect(answersPane).not.toHaveClass('hidden');
-    expect(decisionPane).toHaveClass('hidden');
+    expect(answersPane).not.toHaveAttribute('hidden');
+    expect(decisionPane).toHaveAttribute('hidden');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Decision' }));
     expect(screen.getByRole('tab', { name: 'Decision' })).toHaveAttribute('aria-selected', 'true');
-    expect(answersPane).toHaveClass('hidden');
-    expect(decisionPane).not.toHaveClass('hidden');
+    expect(answersPane).toHaveAttribute('hidden');
+    expect(decisionPane).not.toHaveAttribute('hidden');
     expect(decisionPane).toHaveAttribute('role', 'tabpanel');
     expect(decisionPane).toHaveAttribute('aria-labelledby', 'review-tab-decision');
     // The filter is left alone by the Decision tab.
     expect(onFilter).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('tab', { name: /Findings/ }));
-    expect(answersPane).not.toHaveClass('hidden');
-    expect(decisionPane).toHaveClass('hidden');
+    expect(answersPane).not.toHaveAttribute('hidden');
+    expect(decisionPane).toHaveAttribute('hidden');
+
+    // Keyboard reaches the Decision tab too, and the hidden pane uses the
+    // attribute the dialog's focus wrap skips.
+    fireEvent.keyDown(screen.getByRole('tab', { name: /Findings/ }), { key: 'End' });
+    expect(screen.getByRole('tab', { name: 'Decision' })).toHaveAttribute('aria-selected', 'true');
+    expect(answersPane.hidden).toBe(true);
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Decision' }), { key: 'Home' });
+    expect(screen.getByRole('tab', { name: /Findings/ })).toHaveAttribute('aria-selected', 'true');
+    expect(decisionPane.hidden).toBe(true);
   });
 
   it('shows no finding count before the vendor has answered', () => {
@@ -140,7 +149,7 @@ describe('review dialog tabs', () => {
     stubViewport(true);
     render(<Harness assessment={{ questions: [], answers: {}, status: 'Under Review', progressPct: 0 } as never} />);
     expect(screen.queryByRole('tablist')).toBeNull();
-    expect(document.getElementById('review-pane-answers')).not.toHaveClass('hidden');
-    expect(document.getElementById('review-pane-decision')).not.toHaveClass('hidden');
+    expect(document.getElementById('review-pane-answers')).not.toHaveAttribute('hidden');
+    expect(document.getElementById('review-pane-decision')).not.toHaveAttribute('hidden');
   });
 });

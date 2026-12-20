@@ -222,6 +222,8 @@ export function AssessmentReviewPanel({
     ...(narrow ? [{ id: 'decision' as const, label: 'Decision' }] : []),
   ];
   const selectTab = (id: ReviewTab) => {
+    // On a very small phone the bar scrolls sideways: keep the chosen tab in view.
+    document.getElementById(`review-tab-${id}`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     if (id === 'decision') {
       setPane('decision');
       return;
@@ -290,7 +292,7 @@ export function AssessmentReviewPanel({
               role="tablist"
               aria-label="Review sections"
               onKeyDown={onTabKeyDown}
-              className="sticky -top-4 z-10 -mx-4 -mt-4 mb-6 flex gap-1 overflow-x-auto border-b border-white/10 bg-card px-4 sm:-top-8 sm:-mx-8 sm:-mt-8 sm:px-8"
+              className="sticky -top-4 z-10 -mx-4 -mt-4 mb-6 flex gap-0 overflow-x-auto overflow-y-hidden sm:gap-1 border-b border-white/10 bg-card px-4 sm:-top-8 sm:-mx-8 sm:-mt-8 sm:px-8"
             >
               {reviewTabs.map((tab) => {
                 const selected = tab.id === activeTab;
@@ -305,7 +307,7 @@ export function AssessmentReviewPanel({
                     tabIndex={selected ? 0 : -1}
                     onClick={() => selectTab(tab.id)}
                     className={cn(
-                      '-mb-px flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold',
+                      'flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-2 py-3 text-sm font-semibold focus-visible:outline-offset-[-2px] sm:px-3',
                       selected
                         ? 'border-primary text-white'
                         : 'border-transparent text-slate-400 hover:text-slate-200',
@@ -334,7 +336,8 @@ export function AssessmentReviewPanel({
               id="review-pane-answers"
               role={tabsOn ? 'tabpanel' : undefined}
               aria-labelledby={tabsOn && activeTab !== 'decision' ? `review-tab-${activeTab}` : undefined}
-              className={cn('space-y-8 lg:col-span-2', !showAnswersPane && 'hidden')}
+              hidden={!showAnswersPane}
+              className="space-y-8 lg:col-span-2"
             >
               {!hasEmptyQuestionSnapshot(reviewAssessment) && (
                 <AiEvidenceReviewCard
@@ -598,7 +601,8 @@ export function AssessmentReviewPanel({
               id="review-pane-decision"
               role={tabsOn && narrow ? 'tabpanel' : undefined}
               aria-labelledby={tabsOn && narrow ? 'review-tab-decision' : undefined}
-              className={cn('space-y-6', !showDecisionPane && 'hidden')}
+              hidden={!showDecisionPane}
+              className="space-y-6"
             >
               <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">AI suggestion</h3>
               <Card className="overflow-hidden border-blue-500/20 bg-blue-500/5">
