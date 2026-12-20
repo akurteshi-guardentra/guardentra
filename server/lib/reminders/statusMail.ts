@@ -21,6 +21,8 @@ import {
   cleanLabel,
   isAlreadyExistsError,
   productionLike,
+  linkVersionSuffix,
+  noteVendorMailHeld,
   resolveVendorPortalUrl,
   resolveVendorMailTarget,
   validEmail,
@@ -56,8 +58,8 @@ export function submittedMailQueueId(assessmentId: string, submittedAt: string, 
   return `assessment-submitted_${assessmentId}_${eventToken(submittedAt)}_${uid}`;
 }
 
-export function decisionMailQueueId(assessmentId: string, decidedAt: string): string {
-  return `assessment-decision_${assessmentId}_${eventToken(decidedAt)}`;
+export function decisionMailQueueId(assessmentId: string, decidedAt: string, linkVersion = 0): string {
+  return `assessment-decision_${assessmentId}_${eventToken(decidedAt)}${linkVersionSuffix(linkVersion)}`;
 }
 
 export function buildSubmittedMail(input: {
@@ -230,15 +232,21 @@ async function announceDecision(db: Db, docSnap: AssessmentSnap, baseUrl: string
   // unmarked: an administrator who re-addresses the link within the window
   // still gets the email out.
   let portalUrl: string | null = null;
+  let linkVersion = 0;
   if (outcome === 'remediate') {
-    portalUrl = await resolveVendorPortalUrl(db, {
+    const link = await resolveVendorPortalUrl(db, {
       baseUrl,
       assessmentId: docSnap.id,
       organizationId,
       recipient: target.recipient,
       assessmentProtected: data.portalLinkProtected === true,
     });
-    if (!portalUrl) return 0;
+    if (!link.ok) {
+      await noteVendorMailHeld('status-mail', docSnap, data.vendorMailHeld, link.reason);
+      return 0;
+    }
+    portalUrl = link.url;
+    linkVersion = link.version;
   }
 
   let organizationName = cleanLabel(data.requesterOrgName, '');
@@ -256,7 +264,7 @@ async function announceDecision(db: Db, docSnap: AssessmentSnap, baseUrl: string
   });
   const input = { to: target.recipient, subject: mail.subject, text: mail.text };
   if (validateMailInput(input)) return 0;
-  const created = await queueOnce(db, decisionMailQueueId(docSnap.id, decidedAt), {
+  const created = await queueOnce(db, decisionMailQueueId(docSnap.id, decidedAt, linkVersion), {
     ...buildMailQueueDocument(input),
     notification: {
       intentType: outcome === 'remediate' ? 'assessment_remediation_request' : 'assessment_review_complete',
@@ -264,7 +272,10 @@ async function announceDecision(db: Db, docSnap: AssessmentSnap, baseUrl: string
       organizationId,
     },
   });
-  await docSnap.ref.update({ decisionNoticeFor: decidedAt });
+  await docSnap.ref.update({
+    decisionNoticeFor: decidedAt,
+    ...(data.vendorMailHeld ? { vendorMailHeld: null } : {}),
+  });
   return created ? 1 : 0;
 }
 

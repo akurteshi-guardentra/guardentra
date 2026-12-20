@@ -535,17 +535,49 @@ describe('#360 private vendor link in reminders', () => {
   });
 
   it.each([
-    ['the vendor contact was changed after the link was issued', record({ recipientEmail: 'first-contact@example.com' })],
-    ['the record names no recipient', record({ recipientEmail: null })],
-    ['the record belongs to another organization', record({ organizationId: 'org_other' })],
-    ['the record holds no key', record({ key: '' })],
-    ['the record of a protected assessment is missing', { exists: false, data: () => undefined }],
-  ])('queues nothing and leaves no marker when %s', async (_label, link) => {
+    ['the vendor contact was changed after the link was issued', record({ recipientEmail: 'first-contact@example.com' }), 'contact_changed'],
+    ['the record names no recipient', record({ recipientEmail: null }), 'contact_changed'],
+    ['the record belongs to another organization', record({ organizationId: 'org_other' }), 'link_other_organization'],
+    ['the record holds no key', record({ key: '' }), 'link_no_key'],
+    ['the record of a protected assessment is missing', { exists: false, data: () => undefined }, 'link_record_missing'],
+  ])('queues nothing and notes the hold once when %s', async (_label, link, reason) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true })] });
     h.linkGet.mockResolvedValue(link);
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.mailCreate).not.toHaveBeenCalled();
+    // The hold is recorded, the reminder step is not marked as sent.
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+    expect(h.markerSet).toHaveBeenCalledWith({ vendorMailHeld: reason });
+    expect(warn).toHaveBeenCalledWith(`[reminder-worker] assessment asm_123: vendor email held (${reason})`);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('@');
+
+    // Later passes with the hold already noted: no write, no log line.
+    h.markerSet.mockClear();
+    warn.mockClear();
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true, vendorMailHeld: reason })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.markerSet).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('after a re-address: new queue id, new link, and the hold is cleared', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [overdue(3, { portalLinkProtected: true, vendorMailHeld: 'contact_changed' })],
+    });
+    h.linkGet.mockResolvedValue(record({ key: 'newKeyAfterReaddress', version: 2 }));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_after_3_v2');
+    expect(h.markerSet).toHaveBeenCalledWith(
+      expect.objectContaining({ lastReminderKind: 'after_3', vendorMailHeld: null }),
+    );
+  });
+
+  it('keeps the plain queue id while the link was never re-addressed', () => {
+    expect(assessmentReminderQueueId('asm_123', 'after_3')).toBe('assessment-reminder_asm_123_after_3');
+    expect(assessmentReminderQueueId('asm_123', 'after_3', 0)).toBe('assessment-reminder_asm_123_after_3');
+    expect(assessmentReminderQueueId('asm_123', 'after_3', 3)).toBe('assessment-reminder_asm_123_after_3_v3');
   });
 
   it('keeps the id-only link for an assessment from before private links', async () => {

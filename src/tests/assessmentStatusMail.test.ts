@@ -381,19 +381,36 @@ describe('review outcome to the vendor', () => {
     });
     await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(1);
     expect(h.linkGet).toHaveBeenCalledWith('asm_1');
+    expect(h.mailDoc).toHaveBeenCalledWith(`${decisionMailQueueId('asm_1', DECIDED_AT)}_v2`);
     expect(queued().message.text).toContain('https://app.example.test/portal/asm_1#k=privKey123\n');
   });
 
   it.each([
-    ['the vendor contact no longer matches the link record', { exists: true, data: () => ({ organizationId: 'org_1', key: 'privKey123', recipientEmail: 'first@acme.example' }) }],
-    ['the record belongs to another organization', { exists: true, data: () => ({ organizationId: 'org_2', key: 'privKey123', recipientEmail: 'dana@acme.example' }) }],
-    ['the record of a protected assessment is missing', { exists: false, data: () => undefined }],
-  ])('sends no remediation request and leaves it unmarked when %s', async (_label, link) => {
+    ['the vendor contact no longer matches the link record', { exists: true, data: () => ({ organizationId: 'org_1', key: 'privKey123', recipientEmail: 'first@acme.example' }) }, 'contact_changed'],
+    ['the record names no recipient', { exists: true, data: () => ({ organizationId: 'org_1', key: 'privKey123', recipientEmail: null }) }, 'contact_changed'],
+    ['the record belongs to another organization', { exists: true, data: () => ({ organizationId: 'org_2', key: 'privKey123', recipientEmail: 'dana@acme.example' }) }, 'link_other_organization'],
+    ['the record holds no key', { exists: true, data: () => ({ organizationId: 'org_1', key: '', recipientEmail: 'dana@acme.example' }) }, 'link_no_key'],
+    ['the record of a protected assessment is missing', { exists: false, data: () => undefined }, 'link_record_missing'],
+  ])('sends no remediation request and notes the hold once when %s', async (_label, link, reason) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     h.decidedGet.mockResolvedValue({ docs: [decided('remediate', { portalLinkProtected: true })] });
     h.linkGet.mockResolvedValue(link);
     await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(0);
     expect(h.mailCreate).not.toHaveBeenCalled();
+    // The hold is recorded; the decision itself stays unannounced.
+    expect(h.markerUpdate).toHaveBeenCalledTimes(1);
+    expect(h.markerUpdate).toHaveBeenCalledWith({ vendorMailHeld: reason });
+    expect(warn).toHaveBeenCalledWith(`[status-mail] assessment asm_1: vendor email held (${reason})`);
+
+    h.markerUpdate.mockClear();
+    warn.mockClear();
+    h.decidedGet.mockResolvedValue({
+      docs: [decided('remediate', { portalLinkProtected: true, vendorMailHeld: reason })],
+    });
+    await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(0);
     expect(h.markerUpdate).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('does not read the link record for an email that carries no link', async () => {
