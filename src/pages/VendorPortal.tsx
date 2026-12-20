@@ -19,6 +19,7 @@ import {
   Download,
 } from 'lucide-react';
 import { getPortalAuth, getPortalAuthHeaders, getPortalDb } from '../lib/vendor/portalAuth';
+import { portalLinkKeyFromLocation } from '../lib/vendor/portalLinkKey';
 import { classifyPortalSessionFailure, type PortalSessionFailure } from '../lib/vendor/portalSessionError';
 import { Button } from '../components/ui/button';
 import { cn } from '../lib/utils';
@@ -216,7 +217,7 @@ export function VendorPortal() {
         res = await fetch('/api/portal/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ assessmentId }),
+          body: JSON.stringify({ assessmentId, key: portalLinkKeyFromLocation(window.location) }),
         });
       } catch (err) {
         console.error('Portal session request did not reach the server', err);

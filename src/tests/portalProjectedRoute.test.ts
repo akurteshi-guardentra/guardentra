@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const boundary = vi.hoisted(() => ({ verify: vi.fn(), mint: vi.fn(), read: vi.fn() }));
+const boundary = vi.hoisted(() => ({ verify: vi.fn(), mint: vi.fn(), read: vi.fn(), link: vi.fn() }));
 vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ verifyIdToken: boundary.verify, createCustomToken: boundary.mint }) }));
 vi.mock('../../server/middleware/requireFirebaseAuth', () => ({ ensureAdmin: vi.fn() }));
 vi.mock('../../server/lib/adminDb', () => ({ getAdminDb: () => ({
-  collection: (name: string) => ({ doc: (id: string) => ({ get: () => boundary.read(name, id) }) }),
+  collection: (name: string) => ({ doc: (id: string) => ({
+    get: () => (name === 'assessment_portal_links' ? boundary.link(name, id) : boundary.read(name, id)),
+  }) }),
 }) }));
 import router from '../../server/routes/portal';
 const handler = (path: string) => (router as any).stack.find((l: any) => l.route?.path === path).route.stack.at(-1).handle;
@@ -15,14 +17,52 @@ beforeEach(() => {
   boundary.verify.mockResolvedValue({ uid: 'portal_a', portalAssessmentId: 'a' });
   boundary.mint.mockResolvedValue('synthetic-custom-token');
   boundary.read.mockResolvedValue({ exists: true, data: () => legacy });
+  boundary.link.mockResolvedValue({ exists: false, data: () => undefined });
 });
-async function call(path: string, id = 'a', authorization = 'Bearer synthetic') {
+async function call(path: string, id = 'a', authorization = 'Bearer synthetic', extra: Record<string, unknown> = {}) {
   const res = { statusCode: 200, body: null as any,
     status(n: number) { this.statusCode = n; return this; },
     json(body: unknown) { this.body = body; return this; } };
-  await handler(path)({ headers: { authorization }, body: { assessmentId: id } }, res);
+  await handler(path)({ headers: { authorization }, body: { assessmentId: id, ...extra } }, res);
   return res;
 }
+describe('vendor portal session needs the private link key', () => {
+  const KEY = 'k'.repeat(43);
+  const open = { status: 'Sent', portalOpen: true, requesterOrgName: 'Org', answers: { q1: 'Yes' } };
+  beforeEach(() => {
+    boundary.read.mockResolvedValue({ exists: true, data: () => open });
+    boundary.link.mockResolvedValue({ exists: true, data: () => ({ organizationId: 'org-a', key: KEY }) });
+  });
+
+  it.each([
+    ['no key (the id is all an org member knows)', {}],
+    ['a wrong key', { key: 'x'.repeat(43) }],
+    ['the assessment id as the key', { key: 'a' }],
+    ['a non-string key', { key: { $ne: null } }],
+  ])('refuses %s exactly like an unknown assessment and mints nothing', async (_label, extra) => {
+    const res = await call('/session', 'a', 'Bearer synthetic', extra);
+    boundary.read.mockResolvedValue({ exists: false });
+    const unknown = await call('/session', 'missing');
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual(unknown.body);
+    expect(boundary.mint).not.toHaveBeenCalled();
+    expect(JSON.stringify(res.body)).not.toContain('Yes');
+  });
+
+  it('starts the session with the right key', async () => {
+    const res = await call('/session', 'a', 'Bearer synthetic', { key: KEY });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.token).toBe('synthetic-custom-token');
+    expect(boundary.mint).toHaveBeenCalledWith('portal_a', { portalAssessmentId: 'a' });
+    expect(JSON.stringify(res.body)).not.toContain(KEY);
+  });
+
+  it('a link record without a usable key refuses instead of falling back to the id', async () => {
+    boundary.link.mockResolvedValue({ exists: true, data: () => ({ organizationId: 'org-a' }) });
+    expect((await call('/session')).statusCode).toBe(404);
+    expect(boundary.mint).not.toHaveBeenCalled();
+  });
+});
 describe('#124 actual portal projected routes', () => {
   it('serves a safe historical receipt from the existing session read', async () => {
     const res = await call('/session');

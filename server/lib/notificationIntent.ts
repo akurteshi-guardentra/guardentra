@@ -1,4 +1,5 @@
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
+import { buildPortalUrl } from './portalLink.ts';
 
 export type NotificationIntentType =
   | 'vendor_welcome'
@@ -43,6 +44,12 @@ export interface NotificationAuthorityStore {
   getVendor(id: string): Promise<NotificationAuthorityVendor | null>;
   getAssessment(id: string): Promise<NotificationAuthorityAssessment | null>;
   getOrganization(id: string): Promise<NotificationAuthorityOrganization | null>;
+  /**
+   * Private key of the vendor's portal link, or null for an assessment created
+   * before private links. Read from the server-only store, never from the
+   * assessment document a member can read.
+   */
+  getPortalLinkKey(assessmentId: string): Promise<string | null>;
 }
 
 export type ResolvedNotificationIntent = {
@@ -254,7 +261,7 @@ export async function resolveNotificationIntent(input: {
   const frameworkName = cleanLabel(assessment.frameworkName, 'Guardentra security assessment', 160);
   const due = dateLabel(assessment.dueAt ?? assessment.dueDate);
   const baseUrl = resolvePublicAppUrl(input.publicAppUrl, input.productionLike ?? true);
-  const portalUrl = `${baseUrl}/portal/${encodeURIComponent(intent.objectId)}`;
+  const portalUrl = buildPortalUrl(baseUrl, intent.objectId, await store.getPortalLinkKey(intent.objectId));
 
   if (intent.intentType === 'assessment_reminder') {
     if (typeof assessment.status === 'string' && assessment.status.toLowerCase() === 'completed') {

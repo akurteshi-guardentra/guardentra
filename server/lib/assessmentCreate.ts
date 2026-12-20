@@ -18,6 +18,7 @@ import {
 } from '../../src/lib/vendor/frameworkPacks.ts';
 import { FRAMEWORK_CATALOG } from '../../src/lib/vendor/constants.ts';
 import type { FrameworkId } from '../../src/lib/vendor/types.ts';
+import { PORTAL_LINK_COLLECTION, buildPortalLinkRecord, newPortalLinkKey } from './portalLink.ts';
 
 export type AssessmentCreateDeps = {
   db?: Firestore;
@@ -280,7 +281,14 @@ export async function handleAssessmentCreate(
         createdAt: at,
       });
 
-      tx.create(assessmentRef, fields);
+      // The vendor's link needs this private key from the first moment the
+      // assessment exists. It is created in the same transaction, so there is
+      // never an assessment whose id alone opens the portal.
+      tx.create(assessmentRef, { ...fields, portalLinkProtected: true });
+      tx.create(
+        db.collection(PORTAL_LINK_COLLECTION).doc(assessmentId),
+        buildPortalLinkRecord({ organizationId, key: newPortalLinkKey(), createdAt: at }),
+      );
       tx.update(vendorRef, {
         assessmentStatus: 'Not Started',
         lastAssessmentAt: at,

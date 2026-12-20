@@ -15,6 +15,7 @@ import {
   type NotificationAuthorityStore,
 } from '../lib/notificationIntent';
 import { queueVendorWelcomeWithDurableAudit } from '../lib/vendorWelcomeInvite';
+import { PORTAL_LINK_COLLECTION, storedPortalLinkKey } from '../lib/portalLink';
 
 const router = Router();
 
@@ -65,6 +66,7 @@ router.post('/mail', async (req, res) => {
       getVendor: (id) => read('vendors', id),
       getAssessment: (id) => read('assessments', id),
       getOrganization: (id) => read('organizations', id),
+      getPortalLinkKey: async (id) => storedPortalLinkKey(await read(PORTAL_LINK_COLLECTION, id)),
     };
 
     const publicAppUrl =

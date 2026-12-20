@@ -45,6 +45,7 @@ async function seed() {
     await setDoc(doc(d, 'assessments/sub'), { ...base, status: 'Under Review', portalOpen: false, answers: { q1: 'No' }, attestations: { accuracy: true, authority: true, attestedByName: 'Real Vendor' }, submittedSnapshot: { answers: { q1: 'No' } }, completedAt: '2026-12-10T00:00:00Z', progressPct: 100 });
     await setDoc(doc(d, 'assessments/done'), { ...base, status: 'Completed', portalOpen: false, answers: { q1: 'Yes' }, submittedSnapshot: { answers: { q1: 'Yes' } }, completedAt: '2026-12-10T00:00:00Z', decisionOutcome: 'approved', decidedAt: '2026-12-11T00:00:00Z' });
     await setDoc(doc(d, 'assessments/other'), { ...base, organizationId: 'org2', vendorId: 'v2', status: 'Sent', portalOpen: true });
+    await setDoc(doc(d, 'assessment_portal_links/sent'), { organizationId: 'org1', key: 'seeded-private-key' });
     await setDoc(doc(d, 'assessment_reviews/done'), { organizationId: 'org1', decisionNotes: 'private' });
     await setDoc(doc(d, 'org_invites/inv1'), { organizationId: 'org1', email: 'new@org1.test', role: 'member', status: 'pending' });
     await setDoc(doc(d, 'org_invites/inv2'), { organizationId: 'org1', email: 'old@org1.test', role: 'member', status: 'accepted', acceptedByUid: 'gone' });
@@ -60,6 +61,19 @@ const anon = () => env.unauthenticatedContext().firestore();
 
 await seed();
 // --- Insider: member vs vendor statement
+await row('I1', 'DENY', 'member writes answers + vendor attestation + progress on a sent, not yet submitted assessment', () =>
+  updateDoc(doc(member(), 'assessments/sent'), { answers: { q1: 'Yes' }, attestations: { accuracy: true, authority: true, attestedByName: 'Vendor CISO' }, progressPct: 100 }));
+await row('I1a', 'DENY', 'ADMIN writes answers + vendor attestation on a sent assessment', () =>
+  updateDoc(doc(admin(), 'assessments/sent'), { answers: { q1: 'Yes' }, attestations: { accuracy: true, authority: true, attestedByName: 'Vendor CISO' } }));
+await row('I2', 'DENY', 'member reopens a submitted assessment from the browser', () =>
+  updateDoc(doc(member(), 'assessments/sub'), { status: 'In Progress', portalOpen: true, correctionReopenedAt: 'now', correctionReopenedBy: 'm1', correctionReason: 'x' }));
+await row('I2c', 'DENY', 'ADMIN reopens a submitted assessment from the browser', () =>
+  updateDoc(doc(admin(), 'assessments/sub'), { status: 'In Progress', portalOpen: true, correctionReopenedAt: 'now', correctionReopenedBy: 'a1', correctionReason: 'x' }));
+await row('I6', 'DENY', 'member sets progress on a submitted assessment', () =>
+  updateDoc(doc(member(), 'assessments/sub'), { progressPct: 5 }));
+await row('I29', 'DENY', 'member reads the private key of a vendor link', () => getDoc(doc(member(), 'assessment_portal_links/sent')));
+await row('I30', 'DENY', 'ADMIN reads the private key of a vendor link', () => getDoc(doc(admin(), 'assessment_portal_links/sent')));
+await row('I31', 'DENY', 'ADMIN overwrites the private key of a vendor link', () => setDoc(doc(admin(), 'assessment_portal_links/sent'), { organizationId: 'org1', key: 'known' }));
 await row('I3', 'DENY', 'member rewrites answers of submitted assessment directly (the #358 fix)', () =>
   updateDoc(doc(member(), 'assessments/done'), { answers: { q1: 'No' } }));
 await row('I5', 'DENY', 'member changes questions on a sent, locked assessment', () =>
@@ -105,6 +119,8 @@ await row('P8', 'ALLOW', 'portal session reads receipt after submit', () => getD
 await row('P9', 'DENY', 'portal session creates an org / user profile for itself', () => setDoc(doc(portal('sent'), 'users/portal_sent'), { organizationId: 'org1', role: 'admin' }));
 await row('P10', 'DENY', 'portal session writes evidence trust / decision', () => updateDoc(doc(portal('sent'), 'assessments/sent'), { evidenceTrustByStoragePath: {}, decisionOutcome: 'approved' }));
 await row('P11', 'DENY', 'portal session reads private reviewer record', () => getDoc(doc(portal('done'), 'assessment_reviews/done')));
+await row('P13', 'DENY', 'portal session reads the private key of its own link', () => getDoc(doc(portal('sent'), 'assessment_portal_links/sent')));
+await row('X9', 'DENY', 'other-org admin reads the private key of an org1 vendor link', () => getDoc(doc(other(), 'assessment_portal_links/sent')));
 await row('P12', 'DENY', 'portal session deletes its assessment', () => deleteDoc(doc(portal('sent'), 'assessments/sent')));
 
 // --- Outsiders

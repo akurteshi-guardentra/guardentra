@@ -521,8 +521,27 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       const auth = request.headers().authorization || '';
       if (request.url().includes('/api/portal/') && /^Bearer \S+$/.test(auth)) portalAuth = auth;
     });
-    // Same path as the mail template. Actual inbox/link proof is kept outside public Actions.
-    await vendorPage.goto(`/portal/${encodeURIComponent(assessmentId)}`);
+    // The vendor's link is private: the assessment id alone no longer opens the
+    // portal. The id-only path must be refused, and the signed-in administrator
+    // fetches the same link the mail template carries through the recorded
+    // admin route. Actual inbox/link proof is kept outside public Actions.
+    const adminAuth = (await created.request().allHeaders()).authorization || '';
+    const idOnly = await vendorPage.request.post('/api/portal/session', { data: { assessmentId } });
+    if (idOnly.status() !== 404) {
+      console.log(`STEP 7 detail: id-only portal session returned ${idOnly.status()}, expected 404`);
+      mark('7', 'FAIL');
+    }
+    const issued = await page.request.post('/api/org/portal-link', {
+      data: { assessmentId },
+      headers: { Authorization: adminAuth },
+    });
+    const issuedBody = await issued.json().catch(() => ({}));
+    const vendorLink = String(issuedBody.url || '');
+    if (issued.status() !== 200 || issuedBody.privateLink !== true || !vendorLink.includes('#k=')) {
+      console.log(`STEP 7 detail: vendor link request returned ${issued.status()}, privateLink=${issuedBody.privateLink}`);
+      mark('7', 'FAIL');
+    }
+    await vendorPage.goto(new URL(vendorLink).pathname + new URL(vendorLink).hash);
     await startQuestionnaire(vendorPage);
     mark('7', 'EXTERNAL');
 

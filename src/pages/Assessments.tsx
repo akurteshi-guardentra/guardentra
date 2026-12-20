@@ -236,8 +236,38 @@ export function Assessments() {
       });
       return;
     }
-    const url = `${window.location.origin}/portal/${encodeURIComponent(a.id)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    // The vendor's link is private: whoever holds it can answer as the vendor.
+    // The server hands it to an administrator only and records each time.
+    // The tab opens now, inside the click, so the browser does not block it.
+    const tab = window.open('about:blank', '_blank');
+    if (tab) tab.opener = null;
+    void (async () => {
+      try {
+        const res = await fetch('/api/org/portal-link', {
+          method: 'POST',
+          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ assessmentId: a.id }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { url?: string };
+        if (res.ok && typeof body.url === 'string' && body.url) {
+          if (tab) tab.location.replace(body.url);
+          else setToast({ tone: 'warn', text: 'Allow pop-ups for this site, then open the vendor link again.' });
+          return;
+        }
+        tab?.close();
+        setToast({
+          tone: res.status === 403 ? 'warn' : 'err',
+          text:
+            res.status === 403
+              ? 'Only an administrator can open the vendor’s private link. Send a reminder to email it to the vendor again.'
+              : 'The vendor link could not be opened. Try again.',
+        });
+      } catch (e) {
+        console.warn('Vendor link request failed', e);
+        tab?.close();
+        setToast({ tone: 'err', text: 'The vendor link could not be opened. Try again.' });
+      }
+    })();
   };
 
   const handleSendReminder = async (assessment: StoredAssessment) => {
@@ -282,8 +312,10 @@ export function Assessments() {
 
   useEffect(() => {
     if (!createdId || createdId.startsWith('local_')) return;
-    const url = `${window.location.origin}/portal/${createdId}`;
-    setToast({ tone: 'ok', text: `Assessment created. Portal link ready — open it from the row actions: ${url}` });
+    setToast({
+      tone: 'ok',
+      text: 'Assessment created. The vendor receives a private link by email. Use Send reminder to email it again.',
+    });
     // Drop ?created= so refresh doesn't re-toast
     const next = new URLSearchParams(params);
     next.delete('created');

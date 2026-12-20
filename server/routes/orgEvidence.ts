@@ -14,6 +14,7 @@ import {
   liveVendorMutationDeps,
 } from '../lib/vendorMutation.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
+import { handleOrgPortalLink } from '../lib/portalLinkIssue.ts';
 
 const router = Router();
 const deps = liveEvidenceDeps();
@@ -40,6 +41,8 @@ router.post('/vendor-triage', limiter, (req, res) => handleOrgVendorTriage(req, 
 
 router.post('/assessment-create', limiter, (req, res) => handleAssessmentCreate(req, res));
 router.post('/assessment-decision', limiter, (req, res) => handleOrgDecision(req, res, deps));
+
+router.post('/portal-link', limiter, (req, res) => handleOrgPortalLink(req, res, deps));
 
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)

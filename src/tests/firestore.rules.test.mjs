@@ -547,12 +547,33 @@ async function main() {
   await check('second org member CANNOT stamp completedAt on an open assessment', () =>
     assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), { completedAt: '2026-08-02T00:00:00.000Z' })),
   );
-  await check('org member CAN still correct answers before any submission exists', () =>
-    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes' }, comments: { q1: 'note' } })),
+  // Security review 20 Dec 2026: the vendor's statement is written only by the
+  // vendor's portal session and the server, before submission as well as after.
+  await check('org member CANNOT write answers or comments before any submission exists', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes' }, comments: { q1: 'note' } })),
   );
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await updateDoc(doc(ctx.firestore(), `assessments/${ASSESS}`), { comments: {} });
-  });
+  await check('org member CANNOT write the vendor attestation before submission', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), {
+      attestations: { accuracy: true, authority: true, attestedByName: 'Forged Signer', attestedAt: '2026-08-02T00:00:00.000Z' },
+    })),
+  );
+  await check('second org member CANNOT write the vendor attestation before submission', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), {
+      attestations: { accuracy: true, authority: true, attestedByName: 'Forged Signer' },
+    })),
+  );
+  await check('org member CANNOT set progress on an unsubmitted assessment', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { progressPct: 100, progress: 100 })),
+  );
+  await check('org member CANNOT write answer suggestions or confirmed answers', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), {
+      answerProposals: { q1: { questionId: 'q1', proposedAnswer: 'Yes', status: 'confirmed' } },
+      confirmedAnswerIds: ['q1'],
+    })),
+  );
+  await check('org member CANNOT flip the private-link marker', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { portalLinkProtected: false })),
+  );
 
   await check('portal session CAN autosave draft answers while portalOpen=true', () =>
     assertSucceeds(
@@ -729,19 +750,34 @@ async function main() {
     ),
   );
 
-  await check('org member CAN org-controlled correction reopen', () =>
-    assertSucceeds(
-      updateDoc(doc(db, 'assessments', ASSESS), {
-        portalOpen: true,
-        status: 'In Progress',
-        correctionReopenedAt: '2026-08-06T09:00:00.000Z',
-        correctionReopenedBy: 'admin@example.com',
-        correctionReason: 'Missing evidence',
-      }),
-    ),
+  // Security review 20 Dec 2026: a browser reopen let a member reopen a
+  // submission and then change it through the vendor's link. Lifecycle state
+  // is server-only now.
+  const browserReopen = {
+    portalOpen: true,
+    status: 'In Progress',
+    correctionReopenedAt: '2026-08-06T09:00:00.000Z',
+    correctionReopenedBy: 'admin@example.com',
+    correctionReason: 'Missing evidence',
+  };
+  await check('org admin CANNOT reopen a submission from the browser', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), browserReopen)),
   );
+  await check('org member CANNOT reopen a submission from the browser', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), browserReopen)),
+  );
+  await check('org member CANNOT stamp correction-reopen fields without a lifecycle change', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), {
+      correctionReopenedAt: '2026-08-06T09:00:00.000Z',
+      correctionReopenedBy: 'admin@example.com',
+      correctionReason: 'Missing evidence',
+    })),
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), `assessments/${ASSESS}`), browserReopen);
+  });
 
-  await check('portal session CAN edit again after org correction reopen', () =>
+  await check('portal session CAN edit again after a server-side reopen', () =>
     assertSucceeds(
       updateDoc(doc(portalDb, 'assessments', ASSESS), {
         answers: { q1: 'Yes', q2: 'Updated' },
@@ -1059,8 +1095,8 @@ async function main() {
       }),
     ),
   );
-  await check('org member CAN correction-reopen a nonterminal remediate decision', () =>
-    assertSucceeds(
+  await check('org member CANNOT correction-reopen a nonterminal remediate decision from the browser', () =>
+    assertFails(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
         portalOpen: true,
         status: 'In Progress',
@@ -1077,8 +1113,8 @@ async function main() {
       }),
     ),
   );
-  await check('decidedAt alone does not freeze answers', () =>
-    assertSucceeds(
+  await check('org member CANNOT write answers when only decidedAt is set', () =>
+    assertFails(
       updateDoc(doc(db, 'assessments', 'asm-dated-nonterminal'), {
         answers: { q1: 'Still editable' },
       }),
@@ -1911,8 +1947,8 @@ async function main() {
   await check('org member CANNOT reinsert remediationOwner on an assessment', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { remediationOwner: 'Forged Owner' })),
   );
-  await check('org member CAN still update a non-decision answer after reviewer fields are denied', () =>
-    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS_T), { answers: { q1: 'Yes' } })),
+  await check('org member CAN still update a non-decision field after reviewer fields are denied', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS_T), { reviewerViewedAt: '2026-08-02T00:00:00.000Z' })),
   );
 
   // #210: a custom client must not convert its scoped portal token into an
@@ -2297,14 +2333,45 @@ async function main() {
     await check(`uploads off: ${who} CANNOT clear an unreadable stored entry`, () =>
       assertFails(write({ evidenceByQuestion: {} })),
     );
-    await seedClear({ evidenceByQuestion: {} });
+    // Only the portal session writes answers. An org browser sends an empty
+    // map only when it rebuilds a questionnaire whose snapshot is empty.
+    const isPortal = who === 'portal session';
+    const emptyMapWrite = isPortal
+      ? { evidenceByQuestion: {}, answers: { q1: 'No' } }
+      : { evidenceByQuestion: {}, answers: {}, comments: {}, progressPct: 0, progress: 0 };
+    const snapshot = isPortal ? {} : { questions: [] };
+    await seedClear({ evidenceByQuestion: {}, ...snapshot });
     await check(`uploads off: ${who} CAN resend an already empty map`, () =>
-      assertSucceeds(write({ evidenceByQuestion: {}, answers: { q1: 'No' } })),
+      assertSucceeds(write(emptyMapWrite)),
     );
-    await seedClear({});
+    await seedClear({ ...snapshot });
     await check(`uploads off: ${who} CAN send an empty map when none is stored`, () =>
-      assertSucceeds(write({ evidenceByQuestion: {}, answers: { q1: 'No' } })),
+      assertSucceeds(write(emptyMapWrite)),
     );
+    if (!isPortal) {
+      await seedClear({ ...snapshot });
+      await check(`${who} CANNOT write an answer while rebuilding an empty questionnaire`, () =>
+        assertFails(write({ evidenceByQuestion: {}, answers: { q1: 'Yes' }, progressPct: 0, progress: 0 })),
+      );
+      await seedClear({ ...snapshot });
+      await check(`${who} CANNOT write an attestation while rebuilding an empty questionnaire`, () =>
+        assertFails(write({ answers: {}, attestations: { accuracy: true, authority: true, attestedByName: 'Forged' } })),
+      );
+      await seedClear({ questions: [{ id: 'q1', question: 'MFA?', required: true }] });
+      await check(`${who} CANNOT reset the answer maps when the questionnaire has questions`, () =>
+        assertFails(write({ answers: {}, comments: {}, progressPct: 0, progress: 0 })),
+      );
+      await check(`${who} CANNOT read a vendor's private link key`, () =>
+        assertFails(getDoc(doc(fs, 'assessment_portal_links', CLEAR))),
+      );
+      await check(`${who} CANNOT write a vendor's private link key`, () =>
+        assertFails(setDoc(doc(fs, 'assessment_portal_links', CLEAR), { organizationId: 'org1', key: 'x' })),
+      );
+    } else {
+      await check('portal session CANNOT read its own private link key', () =>
+        assertFails(getDoc(doc(fs, 'assessment_portal_links', CLEAR))),
+      );
+    }
   }
 
   // #304 finding: the impact page must save notes and remove a file for a vendor

@@ -12,6 +12,7 @@ import {
   authorizePortalAi,
   HttpError,
 } from '../lib/evidenceAccess.ts';
+import { PORTAL_LINK_COLLECTION, portalLinkAllowsSession } from '../lib/portalLink.ts';
 import { buildPortalAssessmentView, hasPrivateReviewerFields, portalAssessmentReadable } from '../lib/portalAssessmentView';
 
 const router = Router();
@@ -58,6 +59,16 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
 
     if (!snap.exists) {
       // Same response as a closed portal — don't confirm which assessment ids exist.
+      res.status(404).json({ error: 'This assessment link is not available.' });
+      return;
+    }
+
+    // An assessment with a private link opens only with its key. The answer
+    // is the same as for an id that does not exist, so a member who knows the
+    // id learns nothing by probing. Assessments created before private links
+    // have no record and keep the id-only link already in the vendor's inbox.
+    const linkSnap = await getAdminDb().collection(PORTAL_LINK_COLLECTION).doc(assessmentId).get();
+    if (!portalLinkAllowsSession({ exists: linkSnap.exists, record: linkSnap.data() }, req.body?.key)) {
       res.status(404).json({ error: 'This assessment link is not available.' });
       return;
     }
