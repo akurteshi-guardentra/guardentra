@@ -898,6 +898,31 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Partner (MSP) workspaces, slice 1 (docs/adr/partner-workspaces.md, proposed).
+    // These two collections only RECORD that a client organization accepted a
+    // partner and which partner staff may act there. No rule in this file grants
+    // tenant data access from them: isOrgMember() and friends are unchanged.
+    // Every write is server-only (Admin SDK). A client that could write either
+    // record could grant itself a way into another tenant.
+    match /partner_links/{linkId} {
+      // Admins of the partner or of the client organization may see the link.
+      allow read: if isAdmin()
+        && (isOrgMember(resource.data.partnerOrgId) || isOrgMember(resource.data.clientOrgId));
+      allow write: if false;
+    }
+
+    match /org_memberships/{membershipId} {
+      // The named person may see their own record while still a settled member
+      // of the partner organization it names. Admins of the client
+      // organization may see who has access to it, and admins of the partner
+      // organization may see which of their staff are assigned.
+      allow read: if isOrganizationPrincipal() && (
+        (resource.data.uid == request.auth.uid && isOrgMember(resource.data.partnerOrgId))
+        || (isAdmin() && (isOrgMember(resource.data.organizationId) || isOrgMember(resource.data.partnerOrgId)))
+      );
+      allow write: if false;
+    }
+
     // Durable material-audit journal is server/Admin-only. Client access would
     // allow deletion, forgery, or acknowledgement tampering of required audit intent.
     match /audit_material_intents/{eventId} {

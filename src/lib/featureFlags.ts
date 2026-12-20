@@ -39,6 +39,10 @@ export const FEATURES = {
   voiceStudio: envOverride('VOICE_STUDIO', false),
   aiCopilot: envOverride('AI_COPILOT', false),
   vendorsLegacy: envOverride('VENDORS_LEGACY', false),
+
+  // Partner (MSP) workspaces: design docs/adr/partner-workspaces.md. Off everywhere.
+  // No screen reads this yet. The server has its own switch, PARTNER_WORKSPACES_ENABLED.
+  partnerWorkspaces: envOverride('PARTNER_WORKSPACES', false),
 } as const;
 
 export type FeatureKey = keyof typeof FEATURES;
