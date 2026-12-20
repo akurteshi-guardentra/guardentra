@@ -22,6 +22,7 @@ import { startAuditWorker } from "./server/lib/audit/worker.ts";
 import { assertAuditRuntimeConfig, closeAuditPool } from "./server/lib/audit/pool.ts";
 import { assertDeploymentRegionConfig, deploymentRegionHealth } from "./server/lib/deploymentRegion.ts";
 import { startAssessmentReminderWorker } from "./server/lib/reminders/worker.ts";
+import { startAssessmentStatusMailWorker } from "./server/lib/reminders/statusMail.ts";
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
 import { apiNotFound, applyEdgeSecurity } from "./server/middleware/edgeSecurity.ts";
@@ -120,6 +121,7 @@ export async function startServer(): Promise<Server> {
       console.log(`Server running on http://${host}:${PORT}`);
       startAuditWorker();
       startAssessmentReminderWorker();
+      startAssessmentStatusMailWorker();
       resolve(server);
     });
     server.on("error", reject);
