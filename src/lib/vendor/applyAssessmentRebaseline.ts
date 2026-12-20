@@ -1,6 +1,10 @@
 /**
  * Explicit rebaseline of an open assessment onto new pack versions.
  * Completed / under-review assessments must not be mutated — create a new assessment instead.
+ *
+ * Not called from the UI. firestore.rules no longer lets an organization
+ * browser write the vendor's answers (#360), so this needs a server route
+ * before it is wired up.
  */
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../../firebase';

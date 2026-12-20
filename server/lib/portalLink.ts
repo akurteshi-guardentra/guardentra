@@ -23,6 +23,15 @@ export type PortalLinkRecord = {
   organizationId: string;
   key: string;
   createdAt: string;
+  /** Who created the assessment. */
+  createdBy: string | null;
+  /**
+   * The vendor contact the link may be emailed to, fixed on the server when
+   * the assessment is created. The vendor document's contact email can be
+   * edited from an organization browser, so it is not trusted on its own:
+   * see `portalLinkMailDecision`.
+   */
+  recipientEmail: string | null;
 };
 
 /** 256 random bits, URL-safe. */
@@ -30,12 +39,52 @@ export function newPortalLinkKey(): string {
   return randomBytes(32).toString('base64url');
 }
 
+export function normalizePortalRecipient(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  return email.length > 0 && email.length <= 320 ? email : null;
+}
+
 export function buildPortalLinkRecord(input: {
   organizationId: string;
   key: string;
   createdAt: string;
+  createdBy?: string | null;
+  recipientEmail?: unknown;
 }): PortalLinkRecord {
-  return { organizationId: input.organizationId, key: input.key, createdAt: input.createdAt };
+  return {
+    organizationId: input.organizationId,
+    key: input.key,
+    createdAt: input.createdAt,
+    createdBy: input.createdBy || null,
+    recipientEmail: normalizePortalRecipient(input.recipientEmail),
+  };
+}
+
+/** The recipient fixed on the link record, or null when none was recorded. */
+export function storedPortalLinkRecipient(record: unknown): string | null {
+  return normalizePortalRecipient((record as { recipientEmail?: unknown } | null | undefined)?.recipientEmail);
+}
+
+/**
+ * May the private link be emailed to the vendor's current contact address?
+ *
+ * - `send`: the address is the one fixed on the link record.
+ * - `retarget`: the address differs (or none was recorded) and the sender is
+ *   an administrator, who may already obtain the link through the recorded
+ *   route. The record is updated and the change is logged before sending.
+ * - `refuse`: the address differs and the sender is an ordinary member. A
+ *   member who could redirect the email could read the link and answer as the
+ *   vendor.
+ */
+export function portalLinkMailDecision(input: {
+  storedRecipient: string | null;
+  currentRecipient: string;
+  senderIsAdmin: boolean;
+}): 'send' | 'retarget' | 'refuse' {
+  const current = normalizePortalRecipient(input.currentRecipient);
+  if (current && input.storedRecipient && current === input.storedRecipient) return 'send';
+  return input.senderIsAdmin ? 'retarget' : 'refuse';
 }
 
 /** The stored key, or null when the assessment has no private link. */
@@ -63,14 +112,16 @@ export function buildPortalUrl(baseUrl: string, assessmentId: string, key: strin
 
 /**
  * May a portal session start? A record with a matching key: yes. A record
- * with a missing, wrong or unreadable key: no. No record at all: yes, the
- * assessment predates private links.
+ * with a missing, wrong or unreadable key: no. No record at all: yes when the
+ * assessment predates private links, and no when the assessment is marked
+ * `portalLinkProtected` (its record was lost; the portal stays shut rather
+ * than falling back to the id-only link).
  */
 export function portalLinkAllowsSession(
-  link: { exists: boolean; record?: unknown },
+  link: { exists: boolean; record?: unknown; assessmentProtected?: boolean },
   presentedKey: unknown,
 ): boolean {
-  if (!link.exists) return true;
+  if (!link.exists) return link.assessmentProtected !== true;
   const key = storedPortalLinkKey(link.record);
   return key !== null && portalLinkKeyMatches(key, presentedKey);
 }

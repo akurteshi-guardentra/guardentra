@@ -15,7 +15,8 @@ import {
   type NotificationAuthorityStore,
 } from '../lib/notificationIntent';
 import { queueVendorWelcomeWithDurableAudit } from '../lib/vendorWelcomeInvite';
-import { PORTAL_LINK_COLLECTION, storedPortalLinkKey } from '../lib/portalLink';
+import { FieldValue } from 'firebase-admin/firestore';
+import { PORTAL_LINK_COLLECTION, storedPortalLinkKey, storedPortalLinkRecipient } from '../lib/portalLink';
 
 const router = Router();
 
@@ -66,7 +67,26 @@ router.post('/mail', async (req, res) => {
       getVendor: (id) => read('vendors', id),
       getAssessment: (id) => read('assessments', id),
       getOrganization: (id) => read('organizations', id),
-      getPortalLinkKey: async (id) => storedPortalLinkKey(await read(PORTAL_LINK_COLLECTION, id)),
+      getPortalLink: async (id) => {
+        const record = await read(PORTAL_LINK_COLLECTION, id);
+        const key = storedPortalLinkKey(record);
+        return key ? { key, recipientEmail: storedPortalLinkRecipient(record) } : null;
+      },
+      retargetPortalLink: async (id, change) => {
+        await db
+          .collection(PORTAL_LINK_COLLECTION)
+          .doc(id)
+          .update({
+            recipientEmail: change.recipientEmail,
+            recipientLog: FieldValue.arrayUnion({
+              uid: change.uid,
+              at: change.at,
+              from: change.previousRecipientEmail,
+              to: change.recipientEmail,
+            }),
+          });
+        console.info('[portal-link] recipient changed by administrator', { assessmentId: id, uid: change.uid });
+      },
     };
 
     const publicAppUrl =

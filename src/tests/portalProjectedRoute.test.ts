@@ -62,6 +62,14 @@ describe('vendor portal session needs the private link key', () => {
     expect((await call('/session')).statusCode).toBe(404);
     expect(boundary.mint).not.toHaveBeenCalled();
   });
+
+  it('a protected assessment whose link record is gone stays shut, with or without a key', async () => {
+    boundary.read.mockResolvedValue({ exists: true, data: () => ({ ...open, portalLinkProtected: true }) });
+    boundary.link.mockResolvedValue({ exists: false, data: () => undefined });
+    expect((await call('/session')).statusCode).toBe(404);
+    expect((await call('/session', 'a', 'Bearer synthetic', { key: KEY })).statusCode).toBe(404);
+    expect(boundary.mint).not.toHaveBeenCalled();
+  });
 });
 describe('#124 actual portal projected routes', () => {
   it('serves a safe historical receipt from the existing session read', async () => {

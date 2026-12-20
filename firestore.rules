@@ -647,7 +647,8 @@ service cloud.firestore {
         && !affected.hasAny(['attestations', 'answerProposals', 'confirmedAnswerIds'])
         && request.resource.data.get('answers', {}).size() == 0
         && request.resource.data.get('comments', {}).size() == 0
-        && request.resource.data.get('evidenceByQuestion', {}).size() == 0
+        && (!affected.hasAny(['evidenceByQuestion'])
+          || request.resource.data.get('evidenceByQuestion', {}).size() == 0)
         && request.resource.data.get('progressPct', 0) == 0
         && request.resource.data.get('progress', 0) == 0;
     }
@@ -674,9 +675,14 @@ service cloud.firestore {
     // browser cannot change it: a client-side "reopen for correction" let a
     // member reopen a submission and then alter it through the vendor's link.
     // Remediate through POST /api/org/assessment-decision is the reopen path.
+    // One exception: rebuilding a questionnaire whose snapshot is empty (and
+    // was never submitted) stamps the questions and opens the portal for it.
     function orgLifecycleTransitionAllowed() {
       return request.resource.data.get('status', null) == resource.data.get('status', null)
-        && request.resource.data.get('portalOpen', null) == resource.data.get('portalOpen', null)
+        && (request.resource.data.get('portalOpen', null) == resource.data.get('portalOpen', null)
+          || (request.resource.data.portalOpen == true
+            && orgResetsEmptySnapshotOnly()
+            && request.resource.data.get('questions', []).size() > 0))
         && !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(['correctionReopenedAt', 'correctionReopenedBy', 'correctionReason']);
     }

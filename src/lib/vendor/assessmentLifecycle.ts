@@ -192,6 +192,9 @@ export function buildPortalSubmitPatch(input: {
 /**
  * Org-controlled correction reopen (P0-1). Vendor cannot self-reopen; org records reason
  * and re-enables portal writes. Remediate via buildOrgDecisionPatch is the other path.
+ *
+ * Not written from the browser: firestore.rules keeps status and portalOpen
+ * server-only (#360). A reopen has to go through a server route.
  */
 export function buildOrgCorrectionReopenPatch(input: {
   reopenedBy: string;

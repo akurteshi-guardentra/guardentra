@@ -64,7 +64,16 @@ export async function handleOrgPortalLink(
       res.status(404).json({ error: 'Assessment not found.' });
       return;
     }
-    await requireOrgAssessmentAccess(decoded, assessment, deps.getUser, { adminOnly: true });
+    try {
+      await requireOrgAssessmentAccess(decoded, assessment, deps.getUser, { adminOnly: true });
+    } catch (err) {
+      // Another organization's id answers like an id that does not exist.
+      if (err instanceof HttpError && err.message === 'Cross-tenant access denied') {
+        res.status(404).json({ error: 'Assessment not found.' });
+        return;
+      }
+      throw err;
+    }
 
     const productionLike = isProductionLike(env);
     const baseUrl = resolvePublicAppUrl(
@@ -72,7 +81,8 @@ export async function handleOrgPortalLink(
       productionLike,
     );
     const link = await store.readKey(assessmentId);
-    if (link.exists && !link.key) {
+    const protectedAssessment = (assessment as { portalLinkProtected?: unknown }).portalLinkProtected === true;
+    if ((link.exists && !link.key) || (!link.exists && protectedAssessment)) {
       throw new HttpError(409, 'The vendor link for this assessment is unavailable.');
     }
     if (link.exists) {

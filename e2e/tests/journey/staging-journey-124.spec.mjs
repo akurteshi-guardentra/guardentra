@@ -540,6 +540,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     if (issued.status() !== 200 || issuedBody.privateLink !== true || !vendorLink.includes('#k=')) {
       console.log(`STEP 7 detail: vendor link request returned ${issued.status()}, privateLink=${issuedBody.privateLink}`);
       mark('7', 'FAIL');
+      throw new Error('STEP 7: the vendor link was not issued');
     }
     await vendorPage.goto(new URL(vendorLink).pathname + new URL(vendorLink).hash);
     await startQuestionnaire(vendorPage);

@@ -69,7 +69,12 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
     // id learns nothing by probing. Assessments created before private links
     // have no record and keep the id-only link already in the vendor's inbox.
     const linkSnap = await getAdminDb().collection(PORTAL_LINK_COLLECTION).doc(assessmentId).get();
-    if (!portalLinkAllowsSession({ exists: linkSnap.exists, record: linkSnap.data() }, req.body?.key)) {
+    const linkGate = {
+      exists: linkSnap.exists,
+      record: linkSnap.data(),
+      assessmentProtected: (snap.data() || {}).portalLinkProtected === true,
+    };
+    if (!portalLinkAllowsSession(linkGate, req.body?.key)) {
       res.status(404).json({ error: 'This assessment link is not available.' });
       return;
     }

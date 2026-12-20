@@ -2361,6 +2361,23 @@ async function main() {
       await check(`${who} CANNOT reset the answer maps when the questionnaire has questions`, () =>
         assertFails(write({ answers: {}, comments: {}, progressPct: 0, progress: 0 })),
       );
+      const stamped = [{ id: 'q1', question: 'MFA?', required: true }];
+      await seedClear({ questions: [], portalOpen: false });
+      await check(`${who} CAN rebuild an empty questionnaire and open its portal`, () =>
+        assertSucceeds(write({ questions: stamped, portalOpen: true, answers: {}, comments: {}, evidenceByQuestion: {}, progressPct: 0, progress: 0 })),
+      );
+      await seedClear({ questions: [], evidenceByQuestion: twoRows, answers: { q1: 'stray' } });
+      await check(`uploads off: ${who} CAN rebuild an empty questionnaire that has stored evidence, leaving the evidence`, () =>
+        assertSucceeds(write({ questions: stamped, answers: {}, comments: {}, progressPct: 0, progress: 0 })),
+      );
+      await seedClear({ questions: [], portalOpen: false });
+      await check(`${who} CANNOT open the portal of an empty questionnaire without rebuilding it`, () =>
+        assertFails(write({ portalOpen: true })),
+      );
+      await seedClear({ questions: stamped, portalOpen: false });
+      await check(`${who} CANNOT open the portal of a questionnaire that has questions`, () =>
+        assertFails(write({ portalOpen: true })),
+      );
       await check(`${who} CANNOT read a vendor's private link key`, () =>
         assertFails(getDoc(doc(fs, 'assessment_portal_links', CLEAR))),
       );

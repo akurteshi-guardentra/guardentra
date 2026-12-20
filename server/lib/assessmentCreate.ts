@@ -287,9 +287,19 @@ export async function handleAssessmentCreate(
       // assessment exists. It is created in the same transaction, so there is
       // never an assessment whose id alone opens the portal.
       tx.create(assessmentRef, { ...fields, portalLinkProtected: true });
-      tx.create(
+      // `set`, not `create`: the id is derived from the request, so a record
+      // left behind by a deleted assessment is replaced with a fresh key
+      // instead of failing the retry. The assessment itself was just proven
+      // not to exist in this transaction.
+      tx.set(
         db.collection(PORTAL_LINK_COLLECTION).doc(assessmentId),
-        buildPortalLinkRecord({ organizationId, key: newPortalLinkKey(), createdAt: at }),
+        buildPortalLinkRecord({
+          organizationId,
+          key: newPortalLinkKey(),
+          createdAt: at,
+          createdBy: decoded.uid,
+          recipientEmail: vendor.primaryContactEmail,
+        }),
       );
       tx.update(vendorRef, {
         assessmentStatus: 'Not Started',
