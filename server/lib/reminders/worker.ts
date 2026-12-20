@@ -35,7 +35,7 @@ function pollMs(): number {
   return Math.max(60_000, parseInt(process.env.ASSESSMENT_REMINDER_POLL_MS || '300000', 10) || 300_000);
 }
 
-function productionLike(): boolean {
+export function productionLike(): boolean {
   const env = (process.env.APP_ENV || process.env.NODE_ENV || '').toLowerCase();
   return env === 'production' || env === 'prod' || env === 'staging';
 }
@@ -49,13 +49,13 @@ export function isAlreadyExistsError(err: unknown): boolean {
   return code === 6 || code === 'already-exists';
 }
 
-function cleanLabel(value: unknown, fallback: string, max = 120): string {
+export function cleanLabel(value: unknown, fallback: string, max = 120): string {
   if (typeof value !== 'string') return fallback;
   const cleaned = value.replace(/\s+/g, ' ').trim();
   return cleaned ? cleaned.slice(0, max) : fallback;
 }
 
-function validEmail(value: unknown): string | null {
+export function validEmail(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const email = value.trim().toLowerCase();
   return email.length <= 254 && EMAIL_RE.test(email) ? email : null;
@@ -206,7 +206,36 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
   }
 }
 
-type Db = ReturnType<typeof getAdminDb>;
+export type Db = ReturnType<typeof getAdminDb>;
+export type VendorMailTarget = { recipient: string; vendor: Record<string, unknown> };
+
+/**
+ * Who may receive mail about an assessment on the vendor side. One place on
+ * purpose, shared by every automatic vendor email.
+ *
+ * The vendor record is the authority, exactly as for a manual reminder: its
+ * current primary contact, and only when the vendor still exists in the same
+ * organization. A contact the customer removed, a deleted vendor or a vendor
+ * of another organization means no email. The address copied at creation is
+ * used only by an assessment with no vendor.
+ */
+export async function resolveVendorMailTarget(
+  db: Db,
+  organizationId: string,
+  data: { vendorId?: unknown; inviteEmail?: unknown },
+): Promise<VendorMailTarget | null> {
+  const vendorId = typeof data.vendorId === 'string' ? data.vendorId.trim() : '';
+  if (!vendorId) {
+    const fallback = validEmail(data.inviteEmail);
+    return fallback ? { recipient: fallback, vendor: {} } : null;
+  }
+  const vendorSnap = await db.collection('vendors').doc(vendorId).get();
+  const vendorData = vendorSnap.exists ? vendorSnap.data() || {} : null;
+  if (!vendorData || vendorData.organizationId !== organizationId) return null;
+  const recipient = validEmail(vendorData.primaryContactEmail);
+  return recipient ? { recipient, vendor: vendorData } : null;
+}
+
 type AssessmentSnap = {
   id: string;
   data: () => unknown;
@@ -227,24 +256,9 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const organizationId = typeof data.organizationId === 'string' ? data.organizationId : '';
   if (!organizationId) return false;
 
-  // The vendor record is the authority for who gets mail, exactly as for a
-  // manual reminder: its current primary contact, and only when the vendor
-  // still exists in the same organization. A contact the customer removed, a
-  // deleted vendor or a vendor of another organization means no email. The
-  // address copied at creation is used only by an assessment with no vendor.
-  let vendor: Record<string, unknown> = {};
-  let recipient: string | null;
-  const vendorId = typeof data.vendorId === 'string' ? data.vendorId.trim() : '';
-  if (vendorId) {
-    const vendorSnap = await db.collection('vendors').doc(vendorId).get();
-    const vendorData = vendorSnap.exists ? vendorSnap.data() || {} : null;
-    if (!vendorData || vendorData.organizationId !== organizationId) return false;
-    vendor = vendorData;
-    recipient = validEmail(vendor.primaryContactEmail);
-  } else {
-    recipient = validEmail(data.inviteEmail);
-  }
-  if (!recipient) return false;
+  const target = await resolveVendorMailTarget(db, organizationId, data);
+  if (!target) return false;
+  const { recipient, vendor } = target;
 
   let organizationName = cleanLabel(data.requesterOrgName, '');
   if (!organizationName) {
