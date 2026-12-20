@@ -536,6 +536,24 @@ async function main() {
     });
   });
 
+  // Cursor security scan 20 Dec 2026 (MEDIUM): completedAt alone switches the
+  // vendor portal to the "already submitted" receipt, so only the server stamps it.
+  await check('org member CAN edit an unrelated field on an open assessment (control)', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { reviewerViewedAt: '2026-08-02T00:00:00.000Z' })),
+  );
+  await check('org member CANNOT stamp completedAt on an open, unsubmitted assessment', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: '2026-08-02T00:00:00.000Z' })),
+  );
+  await check('second org member CANNOT stamp completedAt on an open assessment', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), { completedAt: '2026-08-02T00:00:00.000Z' })),
+  );
+  await check('org member CAN still correct answers before any submission exists', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes' }, comments: { q1: 'note' } })),
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), `assessments/${ASSESS}`), { comments: {} });
+  });
+
   await check('portal session CAN autosave draft answers while portalOpen=true', () =>
     assertSucceeds(
       updateDoc(doc(portalDb, 'assessments', ASSESS), {
@@ -635,6 +653,38 @@ async function main() {
     ),
   );
 
+  // Cursor security scan 20 Dec 2026 (HIGH): after the vendor submits, an org
+  // member could rewrite the live answers that review and sign-off read.
+  await check('org member CANNOT rewrite vendor answers after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes', q2: 'Yes' } })),
+  );
+  await check('second org member CANNOT rewrite vendor answers after submit', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), { answers: { q1: 'Yes', q2: 'Yes' } })),
+  );
+  await check('org member CANNOT rewrite vendor comments after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { comments: { q2: 'forged' } })),
+  );
+  await check('org member CANNOT forge a vendor attestation after submit', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), { attestations: { name: 'Forged Signer' } }),
+    ),
+  );
+  await check('org member CANNOT change answer suggestions or confirmations after submit', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), {
+        answerProposals: { q2: { answer: 'Yes' } },
+        confirmedAnswerIds: ['q2'],
+      }),
+    ),
+  );
+  await check('org member CAN still edit an unrelated field after submit', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { reviewerViewedAt: '2026-08-05T13:30:00.000Z' })),
+  );
+  // Same scan (MEDIUM): completedAt alone switched the vendor portal to the receipt.
+  await check('org member CANNOT restamp completedAt after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: '2026-08-05T15:00:00.000Z' })),
+  );
+
   await check('portal session CANNOT reopen portalOpen themselves', () =>
     assertFails(
       updateDoc(doc(portalDb, 'assessments', ASSESS), {
@@ -666,6 +716,10 @@ async function main() {
         updatedAt: '2026-08-06T10:00:00.000Z',
       }),
     ),
+  );
+
+  await check('org member CANNOT rewrite answers during a correction reopen (portal only)', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes', q2: 'Yes' } })),
   );
 
   await check('correction edit does not require rewriting submittedSnapshot (original remains)', async () => {

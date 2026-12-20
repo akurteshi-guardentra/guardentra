@@ -616,9 +616,29 @@ service cloud.firestore {
 
     // Initial send and final submit are server-authoritative material transitions.
     // Browser clients may not mint the durable truth fields that prove those events.
+    // completedAt is one of them: the portal shows the "already submitted" receipt
+    // whenever it is set, so an org browser must not be able to stamp it.
     function orgDeniesClientMaterialTransitionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['sentAt', 'submittedSnapshot']);
+        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt']);
+    }
+
+    // What the vendor submitted is the vendor's statement. Once a submission
+    // exists, an org browser cannot change the live answers, comments,
+    // attestations, file references or AI answer suggestions that review and
+    // sign-off read. A correction goes through the reopen, and then only the
+    // vendor's portal session edits them.
+    function orgPreservesVendorSubmission() {
+      return !('submittedSnapshot' in resource.data)
+        || !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny([
+            'answers',
+            'comments',
+            'attestations',
+            'evidenceByQuestion',
+            'answerProposals',
+            'confirmedAnswerIds'
+          ]);
     }
 
     function orgCannotMintSentStatus() {
@@ -724,6 +744,7 @@ service cloud.firestore {
           && orgPreservesSentSnapshot()
           && orgPreservesFinalDecision()
           && orgPreservesTerminalSubmission()
+          && orgPreservesVendorSubmission()
           && orgPreservesEvidenceTrust()
           && orgPreservesRequesterBranding()
           && evidenceReferencesAllowed()
