@@ -2378,6 +2378,20 @@ async function main() {
       await check(`${who} CANNOT open the portal of a questionnaire that has questions`, () =>
         assertFails(write({ portalOpen: true })),
       );
+      await seedClear({ questions: stamped, versionLocked: true });
+      await check(`${who} CANNOT unlock a questionnaire`, () =>
+        assertFails(write({ versionLocked: false })),
+      );
+      await seedClear({ questions: stamped, versionLocked: false, answers: { q1: 'Yes' } });
+      await check(`${who} CANNOT empty a questionnaire that has questions, even when it is unlocked`, () =>
+        assertFails(write({ questions: [] })),
+      );
+      await check(`${who} CANNOT remove the questions field of a questionnaire that has questions`, () =>
+        assertFails(write({ questions: deleteField() })),
+      );
+      await check(`${who} CANNOT lock or unlock a questionnaire by adding the flag`, () =>
+        assertFails(write({ versionLocked: true })),
+      );
       await check(`${who} CANNOT read a vendor's private link key`, () =>
         assertFails(getDoc(doc(fs, 'assessment_portal_links', CLEAR))),
       );

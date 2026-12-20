@@ -1,5 +1,4 @@
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
-import { createHash } from 'node:crypto';
 import { buildPortalUrl, portalLinkMailDecision } from './portalLink.ts';
 
 export type NotificationIntentType =
@@ -51,15 +50,9 @@ export interface NotificationAuthorityStore {
    * an assessment created before private links. Read from the server-only
    * store, never from the assessment document a member can read.
    */
-  getPortalLink(assessmentId: string): Promise<{ key: string; recipientEmail: string | null } | null>;
-  /**
-   * An administrator sends the link to a changed contact address: fix the new
-   * recipient on the link record and log who changed it and when.
-   */
-  retargetPortalLink(
+  getPortalLink(
     assessmentId: string,
-    change: { recipientEmail: string; previousRecipientEmail: string | null; uid: string; at: string },
-  ): Promise<void>;
+  ): Promise<{ key: string; recipientEmail: string | null; version: number } | null>;
 }
 
 export type ResolvedNotificationIntent = {
@@ -79,12 +72,15 @@ const ALLOWED_ROLES = new Set(['admin', 'member']);
 export class NotificationIntentError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Extra response fields. Only ever set for an administrator. */
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
     super(message);
     this.name = 'NotificationIntentError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -281,7 +277,6 @@ export async function resolveNotificationIntent(input: {
   // The email carries the private link. The contact address on the vendor
   // document can be edited from an organization browser, so a member must not
   // be able to point the email at an address of their choice.
-  let retargeted = false;
   if (portalLink) {
     const decision = portalLinkMailDecision({
       storedRecipient: portalLink.recipientEmail,
@@ -295,24 +290,20 @@ export async function resolveNotificationIntent(input: {
         "The vendor's contact email changed after this assessment was created. Ask an administrator to send it.",
       );
     }
-    if (decision === 'retarget') {
-      if (typeof assessment.status === 'string' && assessment.status.toLowerCase() === 'completed') {
-        throw new NotificationIntentError(409, 'assessment_complete', 'Completed assessments cannot be reminded');
-      }
-      await store.retargetPortalLink(intent.objectId, {
-        recipientEmail: recipient,
-        previousRecipientEmail: portalLink.recipientEmail,
-        uid,
-        at: (input.now || new Date()).toISOString(),
-      });
-      retargeted = true;
+    if (decision === 'confirm') {
+      // Nothing is sent and nothing changes. The administrator sees both
+      // addresses and decides in a separate, recorded step.
+      throw new NotificationIntentError(
+        409,
+        'recipient_confirmation_required',
+        "The vendor's contact email changed after this assessment was created. Confirm the new address before the link is sent to it.",
+        { recipientChange: { from: portalLink.recipientEmail, to: recipient } },
+      );
     }
   }
-  // A message to a new address must not be dropped as a duplicate of one
-  // already queued for the old address.
-  const retargetSuffix = retargeted
-    ? `_to_${createHash('sha256').update(recipient, 'utf8').digest('hex').slice(0, 12)}`
-    : '';
+  // After a re-address the link is new: a message carrying it must not be
+  // dropped as a duplicate of one queued with the old link.
+  const retargetSuffix = portalLink && portalLink.version > 0 ? `_v${portalLink.version}` : '';
 
   if (intent.intentType === 'assessment_reminder') {
     if (typeof assessment.status === 'string' && assessment.status.toLowerCase() === 'completed') {

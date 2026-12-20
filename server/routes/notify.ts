@@ -15,8 +15,12 @@ import {
   type NotificationAuthorityStore,
 } from '../lib/notificationIntent';
 import { queueVendorWelcomeWithDurableAudit } from '../lib/vendorWelcomeInvite';
-import { FieldValue } from 'firebase-admin/firestore';
-import { PORTAL_LINK_COLLECTION, storedPortalLinkKey, storedPortalLinkRecipient } from '../lib/portalLink';
+import {
+  PORTAL_LINK_COLLECTION,
+  storedPortalLinkKey,
+  storedPortalLinkRecipient,
+  storedPortalLinkVersion,
+} from '../lib/portalLink';
 
 const router = Router();
 
@@ -70,22 +74,9 @@ router.post('/mail', async (req, res) => {
       getPortalLink: async (id) => {
         const record = await read(PORTAL_LINK_COLLECTION, id);
         const key = storedPortalLinkKey(record);
-        return key ? { key, recipientEmail: storedPortalLinkRecipient(record) } : null;
-      },
-      retargetPortalLink: async (id, change) => {
-        await db
-          .collection(PORTAL_LINK_COLLECTION)
-          .doc(id)
-          .update({
-            recipientEmail: change.recipientEmail,
-            recipientLog: FieldValue.arrayUnion({
-              uid: change.uid,
-              at: change.at,
-              from: change.previousRecipientEmail,
-              to: change.recipientEmail,
-            }),
-          });
-        console.info('[portal-link] recipient changed by administrator', { assessmentId: id, uid: change.uid });
+        return key
+          ? { key, recipientEmail: storedPortalLinkRecipient(record), version: storedPortalLinkVersion(record) }
+          : null;
       },
     };
 
@@ -268,7 +259,7 @@ router.post('/mail', async (req, res) => {
   } catch (err) {
     if (err instanceof NotificationIntentError) {
       console.warn('[notify] intent refused', err.code);
-      return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(err.status).json({ error: err.message, code: err.code, ...(err.details || {}) });
     }
     console.error('[notify] intent queue failed', 'internal_error');
     return res.status(502).json({ error: 'Could not queue notification' });

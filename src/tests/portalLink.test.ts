@@ -8,7 +8,13 @@ import {
   portalLinkMailDecision,
   storedPortalLinkKey,
 } from '../../server/lib/portalLink';
-import { handleOrgPortalLink, type PortalLinkIssueStore } from '../../server/lib/portalLinkIssue';
+import {
+  decidePortalLinkReaddress,
+  handleOrgPortalLink,
+  handleOrgPortalLinkRecipient,
+  type PortalLinkIssueStore,
+  type PortalLinkReaddressResult,
+} from '../../server/lib/portalLinkIssue';
 import { resolveNotificationIntent, type NotificationAuthorityStore } from '../../server/lib/notificationIntent';
 import { portalLinkKeyFromLocation } from '../lib/vendor/portalLinkKey';
 
@@ -67,13 +73,14 @@ describe('vendor portal private link key', () => {
     expect(buildPortalLinkRecord({ organizationId: 'org-a', key: 'K', createdAt: 'now' }).recipientEmail).toBeNull();
   });
 
-  it('only an administrator may send the link to an address other than the fixed one', () => {
+  it('a changed address is refused for a member and needs confirmation from an administrator', () => {
     const fixed = 'vendor@example.com';
     expect(portalLinkMailDecision({ storedRecipient: fixed, currentRecipient: 'Vendor@Example.com', senderIsAdmin: false })).toBe('send');
+    expect(portalLinkMailDecision({ storedRecipient: fixed, currentRecipient: 'Vendor@Example.com', senderIsAdmin: true })).toBe('send');
     expect(portalLinkMailDecision({ storedRecipient: fixed, currentRecipient: 'member@example.com', senderIsAdmin: false })).toBe('refuse');
     expect(portalLinkMailDecision({ storedRecipient: null, currentRecipient: 'member@example.com', senderIsAdmin: false })).toBe('refuse');
-    expect(portalLinkMailDecision({ storedRecipient: fixed, currentRecipient: 'new@example.com', senderIsAdmin: true })).toBe('retarget');
-    expect(portalLinkMailDecision({ storedRecipient: null, currentRecipient: 'new@example.com', senderIsAdmin: true })).toBe('retarget');
+    expect(portalLinkMailDecision({ storedRecipient: fixed, currentRecipient: 'new@example.com', senderIsAdmin: true })).toBe('confirm');
+    expect(portalLinkMailDecision({ storedRecipient: null, currentRecipient: 'new@example.com', senderIsAdmin: true })).toBe('confirm');
   });
 
   it('puts the key in the fragment and reads it back', () => {
@@ -94,7 +101,7 @@ describe('vendor portal private link key', () => {
 describe('vendor emails carry the private link', () => {
   const store = (
     key: string | null,
-    opts: { role?: string; fixed?: string | null; current?: string; status?: string; retarget?: ReturnType<typeof vi.fn> } = {},
+    opts: { role?: string; fixed?: string | null; current?: string; status?: string; version?: number } = {},
   ): NotificationAuthorityStore => ({
     getUser: async () => ({ organizationId: 'org-a', role: opts.role ?? 'member' }),
     getVendor: async () => ({
@@ -105,8 +112,9 @@ describe('vendor emails carry the private link', () => {
     getAssessment: async () => ({ organizationId: 'org-a', vendorId: 'vendor-1', status: opts.status ?? 'Sent' }),
     getOrganization: async () => ({ name: 'Customer Co' }),
     getPortalLink: async () =>
-      key ? { key, recipientEmail: opts.fixed === undefined ? 'vendor@example.com' : opts.fixed } : null,
-    retargetPortalLink: (opts.retarget ?? vi.fn(async () => {})) as NotificationAuthorityStore['retargetPortalLink'],
+      key
+        ? { key, recipientEmail: opts.fixed === undefined ? 'vendor@example.com' : opts.fixed, version: opts.version ?? 0 }
+        : null,
   });
   const send = (s: NotificationAuthorityStore, intentType: 'assessment_invite' | 'assessment_reminder' = 'assessment_reminder') =>
     resolveNotificationIntent({
@@ -119,12 +127,20 @@ describe('vendor emails carry the private link', () => {
 
   for (const intentType of ['assessment_invite', 'assessment_reminder'] as const) {
     it(`${intentType}: a member cannot have the link emailed to a changed contact address`, async () => {
-      const retarget = vi.fn(async () => {});
-      await expect(send(store('KEY', { current: 'member@example.com', retarget }), intentType)).rejects.toMatchObject({
-        status: 403,
-        code: 'recipient_changed',
+      const err = await send(store('KEY_secret', { current: 'member@example.com' }), intentType).catch((e) => e);
+      expect(err).toMatchObject({ status: 403, code: 'recipient_changed' });
+      expect(err.details).toBeUndefined();
+      expect(String(err.message)).not.toContain('KEY_secret');
+    });
+
+    it(`${intentType}: an administrator's send to a changed address sends nothing and asks for confirmation`, async () => {
+      const err = await send(store('KEY_secret', { role: 'admin', current: 'New@Example.com' }), intentType).catch((e) => e);
+      expect(err).toMatchObject({
+        status: 409,
+        code: 'recipient_confirmation_required',
+        details: { recipientChange: { from: 'vendor@example.com', to: 'new@example.com' } },
       });
-      expect(retarget).not.toHaveBeenCalled();
+      expect(JSON.stringify(err.details) + err.message).not.toContain('KEY_secret');
     });
   }
 
@@ -132,38 +148,18 @@ describe('vendor emails carry the private link', () => {
     await expect(send(store('KEY', { fixed: null }))).rejects.toMatchObject({ status: 403, code: 'recipient_changed' });
   });
 
-  it('the refusal never contains the key', async () => {
-    const err = await send(store('KEY_secret', { current: 'member@example.com' })).catch((e) => e);
-    expect(String(err.message)).not.toContain('KEY_secret');
+  it('the resolver has no way to change the link record', () => {
+    expect(Object.keys(store('KEY')).sort()).toEqual(
+      ['getAssessment', 'getOrganization', 'getPortalLink', 'getUser', 'getVendor'],
+    );
   });
 
-  it('an administrator can send to a changed address; the change is recorded first and not deduplicated', async () => {
-    const retarget = vi.fn(async () => {});
-    const same = await send(store('KEY', { role: 'admin' }));
-    const moved = await send(store('KEY', { role: 'admin', current: 'New@Example.com', retarget }));
-    expect(retarget).toHaveBeenCalledWith('assessment-1', {
-      recipientEmail: 'new@example.com',
-      previousRecipientEmail: 'vendor@example.com',
-      uid: 'user-1',
-      at: '2026-12-20T12:00:00.000Z',
-    });
-    expect(moved.recipient).toBe('new@example.com');
-    expect(moved.queueId).not.toBe(same.queueId);
-    expect(moved.queueId.startsWith(same.queueId)).toBe(true);
-  });
-
-  it('an administrator sending to the fixed address records nothing', async () => {
-    const retarget = vi.fn(async () => {});
-    await send(store('KEY', { role: 'admin', retarget }));
-    expect(retarget).not.toHaveBeenCalled();
-  });
-
-  it('a completed assessment is not retargeted', async () => {
-    const retarget = vi.fn(async () => {});
-    await expect(
-      send(store('KEY', { role: 'admin', current: 'new@example.com', status: 'Completed', retarget })),
-    ).rejects.toMatchObject({ code: 'assessment_complete' });
-    expect(retarget).not.toHaveBeenCalled();
+  it('after a confirmed re-address the message is not dropped as a duplicate of the old one', async () => {
+    const before = await send(store('KEY', { role: 'admin' }));
+    const after = await send(store('KEY2', { role: 'admin', version: 1 }));
+    expect(after.queueId).toBe(`${before.queueId}_v1`);
+    const invite = await send(store('KEY2', { version: 2 }), 'assessment_invite');
+    expect(invite.queueId).toBe('notify_assessment_invite_assessment-1_v2');
   });
 
   it('a protected assessment whose link record is gone sends nothing', async () => {
@@ -264,7 +260,7 @@ describe('POST /api/org/portal-link', () => {
     ['an ordinary member', { user: { organizationId: 'org-a', role: 'member' } }, 403],
     ['an administrator of another organization (same answer as an unknown id)', { user: { organizationId: 'org-b', role: 'admin' } }, 404],
     ['an invite that has not claimed its seat', { user: { organizationId: 'org-a', role: 'admin', seatCountApplied: false } }, 403],
-    ['an account with no profile', { user: null }, 403],
+    ['an account with no profile (same answer as an unknown id)', { user: null }, 404],
     ['a vendor portal session', { token: { portalAssessmentId: 'asm_1' } }, 403],
   ])('refuses %s and reads no key', async (_who, opts, status) => {
     const { deps, linkStore, recordIssue } = setup(opts as any);
@@ -305,5 +301,112 @@ describe('POST /api/org/portal-link', () => {
     await handleOrgPortalLink(req(), res, deps, linkStore, env, now);
     expect(res.statusCode).toBe(409);
     expect(res.body.url).toBeUndefined();
+  });
+});
+
+describe('POST /api/org/portal-link-recipient', () => {
+  function mockRes() {
+    const res: any = {
+      statusCode: 200,
+      body: null as any,
+      status(n: number) { this.statusCode = n; return this; },
+      json(body: unknown) { this.body = body; return this; },
+      setHeader() {},
+    };
+    return res;
+  }
+  const req = (body: Record<string, unknown> = { assessmentId: 'asm_1', recipientEmail: 'New@Example.com' }) =>
+    ({ headers: { authorization: 'Bearer t' }, body }) as any;
+  function setup(opts: {
+    user?: Record<string, unknown> | null;
+    token?: Record<string, unknown>;
+    result?: PortalLinkReaddressResult;
+  } = {}) {
+    const readdress = vi.fn(async () => opts.result ?? ({ outcome: 'changed', previousRecipientEmail: 'vendor@example.com' } as const));
+    const deps = {
+      verifyIdToken: async () => ({ uid: 'u1', ...(opts.token || {}) }) as any,
+      getAssessment: async () => ({ organizationId: 'org-a' }),
+      getUser: async () => (opts.user === undefined ? { organizationId: 'org-a', role: 'admin' } : opts.user),
+    };
+    return { deps, readdress };
+  }
+  const now = () => new Date('2026-12-20T12:00:00.000Z');
+
+  it('an administrator re-addresses the link to the confirmed address', async () => {
+    const { deps, readdress } = setup();
+    const res = mockRes();
+    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ changed: true });
+    expect(readdress).toHaveBeenCalledWith({
+      assessmentId: 'asm_1',
+      organizationId: 'org-a',
+      recipientEmail: 'new@example.com',
+      uid: 'u1',
+      at: '2026-12-20T12:00:00.000Z',
+    });
+  });
+
+  it.each([
+    ['an ordinary member', { user: { organizationId: 'org-a', role: 'member' } }, 403],
+    ['an administrator of another organization', { user: { organizationId: 'org-b', role: 'admin' } }, 404],
+    ['an account with no profile', { user: null }, 404],
+    ['a vendor portal session', { token: { portalAssessmentId: 'asm_1' } }, 403],
+  ])('refuses %s and changes nothing', async (_who, opts, status) => {
+    const { deps, readdress } = setup(opts as any);
+    const res = mockRes();
+    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now);
+    expect(res.statusCode).toBe(status);
+    expect(readdress).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ assessmentId: 'asm_1' }],
+    [{ assessmentId: 'asm_1', recipientEmail: 'not-an-address' }],
+    [{ assessmentId: 'asm_1', recipientEmail: { $ne: null } }],
+    [{ recipientEmail: 'new@example.com' }],
+  ])('refuses a request without an explicit, valid address: %j', async (body) => {
+    const { deps, readdress } = setup();
+    const res = mockRes();
+    await handleOrgPortalLinkRecipient(req(body as any), res, deps, { readdress }, now);
+    expect(res.statusCode).toBe(400);
+    expect(readdress).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ outcome: 'contact_differs' }, 409],
+    [{ outcome: 'closed' }, 409],
+    [{ outcome: 'no_private_link' }, 409],
+  ])('reports %j without a change', async (result, status) => {
+    const { deps, readdress } = setup({ result: result as PortalLinkReaddressResult });
+    const res = mockRes();
+    await handleOrgPortalLinkRecipient(req(), res, deps, { readdress }, now);
+    expect(res.statusCode).toBe(status);
+    expect(res.body.changed).toBeUndefined();
+  });
+
+  describe('decision', () => {
+    const base = {
+      assessment: { organizationId: 'org-a', status: 'Sent' },
+      organizationId: 'org-a',
+      linkRecord: { key: 'K', recipientEmail: 'vendor@example.com' },
+      vendorContactEmail: 'New@Example.com',
+      requestedRecipient: 'new@example.com',
+    };
+    it('changes only when the confirmed address is the vendor\'s current address', () => {
+      expect(decidePortalLinkReaddress(base)).toBe('changed');
+      expect(decidePortalLinkReaddress({ ...base, requestedRecipient: 'other@example.com' })).toBe('contact_differs');
+      expect(decidePortalLinkReaddress({ ...base, vendorContactEmail: '' })).toBe('contact_differs');
+    });
+    it('does nothing when the address is already the fixed one', () => {
+      expect(decidePortalLinkReaddress({ ...base, vendorContactEmail: 'vendor@example.com', requestedRecipient: 'vendor@example.com' })).toBe('unchanged');
+    });
+    it('refuses another organization, a missing record and a submitted assessment', () => {
+      expect(decidePortalLinkReaddress({ ...base, organizationId: 'org-b' })).toBe('no_private_link');
+      expect(decidePortalLinkReaddress({ ...base, assessment: null })).toBe('no_private_link');
+      expect(decidePortalLinkReaddress({ ...base, linkRecord: null })).toBe('no_private_link');
+      expect(decidePortalLinkReaddress({ ...base, assessment: { organizationId: 'org-a', status: 'Under Review' } })).toBe('closed');
+      expect(decidePortalLinkReaddress({ ...base, assessment: { organizationId: 'org-a', status: 'Completed' } })).toBe('closed');
+    });
   });
 });

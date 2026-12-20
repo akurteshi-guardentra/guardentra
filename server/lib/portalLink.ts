@@ -32,6 +32,8 @@ export type PortalLinkRecord = {
    * see `portalLinkMailDecision`.
    */
   recipientEmail: string | null;
+  /** Raised each time an administrator re-addresses the link (new key). */
+  version: number;
 };
 
 /** 256 random bits, URL-safe. */
@@ -58,7 +60,13 @@ export function buildPortalLinkRecord(input: {
     createdAt: input.createdAt,
     createdBy: input.createdBy || null,
     recipientEmail: normalizePortalRecipient(input.recipientEmail),
+    version: 0,
   };
+}
+
+export function storedPortalLinkVersion(record: unknown): number {
+  const v = (record as { version?: unknown } | null | undefined)?.version;
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
 }
 
 /** The recipient fixed on the link record, or null when none was recorded. */
@@ -70,9 +78,11 @@ export function storedPortalLinkRecipient(record: unknown): string | null {
  * May the private link be emailed to the vendor's current contact address?
  *
  * - `send`: the address is the one fixed on the link record.
- * - `retarget`: the address differs (or none was recorded) and the sender is
- *   an administrator, who may already obtain the link through the recorded
- *   route. The record is updated and the change is logged before sending.
+ * - `confirm`: the address differs (or none was recorded) and the sender is
+ *   an administrator. Nothing is sent. The administrator is shown both
+ *   addresses and must re-address the link explicitly through
+ *   POST /api/org/portal-link-recipient, which issues a new key and records
+ *   the change.
  * - `refuse`: the address differs and the sender is an ordinary member. A
  *   member who could redirect the email could read the link and answer as the
  *   vendor.
@@ -81,10 +91,10 @@ export function portalLinkMailDecision(input: {
   storedRecipient: string | null;
   currentRecipient: string;
   senderIsAdmin: boolean;
-}): 'send' | 'retarget' | 'refuse' {
+}): 'send' | 'confirm' | 'refuse' {
   const current = normalizePortalRecipient(input.currentRecipient);
   if (current && input.storedRecipient && current === input.storedRecipient) return 'send';
-  return input.senderIsAdmin ? 'retarget' : 'refuse';
+  return input.senderIsAdmin ? 'confirm' : 'refuse';
 }
 
 /** The stored key, or null when the assessment has no private link. */

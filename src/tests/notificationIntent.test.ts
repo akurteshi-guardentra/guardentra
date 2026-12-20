@@ -27,7 +27,6 @@ function store(overrides: Partial<NotificationAuthorityStore> = {}): Notificatio
     }),
     getOrganization: async () => ({ name: 'Customer Co' }),
     getPortalLink: async () => null,
-    retargetPortalLink: async () => {},
     ...overrides,
   };
 }

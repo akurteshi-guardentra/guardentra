@@ -658,6 +658,18 @@ service cloud.firestore {
         || orgResetsEmptySnapshotOnly();
     }
 
+    // The questionnaire lock is server-set, and a stamped questionnaire is
+    // never emptied from an org browser. Otherwise a member could unlock and
+    // empty a questionnaire the vendor is answering, and then use the
+    // empty-snapshot rebuild to wipe the vendor's draft.
+    function orgKeepsQuestionnaireLock() {
+      let had = resource.data.get('questions', null) is list && resource.data.questions.size() > 0;
+      let has = request.resource.data.get('questions', null) is list
+        && request.resource.data.questions.size() > 0;
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['versionLocked'])
+        && (!had || has);
+    }
+
     function orgCannotMintSentStatus() {
       return request.resource.data.status != 'Sent'
         || resource.data.status == 'Sent';
@@ -757,6 +769,7 @@ service cloud.firestore {
           && parentVendorUnchanged()
           && childVendorBoundIfPresent()
           && orgPreservesSentSnapshot()
+          && orgKeepsQuestionnaireLock()
           && orgPreservesFinalDecision()
           && orgPreservesTerminalSubmission()
           && orgPreservesVendorSubmission()
