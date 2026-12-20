@@ -137,7 +137,7 @@ describe('review dialog: answer summary and questionnaire order', () => {
     });
     expect(screen.getByTestId('no-file-evidence-note')).toBeInTheDocument();
     expect(within(screen.getByTestId('answer-summary')).getAllByRole('row')).toHaveLength(5);
-    expect(screen.getByText('1 exception')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Findings\s*1$/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('keeps the table on a recorded decision', () => {
