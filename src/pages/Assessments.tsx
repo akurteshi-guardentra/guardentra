@@ -49,6 +49,8 @@ import {
   APPROVAL_UNVERIFIED_EVIDENCE,
   checkApproval,
   exceptionReasonsLabel,
+  exceptionsForReviewDisplay,
+  noFileEvidenceNote,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
   type DecisionOutcome,
@@ -568,7 +570,8 @@ export function Assessments() {
               }),
             }
           : { outcome: null }),
-        exceptions: groupExceptionsByQuestion(reviewExceptions).map((e) => ({
+        exceptionsNote: noFileEvidenceNote(reviewExceptions.length - shownExceptions.length) || undefined,
+        exceptions: groupExceptionsByQuestion(shownExceptions).map((e) => ({
           question: e.question,
           reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
           answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
@@ -660,6 +663,21 @@ export function Assessments() {
       });
     }
   };
+
+  // What the reviewer sees and exports. The approval guard below and the audit
+  // record keep the full list.
+  // Once a decision is recorded the list follows what the decision rested on,
+  // not today's switch: only an answers-only approval leaves no-file rows out.
+  const recordedForDisplay = reviewAssessment ? recordedDecisionOutcome(reviewAssessment) : null;
+  const displayUploads = recordedForDisplay
+    ? reviewAssessment?.approvalBasis === 'answers_only'
+      ? 'off'
+      : 'on'
+    : uploadsState;
+  const shownExceptions = useMemo(
+    () => exceptionsForReviewDisplay(reviewExceptions, displayUploads),
+    [reviewExceptions, displayUploads],
+  );
 
   const approval = checkApproval({
     exceptions: reviewExceptions,
@@ -1111,7 +1129,8 @@ export function Assessments() {
             reviewAiLoading={reviewAiLoading}
             reviewFilter={reviewFilter}
             onReviewFilterChange={setReviewFilter}
-            reviewExceptions={reviewExceptions}
+            reviewExceptions={shownExceptions}
+            exceptionsNote={noFileEvidenceNote(reviewExceptions.length - shownExceptions.length)}
             approvalNotice={
               !approval.block && approval.basis ? ANSWERS_ONLY_APPROVAL_NOTICE : undefined
             }

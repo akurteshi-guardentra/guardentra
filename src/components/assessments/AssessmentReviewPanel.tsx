@@ -101,6 +101,8 @@ export type AssessmentReviewPanelProps = {
   reviewFilter: 'exceptions' | 'all';
   onReviewFilterChange: (filter: 'exceptions' | 'all') => void;
   reviewExceptions: AssessmentException[];
+  /** Says how many no-file rows were left out while uploads are off. Empty when none. */
+  exceptionsNote?: string;
   decisionNotes: string;
   onDecisionNotesChange: (notes: string) => void;
   decisionOutcome: DecisionOutcome;
@@ -146,6 +148,7 @@ export function AssessmentReviewPanel({
   reviewFilter,
   onReviewFilterChange,
   reviewExceptions,
+  exceptionsNote = '',
   decisionNotes,
   onDecisionNotesChange,
   decisionOutcome,
@@ -371,10 +374,19 @@ export function AssessmentReviewPanel({
                 </div>
               ) : reviewFilter === 'exceptions' ? (
                 <>
+                  {exceptionsNote && (
+                    <p
+                      className="mb-3 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-300"
+                      data-testid="no-file-evidence-note"
+                    >
+                      {exceptionsNote}
+                    </p>
+                  )}
                   {groupedExceptions.length === 0 ? (
                     <p className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 text-sm text-emerald-200">
-                      No exceptions flagged — answers look complete. Switch to All answers for a
-                      full walkthrough.
+                      {exceptionsNote
+                        ? 'No answers flagged. Switch to All answers for a full walkthrough.'
+                        : 'No exceptions flagged — answers look complete. Switch to All answers for a full walkthrough.'}
                     </p>
                   ) : (
                     groupedExceptions.map((ex, idx) => (
