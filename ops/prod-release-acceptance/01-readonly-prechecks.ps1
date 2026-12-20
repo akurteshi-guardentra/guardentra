@@ -1,10 +1,13 @@
 # READ-ONLY production release pre-checks (RUNBOOK.md sections 2-3). Prepared 2026-10-31.
 #   .\01-readonly-prechecks.ps1 -ReleaseSha <full 40-char RC commit>
+#   .\01-readonly-prechecks.ps1 -ReleaseSha <sha> -ScannerRollout   (only for the owner-approved scanner "A4" release, #73)
+# Without -ScannerRollout, check E7 FAILS if the release would switch the scanner on in production.
+# With it, E7 instead requires the complete scanner configuration in both production files.
 # Every call is an HTTP GET, a gcloud list/describe/get-iam-policy, or a Firestore count
 # aggregation (a read-only POST). Nothing is created, changed or deleted. Secret VALUES are never
 # read, only names, version states and IAM bindings. No token is written to disk.
 # Windows PowerShell 5.1, gcloud signed in as the owner. Output: .\out\prechecks-<sha>.json
-param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha)
+param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha, [switch]$ScannerRollout)
 
 $ErrorActionPreference = 'Continue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -81,15 +84,36 @@ $fi = Get-RawFile 'firestore.indexes.json'; $fiSha = if ($fi) { Get-Sha256Lf $fi
 Add-Check 'E5' 'firestore.indexes.json == #239 -Set rc file' (PassFail ($fiSha -eq $RcIndexesLf)) $fiSha
 $sr = Get-RawFile 'storage.rules'; $srSha = if ($sr) { Get-Sha256Lf $sr }
 Add-Check 'E6' 'storage.rules == live prod Storage text' (PassFail ($srSha -eq $StorageLf)) $srSha
-$switchRx = '(?m)^\s*-\s*variable:\s*(EVIDENCE_SCANNER_ENABLED|MAIL_WORKER_ENABLED|ASSESSMENT_REMINDER_WORKER_ENABLED)\b'
+$scannerRx = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_ENABLED\b'
+$scannerOnRx = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_ENABLED\s*\r?\n\s*value:\s*"?true"?\s*$'
+$switchRx = '(?m)^\s*-\s*variable:\s*(MAIL_WORKER_ENABLED|ASSESSMENT_REMINDER_WORKER_ENABLED)\b'
 $spineRx = '(?m)^\s*-\s*variable:\s*AUDIT_SPINE_ENABLED\s*\r?\n\s*value:\s*"?(true|1)"?'
+# What a scanner rollout must carry (values as in the owner-verified #73 build; see docs/EVIDENCE_SCANNER.md).
+$scannerNeeds = [ordered]@{
+  'EVIDENCE_SCANNER_ENABLED true'  = $scannerOnRx
+  'EVIDENCE_SCANNER_SECRET as a secret reference' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_SECRET\s*\r?\n\s*secret:\s*EVIDENCE_SCANNER_SECRET\s*$'
+  'CLAMAV_HOST a private address'  = '(?m)^\s*-\s*variable:\s*CLAMAV_HOST\s*\r?\n\s*value:\s*"?10\.\d+\.\d+\.\d+"?\s*$'
+  'EVIDENCE_SCANNER_DELIVERY cloud_tasks' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_DELIVERY\s*\r?\n\s*value:\s*"?cloud_tasks"?\s*$'
+  'EVIDENCE_SCANNER_TASK_PROJECT guardentra-prod' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_PROJECT\s*\r?\n\s*value:\s*"?guardentra-prod"?\s*$'
+  'Direct VPC egress, private ranges only' = '(?m)^\s*egress:\s*PRIVATE_RANGES_ONLY\s*$'
+}
 $e7bad = @()
-foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $prodYaml))) {
+foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $prodYaml), @('apphosting.production.yaml', $productionYaml))) {
   if (-not $pair[1]) { $e7bad += "$($pair[0]) unreadable"; continue }
   if ($pair[1] -match $switchRx) { $e7bad += "$($pair[0]): $($Matches[1]) is active" }
   if ($pair[1] -match $spineRx) { $e7bad += "$($pair[0]): AUDIT_SPINE_ENABLED=true" }
+  $isProdFile = $pair[0] -ne 'apphosting.yaml'
+  if ($ScannerRollout -and $isProdFile) {
+    foreach ($need in $scannerNeeds.Keys) { if ($pair[1] -notmatch $scannerNeeds[$need]) { $e7bad += "$($pair[0]): scanner rollout needs $need" } }
+  } elseif ($pair[1] -match $scannerRx) {
+    $e7bad += "$($pair[0]): EVIDENCE_SCANNER_ENABLED is active (this release would switch the scanner on; use -ScannerRollout only for the owner-approved A4 release)"
+  }
 }
-Add-Check 'E7' 'Scanner/email/reminder/spine switches stay off in prod config' (PassFail ($e7bad.Count -eq 0)) $e7bad
+if ($ScannerRollout -and $prodYaml -and $productionYaml -and (($prodYaml -replace '(?m)^\s*#.*\r?\n', '') -ne ($productionYaml -replace '(?m)^\s*#.*\r?\n', ''))) {
+  $e7bad += 'apphosting.prod.yaml and apphosting.production.yaml differ outside comments'
+}
+$e7title = if ($ScannerRollout) { 'Scanner rollout (A4): complete scanner config in both prod files; email/reminder/spine switches stay off' } else { 'Scanner/email/reminder/spine switches stay off in prod config' }
+Add-Check 'E7' $e7title (PassFail ($e7bad.Count -eq 0)) $e7bad
 
 # ---------- E8: staging serves the SHA ----------
 $sh = $null; try { $sh = Invoke-RestMethod -Uri "$StagingUrl/api/health" -TimeoutSec 30 } catch {}
@@ -127,7 +151,7 @@ function Get-IxKey($cg, $scope, $fields) {
   "$cg|$scope|$($f -join ',')"
 }
 $wanted = @(); if ($fi) { $wanted = @(($fi | ConvertFrom-Json).indexes | ForEach-Object { Get-IxKey $_.collectionGroup $(if ($_.queryScope) { $_.queryScope } else { 'COLLECTION' }) $_.fields }) }
-$liveIx = Get-Api "https://firestore.googleapis.com/v1/projects/$Proj/databases/(default)/collectionGroups/-/indexes?pageSize=200"
+$liveIx = Get-Api "https://firestore.googleapis.com/v1/projects/$Proj/databases/(default)/collectionGroups/-/indexes"
 $live = @{}
 foreach ($i in @($liveIx.indexes) | Where-Object { $_ }) { $cg = ($i.name -split '/')[-3]; $live[(Get-IxKey $cg $i.queryScope $i.fields)] = $i.state }
 $missing = @($wanted | Where-Object { -not $live.ContainsKey($_) })
