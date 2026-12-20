@@ -11,8 +11,8 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
 
 - The repository records where compute runs: staging App Hosting backend
   `us-east4` (`apphosting.staging.yaml`, owner readback 2026-10-10), production
-  App Hosting backend `us-central1` (`docs/agent-ops/PROJECT_STATE.md`), task
-  queue `us-central1`. It does **not** record the location of the production or
+  App Hosting backend `us-central1` as last recorded in
+  `docs/agent-ops/PROJECT_STATE.md`, staging task queue `us-central1`. It does **not** record the location of the production or
   staging Firestore databases and file buckets. Those need an owner read-only
   readback before anything is said about where data is stored.
 - `organizations.dataRegion` (`us`|`eu`) exists and is immutable in the rules once
@@ -42,12 +42,13 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
    no control that changes it afterwards.
 4. **Settings does not offer a choice that does not exist.** The "Data region"
    card is read-only: it says no choice of region is offered, and tells an
-   organization whose administrator selected EU that the selection moved no data.
+   organization that has EU recorded that the record moved no data.
    (`us` is the default written at creation, so it proves no selection and gets no
    note.) It does not state where data is stored.
 5. **Per-request routing (`regionRouter.ts`) is not built on.** It stays in the
-   repository, marked as not wired, until this ADR is accepted; then it and its
-   tests can be removed in a separate change.
+   repository, marked as not wired, until this ADR is accepted; then it, the
+   client helper `src/lib/orgRegion.ts` (now used only by tests) and their tests
+   can be removed in a separate change.
 
 ## Why not per-request routing inside one backend
 
@@ -75,7 +76,7 @@ sign-in between regions.
 | Sign-in | Firebase's public privacy page lists Firebase Authentication as processing data only in US data centers (as read on 20 Dec 2026; re-check at decision time). With it, account details would be processed in the US even for an EU deployment. Either state that exception or choose a different sign-in service. Open decision. |
 | AI evidence review | Where model calls are served from must be established and stated. Open. |
 | Email delivery | Staging sends through Gmail/Google Workspace; production delivery is not live. Processing location to be established. Open. |
-| Billing provider | The Stripe integration exists in code but no keys are issued; its processing location belongs in the same statement. Open. |
+| Billing provider | The Stripe integration exists in code; whether it is live in production is not verified in the repository; its processing location belongs in the same statement. Open. |
 | Rules, indexes, secrets, DNS, release pipeline for the second deployment | Owner-gated steps, one packet. |
 | Legal | Sub-processor list, transfer terms and the privacy notice must match the real set-up before regional hosting is offered (counsel). |
 | Organizations that pinned a region | They stay where they are. Moving one would be a data migration; no tool or policy for it exists. |
@@ -85,8 +86,7 @@ sign-in between regions.
 
 - No change to where anything is stored or routed.
 - The Settings screen no longer lets an administrator record a region preference.
-- An organization whose administrator selected EU sees that the selection moved
-  no data, instead of "Current region: EU (locked)".
+- An organization that has EU recorded sees that the record moved no data, instead of "Current region: EU (locked)".
 - `/api/health` is unchanged while the variable is unset (it is set in no
   configuration file in the repository; live console values were not read back).
 

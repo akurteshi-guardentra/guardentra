@@ -1,7 +1,7 @@
 /**
  * NOT WIRED: no server code imports this module. It belongs to the earlier idea of
  * routing each request to a regional Firebase project inside one backend. The
- * decision since docs/adr/one-deployment-per-region.md is one deployment per
+ * proposed direction (docs/adr/one-deployment-per-region.md) is one deployment per
  * region, with the region read from server/lib/deploymentRegion.ts. Kept, with its
  * tests, until that ADR is accepted by the owner; do not build on it.
  *

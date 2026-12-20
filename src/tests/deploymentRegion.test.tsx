@@ -73,7 +73,9 @@ describe('data region wording', () => {
       expect(dataRegionNotice(value).earlierSetting).toBeNull();
     }
     const eu = dataRegionNotice('eu');
-    expect(eu.earlierSetting).toMatch(/selected "EU" here with an earlier version of this setting/);
+    expect(eu.earlierSetting).toBe(
+      'Your organization has "EU" recorded from an earlier version of this setting. That record did not move or relocate any data.',
+    );
     expect(eu.earlierSetting).toMatch(/did not move or relocate any data/);
     expect(eu.earlierSetting).not.toMatch(RESIDENCY_CLAIM);
     expect(readFileSync('src/lib/orgBootstrap.ts', 'utf8')).toMatch(/dataRegion: 'us'/);
@@ -106,7 +108,7 @@ describe('DataRegionCard', () => {
     expect(container.textContent).not.toMatch(/selected|preference|US\b/);
   });
 
-  it('tells an organization that selected EU that the selection moved no data', async () => {
+  it('tells an organization with EU recorded that the record moved no data', async () => {
     vi.mocked(firestore.getDoc).mockResolvedValue(orgSnap({ dataRegion: 'eu' }) as never);
     const { container } = render(<DataRegionCard />);
     expect(await screen.findByTestId('data-region-earlier-setting')).toHaveTextContent(

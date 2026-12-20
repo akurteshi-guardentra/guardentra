@@ -12,7 +12,7 @@ import { dataRegionNotice } from '../lib/dataRegionNotice';
  * The earlier "pin" control recorded a preference (for example EU) without moving
  * any data, and then showed it as the "current region". There is no choice of
  * region to offer (see docs/adr/one-deployment-per-region.md), so the card now
- * says so, and tells an organization that selected EU that the selection moved no data. It makes no
+ * says so, and tells an organization with EU recorded that the record moved no data. It makes no
  * statement about where data is stored: that needs verified facts and approved
  * wording (docs/trust/DATA_HANDLING_AND_SERVICES.md).
  */
@@ -31,7 +31,7 @@ export function DataRegionCard() {
         if (!cancelled) setPreference(snap.data()?.dataRegion ?? null);
       })
       .catch(() => {
-        // Only the note about an earlier selection depends on this read.
+        // Only the note about a recorded EU value depends on this read.
       });
     return () => {
       cancelled = true;
