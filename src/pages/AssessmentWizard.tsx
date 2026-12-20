@@ -1,5 +1,5 @@
+import { SelectMenu } from '../components/ui/SelectMenu';
 import { safeOrgLogoPath } from '../lib/orgLogo';
-import { SELECT_CLASS } from '../components/ui/select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
@@ -55,6 +55,7 @@ import { isTriageTier, parseFrameworksParam } from '../lib/vendor/fastTrackTriag
 import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
 import { emitAuditBestEffort } from '../lib/auditClient';
 import {
+  DEFAULT_REMINDER_SCHEDULE_ID,
   REMINDER_SCHEDULES,
   reminderScheduleById,
   type ReminderScheduleId,
@@ -81,7 +82,7 @@ export function AssessmentWizard() {
   );
   const [reviewCadence, setReviewCadence] = useState<string | null>(null);
   const [dueInDays, setDueInDays] = useState(14);
-  const [reminderId, setReminderId] = useState<ReminderScheduleId>('before_and_due');
+  const [reminderId, setReminderId] = useState<ReminderScheduleId>(DEFAULT_REMINDER_SCHEDULE_ID);
   const [sendBanner, setSendBanner] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
   const [requesterOrgName, setRequesterOrgName] = useState('');
   const [requesterLogoUrl, setRequesterLogoUrl] = useState('');
@@ -564,7 +565,7 @@ export function AssessmentWizard() {
                       <p className="mt-2 text-sm text-slate-300">
                         {selected.primaryContactName || 'No contact name'}
                         {selected.primaryContactEmail ? (
-                          <span className="text-slate-500"> · {selected.primaryContactEmail}</span>
+                          <span className="text-slate-400"> · {selected.primaryContactEmail}</span>
                         ) : null}
                       </p>
                     </div>
@@ -795,17 +796,17 @@ export function AssessmentWizard() {
                       )}
                       <span className="font-medium text-white">{category}</span>
                     </div>
-                    <span className="text-xs text-slate-500">{questions.length} questions</span>
+                    <span className="text-xs text-slate-400">{questions.length} questions</span>
                   </button>
                   {open && (
                     <ol className="space-y-3 border-t border-white/5 px-4 py-3">
                       {questions.map((q, idx) => (
                         <li key={q.id} className="text-sm">
                           <p className="text-slate-200">
-                            <span className="mr-2 font-mono text-xs text-slate-500">{idx + 1}.</span>
+                            <span className="mr-2 font-mono text-xs text-slate-400">{idx + 1}.</span>
                             {q.question}
                           </p>
-                          <p className="mt-1 text-xs text-slate-500">
+                          <p className="mt-1 text-xs text-slate-400">
                             Single choice · {q.options.join(' / ')}
                             {q.required ? ' · Required' : ''}
                           </p>
@@ -846,7 +847,7 @@ export function AssessmentWizard() {
 
           <div className="grid gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-5 sm:grid-cols-2">
             <label className="block text-sm">
-              <span className="text-xs font-bold uppercase tracking-widest text-slate-500">Recipient email</span>
+              <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Recipient email</span>
               <Input
                 value={selected.primaryContactEmail || ''}
                 readOnly
@@ -854,12 +855,12 @@ export function AssessmentWizard() {
                 placeholder="Add a primary contact email on the vendor first"
                 className="mt-2 border-white/10 bg-black/20 text-slate-300"
               />
-              <span className="mt-1 block text-xs text-slate-500">
+              <span className="mt-1 block text-xs text-slate-400">
                 Recipient is controlled by the vendor record. Edit the vendor to change it.
               </span>
             </label>
             <label className="block text-sm">
-              <span className="text-xs font-bold uppercase tracking-widest text-slate-500">Due in (days)</span>
+              <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Due in (days)</span>
               <Input
                 type="number"
                 min={1}
@@ -869,27 +870,23 @@ export function AssessmentWizard() {
                 className="mt-2 border-white/10 bg-black/20 text-white"
               />
             </label>
-            <label className="block text-sm sm:col-span-2">
-              <span className="text-xs font-bold uppercase tracking-widest text-slate-500">Reminder schedule</span>
-              <select
+            <div className="block text-sm sm:col-span-2">
+              <span id="wizard-reminder-label" className="text-xs font-bold uppercase tracking-widest text-slate-400">Reminder schedule</span>
+              <SelectMenu
+                aria-labelledby="wizard-reminder-label"
+                className="mt-2 block w-full"
                 value={reminderId}
-                onChange={(e) => setReminderId(e.target.value as ReminderScheduleId)}
-                className={cn(SELECT_CLASS, 'mt-2 w-full')}
-              >
-                {REMINDER_SCHEDULES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1 text-xs text-slate-500">
+                onChange={(next) => setReminderId(next as ReminderScheduleId)}
+                options={REMINDER_SCHEDULES.map((s) => ({ value: s.id, label: s.label }))}
+              />
+              <p className="mt-1 text-xs text-slate-400">
                 Automatic reminders are sent by email when email delivery is enabled for your workspace. You can always send a reminder manually from the tracker.
               </p>
-            </label>
+            </div>
           </div>
 
           <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-slate-300">
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-500">Email preview</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Email preview</p>
             <p className="mt-2 font-medium text-slate-100">
               Security assessment request — {selected.name}
             </p>
@@ -898,7 +895,7 @@ export function AssessmentWizard() {
                 .map((id) => FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id)
                 .join(', ')}).\n\nDue in ${dueInDays} day(s). Reminders: ${reminderScheduleById(reminderId).label}.\n\nPortal link will be included on send.`}
             </p>
-            <p className="mt-3 text-xs text-slate-500">
+            <p className="mt-3 text-xs text-slate-400">
               {uniqueQuestions} questions locked on send · {activeTier || 'Custom'} scope
             </p>
           </div>

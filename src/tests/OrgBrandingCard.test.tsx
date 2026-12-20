@@ -52,7 +52,7 @@ describe('OrgBrandingCard load recovery', () => {
     render(<OrgBrandingCard />);
 
     expect(await screen.findByDisplayValue('Synthetic Co')).toBeInTheDocument();
-    expect(screen.getByRole('combobox')).toHaveValue('SaaS');
+    expect(screen.getByRole('combobox')).toHaveAttribute('data-value', 'SaaS');
     expect(screen.getByRole('button', { name: /Save organization profile/i })).toBeEnabled();
     expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(unhandled).toEqual([]);
@@ -88,7 +88,7 @@ describe('OrgBrandingCard load recovery', () => {
     fireEvent.click(retry);
 
     expect(await screen.findByDisplayValue('Recovered Co')).toBeInTheDocument();
-    expect(screen.getByRole('combobox')).toHaveValue('Insurance');
+    expect(screen.getByRole('combobox')).toHaveAttribute('data-value', 'Insurance');
     expect(firestore.getDoc).toHaveBeenCalledTimes(2);
     expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -207,8 +207,8 @@ describe('OrgBrandingCard save errors (Settings, #315)', () => {
   async function save() {
     render(<OrgBrandingCard />);
     const button = await screen.findByRole('button', { name: /Save organization profile/i });
-    const select = screen.getAllByRole('combobox')[0] as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: select.options[1].value } });
+    fireEvent.click(screen.getAllByRole('combobox')[0]);
+    fireEvent.click(screen.getAllByRole('option')[1]);
     fireEvent.click(button);
   }
 

@@ -1,5 +1,5 @@
 import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography';
-import { SELECT_CLASS } from '../components/ui/select';
+import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { useEffect, useState } from 'react';
 import {
   Settings as SettingsIcon,
@@ -91,7 +91,7 @@ function TeamMembersCard() {
         {isAdmin && (
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
-              <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+              <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
               <Input
                 type="email"
                 aria-label="Teammate email"
@@ -101,15 +101,16 @@ function TeamMembersCard() {
                 className="pl-9 bg-black/20 border-white/10 text-white"
               />
             </div>
-            <select
+            <SelectMenu
               aria-label="Role for the invited teammate"
+              className="min-w-[8rem]"
               value={role}
-              onChange={(e) => setRole(e.target.value as OrgInviteRole)}
-              className={SELECT_CLASS}
-            >
-              <option value="member">Member</option>
-              <option value="admin">Admin</option>
-            </select>
+              onChange={(next) => setRole(next as OrgInviteRole)}
+              options={[
+                { value: 'member', label: 'Member' },
+                { value: 'admin', label: 'Admin' },
+              ]}
+            />
             <Button onClick={handleInvite} disabled={sending} className="bg-primary text-white">
               {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send Invite'}
             </Button>
@@ -127,7 +128,7 @@ function TeamMembersCard() {
               >
                 <div>
                   <span className="text-slate-200">{inv.email}</span>{' '}
-                  <span className="text-slate-500">({inv.role})</span>
+                  <span className="text-slate-400">({inv.role})</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span
@@ -136,7 +137,7 @@ function TeamMembersCard() {
                         ? 'text-amber-400 text-xs'
                         : inv.status === 'accepted'
                         ? 'text-emerald-400 text-xs'
-                        : 'text-slate-500 text-xs'
+                        : 'text-slate-400 text-xs'
                     }
                   >
                     {inv.status}
@@ -145,7 +146,7 @@ function TeamMembersCard() {
                     <button
                       type="button"
                       onClick={() => revokeOrgInvite(inv.id)}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="text-slate-400 hover:text-rose-400"
                       aria-label="Revoke invite"
                     >
                       <X className="h-4 w-4" />

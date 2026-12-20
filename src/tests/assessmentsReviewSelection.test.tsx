@@ -169,7 +169,7 @@ describe('Assessments review selection follows the latest same-org record', () =
     const view = renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(await screen.findByText('Loading — not a complete decision record')).toBeInTheDocument();
-    expect(screen.queryByDisplayValue('Low')).toBeNull();
+    expect(document.querySelector('[role="combobox"][data-value="Low"]')).toBeNull();
     expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
 
@@ -190,7 +190,7 @@ describe('Assessments review selection follows the latest same-org record', () =
         <Assessments />
       </MemoryRouter>,
     );
-    expect(await screen.findByDisplayValue('High')).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: 'Residual risk' })).toHaveAttribute('data-value', 'High');
     fireEvent.click(screen.getByRole('button', { name: 'Remediate' }));
     expect(screen.getByDisplayValue('Security')).toBeInTheDocument();
     expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
@@ -214,7 +214,7 @@ describe('Assessments review selection follows the latest same-org record', () =
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(await screen.findByText('Unavailable — not a complete decision record')).toBeInTheDocument();
-    expect(screen.queryByDisplayValue('Low')).toBeNull();
+    expect(document.querySelector('[role="combobox"][data-value="Low"]')).toBeNull();
     expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
   });
 

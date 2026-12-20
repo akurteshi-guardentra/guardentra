@@ -115,3 +115,22 @@ describe('Google button on the sign-in screen', () => {
     expect(h.warm).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('sign-up link from the public pages', () => {
+  it('opens the create-account form for /login?signup=1 and the sign-in form otherwise', () => {
+    h.ready = true;
+    h.whenReady.mockResolvedValue(undefined);
+    const first = render(
+      <MemoryRouter initialEntries={['/login?signup=1']}>
+        <Login />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Create Account' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Full Name')).toBeInTheDocument();
+    first.unmount();
+
+    renderLogin();
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Full Name')).toBeNull();
+  });
+});

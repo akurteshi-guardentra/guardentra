@@ -109,13 +109,13 @@ export function Landing() {
               Free for up to {FREE_PLAN.vendorCap} vendors, then plans from ${STARTER_PRICE} a month. {SAFE_PACK_BASELINE}
             </p>
             <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
-              <a
-                href={DEMO_MAILTO}
+              <Link
+                to="/login?signup=1"
                 className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
               >
-                Request a demo
+                Start free
                 <ArrowRight className="h-5 w-5" aria-hidden="true" />
-              </a>
+              </Link>
               <Link
                 to="/pricing"
                 className="inline-flex h-14 items-center rounded-xl border border-white/20 px-8 text-lg font-semibold text-slate-100 hover:bg-white/5"
@@ -123,6 +123,12 @@ export function Landing() {
                 See pricing
               </Link>
             </div>
+            <p className="mt-5 text-sm text-slate-300">
+              No card needed. Prefer a walkthrough?{' '}
+              <a href={DEMO_MAILTO} className="text-primary-text underline underline-offset-2 hover:text-white">
+                Request a demo
+              </a>
+            </p>
           </div>
 
           <figure className="mt-20 relative max-w-6xl mx-auto animate-landing-fade-delay">
@@ -238,13 +244,21 @@ export function Landing() {
             <p className="text-slate-300 mb-10 max-w-xl mx-auto">
               Tell us about your vendor reviews and we will walk you through the workflow.
             </p>
-            <a
-              href={DEMO_MAILTO}
-              className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
-            >
-              Request a demo
-              <ArrowRight className="h-5 w-5" aria-hidden="true" />
-            </a>
+            <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
+              <Link
+                to="/login?signup=1"
+                className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
+              >
+                Start free
+                <ArrowRight className="h-5 w-5" aria-hidden="true" />
+              </Link>
+              <a
+                href={DEMO_MAILTO}
+                className="inline-flex h-14 items-center rounded-xl border border-white/20 px-8 text-lg font-semibold text-slate-100 hover:bg-white/5"
+              >
+                Request a demo
+              </a>
+            </div>
           </div>
         </section>
       </main>

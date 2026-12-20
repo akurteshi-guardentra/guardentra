@@ -62,3 +62,37 @@ describe('dashboard overview', () => {
     });
   });
 });
+
+describe('overview risk matrix and since-last-visit', () => {
+  it('places active vendors by importance and latest recorded review result', async () => {
+    const { deriveRiskMatrix, MATRIX_COLUMNS } = await import('../lib/dashboardOverview');
+    const matrix = deriveRiskMatrix([
+      { id: 'a', criticality: 'Critical' },
+      { id: 'b', criticality: 'Critical', residualRiskLevel: 'Low' },
+      { id: 'c', criticality: 'High', residualRiskLevel: 'High' },
+      { id: 'd', criticality: 'Low', residualRiskLevel: 'made-up' },
+      { id: 'e', criticality: 'unknown' },
+    ]);
+    const col = (name: (typeof MATRIX_COLUMNS)[number]) => MATRIX_COLUMNS.indexOf(name);
+    expect(matrix.rows.map((r) => r.criticality)).toEqual(['Critical', 'High', 'Low']);
+    expect(matrix.rows[0].counts[col('Not reviewed')]).toBe(1);
+    expect(matrix.rows[0].counts[col('Low')]).toBe(1);
+    expect(matrix.rows[0].total).toBe(2);
+    expect(matrix.rows[1].counts[col('High')]).toBe(1);
+    // An unusable stored level counts as not reviewed; an unusable criticality is left out.
+    expect(matrix.rows[2].counts[col('Not reviewed')]).toBe(1);
+    expect(matrix.importantNotReviewed).toBe(1);
+  });
+
+  it('counts submissions and decisions after the last visit only', async () => {
+    const { deriveSinceLastVisit } = await import('../lib/dashboardOverview');
+    const rows = [
+      { id: '1', completedAt: '2026-12-20T09:00:00.000Z', submittedSnapshot: { submittedAt: '2026-12-20T09:00:00.000Z' } },
+      { id: '2', completedAt: '2026-12-18T09:00:00.000Z', decidedAt: '2026-12-20T10:00:00.000Z' },
+      { id: '3', completedAt: 'soon', submittedAt: '2026-12-20T11:00:00.000Z', decidedAt: 7 },
+    ];
+    expect(deriveSinceLastVisit(rows, '2026-12-19T00:00:00.000Z')).toEqual({ submitted: 1, decided: 1 });
+    expect(deriveSinceLastVisit(rows, null)).toEqual({ submitted: 0, decided: 0 });
+    expect(deriveSinceLastVisit(rows, 'not a time')).toEqual({ submitted: 0, decided: 0 });
+  });
+});

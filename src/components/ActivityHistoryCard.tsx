@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { History, Loader2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
-import { SELECT_CLASS } from './ui/select';
+import { SelectMenu } from './ui/SelectMenu';
 import { cn } from '../lib/utils';
 import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
@@ -113,18 +113,13 @@ export function ActivityHistoryCard() {
               <label htmlFor="activity-filter" className="text-sm text-slate-300">
                 Show
               </label>
-              <select
+              <SelectMenu
                 id="activity-filter"
-                className={cn(SELECT_CLASS, 'min-w-0')}
+                className="min-w-[12rem]"
                 value={filter}
-                onChange={(e) => setFilter(e.target.value as ActivityFilterValue)}
-              >
-                {ACTIVITY_FILTER_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => setFilter(next as ActivityFilterValue)}
+                options={ACTIVITY_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+              />
             </div>
 
             <div aria-live="polite" aria-busy={view.state === 'loading'}>
