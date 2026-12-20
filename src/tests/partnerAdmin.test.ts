@@ -9,6 +9,7 @@ import {
   partnerOverview,
   removePartner,
   unassignPartnerStaff,
+  type PartnerAuditEvent,
   type PartnerDeps,
   type PartnerStore,
   type PartnerTx,
@@ -28,12 +29,19 @@ function memoryStore(seed: { users?: Record<string, Data>; orgs?: Record<string,
       .filter(([, d]) => d.partnerOrgId === p && d.organizationId === c && d.status === 'active')
       .slice(0, limit)
       .map(([id, data]) => ({ id, data }));
+  const audits: PartnerAuditEvent[] = [];
+  let wrote = false;
   const tx: PartnerTx = {
+    audit: async (event) => {
+      // The real store reads here; a read after a write fails a Firestore transaction.
+      if (wrote) throw new Error('audit() called after a write');
+      audits.push(event);
+    },
     getLink: async (id) => links.get(id) || null,
     getMembership: async (id) => memberships.get(id) || null,
     listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
-    setLink: (id, data) => void links.set(id, data),
-    setMembership: (id, data) => void memberships.set(id, data),
+    setLink: (id, data) => { wrote = true; links.set(id, data); },
+    setMembership: (id, data) => { wrote = true; memberships.set(id, data); },
   };
   const store: PartnerStore = {
     getUser: async (uid) => users.get(uid) || null,
@@ -44,9 +52,9 @@ function memoryStore(seed: { users?: Record<string, Data>; orgs?: Record<string,
     listLinksByPartner: async (p, limit) => [...links.values()].filter((l) => l.partnerOrgId === p && l.status === 'active').slice(0, limit),
     listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
     listMembershipsByUid: async (uid, limit) => [...memberships.values()].filter((m) => m.uid === uid).slice(0, limit),
-    transaction: (run) => run(tx),
+    transaction: (run) => { wrote = false; return run(tx); },
   };
-  return { store, users, orgs, links, memberships };
+  return { store, users, orgs, links, memberships, audits };
 }
 
 const SEED = {
@@ -289,6 +297,46 @@ describe('ended records are kept and never get in the way', () => {
     // Removing the old partner does not touch the new partner's membership.
     await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
     expect(await canAct(t, 'partnerStaff', 'partner2', 'client1')).toBe(true);
+  });
+});
+
+describe('audit trail: every change is journalled with the change', () => {
+  it('records accept, assign, take off and remove in the client trail with both organizations', async () => {
+    const t = await linked();
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff2' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff2' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(t.audits.map((a) => a.eventType)).toEqual([
+      'partner.accepted', 'partner.staff_assigned', 'partner.staff_assigned', 'partner.staff_removed', 'partner.removed',
+    ]);
+    // Always the client's trail, whoever acted.
+    expect(new Set(t.audits.map((a) => a.tenantId))).toEqual(new Set(['client1']));
+    expect(t.audits[0]).toMatchObject({
+      actorId: 'clientAdmin', objectType: 'partner_link', objectId: 'partner1_client1',
+      payload: { homeOrganizationId: 'client1', actingOrganizationId: 'client1', partnerOrgId: 'partner1' },
+    });
+    expect(t.audits[1]).toMatchObject({
+      actorId: 'partnerAdmin', objectType: 'org_membership', objectId: 'partnerStaff_client1',
+      payload: { homeOrganizationId: 'partner1', actingOrganizationId: 'client1', partnerOrgId: 'partner1', staffUid: 'partnerStaff', role: 'member' },
+    });
+    expect(t.audits[4].payload).toMatchObject({ membershipsEnded: 1 });
+  });
+
+  it('records nothing for a refusal or for a repeat that changes nothing', async () => {
+    const t = await linked();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await acceptPartner(as('clientMember'), { partnerOrgId: 'partner1' }, t.deps);
+    await assignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'otherPartnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(t.audits.map((a) => a.eventType)).toEqual([
+      'partner.accepted', 'partner.staff_assigned', 'partner.staff_removed', 'partner.removed',
+    ]);
   });
 });
 
