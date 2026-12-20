@@ -11,6 +11,7 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import type { SortDir, VendorSortKey } from '../../lib/vendor/vendorListView';
+import { pageSelectionState } from '../../lib/vendor/vendorSelection';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/utils';
 import type { AssessmentStatus, Vendor } from '../../lib/vendor/types';
@@ -156,6 +157,10 @@ type VendorTableProps = {
   sort?: VendorSortKey | null;
   sortDir?: SortDir;
   onSort?: (key: VendorSortKey) => void;
+  /** Row selection (desktop table). Leave out to hide the checkboxes. */
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (vendorId: string) => void;
+  onTogglePage?: (vendorIds: string[], checked: boolean) => void;
 };
 
 export function VendorTable({
@@ -177,7 +182,14 @@ export function VendorTable({
   sort = null,
   sortDir = 'asc',
   onSort,
+  selectedIds,
+  onToggleSelect,
+  onTogglePage,
 }: VendorTableProps) {
+  const selectable = Boolean(selectedIds && onToggleSelect && onTogglePage);
+  const pageIds = pageRows.map((v) => v.id);
+  const pageState = selectedIds ? pageSelectionState(selectedIds, pageIds) : 'none';
+  const columnCount = selectable ? 8 : 7;
   // Escape closes an open row menu (keyboard users must be able to dismiss it).
   React.useEffect(() => {
     if (!menuVendorId) return;
@@ -258,8 +270,23 @@ export function VendorTable({
       <div className="relative hidden max-h-[min(70vh,40rem)] overflow-auto md:block">
         <table className="w-full min-w-[820px] text-left text-sm text-slate-200">
           <caption className="sr-only">Vendor register</caption>
-          <thead className="sticky top-0 z-10 border-b border-white/5 bg-background text-xs uppercase tracking-wide text-slate-400">
+          <thead className="sticky top-0 z-10 border-b border-white/5 whitespace-nowrap bg-background text-xs uppercase tracking-wide text-slate-400">
             <tr>
+              {selectable && (
+                <th scope="col" className="w-10 py-3 pl-4 pr-0">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 cursor-pointer rounded border-white/30 bg-transparent accent-blue-500"
+                    aria-label="Select all vendors on this page"
+                    checked={pageState === 'all'}
+                    ref={(el) => {
+                      if (el) el.indeterminate = pageState === 'some';
+                    }}
+                    disabled={pageIds.length === 0}
+                    onChange={(e) => onTogglePage?.(pageIds, e.target.checked)}
+                  />
+                </th>
+              )}
               <SortableHeader label="Vendor" sortKey="name" sort={sort} dir={sortDir} onSort={onSort} />
               <th scope="col" className="hidden px-4 py-3 font-medium xl:table-cell">Primary Contact</th>
               <SortableHeader label="Risk" sortKey="risk" sort={sort} dir={sortDir} onSort={onSort} />
@@ -274,14 +301,14 @@ export function VendorTable({
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={columnCount} className="px-4 py-10 text-center text-slate-400">
                   Loading vendors…
                 </td>
               </tr>
             )}
             {!loading && pageRows.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={columnCount} className="px-4 py-10 text-center text-slate-400">
                   {vendorsTotal === 0
                     ? 'No vendors yet. Add one or bulk-upload a CSV to start your register.'
                     : 'No vendors match the current filters.'}
@@ -292,7 +319,24 @@ export function VendorTable({
               const linked = assessmentsByVendor.get(v.id) || [];
               const aStatus = deriveAssessmentStatus(v, linked);
               return (
-                <tr key={v.id} className="border-t border-white/5 hover:bg-white/[0.03]">
+                <tr
+                  key={v.id}
+                  className={cn(
+                    'border-t border-white/5 hover:bg-white/[0.03]',
+                    selectable && selectedIds?.has(v.id) && 'bg-primary/10',
+                  )}
+                >
+                  {selectable && (
+                    <td className="w-10 py-3 pl-4 pr-0">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 cursor-pointer rounded border-white/30 bg-transparent accent-blue-500"
+                        aria-label={`Select ${v.name}`}
+                        checked={selectedIds?.has(v.id) ?? false}
+                        onChange={() => onToggleSelect?.(v.id)}
+                      />
+                    </td>
+                  )}
                   <td className="max-w-[18rem] px-4 py-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <div

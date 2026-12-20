@@ -12,6 +12,8 @@ import {
   type VendorListView,
   type VendorSortKey,
 } from '../lib/vendor/vendorListView';
+import { pruneSelection, setPageSelected, toggleSelected } from '../lib/vendor/vendorSelection';
+import { Button } from '../components/ui/button';
 import {
   collection,
   onSnapshot,
@@ -321,6 +323,17 @@ export function VendorsDirectory() {
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const pageRows = sorted.slice((page - 1) * pageSize, page * pageSize);
+
+  // Row selection for actions on several vendors. Rows that leave the list
+  // (filtered out or archived) drop out of the selection.
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    setSelectedIds((current) => pruneSelection(current, sorted.map((v) => v.id)));
+  }, [sorted]);
+  const selectedVendors = useMemo(
+    () => sorted.filter((v) => selectedIds.has(v.id)),
+    [sorted, selectedIds],
+  );
 
   useEffect(() => {
     setPage(1);
@@ -837,7 +850,42 @@ export function VendorsDirectory() {
             </div>
           )}
 
+          {selectedVendors.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-3 border-b border-white/5 bg-primary/10 px-4 py-2 text-sm text-slate-100"
+              role="region"
+              aria-label="Selected vendors"
+              data-testid="vendor-selection-bar"
+            >
+              <span role="status" className="font-medium">
+                {selectedVendors.length} selected
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="border-white/15 text-slate-100"
+                onClick={() => downloadVendorRegisterReport(selectedVendors)}
+              >
+                Export selected
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="text-slate-300"
+                onClick={() => setSelectedIds(new Set())}
+              >
+                Clear selection
+              </Button>
+            </div>
+          )}
           <VendorTable
+            selectedIds={selectedIds}
+            onToggleSelect={(id) => setSelectedIds((current) => toggleSelected(current, id))}
+            onTogglePage={(ids, checked) =>
+              setSelectedIds((current) => setPageSelected(current, ids, checked))
+            }
             sort={view.sort}
             sortDir={view.dir}
             onSort={onSort}

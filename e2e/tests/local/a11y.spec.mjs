@@ -232,4 +232,17 @@ test('A6 the vendor list sorts by column and keeps the view in the address', asy
   await page.reload();
   await expect(page.getByRole('columnheader', { name: 'Vendor', exact: true })).toHaveAttribute('aria-sort', 'ascending');
   await expectAccessible(page, 'sorted vendor list');
+
+  // A quick view is a pressed chip, sets its filter in the address, and a
+  // second press clears it again while the sort stays.
+  const highRisk = page.getByRole('button', { name: 'High risk' });
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'false');
+  await highRisk.click();
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/risk=High/);
+  await expect(page).toHaveURL(/sort=name/);
+  await highRisk.click();
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).toHaveURL(/\/vendors\?sort=name$/);
+  await expectAccessible(page, 'vendor list quick views');
 });
