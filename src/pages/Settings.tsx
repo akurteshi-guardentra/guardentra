@@ -248,7 +248,7 @@ function TeamMembersCard() {
                 className="flex items-center justify-between rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2 text-sm"
               >
                 <div>
-                  <span className="text-slate-200">{inv.email}</span>{' '}
+                  <span className="text-slate-200">{inv.email || inv.removedEmail || 'Removed member'}</span>{' '}
                   <span className="text-slate-400">({inv.role})</span>
                 </div>
                 <div className="flex items-center gap-2">

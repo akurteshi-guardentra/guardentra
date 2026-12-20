@@ -14,6 +14,8 @@ export interface OrgInviteRow {
   invitedByEmail?: string;
   createdAt: string;
   acceptedAt?: string;
+  /** The address of an invitation that was closed when its member was removed. */
+  removedEmail?: string;
 }
 
 export async function createOrgInvite(input: {

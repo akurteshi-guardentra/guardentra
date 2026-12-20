@@ -198,8 +198,9 @@ async function main() {
         });
       });
       const joinerDb = testEnv.authenticatedContext('joiner-2', { email: 'j2@example.com', email_verified: true }).firestore();
-      // Step 1 — the batch, profile only (invite update omitted; covered elsewhere).
+      // Step 1 — the batch: profile plus the invitation marked accepted, as the app does.
       const batch = writeBatch(joinerDb);
+      batch.update(doc(joinerDb, 'org_invites/inv-j2'), { status: 'accepted', acceptedByUid: 'joiner-2', acceptedAt: 'now' });
       batch.set(doc(joinerDb, 'users/joiner-2'), {
         organizationId: ORG,
         role: 'member',
@@ -1455,8 +1456,8 @@ async function main() {
     );
   });
 
-  await check('valid invited bootstrap (member + inviteId + unclaimed marker) SUCCEEDS', () =>
-    assertSucceeds(
+  await check('invited bootstrap WITHOUT using up the invitation is DENIED', () =>
+    assertFails(
       setDoc(doc(invitedDb, 'users/invited-61'), {
         organizationId: ORG,
         role: 'member',
@@ -1465,6 +1466,25 @@ async function main() {
       }),
     ),
   );
+  await check('invited bootstrap that accepts the invitation in ANOTHER account\'s name is DENIED', () => {
+    const batch = writeBatch(invitedDb);
+    batch.update(doc(invitedDb, 'org_invites/inv-member-61'), { status: 'accepted', acceptedByUid: 'someone-else' });
+    batch.set(doc(invitedDb, 'users/invited-61'), { organizationId: ORG, role: 'member', inviteId: 'inv-member-61', seatCountApplied: false });
+    return assertFails(batch.commit());
+  });
+  await check('valid invited bootstrap (member + inviteId + unclaimed marker + invitation accepted) SUCCEEDS', () => {
+    const batch = writeBatch(invitedDb);
+    batch.update(doc(invitedDb, 'org_invites/inv-member-61'), { status: 'accepted', acceptedByUid: 'invited-61', acceptedAt: 'now' });
+    batch.set(doc(invitedDb, 'users/invited-61'), { organizationId: ORG, role: 'member', inviteId: 'inv-member-61', seatCountApplied: false });
+    return assertSucceeds(batch.commit());
+  });
+  await check('a second account with the same address CANNOT join on the used invitation', () => {
+    const twinDb = testEnv.authenticatedContext('invited-61-twin', { email: 'invited61@example.com', email_verified: true }).firestore();
+    const batch = writeBatch(twinDb);
+    batch.update(doc(twinDb, 'org_invites/inv-member-61'), { status: 'accepted', acceptedByUid: 'invited-61-twin' });
+    batch.set(doc(twinDb, 'users/invited-61-twin'), { organizationId: ORG, role: 'member', inviteId: 'inv-member-61', seatCountApplied: false });
+    return assertFails(batch.commit());
+  });
 
   await check('founder bootstrap of a brand-new org + admin profile SUCCEEDS', async () => {
     const batch = writeBatch(founderDb);
@@ -2698,6 +2718,11 @@ async function main() {
         return assertFails(batch.commit());
       });
     }
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'org_invites/admin-edit-inv'), { organizationId: ORG, email: 'p@example.com', role: 'member', status: 'pending' });
+    });
+    await check('org admin CANNOT write who accepted a pending invitation', () =>
+      assertFails(updateDoc(doc(db, 'org_invites/admin-edit-inv'), { acceptedByUid: 'gone-1' })));
     await check('removed member CANNOT rejoin by reopening and joining in one batch', () => {
       const batch = writeBatch(goneDb);
       batch.update(doc(goneDb, 'org_invites/removed-member-inv'), { status: 'pending' });
