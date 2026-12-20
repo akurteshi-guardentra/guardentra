@@ -254,6 +254,8 @@ export async function handleAssessmentCreate(
         reviewCadence: optionalString(req.body?.reviewCadence) || null,
         reminderScheduleId: optionalString(req.body?.reminderScheduleId) || null,
         reminderSchedule: reminderSchedule || null,
+        // The sender's own choice for this one assessment; only exactly true counts.
+        allowAnswerReuse: req.body?.allowAnswerReuse === true,
         inviteEmail: optionalString(vendor.primaryContactEmail) || null,
         requesterOrgName: optionalString(org.name) || null,
         // Only a logo this server stored for this company; never an outside link (#359).

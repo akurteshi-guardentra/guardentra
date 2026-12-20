@@ -50,6 +50,7 @@ import {
   syncVendorAfterAssessmentCreate,
 } from '../lib/vendor/syncVendorAssessment';
 import { buildCreateAssessmentFields } from '../lib/vendor/assessmentLifecycle';
+import { isFeatureEnabled } from '../lib/featureFlags';
 import { sendNotificationIntent } from '../lib/notifications';
 import { isTriageTier, parseFrameworksParam } from '../lib/vendor/fastTrackTriage';
 import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
@@ -82,6 +83,9 @@ export function AssessmentWizard() {
   const [reviewCadence, setReviewCadence] = useState<string | null>(null);
   const [dueInDays, setDueInDays] = useState(14);
   const [reminderId, setReminderId] = useState<ReminderScheduleId>('before_and_due');
+  // Answer reuse: off unless the sender ticks it, and the box only shows when the feature is on.
+  const answerReuseOn = isFeatureEnabled('vendorAnswerReuse');
+  const [allowAnswerReuse, setAllowAnswerReuse] = useState(false);
   const [sendBanner, setSendBanner] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
   const [requesterOrgName, setRequesterOrgName] = useState('');
   const [requesterLogoUrl, setRequesterLogoUrl] = useState('');
@@ -258,6 +262,7 @@ export function AssessmentWizard() {
         daysAfterDue: schedule.daysAfterDue,
         label: schedule.label,
       },
+      allowAnswerReuse: answerReuseOn && allowAnswerReuse,
       inviteEmail: selected.primaryContactEmail || null,
       requesterOrgName: requesterOrgName || null,
       requesterLogoUrl: requesterLogoUrl || null,
@@ -354,6 +359,7 @@ export function AssessmentWizard() {
           daysAfterDue: schedule.daysAfterDue,
           label: schedule.label,
         },
+        allowAnswerReuse: answerReuseOn && allowAnswerReuse,
         inviteEmail: selected.primaryContactEmail || null,
         requesterOrgName: requesterOrgName || null,
         requesterLogoUrl: requesterLogoUrl || null,
@@ -377,6 +383,7 @@ export function AssessmentWizard() {
               daysAfterDue: schedule.daysAfterDue,
               label: schedule.label,
             },
+            ...(answerReuseOn && allowAnswerReuse ? { allowAnswerReuse: true } : {}),
           }),
         }),
         writeTimeout,
@@ -886,6 +893,23 @@ export function AssessmentWizard() {
                 Automatic reminders are sent by email when email delivery is enabled for your workspace. You can always send a reminder manually from the tracker.
               </p>
             </label>
+            {answerReuseOn && (
+              <label className="flex items-start gap-3 text-sm sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={allowAnswerReuse}
+                  onChange={(e) => setAllowAnswerReuse(e.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0 rounded border-white/20 bg-black/20"
+                />
+                <span>
+                  <span className="font-medium text-slate-100">Let this vendor reuse their earlier answers</span>
+                  <span className="mt-1 block text-xs text-slate-500">
+                    For questions that have not changed, the vendor sees the answer they last submitted to you and can
+                    choose to use it again. Nothing is filled in for them, and they never see another company's answers.
+                  </span>
+                </span>
+              </label>
+            )}
           </div>
 
           <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-slate-300">

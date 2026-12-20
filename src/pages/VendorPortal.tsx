@@ -59,6 +59,15 @@ import {
 import { createAuditBatcher } from '../lib/auditClient';
 import { startProjectedTrustRefresh } from '../lib/vendor/projectedTrustRefresh';
 import { safeOrgLogoPath } from '../lib/orgLogo';
+import { isFeatureEnabled } from '../lib/featureFlags';
+import {
+  NO_PREVIOUS_ANSWERS,
+  fetchPreviousAnswers,
+  previousAnswersDateLabel,
+  suggestionForQuestion,
+  type PreviousAnswers,
+} from '../lib/vendor/previousAnswers';
+import { PreviousAnswerHint } from '../components/portal/PreviousAnswerHint';
 
 type AnswersMap = Record<string, AnswerValue | string | string[] | undefined>;
 type CommentsMap = Record<string, string>;
@@ -383,6 +392,21 @@ export function VendorPortal() {
     return unsubscribe;
   }, [assessmentId, assessmentLoaded, awaitingScan, portalAccess, assessmentReadMode, isSuccess]);
 
+  // Answer reuse: the vendor's own earlier answers to this same customer, offered
+  // per question. One request per visit, and none at all while the feature is off.
+  const [previousAnswers, setPreviousAnswers] = useState<PreviousAnswers>(NO_PREVIOUS_ANSWERS);
+  useEffect(() => {
+    if (!isFeatureEnabled('vendorAnswerReuse')) return;
+    if (!assessmentId || !assessmentLoaded || portalAccess !== 'ready' || isSuccess) return;
+    let disposed = false;
+    void fetchPreviousAnswers(assessmentId, getPortalAuthHeaders).then((result) => {
+      if (!disposed) setPreviousAnswers(result);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [assessmentId, assessmentLoaded, portalAccess, isSuccess]);
+
   const categoryQs = useMemo(
     () => questions.filter((q) => q.category === activeCategory),
     [questions, activeCategory]
@@ -482,6 +506,15 @@ export function VendorPortal() {
     commentsRef.current = next;
     setComments(next);
     scheduleSave(answersRef.current, next, evidenceRef.current);
+  };
+
+  // The vendor chose to reuse an earlier answer. The earlier note comes along only
+  // when the note box is still empty, so nothing typed today is replaced.
+  const applyPreviousAnswer = (questionId: string, suggestion: { answer: string | string[]; comment?: string }) => {
+    setAnswer(questionId, suggestion.answer);
+    if (suggestion.comment && !(commentsRef.current[questionId] || '').trim()) {
+      setComment(questionId, suggestion.comment);
+    }
   };
 
   // Several files (picked or dropped) go up one after another. The question is
@@ -1133,6 +1166,19 @@ export function VendorPortal() {
                   );
                 })}
               </div>
+
+              {(() => {
+                const suggestion = suggestionForQuestion(currentQuestion, answers[currentQuestion.id], previousAnswers);
+                if (!suggestion) return null;
+                return (
+                  <PreviousAnswerHint
+                    suggestion={suggestion}
+                    dateLabel={previousAnswersDateLabel(previousAnswers.sourceSubmittedAt)}
+                    requesterName={branding.requesterOrgName === 'Requesting organization' ? undefined : branding.requesterOrgName}
+                    onUse={() => applyPreviousAnswer(currentQuestion.id, suggestion)}
+                  />
+                );
+              })()}
 
               <div className="mt-6">
                 <label htmlFor="portal-comment" className="text-sm font-medium text-slate-300">

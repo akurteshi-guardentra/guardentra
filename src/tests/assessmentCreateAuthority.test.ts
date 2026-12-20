@@ -120,6 +120,26 @@ const createBody = {
 };
 
 describe('#162 hosted assessment create authority', () => {
+  it('records answer reuse only when the sender sent exactly true', async () => {
+    const seed = () => fakeDb({
+      'users/user-1': { organizationId: 'org-1', role: 'admin' },
+      'vendors/vendor-1': { organizationId: 'org-1', name: 'Vendor One' },
+      'organizations/org-1': { name: 'Customer Co' },
+    });
+    const deps = (db: any) => ({
+      db,
+      verifyIdToken: vi.fn(async () => ({ uid: 'user-1' } as any)),
+      now: () => new Date('2026-10-07T16:00:00.000Z'),
+    });
+    for (const [value, expected] of [[true, true], ['true', undefined], [1, undefined], [undefined, undefined]] as const) {
+      const { db, rows } = seed();
+      const res = mockRes();
+      await handleAssessmentCreate(request({ ...createBody, allowAnswerReuse: value }), res, deps(db));
+      expect(res.statusCode).toBe(200);
+      expect(rows.get(`assessments/${String(res.body.assessmentId)}`)?.allowAnswerReuse).toBe(expected);
+    }
+  });
+
   it('commits assessment, vendor state and durable audit intent together', async () => {
     const { db, rows } = fakeDb({
       'users/user-1': { organizationId: 'org-1', role: 'admin' },
