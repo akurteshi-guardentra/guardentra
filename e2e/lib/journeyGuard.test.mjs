@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertJourneyRun, JOURNEY_REF } from './journeyGuard.mjs';
+import { assertJourneyRun, journeyHoldMinutes, JOURNEY_REF } from './journeyGuard.mjs';
 
 const SHA = 'c'.repeat(40);
 import { cleanPdfBytes, eicarPdfBytes, EICAR_SIGNATURE } from './journeyFixtures.mjs';
@@ -45,4 +45,15 @@ test('the clean fixture does not contain the EICAR signature and the other fixtu
   assert.equal(eicarPdfBytes().includes(EICAR_SIGNATURE), true);
   assert.equal(cleanPdfBytes().subarray(0, 5).toString(), '%PDF-');
   assert.equal(eicarPdfBytes().subarray(0, 5).toString(), '%PDF-');
+});
+
+test('hold minutes: blank is no pause, 0 to 10 accepted, anything else refused', () => {
+  assert.equal(journeyHoldMinutes(undefined), 0);
+  assert.equal(journeyHoldMinutes(''), 0);
+  assert.equal(journeyHoldMinutes('0'), 0);
+  assert.equal(journeyHoldMinutes(' 6 '), 6);
+  assert.equal(journeyHoldMinutes('10'), 10);
+  for (const bad of ['11', '-1', '1.5', 'six', '6m', '100']) {
+    assert.throws(() => journeyHoldMinutes(bad), /hold_minutes/);
+  }
 });
