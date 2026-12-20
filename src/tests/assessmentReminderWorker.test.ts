@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   collection: vi.fn(),
   vendorGet: vi.fn(),
   orgGet: vi.fn(),
+  linkGet: vi.fn(),
   where: vi.fn(),
   orderBy: vi.fn(),
   limit: vi.fn(),
@@ -24,8 +25,8 @@ import {
   assessmentReminderQueueId,
   buildReminderMail,
   processAssessmentReminders,
-  reminderPortalUrl,
 } from '../../server/lib/reminders/worker';
+import { buildPortalUrl } from '../../server/lib/portalLink';
 import { createMailWorker, type MailRecord } from '../../server/lib/mailWorker/worker';
 import { validateMailInput } from '../../server/lib/mailQueue';
 
@@ -52,6 +53,7 @@ function buildDbFixture() {
     if (name === 'mail') return { doc: h.mailDoc };
     if (name === 'vendors') return { doc: (id: string) => ({ get: () => h.vendorGet(id) }) };
     if (name === 'organizations') return { doc: (id: string) => ({ get: () => h.orgGet(id) }) };
+    if (name === 'assessment_portal_links') return { doc: (id: string) => ({ get: () => h.linkGet(id) }) };
     throw new Error(`unexpected collection ${name}`);
   });
 }
@@ -120,6 +122,8 @@ beforeEach(() => {
     }),
   });
   h.orgGet.mockResolvedValue({ exists: true, data: () => ({ name: 'Northwind Health' }) });
+  // Default: an assessment from before private links (no record).
+  h.linkGet.mockResolvedValue({ exists: false, data: () => undefined });
 });
 
 describe('#152 assessment reminder idempotency', () => {
@@ -346,12 +350,12 @@ describe('#365 overdue reminders', () => {
     },
   );
 
-  it('uses the address stored at creation only for an assessment with no vendor', async () => {
+  it('never mails the address copied onto the assessment: no vendor record means no reminder', async () => {
     h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { vendorId: '' })] });
-    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.vendorGet).not.toHaveBeenCalled();
-    expect(queuedMail().to).toEqual(['vendor@example.com']);
-    expect(queuedMail().message.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete');
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).not.toHaveBeenCalled();
   });
 
   it('does not send "due in 3 days" right after the invitation', async () => {
@@ -460,7 +464,7 @@ describe('#365 reminder wording', () => {
     contactName: '',
     frameworkName: 'SOC 2 readiness',
     dueDay: '2026-12-23',
-    portalUrl: reminderPortalUrl('https://app.example.test', 'asm 1/x'),
+    portalUrl: buildPortalUrl('https://app.example.test', 'asm 1/x', null),
   };
 
   it('encodes the assessment id in the link', () => {
@@ -497,5 +501,57 @@ describe('#365 reminder wording', () => {
       planned: { kind: 'after_1', phase: 'overdue', daysLate: 1, step: 1, isLast: false },
     });
     expect(late.text).toContain('It was due and is now 1 day overdue.');
+  });
+});
+
+describe('#360 private vendor link in reminders', () => {
+  const KEY = 'k3yK3yk3yK3yk3yK3yk3yK3yk3yK3yk3yK3yk3yK3y0';
+  const record = (overrides: Fields = {}) => ({
+    exists: true,
+    data: () => ({
+      organizationId: 'org_123',
+      key: KEY,
+      recipientEmail: 'security@example.com',
+      version: 0,
+      ...overrides,
+    }),
+  });
+
+  it('reads the link record of the assessment and sends the private link to the fixed recipient', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue(record());
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.linkGet).toHaveBeenCalledWith('asm_123');
+    expect(queuedMail().to).toEqual(['security@example.com']);
+    expect(queuedMail().message.text).toContain(`https://app.example.test/portal/asm_123#k=${KEY}\n`);
+  });
+
+  it('uses the key that is current at send time after a re-address', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue(record({ key: 'newKeyAfterReaddress', version: 1 }));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(queuedMail().message.text).toContain('/portal/asm_123#k=newKeyAfterReaddress\n');
+    expect(queuedMail().message.text).not.toContain(KEY);
+  });
+
+  it.each([
+    ['the vendor contact was changed after the link was issued', record({ recipientEmail: 'first-contact@example.com' })],
+    ['the record names no recipient', record({ recipientEmail: null })],
+    ['the record belongs to another organization', record({ organizationId: 'org_other' })],
+    ['the record holds no key', record({ key: '' })],
+    ['the record of a protected assessment is missing', { exists: false, data: () => undefined }],
+  ])('queues nothing and leaves no marker when %s', async (_label, link) => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue(link);
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).not.toHaveBeenCalled();
+  });
+
+  it('keeps the id-only link for an assessment from before private links', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(queuedMail().message.text).toContain('https://app.example.test/portal/asm_123\n');
+    expect(queuedMail().message.text).not.toContain('#k=');
   });
 });

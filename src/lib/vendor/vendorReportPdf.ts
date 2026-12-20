@@ -164,6 +164,9 @@ export function buildVendorReportModel(input: VendorReportPdfInput): ReportBlock
   }
 
   blocks.push({ kind: 'heading', text: `Exceptions (${input.exceptions.length})` });
+  if (clean(input.exceptionsNote)) {
+    blocks.push({ kind: 'notice', tone: 'info', text: clean(input.exceptionsNote) });
+  }
   blocks.push({
     kind: 'table',
     columns: [

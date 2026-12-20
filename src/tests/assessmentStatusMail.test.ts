@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   usersGet: vi.fn(),
   vendorGet: vi.fn(),
   orgGet: vi.fn(),
+  linkGet: vi.fn(),
   mailCreate: vi.fn(),
   mailDoc: vi.fn(),
   markerUpdate: vi.fn(),
@@ -67,6 +68,7 @@ function buildDb() {
     if (name === 'mail') return { doc: h.mailDoc };
     if (name === 'vendors') return { doc: (id: string) => ({ get: () => h.vendorGet(id) }) };
     if (name === 'organizations') return { doc: (id: string) => ({ get: () => h.orgGet(id) }) };
+    if (name === 'assessment_portal_links') return { doc: (id: string) => ({ get: () => h.linkGet(id) }) };
     if (name === 'users') {
       return { where: () => ({ where: () => ({ limit: () => ({ get: h.usersGet }) }) }) };
     }
@@ -159,6 +161,7 @@ beforeEach(() => {
     }),
   });
   h.orgGet.mockResolvedValue({ exists: true, data: () => ({ name: 'Northwind Health' }) });
+  h.linkGet.mockResolvedValue({ exists: false, data: () => undefined });
   h.mailCreate.mockResolvedValue(undefined);
   h.markerUpdate.mockResolvedValue(undefined);
 });
@@ -368,6 +371,41 @@ describe('review outcome to the vendor', () => {
     await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(0);
     expect(h.mailCreate).not.toHaveBeenCalled();
     expect(h.markerUpdate).not.toHaveBeenCalled();
+  });
+
+  it('sends the private link from the link record when the remediation request has one', async () => {
+    h.decidedGet.mockResolvedValue({ docs: [decided('remediate', { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue({
+      exists: true,
+      data: () => ({ organizationId: 'org_1', key: 'privKey123', recipientEmail: 'dana@acme.example', version: 2 }),
+    });
+    await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(1);
+    expect(h.linkGet).toHaveBeenCalledWith('asm_1');
+    expect(queued().message.text).toContain('https://app.example.test/portal/asm_1#k=privKey123\n');
+  });
+
+  it.each([
+    ['the vendor contact no longer matches the link record', { exists: true, data: () => ({ organizationId: 'org_1', key: 'privKey123', recipientEmail: 'first@acme.example' }) }],
+    ['the record belongs to another organization', { exists: true, data: () => ({ organizationId: 'org_2', key: 'privKey123', recipientEmail: 'dana@acme.example' }) }],
+    ['the record of a protected assessment is missing', { exists: false, data: () => undefined }],
+  ])('sends no remediation request and leaves it unmarked when %s', async (_label, link) => {
+    h.decidedGet.mockResolvedValue({ docs: [decided('remediate', { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue(link);
+    await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not read the link record for an email that carries no link', async () => {
+    h.decidedGet.mockResolvedValue({ docs: [decided('approved', { portalLinkProtected: true })] });
+    await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(1);
+    expect(h.linkGet).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing for an assessment with no vendor record, whatever address it carries', async () => {
+    h.decidedGet.mockResolvedValue({ docs: [decided('approved', { vendorId: '' })] });
+    await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
   });
 
   it('does not ask for an update the vendor has already sent', async () => {
