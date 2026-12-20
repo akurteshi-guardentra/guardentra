@@ -627,9 +627,12 @@ service cloud.firestore {
     // exists, an org browser cannot change the live answers, comments,
     // attestations, file references or AI answer suggestions that review and
     // sign-off read. A correction goes through the reopen, and then only the
-    // vendor's portal session edits them.
+    // vendor's portal session edits them. Older records in review or completed
+    // without a stored snapshot are covered by their status.
     function orgPreservesVendorSubmission() {
-      return !('submittedSnapshot' in resource.data)
+      return (!('submittedSnapshot' in resource.data)
+          && resource.data.get('status', '') != 'Under Review'
+          && resource.data.get('status', '') != 'Completed')
         || !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny([
             'answers',

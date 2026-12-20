@@ -680,6 +680,41 @@ async function main() {
   await check('org member CAN still edit an unrelated field after submit', () =>
     assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { reviewerViewedAt: '2026-08-05T13:30:00.000Z' })),
   );
+  await check('org member CANNOT delete the vendor answers after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: deleteField() })),
+  );
+  await check('org member CANNOT drop the snapshot and rewrite answers in one write', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), {
+        submittedSnapshot: deleteField(),
+        answers: { q1: 'Yes', q2: 'Yes' },
+      }),
+    ),
+  );
+  await check('org member CANNOT delete completedAt after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: deleteField() })),
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'system/uploads'), { enabled: true });
+  });
+  await check('uploads on: org member CANNOT change vendor file references after submit', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), { evidenceByQuestion: { q1: [{ name: 'swap.pdf' }] } }),
+    ),
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await deleteDoc(doc(ctx.firestore(), 'system/uploads'));
+    await setDoc(doc(ctx.firestore(), 'assessments/asm-legacy-review'), {
+      organizationId: ORG, vendorId: 'v1', vendorName: 'Portal Co',
+      status: 'Under Review', portalOpen: false, answers: { q1: 'No' }, comments: {},
+    });
+  });
+  await check('older record in review without a snapshot: org member CANNOT rewrite answers', () =>
+    assertFails(updateDoc(doc(db, 'assessments', 'asm-legacy-review'), { answers: { q1: 'Yes' } })),
+  );
+  await check('older record in review without a snapshot: unrelated field still editable', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', 'asm-legacy-review'), { reviewerViewedAt: 'x' })),
+  );
   // Same scan (MEDIUM): completedAt alone switched the vendor portal to the receipt.
   await check('org member CANNOT restamp completedAt after submit', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: '2026-08-05T15:00:00.000Z' })),
@@ -1014,8 +1049,11 @@ async function main() {
     });
   });
 
-  await check('org member CAN correct answers after a nonterminal remediate decision', () =>
-    assertSucceeds(
+  // Changed 20 Dec 2026 (Cursor scan, HIGH): answers under review are the vendor's
+  // statement. After a remediate decision the vendor corrects them in the portal;
+  // an org browser does not.
+  await check('org member CANNOT rewrite answers after a nonterminal remediate decision', () =>
+    assertFails(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
         answers: { q1: 'Yes', q2: 'Updated' },
       }),
