@@ -244,7 +244,7 @@ export function Landing() {
           <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-card/70">
             {LANDING_FAQ.map((item) => (
               <details key={item.id} className="group px-6">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 -mx-3 rounded-lg px-3 py-5 text-left text-base font-semibold text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [&::-webkit-details-marker]:hidden">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 -mx-3 rounded-lg px-3 py-5 text-left text-base font-semibold text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text [&::-webkit-details-marker]:hidden">
                   {item.question}
                   <ChevronDown
                     className="h-5 w-5 shrink-0 text-slate-400 transition-transform group-open:rotate-180"

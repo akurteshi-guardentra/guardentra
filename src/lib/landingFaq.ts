@@ -44,7 +44,7 @@ export const LANDING_FAQ: LandingFaqItem[] = [
   {
     id: 'team',
     question: 'Can my team work in the same workspace?',
-    answer: `Yes. An administrator adds teammates from Settings. Starter includes ${PLANS.starter.seatCap} seats and Growth ${PLANS.growth.seatCap}.`,
+    answer: `Yes. An administrator invites teammates by email from Settings; they join the workspace when they sign up with that address. Free and Starter include ${PLANS.starter.seatCap} seats each and Growth ${PLANS.growth.seatCap}.`,
   },
   {
     id: 'paid',

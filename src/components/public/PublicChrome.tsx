@@ -17,7 +17,7 @@ export function PublicHeader() {
           </span>
           <span className="text-2xl font-bold font-display tracking-tight">Guardentra</span>
         </Link>
-        <nav aria-label="Main" className="hidden lg:flex items-center gap-10 text-sm font-medium text-slate-300">
+        <nav aria-label="Main" className="hidden lg:flex items-center gap-6 xl:gap-10 text-sm font-medium text-slate-300">
           <Link to={{ pathname: '/', hash: '#workflow' }} className="hover:text-white">
             How it works
           </Link>

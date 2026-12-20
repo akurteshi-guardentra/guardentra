@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { LANDING_FAQ } from '../lib/landingFaq';
 import { FREE_PLAN, PLANS } from '../lib/plans';
-import { PRICING_PLANS } from '../lib/pricingPlans';
+import { FREE_PRICING_PLAN, PRICING_PLANS } from '../lib/pricingPlans';
 import { SUPPORT_EMAIL } from '../lib/brand';
 import { UNSUPPORTED_AUTHORITY_CLAIM_RE } from '../lib/vendor/safePackWording';
 
@@ -34,12 +34,16 @@ describe('homepage questions and answers', () => {
       expect(details).toHaveTextContent(item.answer);
     }
     expect(within(section).getAllByRole('group')).toHaveLength(LANDING_FAQ.length);
+    // The public header links to the section.
+    expect(screen.getByRole('link', { name: 'Questions' })).toHaveAttribute('href', '/#faq');
   });
 
   it('takes every number from the plan constants', () => {
     const price = (id: string) => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
     expect(answerOf('card')).toContain(`up to ${FREE_PLAN.vendorCap} vendors`);
-    expect(answerOf('team')).toContain(`Starter includes ${PLANS.starter.seatCap} seats and Growth ${PLANS.growth.seatCap}`);
+    expect(answerOf('team')).toContain(`Free and Starter include ${PLANS.starter.seatCap} seats each and Growth ${PLANS.growth.seatCap}`);
+    // Free keeps the Starter seat cap (plans.ts); if that changes, this answer must change.
+    expect(FREE_PRICING_PLAN.features.join(' ')).toContain(`${PLANS.starter.seatCap} seats`);
     expect(answerOf('paid')).toContain(`Starter is $${price('starter')} a month and Growth is $${price('growth')} a month`);
     expect(answerOf('paid')).toContain(SUPPORT_EMAIL);
     // No other digits may be written by hand into an answer.
@@ -55,6 +59,10 @@ describe('homepage questions and answers', () => {
     const source = readFileSync(path.resolve(__dirname, '../lib/landingFaq.ts'), 'utf8');
     expect(source).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
     expect(source).not.toMatch(/Most Popular|trusted by|\+ evidence|upload|certif(?!y compliance)|guarantee|AI\b/i);
+    // The rendered text too, with the interpolated parts filled in.
+    const rendered = LANDING_FAQ.map((i) => `${i.question} ${i.answer}`).join(' ');
+    expect(rendered).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
+    expect(rendered).not.toMatch(/Most Popular|trusted by|\+ evidence|upload|certif(?!y compliance)|guarantee|\bAI\b/i);
     expect(answerOf('packs')).toContain('they do not certify compliance');
     expect(answerOf('decision')).toContain('Nothing is approved automatically');
   });
