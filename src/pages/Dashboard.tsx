@@ -101,6 +101,7 @@ export function Dashboard() {
           getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           // Read enough reports to find the newest one: there is no index to order them on the server.
+          // Past READ_LIMIT reports the newest could be missed; an (organizationId, createdAt) index is the follow-up.
           getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(
             query(
@@ -124,13 +125,16 @@ export function Dashboard() {
                 readinessScore?: unknown;
                 score?: unknown;
                 syntheticLabel?: unknown;
+                isSample?: unknown;
                 createdAt?: unknown;
               },
           ),
         );
         if (auditRow) {
           readiness = parseReadinessScore(auditRow);
-          readinessSample = readinessMetricCaption(auditRow.syntheticLabel).startsWith('Sample');
+          // Sample rows from the starter data carry isSample instead of a label.
+          readinessSample =
+            auditRow.isSample === true || readinessMetricCaption(auditRow.syntheticLabel).startsWith('Sample');
         }
 
         const orgData = orgSnap.exists() ? (orgSnap.data() as OrgSetupSnapshot) : null;

@@ -21,7 +21,14 @@ export function parseReadinessScore(row: {
  */
 export function latestReadinessRow<T extends { createdAt?: unknown }>(rows: T[]): T | null {
   const time = (v: unknown) => {
-    const t = typeof v === 'string' || typeof v === 'number' ? new Date(v).getTime() : NaN;
+    // ISO string or epoch number from the app; a Firestore Timestamp from older seed data.
+    const stamp = v as { toMillis?: unknown } | null;
+    const t =
+      typeof v === 'string' || typeof v === 'number'
+        ? new Date(v).getTime()
+        : stamp && typeof stamp.toMillis === 'function'
+          ? Number(stamp.toMillis())
+          : NaN;
     return Number.isFinite(t) ? t : -Infinity;
   };
   let best: T | null = null;

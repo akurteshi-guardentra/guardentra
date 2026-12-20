@@ -59,6 +59,16 @@ describe('latestReadinessRow', () => {
     expect(latestReadinessRow([...rows].reverse())?.readinessScore).toBe(84);
   });
 
+  it('reads epoch numbers and Firestore Timestamps, and keeps the first row on a tie', () => {
+    const iso = { id: 'iso', createdAt: '2026-12-10T00:00:00Z' as unknown };
+    const stamp = { id: 'stamp', createdAt: { toMillis: () => Date.parse('2026-12-20T00:00:00Z') } as unknown };
+    const epoch = { id: 'epoch', createdAt: Date.parse('2026-12-15T00:00:00Z') as unknown };
+    expect(latestReadinessRow([iso, stamp, epoch])).toMatchObject({ id: 'stamp' });
+    expect(latestReadinessRow([iso, epoch])).toMatchObject({ id: 'epoch' });
+    const twin = { id: 'twin', createdAt: '2026-12-10T00:00:00Z' as unknown };
+    expect(latestReadinessRow([iso, twin])).toMatchObject({ id: 'iso' });
+  });
+
   it('puts rows with a missing or bad date last, and returns null for no rows', () => {
     const mixed: { id: string; createdAt?: unknown }[] = [
       { id: 'old' },

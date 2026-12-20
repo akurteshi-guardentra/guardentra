@@ -106,6 +106,31 @@ describe('Dashboard load/error/zero states (#42)', () => {
     });
   });
 
+  it('labels a starter-data sample report as sample data', async () => {
+    let call = 0;
+    vi.mocked(firestore.getDocs).mockImplementation(async () => {
+      call += 1;
+      if (call === 3) {
+        return {
+          size: 1,
+          empty: false,
+          docs: [{ id: 's1', data: () => ({ readinessScore: 72, isSample: true, createdAt: '2026-12-20T10:00:00Z' }) }],
+        } as any;
+      }
+      return emptySnap() as any;
+    });
+
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-readiness-sample')).toHaveTextContent(/Sample data/);
+    });
+  });
+
   it('renders readiness 0% instead of an em dash when score is zero', async () => {
     let call = 0;
     vi.mocked(firestore.getDocs).mockImplementation(async () => {
