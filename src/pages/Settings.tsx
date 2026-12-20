@@ -22,6 +22,7 @@ import {
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 import { FrameworkPacksCard } from '../components/FrameworkPacksCard';
 import { AuditSpineCard } from '../components/AuditSpineCard';
+import { ActivityHistoryCard } from '../components/ActivityHistoryCard';
 import { DataRegionCard } from '../components/DataRegionCard';
 import { OrgBrandingCard } from '../components/OrgBrandingCard';
 import { PlanUsageCard } from '../components/PlanUsageCard';
@@ -223,7 +224,12 @@ export function Settings() {
         <Section id="plan"><PlanUsageCard /></Section>
         <Section id="frameworks"><FrameworkPacksCard /></Section>
         <Section id="data-region"><DataRegionCard /></Section>
-        <Section id="audit-trail"><AuditSpineCard /></Section>
+        <Section id="audit-trail">
+          <div className="space-y-6">
+            <AuditSpineCard />
+            <ActivityHistoryCard />
+          </div>
+        </Section>
         <Section id="team"><TeamMembersCard /></Section>
 
         <Section id="support">

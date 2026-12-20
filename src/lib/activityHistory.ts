@@ -1,0 +1,161 @@
+/**
+ * Plain wording for the activity history (Settings, "Audit trail").
+ *
+ * The server sends the recorded event type plus names it could confirm for
+ * this organization. This module turns one record into one sentence a person
+ * can read without knowing the event names. It never guesses: a record with
+ * no confirmed name says "a vendor" or "A team member", and an event type
+ * this version does not know is shown as recorded, not hidden.
+ */
+
+export interface ActivityItem {
+  eventId: string;
+  eventType: string;
+  at: string;
+  actorType: string;
+  actorName: string | null;
+  objectType: string | null;
+  objectName: string | null;
+  detail: Partial<
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'format' | 'residualRiskLevel', string>
+  >;
+  sealed: boolean;
+}
+
+export interface ActivityPage {
+  items: ActivityItem[];
+  nextCursor: string | null;
+}
+
+export const ACTIVITY_FILTER_OPTIONS = [
+  { value: 'main', label: 'Main events' },
+  { value: 'everything', label: 'Everything, including each saved answer' },
+  { value: 'vendors', label: 'Vendors and triage' },
+  { value: 'assessments', label: 'Assessments, answers and files' },
+  { value: 'decisions', label: 'Decisions and exceptions' },
+  { value: 'ai', label: 'AI evidence review' },
+  { value: 'reports', label: 'Reports and audit trail checks' },
+] as const;
+
+export type ActivityFilterValue = (typeof ACTIVITY_FILTER_OPTIONS)[number]['value'];
+
+export function activityActor(item: Pick<ActivityItem, 'actorType' | 'actorName'>): string {
+  if (item.actorType === 'portal') return 'The vendor';
+  if (item.actorType === 'system' || item.actorType === 'worker') return 'Guardentra';
+  return item.actorName || 'A team member';
+}
+
+/** "ACME_CORP" / "approved_with_conditions" -> "approved with conditions". */
+function words(value: string | undefined): string {
+  return (value || '').replace(/[_-]+/g, ' ').trim().toLowerCase();
+}
+
+function vendor(item: ActivityItem, fallback = 'a vendor'): string {
+  return item.objectName || fallback;
+}
+
+function forVendor(item: ActivityItem): string {
+  return item.objectName ? ` for ${item.objectName}` : '';
+}
+
+/** What happened, written to follow the actor: "<actor> <this>." */
+export function activityAction(item: ActivityItem): string {
+  const d = item.detail || {};
+  switch (item.eventType) {
+    case 'vendor.created':
+      return `added ${vendor(item)}`;
+    case 'vendor.imported':
+      return 'imported vendors from a file';
+    case 'vendor.invite_queued':
+      return `queued the invite email for ${vendor(item, 'a vendor contact')}`;
+    case 'vendor.archived':
+      return `archived ${vendor(item)}`;
+    case 'vendor.restored':
+      return `restored ${vendor(item)} from the archive`;
+    case 'triage.completed': {
+      const tier = words(d.tier || d.triageTier);
+      return `completed triage${forVendor(item)}${tier ? ` (tier: ${tier})` : ''}`;
+    }
+    case 'assessment.created':
+      return `created an assessment${forVendor(item)}`;
+    case 'assessment.sent':
+      return `sent the assessment${item.objectName ? ` to ${item.objectName}` : ''}`;
+    case 'answer.saved':
+      return `saved an answer${forVendor(item)}`;
+    case 'answer.proposed':
+      return `proposed an answer from an uploaded document${forVendor(item)}`;
+    case 'answer.confirmed':
+      return `confirmed a proposed answer${forVendor(item)}`;
+    case 'evidence.uploaded':
+      return `uploaded ${d.fileName ? `the file "${d.fileName}"` : 'a file'}${forVendor(item)}`;
+    case 'assessment.submitted':
+      return `submitted the assessment${forVendor(item)}`;
+    case 'exception.reviewed':
+      return `reviewed the flagged answers${forVendor(item)}`;
+    case 'decision.finalized': {
+      const outcome = words(d.outcome || d.decision);
+      return `recorded the decision${forVendor(item)}${outcome ? `: ${outcome}` : ''}`;
+    }
+    case 'ai_review.generated':
+      return `ran an AI evidence review${forVendor(item)}`;
+    case 'ai_review.finding_decided': {
+      const decision = words(d.decision);
+      return `${decision === 'accepted' || decision === 'rejected' ? decision : 'decided on'} an AI finding${forVendor(item)}`;
+    }
+    case 'report.exported':
+      return `exported a report${forVendor(item)}${d.format ? ` (${d.format.toUpperCase()})` : ''}`;
+    case 'audit.chain_verified':
+      return 'checked the audit trail and it was intact';
+    case 'audit.chain_verification_failed':
+      return 'checked the audit trail and the check failed';
+    default:
+      return `did something recorded as "${item.eventType}"`;
+  }
+}
+
+export function activitySentence(item: ActivityItem): string {
+  return `${activityActor(item)} ${activityAction(item)}.`;
+}
+
+/** Local date and time; the raw value is kept in the element's dateTime. */
+export function activityTime(at: string, locale?: string): string {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return 'Time not available';
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+export type ActivityLoad =
+  | { state: 'ok'; page: ActivityPage }
+  | { state: 'off' }
+  | { state: 'error'; message: string };
+
+/** Reads one page. 503 means the audit trail is not switched on for this deployment. */
+export async function fetchActivityPage(
+  opts: { tenantId: string; filter: ActivityFilterValue; cursor?: string | null },
+  headers: Record<string, string>,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ActivityLoad> {
+  const params = new URLSearchParams({ tenantId: opts.tenantId, filter: opts.filter });
+  if (opts.cursor) params.set('cursor', opts.cursor);
+  let res: Response;
+  try {
+    res = await fetchImpl(`/api/audit/activity?${params.toString()}`, { headers });
+  } catch {
+    return { state: 'error', message: 'Could not reach Guardentra. Check your connection and try again.' };
+  }
+  if (res.status === 503) return { state: 'off' };
+  if (res.status === 403) {
+    return { state: 'error', message: 'Your account cannot view the activity history of this organization.' };
+  }
+  if (res.status === 429) {
+    return { state: 'error', message: 'Too many requests just now. Wait a minute and try again.' };
+  }
+  const body = (await res.json().catch(() => null)) as Partial<ActivityPage> | null;
+  if (!res.ok || !body || !Array.isArray(body.items)) {
+    return { state: 'error', message: 'The activity history could not be loaded. Try again.' };
+  }
+  return {
+    state: 'ok',
+    page: { items: body.items as ActivityItem[], nextCursor: typeof body.nextCursor === 'string' ? body.nextCursor : null },
+  };
+}

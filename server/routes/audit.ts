@@ -4,6 +4,12 @@ import { emitAuditIntent } from '../lib/audit/emitIntent.ts';
 import { isAuditSpineEnabled } from '../lib/audit/pool.ts';
 import { verifyTenantChain } from '../lib/audit/verify.ts';
 import { exportTenantAudit } from '../lib/audit/export.ts';
+import {
+  clampActivityLimit,
+  decodeActivityCursor,
+  isActivityFilter,
+  listTenantActivity,
+} from '../lib/audit/activity.ts';
 import { parseAuditEmitBatchBody, parseAuditEmitBody } from '../lib/audit/emitValidation.ts';
 import { AUDIT_RETENTION_YEARS } from '../lib/audit/retention.ts';
 import {
@@ -131,6 +137,39 @@ router.get('/export', async (req, res) => {
     }
     console.error('[audit] export failed', err);
     return res.status(502).json({ error: err?.message || 'Export failed' });
+  }
+});
+
+/**
+ * Readable activity history: newest first, paged, names resolved for this
+ * organization only. Same access rule as /verify and /export (a signed-in
+ * member of the organization; never a vendor portal session). Read-only.
+ */
+router.get('/activity', async (req, res) => {
+  if (!isAuditSpineEnabled()) return spineDisabled(res);
+  const tenantId = String(req.query.tenantId || '').trim();
+  if (!tenantId) return res.status(400).json({ error: 'tenantId required' });
+  const rawFilter = req.query.filter == null ? 'main' : String(req.query.filter);
+  if (!isActivityFilter(rawFilter)) return res.status(400).json({ error: 'Unknown filter' });
+  const rawCursor = req.query.cursor == null ? '' : String(req.query.cursor);
+  const cursor = rawCursor ? decodeActivityCursor(rawCursor) : null;
+  if (rawCursor && !cursor) return res.status(400).json({ error: 'Invalid cursor' });
+  try {
+    const user = (req as { user?: { uid?: string; portalAssessmentId?: unknown } }).user;
+    await authorizeAuditTenantRead(user, tenantId);
+    const page = await listTenantActivity(tenantId, {
+      limit: clampActivityLimit(req.query.limit),
+      cursor,
+      filter: rawFilter,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(page);
+  } catch (err: any) {
+    if (err instanceof AuditAuthorizationError) {
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
+    console.error('[audit] activity failed', err);
+    return res.status(502).json({ error: 'Activity history could not be loaded' });
   }
 });
 
