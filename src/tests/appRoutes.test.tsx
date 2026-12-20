@@ -15,6 +15,8 @@ afterEach(cleanup);
 describe('known app addresses', () => {
   it('lists every route of the signed-in app', () => {
     const source = readFileSync(resolve(__dirname, '../AppAuthenticated.tsx'), 'utf8');
+    // Every route is written as path="..."; any other form would slip past this check.
+    expect(source.match(/\bpath=/g)?.length).toBe(source.match(/\bpath="/g)?.length);
     const inTable = [...source.matchAll(/path="([^"]+)"/g)]
       .map((m) => m[1])
       .filter((p) => p !== '*' && p !== '/*' && p !== '/');
@@ -23,7 +25,7 @@ describe('known app addresses', () => {
   });
 
   it('knows pages, with a trailing slash, any letter case and route parameters', () => {
-    for (const path of ['/', '/login', '/dashboard', '/vendors/', '/Assessments', '/assessments/new', '/portal/abc123', '/vendors/v1/impact', '/pricing']) {
+    for (const path of ['/', '/login', '/dashboard', '/vendors/', '/dashboard//', '/Assessments', '/assessments/new', '/portal/abc123', '/vendors/v1/impact', '/pricing']) {
       expect(isKnownAppPath(path), path).toBe(true);
     }
   });

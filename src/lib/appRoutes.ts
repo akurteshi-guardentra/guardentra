@@ -4,7 +4,7 @@
  * to anything else gets the public "Page not found" page instead of a sign-in
  * form for a page that does not exist.
  *
- * Keep in step with the route table: src/tests/appRoutes.test.ts reads
+ * Keep in step with the route table: src/tests/appRoutes.test.tsx reads
  * AppAuthenticated.tsx and fails when a route is missing here.
  */
 export const APP_ROUTE_PATHS: readonly string[] = [
@@ -45,8 +45,8 @@ const MATCHERS: RegExp[] = APP_ROUTE_PATHS.map((route) => {
     .split('/')
     .map((part) => (part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     .join('/');
-  // React Router matches without regard to letter case or one trailing slash.
-  return new RegExp(`^${pattern}/?$`, 'i');
+  // React Router matches without regard to letter case or trailing slashes.
+  return new RegExp(`^${pattern}/*$`, 'i');
 });
 
 /** True when the signed-in app has a page at `pathname` ("/" is the public home page and counts). */
