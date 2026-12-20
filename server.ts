@@ -10,6 +10,7 @@ import aiRoutes from "./server/routes/ai.ts";
 import stripeRoutes from "./server/routes/stripe.ts";
 import notifyRoutes from "./server/routes/notify.ts";
 import portalRoutes from "./server/routes/portal.ts";
+import brandingRoutes from "./server/routes/branding.ts";
 import orgEvidenceRoutes from "./server/routes/orgEvidence.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
@@ -76,6 +77,8 @@ export async function createApp() {
   // verifies the assessment is open itself. See server/routes/portal.ts.
   app.use("/api/portal", portalRoutes);
   app.use("/api/org", orgEvidenceRoutes);
+  // Public company-logo images shown to vendors (#359); serves only PNGs this server encoded.
+  app.use("/api/branding", brandingRoutes);
   // Internal malware scanner (shared secret). Not behind Firebase Auth —
   // Eventarc/PubSub and post-validate enqueue use EVIDENCE_SCANNER_SECRET.
   app.use("/api/internal", scannerRoutes);

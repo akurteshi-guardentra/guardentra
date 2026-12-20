@@ -113,6 +113,10 @@ function normalizeCloudDoc(id: string, data: Record<string, unknown>): StoredAss
     createdAt: String(data.createdAt || ''),
     sentAt: data.sentAt as string | undefined,
     completedAt: data.completedAt as string | undefined,
+    // The requesting company's name and logo as stamped at create. Dropped here
+    // before #359, so the PDF report never printed "Prepared for" or a logo.
+    requesterOrgName: typeof data.requesterOrgName === 'string' ? data.requesterOrgName : undefined,
+    requesterLogoUrl: typeof data.requesterLogoUrl === 'string' ? data.requesterLogoUrl : undefined,
     // VendorPortal.tsx writes these onto the assessment doc separately from `questions`
     // (which never carries the answer itself) — previously dropped here entirely, which
     // is why the org-side review screen always showed "No response provided."

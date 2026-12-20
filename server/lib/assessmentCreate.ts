@@ -17,6 +17,7 @@ import {
   resolvePackIdsForFrameworks,
 } from '../../src/lib/vendor/frameworkPacks.ts';
 import { FRAMEWORK_CATALOG } from '../../src/lib/vendor/constants.ts';
+import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
 import type { FrameworkId } from '../../src/lib/vendor/types.ts';
 
 export type AssessmentCreateDeps = {
@@ -255,7 +256,8 @@ export async function handleAssessmentCreate(
         reminderSchedule: reminderSchedule || null,
         inviteEmail: optionalString(vendor.primaryContactEmail) || null,
         requesterOrgName: optionalString(org.name) || null,
-        requesterLogoUrl: optionalString(org.logoUrl) || null,
+        // Only a logo this server stored for this company; never an outside link (#359).
+        requesterLogoUrl: safeOrgLogoPath(org.logoUrl, organizationId),
       });
 
       const eventId = materialAuditEventId([
