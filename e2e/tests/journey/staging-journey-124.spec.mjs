@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
-import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
+import { assertJourneyRun, journeyHoldMinutes } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
@@ -294,6 +294,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       ref: process.env.GITHUB_REF,
       mailTo: process.env.E2E_MAIL_TO,
     }));
+    holdMinutes = journeyHoldMinutes(process.env.E2E_JOURNEY_HOLD_MINUTES);
     if (!email || !password) {
       mark('1', 'FAIL');
     }
@@ -591,6 +592,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     ]);
     if (submitted.status() === 200) mark('11', 'PASS');
     else mark('11', 'FAIL');
+    const submittedAt = new Date().toISOString();
 
     phase = '10';
     // The server refuses evidence validation while uploads are off. The submit request
@@ -606,6 +608,15 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       mark('10', 'PASS');
     } else {
       mark('10', 'FAIL');
+    }
+
+    // Optional pause (workflow input hold_minutes): leave the submission undecided long
+    // enough for the mail worker to see it waiting for review. The id is a synthetic
+    // record on staging and opens nothing by itself (the vendor link needs its key).
+    if (holdMinutes > 0) {
+      console.log(`HOLD start: assessment=${assessmentId} submittedAt=${submittedAt} minutes=${holdMinutes}`);
+      await page.waitForTimeout(holdMinutes * 60_000);
+      console.log(`HOLD end: undecided until ${new Date().toISOString()}`);
     }
 
     phase = '12';
