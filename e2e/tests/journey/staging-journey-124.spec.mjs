@@ -167,12 +167,14 @@ async function describeCover(page) {
     const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join(','); };
     const r = button.getBoundingClientRect();
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    if (top && (top === button || button.contains(top))) return null;
+    // No element at that point means the button centre is outside the viewport: not a cover.
+    if (!top || top === button || button.contains(top)) return null;
     const dialog = form.closest('[role="dialog"]');
     const overlay = dialog ? dialog.parentElement : null;
     const label = (el) => {
       const cs = getComputedStyle(el);
-      const id = /^[a-z][a-z0-9-]{0,40}$/.test(el.id || '') ? `#${el.id}` : '';
+      // Ids from a fixed list only (an id could be built from data); any other id prints as #?.
+      const id = !el.id ? '' : /^(root|guardentra-boot-recovery|add-vendor-(title|name|category|criticality|contact|email))$/.test(el.id) ? `#${el.id}` : '#?';
       const role = /^[a-z]{1,20}$/.test(el.getAttribute('role') || '') ? `[${el.getAttribute('role')}]` : '';
       return `${el.tagName.toLowerCase()}${id}${role}(${cs.position},z=${cs.zIndex}${el.inert ? ',inert' : ''}${cs.pointerEvents === 'none' ? ',pe-none' : ''})`;
     };
@@ -195,7 +197,7 @@ async function describeCover(page) {
     };
   }).catch(() => null);
   if (!facts) return '';
-  const safe = (v) => (/^[a-z0-9#\[\](),=<\-. x]{0,900}$/i.test(String(v)) ? String(v) : '<other>');
+  const safe = (v) => (/^[a-z0-9#?\[\](),=<\-. x]{0,900}$/i.test(String(v)) ? String(v) : '<other>');
   return Object.entries(facts).map(([k, v]) => `${k}=${typeof v === 'boolean' || typeof v === 'number' ? v : safe(v)}`).join(' ');
 }
 
