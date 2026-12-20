@@ -41,7 +41,8 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | Slice | Content | State |
 |---|---|---|
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
-| P2 | Server routes take the named organization through the decision module; audit events record home and acting organization | not started |
+| P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
+| P2b | Tenant data routes take the named organization through the decision module; audit events record home and acting organization | not started |
 | P3 | Tenant data rules accept an active membership (member-level, `isAdmin()` bound to home first, lookup budget measured against the 10-read limit) | not started |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
@@ -70,3 +71,32 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 
 Revert the commit. For published rules, re-release the previous ruleset; the two
 collections then return to closed-by-default. No data migration is involved.
+
+## What slice P2a does and does not do
+
+- Adds the only writers of `partner_links` and `org_memberships`
+  (`server/lib/partner/partnerAdmin.ts`, `server/routes/partner.ts`). The caller's
+  organization and role always come from the server's read of `users/{uid}`.
+- A link can only be created by an admin of the **client** organization, who names
+  the partner by its partner code (the partner's organization id, shown to the
+  partner's admins). Removing the partner ends the link and all memberships
+  through it in one transaction; accepting the same partner again does not bring
+  old memberships back.
+- A partner admin can assign only people whose home organization is the partner,
+  at most 50 per client, always as `member`.
+- Who accepted, assigned or removed, and when, is stored on the records. These
+  actions are **not** yet written to the audit trail (slice P2b).
+- Still grants **no** tenant data access: no data route and no rule accepts a
+  membership. Every `/api/partner` route answers 404 while
+  `PARTNER_WORKSPACES_ENABLED` is not `true`, which is the state everywhere.
+- Ended links and memberships are kept. Lists, the 50-person count and the
+  removal read active records only, so ended ones cannot crowd active ones out.
+  A record that is made active again keeps when and by whom it was last ended.
+- A person who moves from one partner to another can be assigned by the new
+  partner; the old record granted nothing once their home organization changed.
+- Known limits: a client admin who types a valid organization id learns that
+  organization's name; lists are capped at 100 active links.
+- Open before the switch goes on anywhere: the partner has no step to confirm or
+  decline being named by a client (the client's chosen name then shows in the
+  partner admins' client list); these actions are not in the audit trail until
+  P2b; the request limit is per address and per server process.

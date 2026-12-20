@@ -11,9 +11,10 @@ import {
   handlePortalValidate,
   liveEvidenceDeps,
   authorizePortalAi,
+  livePortalLinkVersion,
   HttpError,
 } from '../lib/evidenceAccess.ts';
-import { PORTAL_LINK_COLLECTION, portalLinkAllowsSession } from '../lib/portalLink.ts';
+import { PORTAL_LINK_COLLECTION, portalLinkAllowsSession, storedPortalLinkVersion } from '../lib/portalLink.ts';
 import { buildPortalAssessmentView, hasPrivateReviewerFields, portalAssessmentReadable } from '../lib/portalAssessmentView';
 import { handlePreviousAnswers, vendorAnswerReuseEnabled } from '../lib/portalPreviousAnswers';
 
@@ -95,8 +96,12 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
 
     // Deterministic uid so a vendor returning to the same link keeps one identity
     // (autosave, evidence ownership) instead of accumulating orphaned anonymous users.
+    // The link version rides on the token: after an administrator re-addresses
+    // the link, firestore.rules refuses sessions that carry an earlier version.
+    const linkVersion = storedPortalLinkVersion(linkSnap.data());
     const token = await getAuth().createCustomToken(`portal_${assessmentId}`, {
       portalAssessmentId: assessmentId,
+      ...(linkVersion > 0 ? { portalLinkVersion: linkVersion } : {}),
     });
 
     // Branding for SaaS multi-tenant portal chrome (stamped on assessment; org fallback).
@@ -170,7 +175,7 @@ router.post('/assessment-view', assessmentViewLimiter, async (req, res) => {
     return res.status(400).json({ error: 'A valid assessmentId is required.' });
   }
   try {
-    await authorizePortalAi(decoded, assessmentId);
+    await authorizePortalAi(decoded, assessmentId, livePortalLinkVersion);
   } catch (err) {
     return res.status(err instanceof HttpError ? err.status : 403).json({ error: 'Portal assessment access denied.' });
   }
@@ -200,7 +205,7 @@ router.post('/previous-answers', previousAnswersLimiter, (req, res) =>
       return getAuth().verifyIdToken(token);
     },
     authorize: (decoded, assessmentId) =>
-      authorizePortalAi(decoded as Parameters<typeof authorizePortalAi>[0], assessmentId),
+      authorizePortalAi(decoded as Parameters<typeof authorizePortalAi>[0], assessmentId, livePortalLinkVersion),
     db: () => getAdminDb() as never,
     enabled: () => vendorAnswerReuseEnabled(),
   })

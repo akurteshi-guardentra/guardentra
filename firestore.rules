@@ -556,6 +556,16 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.token.portalAssessmentId == assessmentId;
     }
 
+    // When an administrator re-addresses the vendor's link, the server raises
+    // portalLinkVersion on the assessment. A session opened with the earlier
+    // link carries the earlier version and loses the assessment at once,
+    // without waiting for its token to expire. Only valid where `resource`
+    // is the assessment document.
+    function isPortalSessionForCurrentLink(assessmentId) {
+      return isPortalSessionFor(assessmentId)
+        && request.auth.token.get('portalLinkVersion', 0) == resource.data.get('portalLinkVersion', 0);
+    }
+
     // Fields VendorPortal.tsx actually writes during autosave/submit (src/pages/VendorPortal.tsx).
     // A portal session (incl. anonymous) may only ever change these — never organizationId,
     // vendorId, frameworks, dueAt/dueDate. portalOpen/submittedSnapshot only on submit transition.
@@ -620,7 +630,7 @@ service cloud.firestore {
     // whenever it is set, so an org browser must not be able to stamp it.
     function orgDeniesClientMaterialTransitionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected']);
+        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion']);
     }
 
     // The vendor's statement belongs to the vendor. An org browser can never
@@ -663,7 +673,8 @@ service cloud.firestore {
     // empty a questionnaire the vendor is answering, and then use the
     // empty-snapshot rebuild to wipe the vendor's draft.
     function orgKeepsQuestionnaireLock() {
-      let had = resource.data.get('questions', null) is list && resource.data.questions.size() > 0;
+      // Any stored value with content counts, whatever its type.
+      let had = resource.data.get('questions', null) != null && resource.data.questions.size() > 0;
       let has = request.resource.data.get('questions', null) is list
         && request.resource.data.questions.size() > 0;
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['versionLocked'])
@@ -748,7 +759,7 @@ service cloud.firestore {
     // stays read-only until org remediate or a nonterminal correction reopen.
     // A terminal outcome is not writable even if the lifecycle fields were reopened.
     function portalMayWriteAssessment(assessmentId) {
-      return isPortalSessionFor(assessmentId)
+      return isPortalSessionForCurrentLink(assessmentId)
         && resource.data.portalOpen == true
         && !orgDecisionIsTerminal()
         && resource.data.status != 'Completed'
@@ -760,7 +771,7 @@ service cloud.firestore {
     }
 
     match /assessments/{assessmentId} {
-      allow read: if isDocOrgMember() || (isPortalSessionFor(assessmentId) && isPortalReadableAssessment());
+      allow read: if isDocOrgMember() || (isPortalSessionForCurrentLink(assessmentId) && isPortalReadableAssessment());
       // Material assessment creation is server-authoritative so assessment.created
       // cannot be bypassed by a direct browser write.
       allow create: if false;

@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
-import { FieldValue } from 'firebase-admin/firestore';
+import { getAuth } from 'firebase-admin/auth';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { getAdminDb } from './adminDb.ts';
 import {
   HttpError,
@@ -127,7 +128,9 @@ async function adminOfAssessmentOrNotFound(
   } catch (err) {
     if (
       err instanceof HttpError &&
-      (err.message === 'Cross-tenant access denied' || err.message === 'Organization membership required')
+      (err.message === 'Cross-tenant access denied' ||
+        err.message === 'Organization membership required' ||
+        err.message === 'Portal sessions cannot use organization evidence routes')
     ) {
       res.status(404).json({ error: 'Assessment not found.' });
       return false;
@@ -172,11 +175,15 @@ export function decidePortalLinkReaddress(input: {
   return 'changed';
 }
 
-export function livePortalLinkReaddressStore(): PortalLinkReaddressStore {
+export function livePortalLinkReaddressStore(
+  getDb: () => Firestore = () => {
+    ensureAdmin();
+    return getAdminDb();
+  },
+): PortalLinkReaddressStore {
   return {
     async readdress({ assessmentId, organizationId, recipientEmail, uid, at }) {
-      ensureAdmin();
-      const db = getAdminDb();
+      const db = getDb();
       const assessmentRef = db.collection('assessments').doc(assessmentId);
       const linkRef = db.collection(PORTAL_LINK_COLLECTION).doc(assessmentId);
       return db.runTransaction(async (tx) => {
@@ -219,6 +226,9 @@ export function livePortalLinkReaddressStore(): PortalLinkReaddressStore {
           version,
           recipientLog: FieldValue.arrayUnion({ uid, at, from: previous, to, version }),
         });
+        // Sessions opened with the earlier link carry the earlier version and
+        // are refused by firestore.rules and the portal routes from now on.
+        tx.update(assessmentRef, { portalLinkVersion: version });
         commitPreparedMaterialAuditIntent(tx, preparedAudit);
         return { outcome: 'changed', previousRecipientEmail: previous } as PortalLinkReaddressResult;
       });
@@ -242,6 +252,7 @@ export async function handleOrgPortalLinkRecipient(
   deps: Pick<EvidenceDeps, 'verifyIdToken' | 'getAssessment' | 'getUser'>,
   store: PortalLinkReaddressStore = livePortalLinkReaddressStore(),
   now: () => Date = () => new Date(),
+  endSessions: (assessmentId: string) => Promise<void> = endPortalSessions,
 ): Promise<void> {
   try {
     const decoded = await requireVerifiedToken(req, deps);
@@ -253,6 +264,15 @@ export async function handleOrgPortalLinkRecipient(
     }
     if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
       res.status(400).json({ error: 'The new contact address is required.' });
+      return;
+    }
+    // Letters from other alphabets can make two different addresses look the
+    // same on screen, so the administrator could not see what they confirm.
+    if (!/^[\x21-\x7e]+$/.test(recipientEmail)) {
+      res.status(400).json({
+        error:
+          "The vendor's contact email contains unusual characters. Retype the address on the vendor, then try again.",
+      });
       return;
     }
     const assessment = await deps.getAssessment(assessmentId);
@@ -272,6 +292,11 @@ export async function handleOrgPortalLinkRecipient(
     res.setHeader('Cache-Control', 'no-store');
     switch (result.outcome) {
       case 'changed':
+        // The version check already shuts earlier sessions out of the
+        // assessment. This also stops them from refreshing their sign-in.
+        await endSessions(assessmentId).catch(() => {
+          console.warn('[portal-link] could not end earlier portal sessions', { assessmentId });
+        });
         console.info('[portal-link] recipient changed by administrator', { assessmentId, uid: decoded.uid });
         res.json({ changed: true });
         return;
@@ -294,5 +319,16 @@ export async function handleOrgPortalLinkRecipient(
     }
     console.error('[portal-link] recipient change failed', err instanceof Error ? err.name : 'error');
     res.status(500).json({ error: 'Could not change the vendor link.' });
+  }
+}
+
+/** Ends the sign-in of portal sessions opened before a re-address. */
+async function endPortalSessions(assessmentId: string): Promise<void> {
+  ensureAdmin();
+  try {
+    await getAuth().revokeRefreshTokens(`portal_${assessmentId}`);
+  } catch (err) {
+    // No vendor has opened the link yet: there is no session to end.
+    if ((err as { code?: string })?.code !== 'auth/user-not-found') throw err;
   }
 }

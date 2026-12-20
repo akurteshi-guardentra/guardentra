@@ -10,6 +10,7 @@ import {
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getConfiguredStorageBucket } from './adminConfig.ts';
 import { getAdminDb } from './adminDb.ts';
+import { PORTAL_LINK_COLLECTION, storedPortalLinkVersion } from './portalLink.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
 import {
   readUploadsEnabled,
@@ -77,6 +78,8 @@ export type EvidenceDeps = {
   verifyIdToken: (token: string) => Promise<DecodedIdToken>;
   getAssessment: (assessmentId: string) => Promise<Record<string, unknown> | null>;
   getUser: (uid: string) => Promise<Record<string, unknown> | null>;
+  /** Current private-link version; portal sessions from an earlier link are refused. */
+  getPortalLinkVersion?: PortalLinkVersionReader;
   getStorageMetadata: (storagePath: string) => Promise<StorageObjectMeta | null>;
   clearDownloadToken: (storagePath: string, generation: string) => Promise<void>;
   writeTrustRecord: (
@@ -188,9 +191,24 @@ export async function requireVerifiedToken(
   }
 }
 
+/** Current version of the vendor's private link (0 when never re-addressed). */
+export type PortalLinkVersionReader = (assessmentId: string) => Promise<number>;
+
+export const livePortalLinkVersion: PortalLinkVersionReader = async (assessmentId) => {
+  ensureAdmin();
+  const snap = await getAdminDb().collection(PORTAL_LINK_COLLECTION).doc(assessmentId).get();
+  return snap.exists ? storedPortalLinkVersion(snap.data()) : 0;
+};
+
+/**
+ * A portal session is bound to one assessment and to the version of the link
+ * it was opened with. After an administrator re-addresses the link, a session
+ * opened with the earlier link is refused here (and in firestore.rules).
+ */
 export async function requirePortalAssessment(
   decoded: DecodedIdToken,
-  assessmentId: string
+  assessmentId: string,
+  readLinkVersion?: PortalLinkVersionReader,
 ): Promise<void> {
   const claim = decoded.portalAssessmentId;
   if (!claim || typeof claim !== 'string') {
@@ -198,6 +216,13 @@ export async function requirePortalAssessment(
   }
   if (claim !== assessmentId) {
     throw new HttpError(403, 'Portal session does not match this assessment');
+  }
+  if (readLinkVersion) {
+    const raw = (decoded as { portalLinkVersion?: unknown }).portalLinkVersion;
+    const sessionVersion = typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : 0;
+    if (sessionVersion !== (await readLinkVersion(assessmentId))) {
+      throw new HttpError(403, 'This link has been replaced. Use the newest link you were sent.');
+    }
   }
 }
 
@@ -373,6 +398,7 @@ export function liveEvidenceDeps(): EvidenceDeps {
       const snap = await getAdminDb().collection('assessments').doc(assessmentId).get();
       return snap.exists ? (snap.data() as Record<string, unknown>) : null;
     },
+    getPortalLinkVersion: (assessmentId) => livePortalLinkVersion(assessmentId),
     async getUser(uid) {
       ensureAdmin();
       const snap = await getAdminDb().collection('users').doc(uid).get();
@@ -491,7 +517,7 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       res.status(400).json({ error: 'A valid assessmentId is required.' });
       return;
     }
-    await requirePortalAssessment(decoded, assessmentId);
+    await requirePortalAssessment(decoded, assessmentId, deps.getPortalLinkVersion);
     // No-upload launch: an object that reached Storage before the switch went
     // off (or by any other route) is never accepted, trusted or scanned.
     if (!(await deps.uploadsEnabled())) {
@@ -597,7 +623,7 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
       res.status(400).json({ error: 'A valid assessmentId is required.' });
       return;
     }
-    await requirePortalAssessment(decoded, assessmentId);
+    await requirePortalAssessment(decoded, assessmentId, deps.getPortalLinkVersion);
 
     const rawAnswers =
       req.body?.answers && typeof req.body.answers === 'object'
@@ -816,7 +842,7 @@ export async function handleEvidenceDownload(
     }
 
     if (kind === 'portal') {
-      await requirePortalAssessment(decoded, assessmentId);
+      await requirePortalAssessment(decoded, assessmentId, deps.getPortalLinkVersion);
       if (assessment.portalOpen !== true) {
         res.status(403).json({ error: 'Portal is closed' });
         return;
@@ -1178,9 +1204,10 @@ export async function handleArchiveEmptyAssessment(req: Request, res: Response, 
 
 export async function authorizePortalAi(
   decoded: DecodedIdToken,
-  assessmentId: string
+  assessmentId: string,
+  readLinkVersion?: PortalLinkVersionReader,
 ): Promise<void> {
-  await requirePortalAssessment(decoded, assessmentId);
+  await requirePortalAssessment(decoded, assessmentId, readLinkVersion);
 }
 
 export function trustedNamesForAi(

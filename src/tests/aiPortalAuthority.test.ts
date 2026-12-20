@@ -18,7 +18,14 @@ vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ verifyIdToken: boundar
 vi.mock('../../server/lib/adminDb', () => ({
   getAdminDb: () => ({
     collection: (name: string) => ({
-      doc: () => ({ get: name === 'users' ? boundary.profileRead : boundary.assessmentRead }),
+      doc: () => ({
+        get:
+          name === 'users'
+            ? boundary.profileRead
+            : name === 'assessment_portal_links'
+              ? async () => ({ exists: false }) // link never re-addressed: version 0
+              : boundary.assessmentRead,
+      }),
     }),
   }),
 }));
