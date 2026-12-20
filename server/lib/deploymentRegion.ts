@@ -6,9 +6,10 @@
  * provisioned, set once by the operator in `DEPLOYMENT_DATA_REGION`; it is never
  * taken from a request and never chosen per organization at run time.
  *
- * Unset means `us`, which is where every current deployment runs. A value that
- * is set but not a known region stops the server at start-up: answering "us"
- * for a mistyped "EU " would misstate where customer data lives.
+ * Unset means `us`: no deployment sets the variable today and all of them are the
+ * original US-provisioned ones. It is an operator label used by release checks, not
+ * a customer-facing residency statement. A value that is set but not a known region
+ * stops the server at start-up instead of silently answering "us".
  */
 export type DeploymentDataRegion = 'us' | 'eu';
 

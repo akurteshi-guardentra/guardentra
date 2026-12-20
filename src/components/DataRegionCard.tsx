@@ -4,15 +4,17 @@ import { doc, getDoc } from 'firebase/firestore';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { useAuth } from '../lib/AuthContext';
 import { db } from '../firebase';
-import { deploymentRegion, regionStatement } from '../lib/deploymentRegion';
+import { dataRegionNotice } from '../lib/dataRegionNotice';
 
 /**
- * Settings, "Data region": says where this workspace's data is stored. Read-only.
+ * Settings, "Data region". Read-only.
  *
- * The region is a property of the deployment (one deployment per region), so
- * there is nothing to choose here. The earlier "pin" control recorded a
- * preference without moving anything; a recorded preference that differs from
- * the real location is shown as exactly that.
+ * The earlier "pin" control recorded a preference (for example EU) without moving
+ * any data, and then showed it as the "current region". There is no choice of
+ * region to offer (see docs/adr/one-deployment-per-region.md), so the card now
+ * says so, and shows an older recorded preference as exactly that. It makes no
+ * statement about where data is stored: that needs verified facts and approved
+ * wording (docs/trust/DATA_HANDLING_AND_SERVICES.md).
  */
 export function DataRegionCard() {
   const { profile } = useAuth();
@@ -27,15 +29,14 @@ export function DataRegionCard() {
         if (!cancelled) setPreference(snap.data()?.dataRegion ?? null);
       })
       .catch(() => {
-        // The location statement does not depend on this read; only the note about
-        // an older recorded preference does.
+        // Only the note about an older recorded preference depends on this read.
       });
     return () => {
       cancelled = true;
     };
   }, [orgId]);
 
-  const statement = regionStatement(deploymentRegion(), preference);
+  const notice = dataRegionNotice(preference);
 
   return (
     <Card className="border-white/10 bg-slate-900/50 backdrop-blur-xl">
@@ -44,22 +45,17 @@ export function DataRegionCard() {
           <Globe className="h-5 w-5 text-primary-text" aria-hidden="true" />
           Data region
         </CardTitle>
-        <CardDescription>Where the data of this workspace is stored.</CardDescription>
+        <CardDescription>Whether you can choose where this workspace is hosted.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-6">
-        <p className="text-sm text-slate-100" data-testid="data-region-stored">
-          {statement.stored}
+        <p className="text-sm text-slate-100" data-testid="data-region-statement">
+          {notice.statement}
         </p>
-        {statement.exception ? <p className="text-sm text-slate-300">{statement.exception}</p> : null}
-        {statement.preference ? (
+        {notice.preference ? (
           <p className="text-sm text-amber-200" data-testid="data-region-preference">
-            {statement.preference}
+            {notice.preference}
           </p>
         ) : null}
-        <p className="text-xs text-slate-400">
-          The region is fixed for the whole workspace and cannot be changed in Settings. Hosting in
-          another region is not available yet.
-        </p>
       </CardContent>
     </Card>
   );

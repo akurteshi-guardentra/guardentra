@@ -10,7 +10,6 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { deploymentRegion } from './deploymentRegion';
 import { DEFAULT_PLAN_ID, DEFAULT_SEAT_CAP, DEFAULT_VENDOR_CAP, PLANS } from './plans';
 
 /** @deprecated Prefer DEFAULT_SEAT_CAP from `./plans`. Re-exported for existing imports. */
@@ -262,8 +261,9 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
       name: `${fields.displayName || 'User'}'s Organization`,
       createdAt: new Date().toISOString(),
       autoCreated: true,
-      // The region of this deployment (one deployment per region); immutable in rules.
-      dataRegion: deploymentRegion(),
+      // Fixed today; immutable in rules. A second regional deployment must take this from
+      // the server's deployment region first (docs/adr/one-deployment-per-region.md).
+      dataRegion: 'us',
       // SaaS Starter defaults — Stripe webhook raises planId + caps on paid upgrade.
       planId: starter.id,
       vendorCount: 0,
