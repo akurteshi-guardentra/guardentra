@@ -249,33 +249,6 @@ export function hasPendingEvidenceScan(
   return false;
 }
 
-export function evidenceStateLabel(state: EvidenceState | 'missing' | 'unknown' | 'malformed'): string {
-  switch (state) {
-    case 'uploaded':
-      return 'Uploaded';
-    case 'validation_pending':
-      return 'Validation pending';
-    case 'validated':
-      return 'Metadata validated';
-    case 'scan_pending':
-      return 'Scan pending';
-    case 'quarantined':
-      return 'Quarantined';
-    case 'scan_failed':
-      return 'Scan failed';
-    case 'clean':
-      return 'Authoritative clean';
-    case 'missing':
-      return 'Missing';
-    case 'unknown':
-      return 'Unknown';
-    case 'malformed':
-      return 'Malformed';
-    default:
-      return 'Unknown';
-  }
-}
-
 /**
  * Classify Storage metadata only. Never returns `clean`.
  * Success → `validated` (caller then records `scan_pending`).

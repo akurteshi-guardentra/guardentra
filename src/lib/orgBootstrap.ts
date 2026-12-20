@@ -261,7 +261,8 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
       name: `${fields.displayName || 'User'}'s Organization`,
       createdAt: new Date().toISOString(),
       autoCreated: true,
-      // P2B: pin residency at create. Dual Firebase wiring comes later; field is immutable.
+      // Fixed today; immutable in rules. A second regional deployment must take this from
+      // the server's deployment region first (docs/adr/one-deployment-per-region.md).
       dataRegion: 'us',
       // SaaS Starter defaults — Stripe webhook raises planId + caps on paid upgrade.
       planId: starter.id,

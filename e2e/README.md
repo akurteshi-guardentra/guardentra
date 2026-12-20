@@ -9,7 +9,7 @@ Kept in its own package (Playwright 1.56.1, same as the PC harness) so the app's
 |---|---|---|---|
 | `smoke` (S1-S12) | staging, prod | `/api/health` environment, project and `sourceSha`; unknown `/api` is JSON 404; security headers; `security.txt`; CORS (foreign origin refused, app origin allowed); bundle isolation; landing and `/login` render with no errors; signed-out `/dashboard` goes to `/login`; a bogus portal link is refused | No. GET requests and signed-out page loads only |
 | `regression` (R1-R5) | staging only | Signs in as one fixed synthetic staging admin and opens dashboard, vendors, assessments, triage and settings. Fails on runtime errors, "Missing or insufficient permissions" or an error panel | No. It clicks nothing that creates, sends or saves |
-| `journey` | staging only, manual | #124 no-upload steps. Dispatch Post-release QA, suite `journey`, on `deploy/staging`; the job runs only there and only against the commit staging serves (uploads off: no file is uploaded). One synthetic vendor and one queued invite to a controlled `@guardentra.com` address. Post-release QA, suite `journey`, requires the approved staging execution route. | Yes. Cleanup is separately scoped to the run. |
+| `journey` | staging only, manual | #124 no-upload steps. Dispatch Post-release QA, suite `journey`, on `deploy/staging`; the job runs only there and only against the commit staging serves (uploads off: no file is uploaded). One synthetic vendor and one queued invite to a controlled `@guardentra.com` address. Before the decision it presses "Review answers with AI" once and prints one `AI_REVIEW` line (fixed label and counts only; a note, not a step, so a busy or switched-off model does not fail the journey). That is one model call per run on staging; PASS means a well-formed answer, not finding quality. Post-release QA, suite `journey`, requires the approved staging execution route. | Yes. Cleanup is separately scoped to the run. |
 
 The #124 summary separates workflow and hosted app SHAs. Automated completion is
 not #124 acceptance: provider and inbox receipt, the received invitation link,
@@ -39,6 +39,9 @@ and its unit tests (`npm run test:unit`).
 - The signed-in regression prints how long each page took until its heading was visible (record only).
 
 ## When it runs
+
+These suites are stages 4-7 of the [per-change QA path](../docs/release/PER_CHANGE_QA.md). The emulator flows in `tests/local` also run 3 times on every PR that touches the app, in `flaky-check.yml`.
+
 
 - **After every staging promote**: `promote-staging` in `ci.yml` pushes `deploy/staging`, which starts
   `.github/workflows/post-release-qa.yml`. It waits for staging `/api/health` to report the pushed SHA

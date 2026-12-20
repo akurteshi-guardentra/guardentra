@@ -12,6 +12,7 @@ import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
+import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -64,6 +65,95 @@ function waitForPost(page, baseURL, path) {
     (response) => response.url() === expected && response.request().method() === 'POST',
     { timeout: 45_000 },
   );
+}
+
+// AI evidence review (#335): press the button once on the submitted assessment and print one
+// redacted line (fixed label and counts). It is a note, not one of the 16 journey steps: the
+// model being busy or switched off must not decide the release journey, so nothing here throws.
+async function probeAiReview(page, baseURL) {
+  try {
+    const button = page.getByTestId('ai-evidence-review').getByRole('button', { name: /^(Review answers with AI|Run again)$/ });
+    await button.waitFor({ timeout: 20_000 });
+    const [response] = await Promise.all([
+      waitForPost(page, baseURL, '/api/ai/assessment-review'),
+      button.click({ timeout: 15_000 }),
+    ]);
+    const body = await response.json().catch(() => null);
+    console.log(classifyAiReviewResponse(response.status(), body).line);
+  } catch {
+    console.log('AI_REVIEW NOT_RUN');
+  }
+}
+
+// Redacted step 3 diagnostics (public CI log): numbers, plan names from a fixed list and
+// fixed UI notices only. Never a vendor name, address, token or free server text.
+const PLAN_NAMES = 'Free|Starter|Growth|Gov';
+async function describeStep3(page, step3, answer) {
+  const parts = [`createRequests=${step3.requests}`];
+  if (answer) {
+    parts.push(`status=${Number(answer.status) || 0}`);
+    const code = /^[a-z_]{1,40}$/.exec(String(answer.body?.code || ''))?.[0];
+    if (code) parts.push(`code=${code}`);
+    const limit = new RegExp(`^Vendor limit reached \\((\\d{1,6}) on (${PLAN_NAMES})\\)`).exec(String(answer.body?.error || ''));
+    if (limit) parts.push(`refusal="Vendor limit reached (${limit[1]} on ${limit[2]})"`);
+  }
+  try {
+    const body = await page.locator('body').innerText({ timeout: 5_000 });
+    const meter = new RegExp(`(${PLAN_NAMES}) · (\\d{1,6}) / (\\d{1,6}) vendors on your plan`).exec(body);
+    parts.push(meter ? `planMeter="${meter[1]} ${meter[2]}/${meter[3]}"` : 'planMeter=missing');
+    const shown = new RegExp(`Vendor limit reached \\((\\d{1,6}) on (${PLAN_NAMES})\\)`).exec(body);
+    if (shown) parts.push(`limitNotice="${shown[1]} on ${shown[2]}"`);
+    parts.push(`saveFailedNotice=${body.includes('Unable to save this vendor to the cloud')}`);
+    parts.push(`loadFailedNotice=${body.includes('Unable to load vendors from the cloud')}`);
+    parts.push(`saving=${body.includes('Saving…')}`);
+    parts.push(`formOpen=${await page.locator('form').filter({ hasText: 'Add Vendor' }).isVisible().catch(() => false)}`);
+    parts.push(`clicked=${step3.clicked === true}`);
+    // The boot-recovery notice (public/boot-recovery.js) is fixed at the bottom of the page
+    // and can sit on top of the dialog; say whether it is there and what failed to load.
+    parts.push(`recoveryNotice=${(await page.locator('#guardentra-boot-recovery').count()) > 0}`);
+    if (step3.signals) {
+      const sig = step3.signals;
+      parts.push(`assetFailures=${JSON.stringify((sig.assetFailures || []).slice(0, 8))} consoleKinds=${JSON.stringify((sig.consoleKinds || []).slice(0, 8))} otherError=${JSON.stringify(sig.otherError || null)} pageErrors=${JSON.stringify((sig.pageErrors || []).slice(0, 5))} failedRequests=${sig.failedRequests || 0} navigations=${sig.navigations || 0}`);
+    }
+    // Why a click on Create would not submit: an invalid field (fixed field names only), a
+    // message in the form (fixed app messages only), or another element on top of the button.
+    const formState = await page.evaluate(() => {
+      const form = Array.from(document.querySelectorAll('form')).find((f) => /Add Vendor/.test(f.textContent || ''));
+      if (!form) return null;
+      const fields = ['name', 'category', 'criticality', 'primaryContactName', 'primaryContactEmail'];
+      const invalid = fields.filter((n) => {
+        const el = form.elements.namedItem(n);
+        return el && typeof el.checkValidity === 'function' && !el.checkValidity();
+      });
+      const alert = form.querySelector('[role="alert"]');
+      const button = Array.from(form.querySelectorAll('button')).find((b) => b.type === 'submit');
+      let cover = 'no-button';
+      if (button) {
+        const r = button.getBoundingClientRect();
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (!top) cover = 'offscreen';
+        else if (top === button || button.contains(top)) cover = 'none';
+        else cover = `${top.tagName.toLowerCase()}${top.getAttribute('role') ? `[${top.getAttribute('role')}]` : ''}${form.contains(top) ? ':in-form' : ''}`;
+      }
+      return {
+        invalid,
+        alert: alert ? (alert.textContent || '').trim() : '',
+        disabled: button ? button.disabled : null,
+        cover,
+        viewport: `${window.innerWidth}x${window.innerHeight}`,
+        buttonBottom: button ? Math.round(button.getBoundingClientRect().bottom) : null,
+      };
+    }).catch(() => null);
+    if (formState) {
+      const knownAlert = /^(Vendor name is required\.|Vendor name must be at least 2 characters\.|Category is required\.|Criticality is required\.|Primary contact email is invalid\.|Failed to create vendor\.|Could not create vendor\.|Unable to save this vendor to the cloud\. It was not saved\. Check your connection and try again\.|No organization on your profile — cannot save vendors\.)$/;
+      const alertLabel = !formState.alert ? 'none' : knownAlert.test(formState.alert) ? JSON.stringify(formState.alert) : `<other:${formState.alert.length}>`;
+      const cover = /^[a-z0-9]{1,12}(\[[a-z]{1,20}\])?(:in-form)?$|^(none|offscreen|no-button)$/.test(formState.cover) ? formState.cover : '<other>';
+      parts.push(`invalid=${JSON.stringify(formState.invalid)} formAlert=${alertLabel} submitDisabled=${formState.disabled} cover=${cover} viewport=${/^\d{1,5}x\d{1,5}$/.test(formState.viewport) ? formState.viewport : '?'} buttonBottom=${Number(formState.buttonBottom) || 0}`);
+    }
+  } catch {
+    parts.push('page=unreadable');
+  }
+  return parts.join(' ');
 }
 
 async function signIn(page) {
@@ -289,12 +379,32 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await form.locator('input[name="name"]').fill(vendorName);
     await form.locator('input[name="primaryContactName"]').fill('E2E Journey');
     await form.locator('input[name="primaryContactEmail"]').fill(process.env.E2E_MAIL_TO);
-    const [vendorCreated] = await Promise.all([
-      waitForPost(page, target.baseURL, '/api/org/vendor-create'),
-      form.getByRole('button', { name: 'Create', exact: true }).click(),
-    ]);
-    const vendor = await vendorCreated.json().catch(() => ({}));
-    if (!vendorCreated.ok() || !vendor.vendorId) mark('3', 'FAIL');
+    const step3 = { requests: 0, signals: step2Signals };
+    const createUrl = new URL('/api/org/vendor-create', target.baseURL).href;
+    const onCreateRequest = (r) => {
+      if (r.url() === createUrl && r.method() === 'POST') step3.requests += 1;
+    };
+    page.on('request', onCreateRequest);
+    console.log(`STEP 3 note: ${await describeStep3(page, step3, null)}`);
+    let vendorCreated;
+    let vendor = {};
+    try {
+      [vendorCreated] = await Promise.all([
+        waitForPost(page, target.baseURL, '/api/org/vendor-create'),
+        form.getByRole('button', { name: 'Create', exact: true }).click().then(() => { step3.clicked = true; }),
+      ]);
+      vendor = await vendorCreated.json().catch(() => ({}));
+    } catch (err) {
+      // No answer to the create request in time (or no request at all): say which, redacted.
+      console.log(`STEP 3 detail: ${await describeStep3(page, step3, null)}`);
+      throw err;
+    } finally {
+      page.off('request', onCreateRequest);
+    }
+    if (!vendorCreated.ok() || !vendor.vendorId) {
+      console.log(`STEP 3 detail: ${await describeStep3(page, step3, { status: vendorCreated.status(), body: vendor })}`);
+      mark('3', 'FAIL');
+    }
     // Reached only when the vendor exists (mark FAIL throws).
     createdVendorName = vendorName;
     await expect(form).toBeHidden({ timeout: 30_000 });
@@ -401,6 +511,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     phase = '12';
     await openReview(page, vendorName);
     await expect(page.getByText('Decision Terminal')).toBeVisible({ timeout: 45_000 });
+    await probeAiReview(page, target.baseURL);
     await page.getByRole('button', { name: 'Conditional', exact: true }).click();
     await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
     await page.getByPlaceholder('Accountable owner').fill(decisionOwner);

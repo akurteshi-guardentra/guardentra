@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuditReadiness } from '../pages/AuditReadiness';
 import { AuthProvider } from '../lib/AuthContext';
@@ -18,6 +18,15 @@ function renderAuditLab() {
     </MemoryRouter>
   );
 }
+
+// These mocks are shared by every test in the file. Start each test with an empty call
+// history so an assertion never counts calls made by a test that happened to run first
+// (found by the flaky check: this file failed when run in shuffled order).
+beforeEach(() => {
+  (global.fetch as ReturnType<typeof vi.fn>).mockClear();
+  (firestore.addDoc as ReturnType<typeof vi.fn>).mockClear();
+  (firestore.updateDoc as ReturnType<typeof vi.fn>).mockClear();
+});
 
 describe('Audit Lab empty-compliance selection (Issue #26 / C-041)', () => {
   it('cannot select or persist NYDFS Part 500 when the tenant has no compliance rows', async () => {

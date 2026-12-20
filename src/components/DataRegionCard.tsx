@@ -1,112 +1,63 @@
-import { cn } from '../lib/utils';
-import { SELECT_CLASS } from './ui/select';
 import React, { useEffect, useState } from 'react';
-import { Globe, Loader2 } from 'lucide-react';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { Globe } from 'lucide-react';
+import { doc, getDoc } from 'firebase/firestore';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
-import { Button } from './ui/button';
 import { useAuth } from '../lib/AuthContext';
 import { db } from '../firebase';
-import {
-  assertDataRegionImmutable,
-  isDataRegion,
-  type DataRegion,
-} from '../lib/orgRegion';
+import { dataRegionNotice } from '../lib/dataRegionNotice';
 
-/** Show / one-time set organization dataRegion (P2B prep). */
+/**
+ * Settings, "Data region". Read-only.
+ *
+ * The earlier "pin" control recorded a preference (for example EU) without moving
+ * any data, and then showed it as the "current region". There is no choice of
+ * region to offer (see docs/adr/one-deployment-per-region.md), so the card now
+ * says so, and tells an organization with EU recorded that the record moved no data. It makes no
+ * statement about where data is stored: that needs verified facts and approved
+ * wording (docs/trust/DATA_HANDLING_AND_SERVICES.md).
+ */
 export function DataRegionCard() {
   const { profile } = useAuth();
   const orgId = profile?.organizationId;
-  const isAdmin = profile?.role === 'admin';
-  const [region, setRegion] = useState<DataRegion | null>(null);
-  const [draft, setDraft] = useState<DataRegion>('us');
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
+  const [preference, setPreference] = useState<unknown>(null);
 
   useEffect(() => {
-    if (!orgId) {
-      setLoading(false);
-      return;
-    }
+    // A value read for another organization must never show for this one.
+    setPreference(null);
+    if (!orgId) return;
     let cancelled = false;
-    void getDoc(doc(db, 'organizations', orgId)).then((snap) => {
-      if (cancelled) return;
-      const raw = snap.data()?.dataRegion;
-      if (isDataRegion(raw)) {
-        setRegion(raw);
-        setDraft(raw);
-      } else {
-        setRegion(null);
-      }
-      setLoading(false);
-    });
+    getDoc(doc(db, 'organizations', orgId))
+      .then((snap) => {
+        if (!cancelled) setPreference(snap.data()?.dataRegion ?? null);
+      })
+      .catch(() => {
+        // Only the note about a recorded EU value depends on this read.
+      });
     return () => {
       cancelled = true;
     };
   }, [orgId]);
 
-  const pinRegion = async () => {
-    if (!orgId || !isAdmin) return;
-    const check = assertDataRegionImmutable(region, draft);
-    if (!check.ok) {
-      setMessage(check.error);
-      return;
-    }
-    setSaving(true);
-    setMessage('');
-    try {
-      await updateDoc(doc(db, 'organizations', orgId), { dataRegion: draft });
-      setRegion(draft);
-      setMessage(`Data region pinned to ${draft.toUpperCase()}. This cannot be changed.`);
-    } catch (err: any) {
-      setMessage(err?.message || 'Could not set data region');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const notice = dataRegionNotice(preference);
 
   return (
     <Card className="border-white/10 bg-slate-900/50 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
         <CardTitle className="flex items-center gap-2 text-lg">
-          <Globe className="h-5 w-5 text-primary-text" />
+          <Globe className="h-5 w-5 text-primary-text" aria-hidden="true" />
           Data region
         </CardTitle>
-        <CardDescription>
-          Your preferred data region. It is recorded once and cannot be changed afterwards.
-          Region-specific hosting is not available yet; this records your preference for when it is.
-        </CardDescription>
+        <CardDescription>Whether you can choose where this workspace is hosted.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-6">
-        {loading ? (
-          <p className="text-sm text-slate-500">Loading…</p>
-        ) : region ? (
-          <p className="text-sm text-slate-200">
-            Current region: <span className="font-semibold text-white">{region.toUpperCase()}</span>{' '}
-            (locked)
+        <p className="text-sm text-slate-100" data-testid="data-region-statement">
+          {notice.statement}
+        </p>
+        {notice.earlierSetting ? (
+          <p className="text-sm text-amber-200" data-testid="data-region-earlier-setting">
+            {notice.earlierSetting}
           </p>
-        ) : (
-          <>
-            <label className="block text-sm text-slate-400">
-              Choose once
-              <select
-                value={draft}
-                disabled={!isAdmin}
-                onChange={(e) => setDraft(e.target.value as DataRegion)}
-                className={cn(SELECT_CLASS, 'mt-2 w-full')}
-              >
-                <option value="us">US</option>
-                <option value="eu">EU</option>
-              </select>
-            </label>
-            <Button type="button" disabled={!isAdmin || saving} onClick={() => void pinRegion()}>
-              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              Pin data region
-            </Button>
-          </>
-        )}
-        {message ? <p className="text-xs text-slate-400">{message}</p> : null}
+        ) : null}
       </CardContent>
     </Card>
   );

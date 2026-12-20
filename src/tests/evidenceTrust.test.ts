@@ -6,7 +6,6 @@ import {
   decideScannerPreScan,
   classifyStorageMetadata,
   effectiveEvidenceState,
-  evidenceStateLabel,
   encodePr39TrustMapKey,
   encodeTrustMapKey,
   filterTrustedEvidence,
@@ -154,11 +153,6 @@ describe('approval gate', () => {
   it('blocks approved when required evidence is untrusted', () => {
     expect(approvalBlockedByUntrustedEvidence([{ reason: 'missing_evidence' }])).toBe(true);
     expect(approvalBlockedByUntrustedEvidence([{ reason: 'negative' }])).toBe(false);
-  });
-
-  it('does not emit a malware-safety claim in labels', () => {
-    expect(evidenceStateLabel('scan_pending')).not.toMatch(/safe|protected|malware-free/i);
-    expect(evidenceStateLabel('validated')).not.toMatch(/scanned clean/i);
   });
 });
 
