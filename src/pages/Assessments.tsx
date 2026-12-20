@@ -46,6 +46,7 @@ import {
   checkApproval,
   exceptionReasonsLabel,
   exceptionsForReviewDisplay,
+  noFileEvidenceNote,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
   type DecisionOutcome,
@@ -488,6 +489,7 @@ export function Assessments() {
               }),
             }
           : { outcome: null }),
+        exceptionsNote: noFileEvidenceNote(reviewExceptions.length - shownExceptions.length) || undefined,
         exceptions: groupExceptionsByQuestion(shownExceptions).map((e) => ({
           question: e.question,
           reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
@@ -583,9 +585,17 @@ export function Assessments() {
 
   // What the reviewer sees and exports. The approval guard below and the audit
   // record keep the full list.
+  // Once a decision is recorded the list follows what the decision rested on,
+  // not today's switch: only an answers-only approval leaves no-file rows out.
+  const recordedForDisplay = reviewAssessment ? recordedDecisionOutcome(reviewAssessment) : null;
+  const displayUploads = recordedForDisplay
+    ? reviewAssessment?.approvalBasis === 'answers_only'
+      ? 'off'
+      : 'on'
+    : uploadsState;
   const shownExceptions = useMemo(
-    () => exceptionsForReviewDisplay(reviewExceptions, uploadsState),
-    [reviewExceptions, uploadsState],
+    () => exceptionsForReviewDisplay(reviewExceptions, displayUploads),
+    [reviewExceptions, displayUploads],
   );
 
   const approval = checkApproval({
@@ -988,6 +998,7 @@ export function Assessments() {
             reviewFilter={reviewFilter}
             onReviewFilterChange={setReviewFilter}
             reviewExceptions={shownExceptions}
+            exceptionsNote={noFileEvidenceNote(reviewExceptions.length - shownExceptions.length)}
             approvalNotice={
               !approval.block && approval.basis ? ANSWERS_ONLY_APPROVAL_NOTICE : undefined
             }

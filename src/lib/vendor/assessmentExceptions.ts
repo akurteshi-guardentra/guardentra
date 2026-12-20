@@ -230,9 +230,18 @@ export function exceptionsForReviewDisplay(
   uploads: 'on' | 'off' | 'unknown',
 ): AssessmentException[] {
   if (uploads !== 'off') return exceptions;
-  return exceptions.filter(
-    (e) => !(e.reason === 'missing_evidence' && (e.evidenceStatus ?? 'none') === 'none'),
-  );
+  // A row without a status stays listed: the guard treats it as blocking.
+  return exceptions.filter((e) => !(e.reason === 'missing_evidence' && e.evidenceStatus === 'none'));
+}
+
+/**
+ * The sentence shown in the review and printed on exports when rows were left
+ * out by `exceptionsForReviewDisplay`, so a short exception list never reads as
+ * "evidence was checked". Empty when nothing was left out.
+ */
+export function noFileEvidenceNote(leftOut: number): string {
+  if (leftOut <= 0) return '';
+  return `File uploads are off: ${leftOut} answered question${leftOut === 1 ? ' has' : 's have'} no evidence file and ${leftOut === 1 ? 'is' : 'are'} not listed as ${leftOut === 1 ? 'an exception' : 'exceptions'}. This review rests on written answers.`;
 }
 
 /** One reviewer-facing row per question, carrying every reason it was flagged. */

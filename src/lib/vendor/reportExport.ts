@@ -198,6 +198,8 @@ export type DecisionPacketInput = {
   approvalBasis?: string;
   nextReviewAt?: string;
   exceptions: { question: string; reason: string; answer?: string }[];
+  /** Printed above the exception list when no-file rows were left out (uploads off). */
+  exceptionsNote?: string;
   triageTier?: string;
   reviewCadence?: string;
 };
@@ -293,7 +295,9 @@ This summary is not an approval, rejection or remediation decision. A decision e
 ${decisionSection}
 <h2>Exceptions summary (${input.exceptions.length})</h2>
 <table><thead><tr><th>Question</th><th>Reason</th><th>Answer</th></tr></thead>
-<tbody>${rows || '<tr><td colspan="3">No exceptions flagged.</td></tr>'}</tbody></table>
+<tbody>${rows || '<tr><td colspan="3">No exceptions flagged.</td></tr>'}</tbody></table>${
+    input.exceptionsNote ? `\n<p class="meta">${escapeHtml(input.exceptionsNote)}</p>` : ''
+  }
 <p class="meta" style="margin-top:28px">This packet is an org-side FastTrack artifact. Where enabled for your workspace, audit hash-chain verification is available in Settings.</p>
 </body></html>`;
 }
