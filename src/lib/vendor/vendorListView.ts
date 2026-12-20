@@ -1,3 +1,4 @@
+import { RISK_LEVELS, VENDOR_CATEGORIES } from './constants';
 /**
  * The vendor list's view: search, filters and sort order. Kept in the page address
  * so a view survives a reload and can be shared as a link. Display only: it never
@@ -38,9 +39,9 @@ export function parseVendorListView(params: URLSearchParams): VendorListView {
   const sort = params.get('sort');
   return {
     search: clean(params.get('q'), ''),
-    risk: clean(params.get('risk'), 'all'),
-    category: clean(params.get('category'), 'all'),
-    status: clean(params.get('status'), 'all'),
+    risk: known(clean(params.get('risk'), 'all'), RISK_LEVELS),
+    category: known(clean(params.get('category'), 'all'), VENDOR_CATEGORIES),
+    status: known(clean(params.get('status'), 'all'), VENDOR_STATUS_FILTERS),
     owner: clean(params.get('owner'), 'all'),
     sort: (VENDOR_SORT_KEYS as readonly string[]).includes(sort ?? '') ? (sort as VendorSortKey) : null,
     dir: params.get('dir') === 'desc' ? 'desc' : 'asc',
@@ -70,7 +71,20 @@ export function nextSort(current: Pick<VendorListView, 'sort' | 'dir'>, key: Ven
 }
 
 const RISK_RANK: Record<string, number> = { Critical: 0, High: 1, Medium: 2, Low: 3 };
-const STATUS_RANK: Record<string, number> = { 'Not Started': 0, Sent: 1, 'In Progress': 2, 'Under Review': 3, Completed: 4 };
+// Every value deriveAssessmentStatus can return, in workflow order.
+const STATUS_RANK: Record<string, number> = {
+  'Not Started': 0,
+  Sent: 1,
+  'In Progress': 2,
+  'Due Soon': 3,
+  Overdue: 4,
+  'Under Review': 5,
+  Completed: 6,
+};
+
+/** Filter values the list knows. Anything else in the address is ignored. */
+export const VENDOR_STATUS_FILTERS = ['Not Started', 'Sent', 'In Progress', 'Under Review', 'Due Soon', 'Overdue', 'Completed'] as const;
+const known = (value: string, allowed: readonly string[]) => (allowed.includes(value) ? value : 'all');
 
 export type VendorSortRow = {
   name: string;

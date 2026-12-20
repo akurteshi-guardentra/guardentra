@@ -38,6 +38,7 @@ export function SelectMenu({
 }: SelectMenuProps) {
   const reactId = React.useId();
   const listId = `${reactId}-list`;
+  const buttonId = id ?? `${reactId}-button`;
   const [open, setOpen] = React.useState(false);
   const selectedIndex = Math.max(0, options.findIndex((o) => o.value === value));
   const [activeIndex, setActiveIndex] = React.useState(selectedIndex);
@@ -58,10 +59,13 @@ export function SelectMenu({
     const openUp = below < wanted && above > below;
     setBox({
       position: 'fixed',
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - rect.width - 8)),
       minWidth: rect.width,
       maxWidth: window.innerWidth - 16,
       maxHeight: Math.max(120, Math.min(264, openUp ? above : below)),
+      // A list wider than its button grows toward the side with more room.
+      ...(rect.left + rect.width / 2 > window.innerWidth / 2
+        ? { right: Math.max(8, window.innerWidth - rect.right) }
+        : { left: Math.max(8, rect.left) }),
       ...(openUp ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
     });
   }, [options.length]);
@@ -92,7 +96,7 @@ export function SelectMenu({
 
   const choose = (index: number) => {
     const option = options[index];
-    if (!option || option.disabled) return;
+    if (disabled || !option || option.disabled) return;
     setOpen(false);
     if (option.value !== value) onChange(option.value);
   };
@@ -110,7 +114,7 @@ export function SelectMenu({
   // Close on a press outside the control.
   React.useEffect(() => {
     if (!open) return;
-    const onDown = (event: PointerEvent | MouseEvent) => {
+    const onDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (wrapperRef.current?.contains(target) || listRef.current?.contains(target)) return;
       setOpen(false);
@@ -150,7 +154,7 @@ export function SelectMenu({
     }
     if (key === 'Home' || key === 'End') {
       event.preventDefault();
-      const edge = key === 'Home' ? step(-1, 1) : step(options.length, -1);
+      const edge = Math.min(options.length - 1, Math.max(0, key === 'Home' ? step(-1, 1) : step(options.length, -1)));
       if (!open) openList(edge);
       else setActiveIndex(edge);
       return;
@@ -180,7 +184,7 @@ export function SelectMenu({
       <button
         type="button"
         ref={buttonRef}
-        id={id}
+        id={buttonId}
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -210,7 +214,8 @@ export function SelectMenu({
           id={listId}
           role="listbox"
           aria-label={rest['aria-label']}
-          aria-labelledby={rest['aria-labelledby']}
+          // With a <label htmlFor> the button carries the name, so the list borrows it.
+          aria-labelledby={rest['aria-labelledby'] ?? (rest['aria-label'] ? undefined : buttonId)}
           style={box}
           className="custom-scrollbar z-[100] overflow-y-auto rounded-lg border border-white/15 bg-surface-raised p-1 text-left shadow-xl shadow-black/50"
         >

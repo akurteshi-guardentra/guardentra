@@ -1,3 +1,4 @@
+import { submittedTimeOf } from './vendor/submittedTime';
 import { assessmentDueDay, formatDueDay } from './vendor/dueDate';
 
 export type AttentionKind = 'review' | 'overdue';
@@ -24,7 +25,8 @@ type AssessmentRow = {
   dueDate?: unknown;
   dueAt?: unknown;
   decisionOutcome?: unknown;
-  submittedAt?: unknown;
+  completedAt?: unknown;
+  submittedSnapshot?: unknown;
 };
 
 const DAY_MS = 86_400_000;
@@ -65,7 +67,7 @@ export function deriveAttentionItems(rows: AssessmentRow[], today: string): Atte
     if (status === 'Under Review') {
       // After a "remediate" decision the row stays Under Review while the vendor follows up.
       if (row.decisionOutcome === 'remediate') continue;
-      review.push({ id: row.id, kind: 'review', vendorId, vendorName, detail: 'Answers are in. Ready for your review.', href, action: 'Review answers', waitingDays: daysBetween(row.submittedAt, today) });
+      review.push({ id: row.id, kind: 'review', vendorId, vendorName, detail: 'Answers are in. Ready for your review.', href, action: 'Review answers', waitingDays: daysBetween(submittedTimeOf(row), today) });
       continue;
     }
     const due = assessmentDueDay(row);

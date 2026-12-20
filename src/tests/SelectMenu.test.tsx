@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
 import { SelectMenu } from '../components/ui/SelectMenu';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 const OPTIONS = [
   { value: 'all', label: 'Category' },
@@ -75,5 +77,54 @@ describe('SelectMenu', () => {
     rerender(<SelectMenu aria-label="Risk" value="all" onChange={onChange} options={OPTIONS} disabled />);
     fireEvent.click(button);
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('sends its value with a form and names the list from a <label htmlFor>', () => {
+    const submitted: string[] = [];
+    function Form() {
+      const [value, setValue] = React.useState('cloud');
+      return (
+        <form
+          aria-label="vendor"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitted.push(String(new FormData(e.currentTarget).get('category')));
+          }}
+        >
+          <label htmlFor="cat">Category</label>
+          <SelectMenu id="cat" name="category" value={value} onChange={setValue} options={OPTIONS} />
+          <button type="submit">Save</button>
+        </form>
+      );
+    }
+    render(<Form />);
+    const button = screen.getByLabelText('Category');
+    fireEvent.click(button);
+    expect(screen.getByRole('listbox', { name: 'Category' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: 'SaaS' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(submitted).toEqual(['saas']);
+  });
+
+  it('closes only the list on Escape inside a dialog; the next Escape closes the dialog', () => {
+    const onClose = vi.fn();
+    function Dialog() {
+      const ref = React.useRef<HTMLDivElement>(null);
+      useDialogFocus(ref, onClose);
+      return (
+        <div ref={ref} role="dialog" aria-modal="true" aria-label="Add" tabIndex={-1}>
+          <SelectMenu aria-label="Category" value="all" onChange={() => {}} options={OPTIONS} />
+        </div>
+      );
+    }
+    render(<Dialog />);
+    const button = screen.getByRole('combobox', { name: 'Category' });
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

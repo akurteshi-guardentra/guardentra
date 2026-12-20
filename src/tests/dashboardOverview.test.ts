@@ -87,9 +87,9 @@ describe('overview risk matrix and since-last-visit', () => {
   it('counts submissions and decisions after the last visit only', async () => {
     const { deriveSinceLastVisit } = await import('../lib/dashboardOverview');
     const rows = [
-      { id: '1', submittedAt: '2026-12-20T09:00:00.000Z' },
-      { id: '2', submittedAt: '2026-12-18T09:00:00.000Z', decidedAt: '2026-12-20T10:00:00.000Z' },
-      { id: '3', submittedAt: 'soon', decidedAt: 7 },
+      { id: '1', completedAt: '2026-12-20T09:00:00.000Z', submittedSnapshot: { submittedAt: '2026-12-20T09:00:00.000Z' } },
+      { id: '2', completedAt: '2026-12-18T09:00:00.000Z', decidedAt: '2026-12-20T10:00:00.000Z' },
+      { id: '3', completedAt: 'soon', submittedAt: '2026-12-20T11:00:00.000Z', decidedAt: 7 },
     ];
     expect(deriveSinceLastVisit(rows, '2026-12-19T00:00:00.000Z')).toEqual({ submitted: 1, decided: 1 });
     expect(deriveSinceLastVisit(rows, null)).toEqual({ submitted: 0, decided: 0 });

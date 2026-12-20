@@ -74,8 +74,8 @@ describe('work queue waiting time and action', () => {
     const { deriveAttentionItems, formatWaiting } = await import('../lib/dashboardAttention');
     const items = deriveAttentionItems(
       [
-        { id: 'r3', status: 'Under Review', vendorId: 'v1', vendorName: 'Acme', submittedAt: '2026-12-16T22:10:00.000Z' },
-        { id: 'r0', status: 'Under Review', vendorId: 'v2', vendorName: 'Borealis', submittedAt: '2026-12-19T01:00:00.000Z' },
+        { id: 'r3', status: 'Under Review', vendorId: 'v1', vendorName: 'Acme', completedAt: '2026-12-16T22:10:00.000Z', submittedSnapshot: { submittedAt: '2026-12-16T22:10:00.000Z' } },
+        { id: 'r0', status: 'Under Review', vendorId: 'v2', vendorName: 'Borealis', completedAt: '2026-12-19T01:00:00.000Z' },
         { id: 'r?', status: 'Under Review', vendorId: 'v3', vendorName: 'Cobalt' },
         { id: 'late', status: 'Sent', vendorId: 'v4', vendorName: 'Delta', dueDate: '2026-12-18' },
       ],

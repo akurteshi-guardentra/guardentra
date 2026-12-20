@@ -1,3 +1,4 @@
+import { submittedTimeOf } from './vendor/submittedTime';
 import { deriveAttentionItems, type AttentionItem } from './dashboardAttention';
 import { effectiveRiskLevel } from './vendor/risk';
 import type { RiskLevel } from './vendor/types';
@@ -74,7 +75,7 @@ export function deriveSinceLastVisit(assessments: Row[], since: string | null): 
   let submitted = 0;
   let decided = 0;
   for (const row of assessments) {
-    if (after(row.submittedAt)) submitted += 1;
+    if (after(submittedTimeOf(row))) submitted += 1;
     if (after(row.decidedAt)) decided += 1;
   }
   return { submitted, decided };

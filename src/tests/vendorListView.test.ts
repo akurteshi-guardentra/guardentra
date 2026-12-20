@@ -34,6 +34,24 @@ describe('vendor list sorting', () => {
     expect(ids(sortVendorRows(rows, 'assessment', 'asc', derive))).toBe('bcad');
   });
 
+  it('ranks due soon and overdue between in progress and under review', () => {
+    const staged = ['Completed', 'Overdue', 'Not Started', 'Under Review', 'Due Soon', 'In Progress', 'Sent'].map(
+      (status, i) => ({ id: String(i), name: status, risk: 'Low', status }),
+    );
+    const order = sortVendorRows(staged, 'assessment', 'asc', {
+      risk: (r) => r.risk,
+      status: (r) => r.status,
+    }).map((r) => r.status);
+    expect(order).toEqual(['Not Started', 'Sent', 'In Progress', 'Due Soon', 'Overdue', 'Under Review', 'Completed']);
+  });
+
+  it('ignores filter values it does not know in the address', () => {
+    const view = parseVendorListView(new URLSearchParams('risk=bogus&category=Nope&status=Weird&owner=Mia'));
+    expect(view).toMatchObject({ risk: 'all', category: 'all', status: 'all', owner: 'Mia' });
+    const ok = parseVendorListView(new URLSearchParams('risk=High&category=SaaS&status=Overdue'));
+    expect(ok).toMatchObject({ risk: 'High', category: 'SaaS', status: 'Overdue' });
+  });
+
   it('puts rows without a value last in both directions', () => {
     expect(ids(sortVendorRows(rows, 'nextReview', 'asc', derive))).toBe('cabd');
     expect(ids(sortVendorRows(rows, 'nextReview', 'desc', derive))).toBe('acbd');
