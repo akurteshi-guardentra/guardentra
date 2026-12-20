@@ -199,11 +199,13 @@ test('A5 the first-visit guide waits while another dialog is open', async ({ bro
   const guide = page.getByRole('dialog', { name: 'Quick guide' });
   await page.waitForTimeout(4_000);
   await expect(guide).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('guardentra_guide_seen'))).toBeNull();
 
   // Once that dialog closes, the guide opens, and only once.
   await page.evaluate(() => document.getElementById('stand-in-dialog')?.remove());
   await expect(guide).toBeVisible({ timeout: 5_000 });
-  expect(await page.evaluate(() => localStorage.getItem('guardentra_guide_seen'))).toBe('true');
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+  await page.waitForTimeout(2_500);
+  await expect(guide).toHaveCount(0);
   await context.close();
 });

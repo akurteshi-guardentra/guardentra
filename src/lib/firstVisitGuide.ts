@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 export const GUIDE_SEEN_KEY = 'guardentra_guide_seen';
 const FIRST_DELAY_MS = 2000;
@@ -13,18 +13,26 @@ export function isDialogOpen(doc: Document = document): boolean {
  * Opens the quick guide once, shortly after a person's first visit.
  * It never opens on top of another dialog: while one is open it waits and
  * tries again, so a form the person has just opened is not covered.
- * The visit is marked as seen only when the guide actually opens.
+ * If the person opens the guide themselves first, it does not open again.
+ * The visit is marked as seen as soon as the page loads, as before.
  */
-export function useFirstVisitGuide(open: () => void): void {
+export function useFirstVisitGuide(isGuideOpen: boolean, open: () => void): void {
+  const firstVisit = useRef(false);
+  const openedByPerson = useRef(false);
+  if (isGuideOpen) openedByPerson.current = true;
+
   useEffect(() => {
-    if (localStorage.getItem(GUIDE_SEEN_KEY)) return;
+    // The ref keeps "this is the first visit" across a StrictMode re-run of the effect.
+    if (!firstVisit.current && localStorage.getItem(GUIDE_SEEN_KEY)) return;
+    firstVisit.current = true;
+    localStorage.setItem(GUIDE_SEEN_KEY, 'true');
     let timer: ReturnType<typeof setTimeout>;
     const attempt = () => {
+      if (openedByPerson.current) return;
       if (isDialogOpen()) {
         timer = setTimeout(attempt, RETRY_MS);
         return;
       }
-      localStorage.setItem(GUIDE_SEEN_KEY, 'true');
       open();
     };
     timer = setTimeout(attempt, FIRST_DELAY_MS);

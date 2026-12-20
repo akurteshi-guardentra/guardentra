@@ -61,7 +61,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [isCopilotOpen, setIsCopilotOpen] = React.useState(false);
   const { user, profile } = useAuth();
 
-  useFirstVisitGuide(() => setIsUserGuideOpen(true));
+  useFirstVisitGuide(isUserGuideOpen, () => setIsUserGuideOpen(true));
 
   // Escape closes the mobile navigation drawer (WCAG 2.2: dismissible overlay).
   React.useEffect(() => {
