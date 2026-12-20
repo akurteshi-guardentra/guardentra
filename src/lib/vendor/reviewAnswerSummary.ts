@@ -21,26 +21,29 @@ export type CategoryAnswerSummary = {
 
 type AnswerKind = 'yes' | 'partially' | 'no' | 'notApplicable' | 'other' | 'unanswered';
 
+/**
+ * Exact option strings, as the questionnaire stores them and as the exception
+ * rule reads them, so the No and Partially columns agree with the exception list.
+ */
 export function answerKind(value: unknown): AnswerKind {
   if (!isAnswered(value)) return 'unanswered';
   if (typeof value !== 'string') return 'other';
-  const v = value.trim().toLowerCase();
-  if (v === 'yes') return 'yes';
-  if (v === 'no') return 'no';
-  if (v === 'partially' || v === 'partial') return 'partially';
-  if (v === 'not applicable' || v === 'n/a' || v === 'na') return 'notApplicable';
-  return v ? 'other' : 'unanswered';
+  if (!value.trim()) return 'unanswered';
+  if (value === 'Yes') return 'yes';
+  if (value === 'No') return 'no';
+  if (value === 'Partially') return 'partially';
+  if (value === 'Not Applicable') return 'notApplicable';
+  return 'other';
 }
 
-const UNCATEGORISED = 'Other';
+/** Row label for questions with no category; exceptions use the same word. */
+export const UNCATEGORISED = 'General';
 
-function withCategory<Q extends SummaryQuestion>(questions: Q[]): (Q & { category: string })[] {
-  return questions.map((q) => ({ ...q, category: String(q.category || '').trim() || UNCATEGORISED }));
-}
+const categoryOf = (q: SummaryQuestion): string => String(q.category || '').trim() || UNCATEGORISED;
 
-/** Questions in the order the vendor walked them. */
-export function questionnaireOrder<Q extends SummaryQuestion>(questions: Q[]): (Q & { category: string })[] {
-  return orderPortalQuestions(withCategory(questions));
+/** Questions in the order the vendor walked them. The question objects are returned unchanged. */
+export function questionnaireOrder<Q extends SummaryQuestion>(questions: Q[]): Q[] {
+  return orderPortalQuestions(questions.map((q) => ({ q, category: categoryOf(q) }))).map((x) => x.q);
 }
 
 /** Question id to its number in the questionnaire, counted from 1. */
@@ -59,10 +62,11 @@ export function summariseAnswersByCategory(
 ): CategoryAnswerSummary[] {
   const rows = new Map<string, CategoryAnswerSummary>();
   for (const q of questionnaireOrder(questions)) {
-    let row = rows.get(q.category);
+    const category = categoryOf(q);
+    let row = rows.get(category);
     if (!row) {
-      row = { category: q.category, total: 0, yes: 0, partially: 0, no: 0, notApplicable: 0, other: 0, unanswered: 0 };
-      rows.set(q.category, row);
+      row = { category, total: 0, yes: 0, partially: 0, no: 0, notApplicable: 0, other: 0, unanswered: 0 };
+      rows.set(category, row);
     }
     row.total += 1;
     row[answerKind(q.id ? answers?.[q.id] : undefined)] += 1;

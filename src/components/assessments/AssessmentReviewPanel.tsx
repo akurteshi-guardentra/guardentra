@@ -185,10 +185,20 @@ export function AssessmentReviewPanel({
 }: AssessmentReviewPanelProps) {
   const reviewQuestions = (reviewAssessment.questions || []) as { id?: string; question?: string; category?: string }[];
   // Shown in the order and with the numbers the vendor saw, not by category name.
-  const groupedExceptions = inQuestionnaireOrder(groupExceptionsByQuestion(reviewExceptions), reviewQuestions);
-  const orderedQuestions = questionnaireOrder(reviewQuestions);
-  const numberOf = questionNumbers(reviewQuestions);
-  const answerSummary = summariseAnswersByCategory(reviewQuestions, reviewAssessment.answers);
+  const { groupedExceptions, orderedQuestions, numberOf, answerSummary } = React.useMemo(
+    () => ({
+      groupedExceptions: inQuestionnaireOrder(groupExceptionsByQuestion(reviewExceptions), reviewQuestions),
+      orderedQuestions: questionnaireOrder(reviewQuestions),
+      numberOf: questionNumbers(reviewQuestions),
+      answerSummary: summariseAnswersByCategory(reviewQuestions, reviewAssessment.answers),
+    }),
+    // reviewQuestions is derived from reviewAssessment.questions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reviewExceptions, reviewAssessment.questions, reviewAssessment.answers],
+  );
+  // Same test as the answer list below: the "not started" message and the table never show together.
+  const hasAnswersToShow =
+    progressOf(reviewAssessment) > 0 || Object.keys(reviewAssessment.answers || {}).length > 0;
   const vendorHasAnswered =
     reviewAssessment.status === 'Under Review' ||
     reviewAssessment.status === 'Completed' ||
@@ -299,8 +309,14 @@ export function AssessmentReviewPanel({
                   </div>
                 )}
               </div>
-              {!hasEmptyQuestionSnapshot(reviewAssessment) && vendorHasAnswered && answerSummary.length > 0 && (
-                <div className="mb-5 overflow-x-auto rounded-xl border border-white/5" data-testid="answer-summary">
+              {!hasEmptyQuestionSnapshot(reviewAssessment) && hasAnswersToShow && answerSummary.length > 0 && (
+                <div
+                  className="mb-5 overflow-x-auto rounded-xl border border-white/5"
+                  data-testid="answer-summary"
+                  role="region"
+                  aria-label="Answers per category"
+                  tabIndex={0}
+                >
                   <table className="w-full min-w-[30rem] text-left text-xs">
                     <caption className="sr-only">Answers per category</caption>
                     <thead className="text-slate-400">
@@ -436,12 +452,16 @@ export function AssessmentReviewPanel({
                         : 'No exceptions flagged — answers look complete. Switch to All answers for a full walkthrough.'}
                     </p>
                   ) : (
-                    groupedExceptions.map((ex, idx) => (
+                    groupedExceptions.map((ex) => (
                       <div key={ex.id} className="space-y-3">
                         <div className="flex gap-4">
-                          <span className="mt-1 font-mono text-xs text-slate-400" title="Question number in the questionnaire">
-                            <span className="sr-only">Question </span>
-                            {String(numberOf.get(ex.id) ?? idx + 1).padStart(2, '0')}
+                          <span className="mt-1 min-w-[1.25rem] font-mono text-xs text-slate-400" title="Question number in the questionnaire">
+                            {numberOf.has(ex.id) && (
+                              <>
+                                <span className="sr-only">Question </span>
+                                {String(numberOf.get(ex.id)).padStart(2, '0')}
+                              </>
+                            )}
                           </span>
                           <div className="flex-1">
                             <p className="mb-2 text-sm font-medium text-slate-200">{ex.question}</p>
@@ -481,7 +501,8 @@ export function AssessmentReviewPanel({
                   {orderedQuestions.map((q, idx) => (
                     <div key={q.id || idx} className="space-y-3">
                       <div className="flex gap-4">
-                        <span className="mt-1 font-mono text-xs text-slate-400" aria-hidden="true">
+                        <span className="mt-1 font-mono text-xs text-slate-400" title="Question number in the questionnaire">
+                          <span className="sr-only">Question </span>
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <div className="flex-1">

@@ -107,6 +107,9 @@ describe('#124 portal consumes safe projected data', () => {
     page();
     expect(await screen.findByRole('button', { name: 'Download receipt' })).toBeInTheDocument();
     expect(getDoc).not.toHaveBeenCalled();
+    // A vendor has no account: the link under the receipt goes to the public homepage.
+    expect(screen.getByRole('link', { name: 'About Guardentra' })).toHaveAttribute('href', '/');
+    expect(screen.queryByText('Return to Guardentra')).toBeNull();
     expect(onSnapshot).not.toHaveBeenCalled();
     expect(boundary.refresh).not.toHaveBeenCalled();
   });

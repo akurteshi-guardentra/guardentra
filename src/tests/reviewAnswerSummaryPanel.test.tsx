@@ -5,7 +5,7 @@ import type { StoredAssessment } from '../lib/vendor/localAssessmentStore';
 
 function renderPanel(
   assessment: Partial<StoredAssessment>,
-  extra: { decidedByLabel?: string; exceptions?: unknown[]; filter?: 'exceptions' | 'all' } = {},
+  extra: { decidedByLabel?: string; exceptions?: unknown[]; filter?: 'exceptions' | 'all'; note?: string } = {},
 ) {
   const onDecide = vi.fn();
   render(
@@ -28,6 +28,7 @@ function renderPanel(
       reviewFilter={extra.filter || 'exceptions'}
       onReviewFilterChange={() => {}}
       reviewExceptions={(extra.exceptions || []) as never}
+      exceptionsNote={extra.note}
       decisionNotes=""
       onDecisionNotesChange={() => {}}
       decisionOutcome="rejected"
@@ -116,5 +117,42 @@ describe('review dialog: answer summary and questionnaire order', () => {
   it('shows no summary before the vendor has answered anything', () => {
     renderPanel({ questions, answers: {}, status: 'Sent', progressPct: 0 } as never);
     expect(screen.queryByTestId('answer-summary')).toBeNull();
+  });
+
+  it('never shows the table together with "not started", and shows it whenever answers are listed', () => {
+    renderPanel({ questions, answers: {}, status: 'Under Review', progressPct: 0 } as never);
+    expect(screen.getByText('Vendor has not started this assessment yet.')).toBeInTheDocument();
+    expect(screen.queryByTestId('answer-summary')).toBeNull();
+  });
+
+  it('shows the table when answers exist although progress reads 0', () => {
+    renderPanel({ questions, answers, status: 'Sent', progressPct: 0 } as never);
+    expect(screen.getByTestId('answer-summary')).toBeInTheDocument();
+  });
+
+  it('with uploads off the table still counts every question while the list is the filtered one', () => {
+    renderPanel({ questions, answers } as never, {
+      exceptions: [{ id: 'd1', category: 'Data Protection', question: 'Encrypted at rest?', reason: 'negative_answer', answer: 'No', evidenceStatus: 'none' }],
+      note: 'File uploads are off: 2 answered questions have no evidence file and are not listed as exceptions. This review rests on written answers.',
+    });
+    expect(screen.getByTestId('no-file-evidence-note')).toBeInTheDocument();
+    expect(within(screen.getByTestId('answer-summary')).getAllByRole('row')).toHaveLength(5);
+    expect(screen.getByText('1 exception')).toBeInTheDocument();
+  });
+
+  it('keeps the table on a recorded decision', () => {
+    renderPanel({
+      questions, answers, status: 'Completed', decisionOutcome: 'rejected', decidedBy: 'owner@example.com',
+      decidedAt: '2026-10-26T20:49:00.000Z', residualRiskLevel: 'High', decisionNotes: 'Encryption missing',
+    } as never);
+    expect(screen.getByText('Decision recorded')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Answers per category' })).toBeInTheDocument();
+  });
+
+  it('a question without a category is counted under General and gets no badge of its own', () => {
+    renderPanel({ questions: [...questions, { id: 'x1', question: 'Anything else?', required: false }], answers } as never, { filter: 'all' });
+    const headers = within(screen.getByTestId('answer-summary')).getAllByRole('rowheader').map((h) => h.textContent);
+    expect(headers[headers.length - 1]).toBe('General(1)');
+    expect(screen.getAllByText('General')).toHaveLength(1);
   });
 });

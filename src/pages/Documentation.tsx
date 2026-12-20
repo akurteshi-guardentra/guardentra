@@ -100,7 +100,8 @@ export function Documentation() {
           <CardDescription>
             Add a vendor with a contact email, then start a new assessment. The vendor answers through a
             private link and needs no account. When the answers are in, review them on Assessments. An
-            administrator can open the vendor's link from the Assessments list to see what the vendor sees.
+            administrator can open the vendor's link from the Assessments list to see what the vendor sees. That
+            link is the vendor's live questionnaire, so do not change answers there.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
