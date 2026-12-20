@@ -62,6 +62,19 @@ describe('activity wording', () => {
     );
   });
 
+  it('words partner events; staff changes by the partner are not called a team member', () => {
+    const partner = (eventType: string, actorName: string | null) =>
+      activitySentence(item({ eventType, actorName, objectType: 'org_membership', objectName: null }));
+    expect(partner('partner.accepted', 'Ada Admin')).toBe('Ada Admin accepted a partner organization.');
+    expect(partner('partner.removed', 'Ada Admin')).toBe('Ada Admin removed a partner organization and ended its access.');
+    expect(partner('partner.staff_assigned', null)).toBe(
+      'A partner administrator gave a partner team member access to this workspace.',
+    );
+    expect(partner('partner.staff_removed', null)).toBe(
+      "A partner administrator ended a partner team member's access to this workspace.",
+    );
+  });
+
   it('never guesses a name and never hides an unknown event', () => {
     expect(activitySentence(item({ actorName: null, objectName: null }))).toBe('A team member added a vendor.');
     expect(activityActor({ actorType: 'worker', actorName: null })).toBe('Guardentra');

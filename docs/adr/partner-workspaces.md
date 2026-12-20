@@ -42,7 +42,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 |---|---|---|
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
-| P2b | Tenant data routes take the named organization through the decision module; audit events record home and acting organization | not started |
+| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | data routes not started |
 | P3 | Tenant data rules accept an active membership (member-level, `isAdmin()` bound to home first, lookup budget measured against the 10-read limit) | not started |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
@@ -84,8 +84,20 @@ collections then return to closed-by-default. No data migration is involved.
   old memberships back.
 - A partner admin can assign only people whose home organization is the partner,
   at most 50 per client, always as `member`.
-- Who accepted, assigned or removed, and when, is stored on the records. These
-  actions are **not** yet written to the audit trail (slice P2b).
+- Who accepted, assigned or removed, and when, is stored on the records. Since
+  20 Dec 2026 (first part of P2b) each change is also journalled for the audit
+  trail in the same transaction (`partner.accepted`, `partner.removed`,
+  `partner.staff_assigned`, `partner.staff_removed`). The event goes into the
+  **client** organization's trail, whoever acted, and its payload names the
+  actor's home organization and the organization acted in. A repeat that changes
+  nothing and a refusal record nothing. A change whose journal entry cannot be
+  written is not made (the request fails and can be repeated). The payload
+  carries `occurredAt`, because the trail orders events by when they reach it.
+- The client's audit export (any member of the client organization) shows, for
+  these events, the acting admin's user id, the assigned person's user id and
+  the partner's organization id, which is also the partner code. Naming who got
+  access is the purpose; whether the partner code may reach non-admin members of
+  a client is to be accepted or changed before the switch goes on.
 - Still grants **no** tenant data access: no data route and no rule accepts a
   membership. Every `/api/partner` route answers 404 while
   `PARTNER_WORKSPACES_ENABLED` is not `true`, which is the state everywhere.
@@ -98,5 +110,5 @@ collections then return to closed-by-default. No data migration is involved.
   organization's name; lists are capped at 100 active links.
 - Open before the switch goes on anywhere: the partner has no step to confirm or
   decline being named by a client (the client's chosen name then shows in the
-  partner admins' client list); these actions are not in the audit trail until
-  P2b; the request limit is per address and per server process.
+  partner admins' client list); the partner has no trail entry of its own for
+  these actions; the request limit is per address and per server process.
