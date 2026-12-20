@@ -55,18 +55,29 @@ export function decideMemberChange(input: {
   if (input.targetUid === input.actorUid) return 'self';
   const role = text(target.role);
   if (role !== 'admin' && role !== 'member') return 'protected_role';
-  if (input.action.type === 'role') {
-    return input.action.role === role ? 'unchanged' : 'changed';
-  }
-  // The profile that carries the subscription is what billing events are matched to.
-  if (BILLING_KEYS.some((key) => text(target[key]))) return 'billing_owner';
+  if (input.action.type === 'role' && input.action.role === role) return 'unchanged';
+  // The profile that carries the subscription is what billing events are
+  // matched to, and only an administrator can manage billing: it is neither
+  // removed nor made a plain member.
+  const leavesAdmin = input.action.type === 'remove' || input.action.role !== 'admin';
+  if (leavesAdmin && BILLING_KEYS.some((key) => text(target[key]))) return 'billing_owner';
   return 'changed';
 }
 
 export type MemberChangeResult = { outcome: MemberChangeOutcome; organizationId?: string };
 
 export type MemberChangeStore = {
-  apply(input: { actorUid: string; targetUid: string; action: MemberAction; at: string }): Promise<MemberChangeResult>;
+  apply(input: {
+    actorUid: string;
+    targetUid: string;
+    action: MemberAction;
+    at: string;
+    /**
+     * The member's sign-in address as the identity provider knows it. The
+     * address on the profile is written by the member and is not relied on.
+     */
+    targetSignInEmail?: string | null;
+  }): Promise<MemberChangeResult>;
 };
 
 export function liveMemberChangeStore(
@@ -76,7 +87,7 @@ export function liveMemberChangeStore(
   },
 ): MemberChangeStore {
   return {
-    async apply({ actorUid, targetUid, action, at }) {
+    async apply({ actorUid, targetUid, action, at, targetSignInEmail }) {
       const db = getDb();
       const actorRef = db.collection('users').doc(actorUid);
       const targetRef = db.collection('users').doc(targetUid);
@@ -90,7 +101,7 @@ export function liveMemberChangeStore(
         if (outcome !== 'changed' || !actor || !target) return { outcome };
 
         const organizationId = text(actor.organizationId);
-        const memberEmail = text(target.email).toLowerCase() || null;
+        const memberEmail = text(targetSignInEmail).toLowerCase() || null;
         const fromRole = text(target.role);
 
         if (action.type === 'role') {
@@ -112,12 +123,16 @@ export function liveMemberChangeStore(
 
         const orgRef = db.collection('organizations').doc(organizationId);
         const orgSnap = await tx.get(orgRef);
-        // Invitations for this address must not let the person straight back in.
-        const inviteSnap = memberEmail
-          ? await tx.get(
-              db.collection('org_invites').where('organizationId', '==', organizationId).where('email', '==', memberEmail),
-            )
-          : null;
+        // Every invitation of this person in this organization, whatever its
+        // status: found by the sign-in address and by who accepted it.
+        const invites = db.collection('org_invites').where('organizationId', '==', organizationId);
+        const [byEmail, byAcceptor] = await Promise.all([
+          memberEmail ? tx.get(invites.where('email', '==', memberEmail)) : Promise.resolve(null),
+          tx.get(invites.where('acceptedByUid', '==', targetUid)),
+        ]);
+        const inviteDocs = new Map(
+          [...(byEmail?.docs ?? []), ...byAcceptor.docs].map((d) => [d.ref.path, d] as const),
+        );
         const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
           eventId: materialAuditEventId([organizationId, 'member.removed', targetUid, at]),
           tenantId: organizationId,
@@ -132,11 +147,16 @@ export function liveMemberChangeStore(
         // With the profile gone, firestore.rules and every server route refuse
         // this account for the organization's data.
         tx.delete(targetRef);
-        for (const invite of inviteSnap?.docs ?? []) {
-          const status = text(invite.data().status);
-          if (status === 'pending' || status === 'accepted') {
-            tx.update(invite.ref, { status: 'removed', removedAt: at, removedBy: actorUid });
-          }
+        // Closed for good: without its address an invitation matches nobody, so
+        // the rules give the removed person no way to reopen it and rejoin.
+        for (const invite of inviteDocs.values()) {
+          tx.update(invite.ref, {
+            status: 'removed',
+            email: '',
+            removedEmail: text(invite.data().email) || null,
+            removedAt: at,
+            removedBy: actorUid,
+          });
         }
         // A seat that was counted is given back; an unclaimed invite seat never was.
         const seatCount = orgSnap.exists ? orgSnap.data()?.seatCount : undefined;
@@ -148,6 +168,15 @@ export function liveMemberChangeStore(
       });
     },
   };
+}
+
+async function signInEmailOf(uid: string): Promise<string | null> {
+  ensureAdmin();
+  try {
+    return (await getAuth().getUser(uid)).email || null;
+  } catch {
+    return null;
+  }
 }
 
 /** Ends the removed account's sign-ins so it cannot keep refreshing its session. */
@@ -162,7 +191,8 @@ const REFUSALS: Record<Exclude<MemberChangeOutcome, 'changed' | 'unchanged'>, { 
   self: { status: 409, error: 'You cannot change your own access. Ask another administrator.' },
   billing_owner: {
     status: 409,
-    error: 'This member holds the subscription for the workspace and cannot be removed. Contact support to move it first.',
+    error:
+      'This member holds the subscription for the workspace and stays an administrator. Contact support to move the subscription first.',
   },
   protected_role: { status: 409, error: "This member's access cannot be changed here." },
 };
@@ -181,6 +211,7 @@ async function handle(
   now: () => Date,
   endSessions: (uid: string) => Promise<void>,
   parseAction: (body: unknown) => MemberAction,
+  signInEmail: (uid: string) => Promise<string | null>,
 ): Promise<void> {
   try {
     const decoded = await requireVerifiedToken(req, deps);
@@ -190,7 +221,13 @@ async function handle(
     }
     const targetUid = parseTargetUid(req.body);
     const action = parseAction(req.body);
-    const result = await store.apply({ actorUid: decoded.uid, targetUid, action, at: now().toISOString() });
+    const result = await store.apply({
+      actorUid: decoded.uid,
+      targetUid,
+      action,
+      at: now().toISOString(),
+      targetSignInEmail: await signInEmail(targetUid),
+    });
     res.setHeader('Cache-Control', 'no-store');
     if (result.outcome === 'changed') {
       if (action.type === 'remove') {
@@ -225,12 +262,22 @@ export function handleOrgMemberRole(
   deps: Pick<EvidenceDeps, 'verifyIdToken'>,
   store: MemberChangeStore = liveMemberChangeStore(),
   now: () => Date = () => new Date(),
+  signInEmail: (uid: string) => Promise<string | null> = signInEmailOf,
 ): Promise<void> {
-  return handle(req, res, deps, store, now, async () => undefined, (body) => {
-    const role = (body as { role?: unknown } | null)?.role;
-    if (role !== 'admin' && role !== 'member') throw new HttpError(400, 'The role must be admin or member.');
-    return { type: 'role', role };
-  });
+  return handle(
+    req,
+    res,
+    deps,
+    store,
+    now,
+    async () => undefined,
+    (body) => {
+      const role = (body as { role?: unknown } | null)?.role;
+      if (role !== 'admin' && role !== 'member') throw new HttpError(400, 'The role must be admin or member.');
+      return { type: 'role', role };
+    },
+    signInEmail,
+  );
 }
 
 /** POST /api/org/member-remove { uid }: an administrator removes a member from the organization. */
@@ -241,6 +288,7 @@ export function handleOrgMemberRemove(
   store: MemberChangeStore = liveMemberChangeStore(),
   now: () => Date = () => new Date(),
   endSessions: (uid: string) => Promise<void> = endMemberSessions,
+  signInEmail: (uid: string) => Promise<string | null> = signInEmailOf,
 ): Promise<void> {
-  return handle(req, res, deps, store, now, endSessions, () => ({ type: 'remove' }));
+  return handle(req, res, deps, store, now, endSessions, () => ({ type: 'remove' }), signInEmail);
 }

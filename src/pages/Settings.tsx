@@ -185,7 +185,9 @@ function TeamMembersCard() {
                       </div>
                     )
                   ) : (
-                    <span className="text-xs text-slate-400">{m.role === 'admin' ? 'Admin' : 'Member'}</span>
+                    <span className="text-xs text-slate-400">
+                      {m.role === 'admin' ? 'Admin' : m.role === 'member' ? 'Member' : m.role}
+                    </span>
                   )}
                 </div>
               );

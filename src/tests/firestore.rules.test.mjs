@@ -2659,6 +2659,31 @@ async function main() {
       assertFails(updateDoc(doc(memberDb, 'assessments', LV), { questions: [] })));
   }
 
+  {
+    // A removed member's invitations are closed without an address (server/lib/orgMembers.ts),
+    // so the person cannot reopen one and rejoin.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'org_invites/removed-member-inv'), {
+        organizationId: ORG, email: '', removedEmail: 'gone@example.com', role: 'admin', status: 'removed', acceptedByUid: 'gone-1',
+      });
+    });
+    const goneDb = testEnv.authenticatedContext('gone-1', { email: 'gone@example.com', email_verified: true }).firestore();
+    await check('removed member CANNOT read their closed invitation', () =>
+      assertFails(getDoc(doc(goneDb, 'org_invites/removed-member-inv'))));
+    await check('removed member CANNOT reopen their closed invitation', () =>
+      assertFails(updateDoc(doc(goneDb, 'org_invites/removed-member-inv'), { status: 'pending' })));
+    await check('removed member CANNOT rejoin with their closed invitation', () =>
+      assertFails(setDoc(doc(goneDb, 'users/gone-1'), {
+        organizationId: ORG, role: 'admin', inviteId: 'removed-member-inv', seatCountApplied: false,
+      })));
+    await check('removed member CANNOT rejoin by reopening and joining in one batch', () => {
+      const batch = writeBatch(goneDb);
+      batch.update(doc(goneDb, 'org_invites/removed-member-inv'), { status: 'pending' });
+      batch.set(doc(goneDb, 'users/gone-1'), { organizationId: ORG, role: 'admin', inviteId: 'removed-member-inv', seatCountApplied: false });
+      return assertFails(batch.commit());
+    });
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

@@ -52,7 +52,8 @@ describe('who may remove a member or change a role', () => {
   it('the profile that holds the subscription is not removed, and unknown roles are left alone', () => {
     expect(decide({ target: { ...admin, stripeCustomerId: 'cus_1' } })).toBe('billing_owner');
     expect(decide({ target: { ...member, stripeSubscriptionId: 'sub_1' } })).toBe('billing_owner');
-    expect(decide({ target: { ...admin, stripeCustomerId: 'cus_1' }, action: { type: 'role', role: 'member' } })).toBe('changed');
+    expect(decide({ target: { ...admin, stripeCustomerId: 'cus_1' }, action: { type: 'role', role: 'member' } })).toBe('billing_owner');
+    expect(decide({ target: { ...member, stripeCustomerId: 'cus_1' }, action: { type: 'role', role: 'admin' } })).toBe('changed');
     expect(decide({ target: { organizationId: 'org-a', role: 'owner' } })).toBe('protected_role');
     expect(decide({ target: { organizationId: 'org-a' } })).toBe('protected_role');
   });
@@ -82,8 +83,8 @@ function call(
   const endSessions = opts.endSessions ?? vi.fn(async () => undefined);
   const done =
     handler === handleOrgMemberRemove
-      ? handleOrgMemberRemove(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'), endSessions)
-      : handleOrgMemberRole(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'));
+      ? handleOrgMemberRemove(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'), endSessions, async () => 'signin@example.test')
+      : handleOrgMemberRole(req, res as unknown as Response, deps as never, store, () => new Date('2026-12-20T12:00:00Z'), async () => 'signin@example.test');
   return done.then(() => ({ res, apply, endSessions }));
 }
 
@@ -119,6 +120,7 @@ describe('POST /api/org/member-role and /member-remove', () => {
       targetUid: 'm1',
       action: { type: 'role', role: 'admin' },
       at: '2026-12-20T12:00:00.000Z',
+      targetSignInEmail: 'signin@example.test',
     });
     expect(r.res.body).toEqual({ changed: true });
   });

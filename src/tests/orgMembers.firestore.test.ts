@@ -30,8 +30,8 @@ describe.skipIf(!host)('removing a member and changing a role, real Firestore tr
     };
     return { org, person };
   }
-  const apply = (actorUid: string, targetUid: string, action: MemberAction) =>
-    liveMemberChangeStore(() => db).apply({ actorUid, targetUid, action, at: new Date().toISOString() });
+  const apply = (actorUid: string, targetUid: string, action: MemberAction, targetSignInEmail = `${targetUid}@example.test`) =>
+    liveMemberChangeStore(() => db).apply({ actorUid, targetUid, action, at: new Date().toISOString(), targetSignInEmail });
   const profile = async (uid: string) => (await db.doc(`users/${uid}`).get()).data();
   const seats = async (org: string) => (await db.doc(`organizations/${org}`).get()).data()?.seatCount;
   const audits = async (org: string, eventType: string) =>
@@ -59,21 +59,24 @@ describe.skipIf(!host)('removing a member and changing a role, real Firestore tr
     const a = await person('admin');
     const m = await person('member', { inviteId: 'x', seatCountApplied: true });
     const email = `${m}@example.test`;
-    await db.doc(`org_invites/acc-${m}`).set({ organizationId: org, email, status: 'accepted' });
+    await db.doc(`org_invites/acc-${m}`).set({ organizationId: org, email, status: 'accepted', acceptedByUid: m });
     await db.doc(`org_invites/pen-${m}`).set({ organizationId: org, email, status: 'pending' });
     await db.doc(`org_invites/rev-${m}`).set({ organizationId: org, email, status: 'revoked' });
+    await db.doc(`org_invites/uid-${m}`).set({ organizationId: org, email: 'old.address@example.test', status: 'accepted', acceptedByUid: m });
     await db.doc(`org_invites/other-${m}`).set({ organizationId: 'another-org', email, status: 'pending' });
     await db.doc(`org_invites/else-${m}`).set({ organizationId: org, email: 'someone.else@example.test', status: 'pending' });
 
     expect((await apply(a, m, { type: 'remove' })).outcome).toBe('changed');
     expect(await profile(m)).toBeUndefined();
     expect(await seats(org)).toBe(2);
-    const status = async (id: string) => (await db.doc(`org_invites/${id}`).get()).data()?.status;
-    expect(await status(`acc-${m}`)).toBe('removed');
-    expect(await status(`pen-${m}`)).toBe('removed');
-    expect(await status(`rev-${m}`)).toBe('revoked');
-    expect(await status(`other-${m}`)).toBe('pending');
-    expect(await status(`else-${m}`)).toBe('pending');
+    const invite = async (id: string) => (await db.doc(`org_invites/${id}`).get()).data()!;
+    // Every invitation of this person is closed and no longer carries an address.
+    for (const id of [`acc-${m}`, `pen-${m}`, `rev-${m}`, `uid-${m}`]) {
+      expect(await invite(id), id).toMatchObject({ status: 'removed', email: '', removedBy: a });
+    }
+    expect((await invite(`acc-${m}`)).removedEmail).toBe(email);
+    expect(await invite(`other-${m}`)).toMatchObject({ status: 'pending', email });
+    expect(await invite(`else-${m}`)).toMatchObject({ status: 'pending', email: 'someone.else@example.test' });
     const journal = await audits(org, 'member.removed');
     expect(journal).toHaveLength(1);
     expect(journal[0].envelope.payload).toMatchObject({ memberUid: m, memberEmail: email, role: 'member' });
@@ -119,7 +122,7 @@ describe.skipIf(!host)('removing a member and changing a role, real Firestore tr
   });
 
   it('two administrators acting on each other at the same moment cannot leave the organization without one', async () => {
-    for (let round = 0; round < 1; round++) {
+    for (let round = 0; round < 2; round++) {
       const { person } = await workspace();
       const a = await person('admin');
       const b = await person('admin');
@@ -136,4 +139,17 @@ describe.skipIf(!host)('removing a member and changing a role, real Firestore tr
       expect([await profile(c), await profile(d)].filter(Boolean)).toHaveLength(1);
     }
   }, 120_000);
+
+  it('goes by the sign-in address, not by the address the member wrote on their own profile', async () => {
+    const { org, person } = await workspace();
+    const a = await person('admin');
+    const m = await person('member', { email: 'ceo@example.test' });
+    await db.doc(`org_invites/ceo-${m}`).set({ organizationId: org, email: 'ceo@example.test', status: 'pending' });
+    await db.doc(`org_invites/real-${m}`).set({ organizationId: org, email: 'real@example.test', status: 'accepted' });
+    expect((await apply(a, m, { type: 'remove' }, 'Real@Example.test')).outcome).toBe('changed');
+    expect((await db.doc(`org_invites/ceo-${m}`).get()).data()).toMatchObject({ status: 'pending', email: 'ceo@example.test' });
+    expect((await db.doc(`org_invites/real-${m}`).get()).data()).toMatchObject({ status: 'removed', email: '' });
+    const journal = await audits(org, 'member.removed');
+    expect(journal[0].envelope.payload.memberEmail).toBe('real@example.test');
+  });
 });
