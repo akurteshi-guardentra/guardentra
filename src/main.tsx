@@ -4,9 +4,6 @@ import App from './App';
 // @ts-ignore
 import './index.css';
 // i18n loads with the authenticated shell (Layout) — not on public Landing.
-import { installErrorReporter } from './lib/errorReporter';
-
-installErrorReporter();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
