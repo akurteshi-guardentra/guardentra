@@ -14,10 +14,14 @@ const BARE_SCHEME_RE = /(?<![a-z0-9])(?:mailto|javascript|data|tel|sms|vbscript|
 const WWW_RE = /(?<![\p{L}\p{N}])www\.\S*/giu;
 // "name.tld" and "a.b.tld/path" (and, below, "1.2.3.4"): mail programs turn these into
 // links. An underscore counts as a boundary, as it does for those programs.
-const DOMAIN_RE = /(?<![\p{L}\p{N}-])[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,24}(?![\p{L}\p{N}])(?:[/?#]\S*)?/giu;
+const DOMAIN_RE = /(?<![\p{L}\p{M}\p{N}-])[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)*\.[\p{L}\p{M}]{2,24}(?![\p{L}\p{M}\p{N}])(?:[/?#]\S*)?/giu;
 const IP_RE = /(?<![\p{N}.])\d{1,3}(?:\.\d{1,3}){3}(?![\p{N}])(?:[:/?#]\S*)?/gu;
-// Control and bidirectional-override characters, zero-width characters.
-const INVISIBLE_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// Line breaks and other control characters become a space.
+const CONTROL_RE = /\p{Cc}/gu;
+// Characters that are not shown (zero-width, direction marks, variation
+// selectors, tag characters, fillers) are removed, so that what is left is
+// what the reader and the link detector both see.
+const INVISIBLE_RE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u115f\u1160\u3164\uffa0]/gu;
 
 /**
  * A single-line label that is safe to place in an email: no links, no
@@ -29,7 +33,8 @@ export function safeMailLabel(value: unknown, fallback: string, max = 120): stri
   const cleaned = value
     .slice(0, 2000)
     .normalize('NFKC')
-    .replace(INVISIBLE_RE, ' ')
+    .replace(CONTROL_RE, ' ')
+    .replace(INVISIBLE_RE, '')
     .replace(DOT_LIKE_RE, '.')
     .replace(SCHEME_RE, ' ')
     .replace(BARE_SCHEME_RE, ' ')

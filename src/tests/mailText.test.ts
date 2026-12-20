@@ -47,6 +47,17 @@ describe('names placed in outgoing email', () => {
     }
   });
 
+  it('hidden characters cannot keep a domain together', () => {
+    for (const hidden of ['\u034f', '\ufe0f', '\u180b', '\u{E0100}', '\u{E0041}', '\u061c', '\u200d', '\u2060', '\u3164', '\u00ad']) {
+      for (const hostile of [`evil${hidden}.com`, `evil.${hidden}com`, `evil.c${hidden}om`, `e${hidden}vil.com/pay`]) {
+        const label = safeMailLabel(hostile, 'fallback');
+        expect(label, JSON.stringify(hostile)).toBe(hostile.includes('/pay') ? 'evil com pay' : 'evil com');
+      }
+    }
+    // A combining mark is visible, so it stays, but the domain is still split.
+    expect(safeMailLabel('evi\u0301l.com', 'x')).not.toContain('.');
+  });
+
   it('leaves ordinary company names readable', () => {
     for (const name of ['J.P. Morgan', 'Acme GmbH & Co. KG', 'AT&T', "O'Brien & Sons", 'ISO/IEC 27001:2022', 'Dr. Oetker', 'Version 2.5 Ltd.']) {
       expect(safeMailLabel(name, 'x'), name).toBe(name);

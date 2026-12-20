@@ -51,6 +51,16 @@ function productionLike(): boolean {
 router.post('/mail', async (req, res) => {
   // Set once an email has been counted against the daily allowance and not yet queued.
   let reserved: { organizationId: string; at: Date } | null = null;
+  // Returns the count when the request ended without queuing a new email
+  // (refused, or another request queued the same email first).
+  const giveBack = async (): Promise<void> => {
+    const held = reserved;
+    reserved = null;
+    if (!held) return;
+    await releaseDailyMail(getAdminDb(), held.organizationId, held.at).catch(() => {
+      console.warn('[notify] allowance not returned');
+    });
+  };
   try {
     const decoded = (
       req as Request & { user?: { uid?: string; portalAssessmentId?: unknown; email_verified?: unknown } }
@@ -250,6 +260,7 @@ router.post('/mail', async (req, res) => {
         return { deduplicated };
       });
 
+      if (result.deduplicated) await giveBack();
       return res.json({
         queued: true,
         id: ref.id,
@@ -264,6 +275,7 @@ router.post('/mail', async (req, res) => {
         resolved,
         queueDoc,
       });
+      if (result.deduplicated) await giveBack();
       return res.json({
         queued: true,
         id: ref.id,
@@ -276,16 +288,13 @@ router.post('/mail', async (req, res) => {
       return res.json({ queued: true, id: ref.id, deduplicated: false });
     } catch (err) {
       if (isAlreadyExistsError(err)) {
+        await giveBack();
         return res.json({ queued: true, id: ref.id, deduplicated: true });
       }
       throw err;
     }
   } catch (err) {
-    if (reserved) {
-      await releaseDailyMail(getAdminDb(), reserved.organizationId, reserved.at).catch(() => {
-        console.warn('[notify] allowance not returned');
-      });
-    }
+    await giveBack();
     if (err instanceof NotificationIntentError) {
       console.warn('[notify] intent refused', err.code);
       return res.status(err.status).json({ error: err.message, code: err.code, ...(err.details || {}) });

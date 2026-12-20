@@ -98,6 +98,24 @@ describe.skipIf(!host)('POST /api/notify/mail against real Firestore (local emul
     expect(await used(org)).toBe(1);
   });
 
+  it('the same invitation sent several times at once is counted once', async () => {
+    const { org, uid } = await workspace();
+    const id = await invite(org, 'teammate@example.test');
+    user = { uid, email_verified: true };
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        fetch(`${base}/api/notify/mail`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ intentType: 'team_invite', objectId: id }),
+        }).then(async (r) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> })),
+      ),
+    );
+    // With an allowance of 2, a request may be told to wait, but exactly one email is queued and counted.
+    expect(results.filter((r) => r.status === 200 && r.body.deduplicated === false)).toHaveLength(1);
+    expect(await used(org)).toBe(1);
+  });
+
   it('stops at the daily allowance, for that workspace only', async () => {
     const a = await workspace();
     const b = await workspace();
