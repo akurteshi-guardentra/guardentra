@@ -281,6 +281,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   let phase = '16a';
   let observedSha = null;
   let expectedSha = null;
+  let holdMinutes = 0;
   let vendorContext;
   let reloginContext;
   let aborted = false;
