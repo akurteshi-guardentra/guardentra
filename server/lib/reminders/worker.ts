@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
@@ -244,6 +245,16 @@ export async function resolveVendorMailTarget(
   return recipient ? { recipient, vendor: vendorData } : null;
 }
 
+export type VendorMailHoldReason =
+  | 'link_record_missing'
+  | 'link_other_organization'
+  | 'link_no_key'
+  | 'contact_changed';
+
+export type VendorPortalLink =
+  | { ok: true; url: string; version: number }
+  | { ok: false; reason: VendorMailHoldReason };
+
 /**
  * The questionnaire link an automatic email may carry to `recipient`, or null
  * when no link may be sent. Read at send time, never cached: an administrator
@@ -258,16 +269,6 @@ export async function resolveVendorMailTarget(
  * - No record otherwise: the assessment predates private links and keeps the
  *   link that is already in the vendor's inbox.
  */
-export type VendorMailHoldReason =
-  | 'link_record_missing'
-  | 'link_other_organization'
-  | 'link_no_key'
-  | 'contact_changed';
-
-export type VendorPortalLink =
-  | { ok: true; url: string; version: number }
-  | { ok: false; reason: VendorMailHoldReason };
-
 export async function resolveVendorPortalUrl(
   db: Db,
   input: {
@@ -327,7 +328,11 @@ type AssessmentSnap = {
 
 async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl: string): Promise<boolean> {
   const data = (docSnap.data() || {}) as AssessmentData;
-  if (!awaitingVendor(data) || data.reminderScheduleId === 'none') return false;
+  if (!awaitingVendor(data) || data.reminderScheduleId === 'none') {
+    // Nothing is due to this vendor any more, so a noted hold would be stale.
+    if (data.vendorMailHeld) await docSnap.ref.update({ vendorMailHeld: FieldValue.delete() });
+    return false;
+  }
   if (typeof data.dueAt !== 'string') return false;
   const dueMs = Date.parse(data.dueAt);
   if (!Number.isFinite(dueMs)) return false;
@@ -402,7 +407,9 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   await docSnap.ref.update({
     lastReminderKind: planned.kind,
     lastReminderAt: new Date(nowMs).toISOString(),
-    ...(data.vendorMailHeld ? { vendorMailHeld: null } : {}),
+    // Always cleared, not only when this pass read a hold: the other worker
+    // may have noted one since the document was read.
+    vendorMailHeld: FieldValue.delete(),
   });
   return created;
 }

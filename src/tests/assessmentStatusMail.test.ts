@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FieldValue } from 'firebase-admin/firestore';
 
 const h = vi.hoisted(() => ({
   completedGet: vi.fn(),
@@ -326,7 +327,7 @@ describe('review outcome to the vendor', () => {
         'Update your answers here: https://app.example.test/portal/asm_1\n\n' +
         'Your earlier answers are still there. For what exactly is needed, please contact Northwind Health directly.',
     );
-    expect(h.markerUpdate).toHaveBeenCalledWith({ decisionNoticeFor: DECIDED_AT });
+    expect(h.markerUpdate).toHaveBeenCalledWith({ decisionNoticeFor: DECIDED_AT, vendorMailHeld: FieldValue.delete() });
   });
 
   it.each(['approved', 'conditional', 'rejected'])(
@@ -401,6 +402,7 @@ describe('review outcome to the vendor', () => {
     expect(h.markerUpdate).toHaveBeenCalledTimes(1);
     expect(h.markerUpdate).toHaveBeenCalledWith({ vendorMailHeld: reason });
     expect(warn).toHaveBeenCalledWith(`[status-mail] assessment asm_1: vendor email held (${reason})`);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('@');
 
     h.markerUpdate.mockClear();
     warn.mockClear();
@@ -411,6 +413,18 @@ describe('review outcome to the vendor', () => {
     expect(h.markerUpdate).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('clears a noted hold when the remediation request goes out after a re-address', async () => {
+    h.decidedGet.mockResolvedValue({
+      docs: [decided('remediate', { portalLinkProtected: true, vendorMailHeld: 'contact_changed' })],
+    });
+    h.linkGet.mockResolvedValue({
+      exists: true,
+      data: () => ({ organizationId: 'org_1', key: 'newKey', recipientEmail: 'dana@acme.example', version: 2 }),
+    });
+    await expect(processAssessmentStatusMail(NOW, lookup)).resolves.toBe(1);
+    expect(h.markerUpdate).toHaveBeenCalledWith({ decisionNoticeFor: DECIDED_AT, vendorMailHeld: FieldValue.delete() });
   });
 
   it('does not read the link record for an email that carries no link', async () => {

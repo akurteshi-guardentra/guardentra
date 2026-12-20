@@ -13,6 +13,7 @@
  * handlers are not touched; this worker reads what they stored.
  */
 import { getAuth } from 'firebase-admin/auth';
+import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
@@ -274,7 +275,7 @@ async function announceDecision(db: Db, docSnap: AssessmentSnap, baseUrl: string
   });
   await docSnap.ref.update({
     decisionNoticeFor: decidedAt,
-    ...(data.vendorMailHeld ? { vendorMailHeld: null } : {}),
+    vendorMailHeld: FieldValue.delete(),
   });
   return created ? 1 : 0;
 }

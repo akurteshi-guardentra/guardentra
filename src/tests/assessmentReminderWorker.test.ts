@@ -27,6 +27,7 @@ import {
   processAssessmentReminders,
 } from '../../server/lib/reminders/worker';
 import { buildPortalUrl } from '../../server/lib/portalLink';
+import { FieldValue } from 'firebase-admin/firestore';
 import { createMailWorker, type MailRecord } from '../../server/lib/mailWorker/worker';
 import { validateMailInput } from '../../server/lib/mailQueue';
 
@@ -155,6 +156,7 @@ describe('#152 assessment reminder idempotency', () => {
     expect(h.markerSet).toHaveBeenCalledWith({
       lastReminderKind: 'on_due',
       lastReminderAt: new Date(NOW).toISOString(),
+      vendorMailHeld: FieldValue.delete(),
     });
     expect(h.mailCreate.mock.invocationCallOrder[0]).toBeLessThan(
       h.markerSet.mock.invocationCallOrder[0],
@@ -570,8 +572,19 @@ describe('#360 private vendor link in reminders', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
     expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_after_3_v2');
     expect(h.markerSet).toHaveBeenCalledWith(
-      expect.objectContaining({ lastReminderKind: 'after_3', vendorMailHeld: null }),
+      expect.objectContaining({ lastReminderKind: 'after_3', vendorMailHeld: FieldValue.delete() }),
     );
+  });
+
+  it.each([
+    ['the vendor has submitted', { status: 'Under Review', portalOpen: false }],
+    ['reminders were switched off', { reminderScheduleId: 'none' }],
+  ])('clears a stale hold once nothing is due to the vendor because %s', async (_label, overrides) => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { vendorMailHeld: 'contact_changed', ...overrides })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+    expect(h.markerSet).toHaveBeenCalledWith({ vendorMailHeld: FieldValue.delete() });
   });
 
   it('keeps the plain queue id while the link was never re-addressed', () => {
