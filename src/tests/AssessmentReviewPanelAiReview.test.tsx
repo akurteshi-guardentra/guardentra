@@ -8,7 +8,7 @@ const storedReview = {
   createdAt: '2026-12-20T10:00:00.000Z',
   createdByName: 'Ada Admin',
   model: 'gemini-test',
-  promptVersion: 'evidence-review-v1',
+  promptVersion: 'evidence-review-v2',
   stale: false,
   locked: false,
   coverage: { sourcesReviewed: 1, sourcesOmitted: 0, truncatedFields: 0 },
