@@ -1,0 +1,331 @@
+/**
+ * Partner (MSP) workspaces, slice P2a: the only writers of `partner_links` and
+ * `org_memberships` (firestore.rules denies every client write).
+ *
+ * Design: docs/adr/partner-workspaces.md.
+ *
+ * - The CLIENT stays in control: a link exists only because a client admin
+ *   accepted that partner, and a client admin can remove it at any time. Removal
+ *   ends the link and every membership through it in one transaction.
+ * - Per person, per client: a partner admin assigns named staff of the partner's
+ *   own organization to a client that accepted the partner. Role is always
+ *   `member`.
+ * - These operations manage the records only. No route that reads or writes
+ *   tenant data accepts a membership yet (that is the next slice), so nothing
+ *   here opens client data.
+ *
+ * Every function takes the caller's uid from a verified ID token and reads the
+ * caller's organization and role from `users/{uid}` on the server. Nothing about
+ * the caller is taken from the request body.
+ */
+import { inviteSeatUnclaimed } from '../inviteSeat.ts';
+import {
+  isSafeWorkspaceId,
+  orgMembershipDocId,
+  partnerLinkDocId,
+  resolveWorkspaceAccess,
+  type OrgMembershipRecord,
+  type PartnerLinkRecord,
+} from './workspaceAccess.ts';
+
+type Data = Record<string, unknown>;
+
+/** A partner may assign at most this many of its staff to one client. */
+export const MAX_PARTNER_STAFF_PER_CLIENT = 50;
+/** Lists are capped; an organization with more links than this sees the first ones only. */
+export const PARTNER_LIST_LIMIT = 100;
+
+export interface PartnerTx {
+  getLink(id: string): Promise<Data | null>;
+  getMembership(id: string): Promise<Data | null>;
+  listMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
+  setLink(id: string, data: Data): void;
+  setMembership(id: string, data: Data): void;
+}
+
+export interface PartnerStore {
+  getUser(uid: string): Promise<Data | null>;
+  getOrganization(orgId: string): Promise<Data | null>;
+  getLink(id: string): Promise<Data | null>;
+  getMembership(id: string): Promise<Data | null>;
+  listLinksByClient(clientOrgId: string, limit: number): Promise<Data[]>;
+  listLinksByPartner(partnerOrgId: string, limit: number): Promise<Data[]>;
+  listMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
+  listMembershipsByUid(uid: string, limit: number): Promise<Data[]>;
+  transaction<T>(run: (tx: PartnerTx) => Promise<T>): Promise<T>;
+}
+
+export interface PartnerResult {
+  status: number;
+  body: Data;
+}
+
+const fail = (status: number, error: string, code: string): PartnerResult => ({ status, body: { error, code } });
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const orgName = (org: Data | null): string => text(org?.name).slice(0, 200) || 'Unnamed organization';
+
+interface Caller {
+  uid: string;
+  organizationId: string;
+  isAdmin: boolean;
+}
+
+/** The caller's home organization and role, from the server's own read. */
+async function loadCaller(
+  store: PartnerStore,
+  principal: { uid?: unknown; portalAssessmentId?: unknown },
+): Promise<Caller | PartnerResult> {
+  const uid = text(principal.uid);
+  if (!uid) return fail(401, 'Authentication required.', 'auth_required');
+  // A vendor portal session is never an organization member.
+  if (principal.portalAssessmentId) return fail(403, 'Organization session required.', 'org_session_required');
+  const user = await store.getUser(uid);
+  const organizationId = text(user?.organizationId).trim();
+  const role = text(user?.role) || 'member';
+  if (!user || !organizationId || !['admin', 'owner', 'member'].includes(role)) {
+    return fail(403, 'Organization membership required.', 'membership_required');
+  }
+  if (inviteSeatUnclaimed(user)) return fail(403, 'Invite seat is not claimed.', 'seat_unclaimed');
+  if (!isSafeWorkspaceId(uid) || !isSafeWorkspaceId(organizationId)) {
+    return fail(403, 'This account cannot use partner workspaces.', 'unsupported_id');
+  }
+  return { uid, organizationId, isAdmin: role === 'admin' || role === 'owner' };
+}
+
+const isResult = (value: Caller | PartnerResult): value is PartnerResult => 'status' in value;
+const ADMIN_ONLY = () => fail(403, 'Only an organization admin can do this.', 'admin_required');
+const DISABLED = () => fail(404, 'Not found.', 'partner_workspaces_disabled');
+
+export interface PartnerDeps {
+  store: PartnerStore;
+  enabled: boolean;
+  now?: () => Date;
+}
+
+type Principal = { uid?: unknown; portalAssessmentId?: unknown };
+
+/** A client admin accepts a partner organization. Idempotent. */
+export async function acceptPartner(principal: Principal, body: { partnerOrgId?: unknown }, deps: PartnerDeps): Promise<PartnerResult> {
+  if (!deps.enabled) return DISABLED();
+  const caller = await loadCaller(deps.store, principal);
+  if (isResult(caller)) return caller;
+  if (!caller.isAdmin) return ADMIN_ONLY();
+  const partnerOrgId = text(body.partnerOrgId).trim();
+  if (!isSafeWorkspaceId(partnerOrgId)) return fail(400, 'A valid partner code is required.', 'invalid_partner');
+  if (partnerOrgId === caller.organizationId) {
+    return fail(400, 'An organization cannot be its own partner.', 'self_partner');
+  }
+  const partner = await deps.store.getOrganization(partnerOrgId);
+  // Same answer for "no such organization" as for a malformed code.
+  if (!partner) return fail(400, 'A valid partner code is required.', 'invalid_partner');
+  const at = (deps.now || (() => new Date()))().toISOString();
+  const id = partnerLinkDocId(partnerOrgId, caller.organizationId);
+  await deps.store.transaction(async (tx) => {
+    const existing = await tx.getLink(id);
+    if (existing && existing.status === 'active' &&
+      existing.partnerOrgId === partnerOrgId && existing.clientOrgId === caller.organizationId) {
+      return;
+    }
+    tx.setLink(id, {
+      partnerOrgId,
+      clientOrgId: caller.organizationId,
+      status: 'active',
+      acceptedBy: caller.uid,
+      acceptedAt: at,
+      updatedAt: at,
+    });
+  });
+  return { status: 200, body: { ok: true, partnerOrgId, partnerName: orgName(partner), status: 'active' } };
+}
+
+/**
+ * A client admin removes a partner. The link and every membership through it end
+ * in one transaction; the access check also reads the link on every call, so a
+ * membership written by a racing request cannot outlive the removal.
+ */
+export async function removePartner(principal: Principal, body: { partnerOrgId?: unknown }, deps: PartnerDeps): Promise<PartnerResult> {
+  if (!deps.enabled) return DISABLED();
+  const caller = await loadCaller(deps.store, principal);
+  if (isResult(caller)) return caller;
+  if (!caller.isAdmin) return ADMIN_ONLY();
+  const partnerOrgId = text(body.partnerOrgId).trim();
+  if (!isSafeWorkspaceId(partnerOrgId) || partnerOrgId === caller.organizationId) {
+    return fail(400, 'A valid partner code is required.', 'invalid_partner');
+  }
+  const at = (deps.now || (() => new Date()))().toISOString();
+  const id = partnerLinkDocId(partnerOrgId, caller.organizationId);
+  const outcome = await deps.store.transaction(async (tx) => {
+    const link = await tx.getLink(id);
+    if (!link || link.partnerOrgId !== partnerOrgId || link.clientOrgId !== caller.organizationId) return null;
+    const memberships = await tx.listMembershipsByPair(partnerOrgId, caller.organizationId, MAX_PARTNER_STAFF_PER_CLIENT * 4);
+    tx.setLink(id, { ...link, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
+    let ended = 0;
+    for (const m of memberships) {
+      if (m.data.status === 'removed') continue;
+      tx.setMembership(m.id, { ...m.data, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
+      ended += 1;
+    }
+    return ended;
+  });
+  if (outcome === null) return fail(404, 'This partner is not connected.', 'no_partner_link');
+  return { status: 200, body: { ok: true, partnerOrgId, status: 'removed', membershipsEnded: outcome } };
+}
+
+/** A partner admin assigns one of the partner's own staff to a client that accepted the partner. */
+export async function assignPartnerStaff(
+  principal: Principal,
+  body: { clientOrgId?: unknown; uid?: unknown },
+  deps: PartnerDeps,
+): Promise<PartnerResult> {
+  if (!deps.enabled) return DISABLED();
+  const caller = await loadCaller(deps.store, principal);
+  if (isResult(caller)) return caller;
+  if (!caller.isAdmin) return ADMIN_ONLY();
+  const clientOrgId = text(body.clientOrgId).trim();
+  const staffUid = text(body.uid).trim();
+  if (!isSafeWorkspaceId(clientOrgId) || clientOrgId === caller.organizationId) {
+    return fail(400, 'A valid client is required.', 'invalid_client');
+  }
+  if (!isSafeWorkspaceId(staffUid)) return fail(400, 'A valid team member is required.', 'invalid_staff');
+  const staff = await deps.store.getUser(staffUid);
+  // Only people whose home organization is the partner, with a settled seat.
+  if (!staff || text(staff.organizationId) !== caller.organizationId || inviteSeatUnclaimed(staff)) {
+    return fail(400, 'A valid team member is required.', 'invalid_staff');
+  }
+  const at = (deps.now || (() => new Date()))().toISOString();
+  const linkId = partnerLinkDocId(caller.organizationId, clientOrgId);
+  const membershipId = orgMembershipDocId(staffUid, clientOrgId);
+  const outcome = await deps.store.transaction(async (tx): Promise<'ok' | 'no_link' | 'full' | 'taken'> => {
+    const link = await tx.getLink(linkId);
+    if (!link || link.status !== 'active' ||
+      link.partnerOrgId !== caller.organizationId || link.clientOrgId !== clientOrgId) {
+      return 'no_link';
+    }
+    const existing = await tx.getMembership(membershipId);
+    if (existing && existing.partnerOrgId !== caller.organizationId && existing.status === 'active') {
+      // The same person cannot hold a membership in one client through two partners.
+      return 'taken';
+    }
+    if (existing && existing.status === 'active' && existing.partnerOrgId === caller.organizationId &&
+      existing.uid === staffUid && existing.organizationId === clientOrgId && existing.role === 'member') {
+      return 'ok';
+    }
+    const current = await tx.listMembershipsByPair(caller.organizationId, clientOrgId, MAX_PARTNER_STAFF_PER_CLIENT * 4);
+    const active = current.filter((m) => m.data.status === 'active' && m.id !== membershipId).length;
+    if (active >= MAX_PARTNER_STAFF_PER_CLIENT) return 'full';
+    tx.setMembership(membershipId, {
+      uid: staffUid,
+      organizationId: clientOrgId,
+      partnerOrgId: caller.organizationId,
+      role: 'member',
+      status: 'active',
+      assignedBy: caller.uid,
+      assignedAt: at,
+      updatedAt: at,
+    });
+    return 'ok';
+  });
+  // "Not accepted" and "no such client" read the same to the partner.
+  if (outcome === 'no_link') return fail(404, 'This client has not accepted your organization as a partner.', 'no_partner_link');
+  if (outcome === 'taken') return fail(409, 'This person already has access to that client another way.', 'membership_conflict');
+  if (outcome === 'full') {
+    return fail(409, `At most ${MAX_PARTNER_STAFF_PER_CLIENT} people can be assigned to one client.`, 'staff_limit');
+  }
+  return { status: 200, body: { ok: true, clientOrgId, uid: staffUid, role: 'member', status: 'active' } };
+}
+
+/** A partner admin takes one of its staff off a client. */
+export async function unassignPartnerStaff(
+  principal: Principal,
+  body: { clientOrgId?: unknown; uid?: unknown },
+  deps: PartnerDeps,
+): Promise<PartnerResult> {
+  if (!deps.enabled) return DISABLED();
+  const caller = await loadCaller(deps.store, principal);
+  if (isResult(caller)) return caller;
+  if (!caller.isAdmin) return ADMIN_ONLY();
+  const clientOrgId = text(body.clientOrgId).trim();
+  const staffUid = text(body.uid).trim();
+  if (!isSafeWorkspaceId(clientOrgId) || !isSafeWorkspaceId(staffUid) || clientOrgId === caller.organizationId) {
+    return fail(400, 'A valid client and team member are required.', 'invalid_request');
+  }
+  const at = (deps.now || (() => new Date()))().toISOString();
+  const membershipId = orgMembershipDocId(staffUid, clientOrgId);
+  const found = await deps.store.transaction(async (tx) => {
+    const existing = await tx.getMembership(membershipId);
+    // Only memberships that came through the caller's own organization.
+    if (!existing || existing.partnerOrgId !== caller.organizationId ||
+      existing.uid !== staffUid || existing.organizationId !== clientOrgId) {
+      return false;
+    }
+    if (existing.status !== 'removed') {
+      tx.setMembership(membershipId, { ...existing, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
+    }
+    return true;
+  });
+  if (!found) return fail(404, 'This person is not assigned to that client.', 'no_membership');
+  return { status: 200, body: { ok: true, clientOrgId, uid: staffUid, status: 'removed' } };
+}
+
+/**
+ * What the caller may know about partner connections:
+ * - `partners`: for an admin, the partners this organization accepted (as client).
+ * - `clients`: for an admin, the clients that accepted this organization (as partner), with assigned staff.
+ * - `workspaces`: for anyone, the client organizations this person may act in right now
+ *   (each one re-checked through the access decision, link included).
+ */
+export async function partnerOverview(principal: Principal, deps: PartnerDeps): Promise<PartnerResult> {
+  if (!deps.enabled) return DISABLED();
+  const caller = await loadCaller(deps.store, principal);
+  if (isResult(caller)) return caller;
+  const { store } = deps;
+  const home = caller.organizationId;
+
+  const partners: Data[] = [];
+  const clients: Data[] = [];
+  if (caller.isAdmin) {
+    for (const link of await store.listLinksByClient(home, PARTNER_LIST_LIMIT)) {
+      const partnerOrgId = text(link.partnerOrgId);
+      if (link.clientOrgId !== home || !isSafeWorkspaceId(partnerOrgId) || link.status !== 'active') continue;
+      const staff = await store.listMembershipsByPair(partnerOrgId, home, MAX_PARTNER_STAFF_PER_CLIENT * 4);
+      partners.push({
+        partnerOrgId,
+        partnerName: orgName(await store.getOrganization(partnerOrgId)),
+        acceptedAt: text(link.acceptedAt) || null,
+        // Counts only: the client sees how many partner staff have access, named in the activity history later.
+        staffCount: staff.filter((m) => m.data.status === 'active').length,
+      });
+    }
+    for (const link of await store.listLinksByPartner(home, PARTNER_LIST_LIMIT)) {
+      const clientOrgId = text(link.clientOrgId);
+      if (link.partnerOrgId !== home || !isSafeWorkspaceId(clientOrgId) || link.status !== 'active') continue;
+      const staff = await store.listMembershipsByPair(home, clientOrgId, MAX_PARTNER_STAFF_PER_CLIENT * 4);
+      clients.push({
+        clientOrgId,
+        clientName: orgName(await store.getOrganization(clientOrgId)),
+        staff: staff
+          .filter((m) => m.data.status === 'active' && m.data.partnerOrgId === home && m.data.organizationId === clientOrgId)
+          .map((m) => ({ uid: text(m.data.uid), assignedAt: text(m.data.assignedAt) || null })),
+      });
+    }
+  }
+
+  const workspaces: Data[] = [];
+  for (const membership of await store.listMembershipsByUid(caller.uid, PARTNER_LIST_LIMIT)) {
+    const organizationId = text(membership.organizationId);
+    if (!isSafeWorkspaceId(organizationId)) continue;
+    const access = await resolveWorkspaceAccess({
+      uid: caller.uid,
+      homeOrganizationId: home,
+      requestedOrganizationId: organizationId,
+      enabled: true,
+      loadMembership: (id) => store.getMembership(id) as Promise<OrgMembershipRecord | null>,
+      loadPartnerLink: (id) => store.getLink(id) as Promise<PartnerLinkRecord | null>,
+    });
+    if (!access.allowed || access.via !== 'partner') continue;
+    workspaces.push({ organizationId, name: orgName(await store.getOrganization(organizationId)), role: 'member' });
+  }
+
+  return { status: 200, body: { homeOrganizationId: home, partnerCode: caller.isAdmin ? home : null, partners, clients, workspaces } };
+}

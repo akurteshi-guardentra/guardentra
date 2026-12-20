@@ -1,0 +1,134 @@
+import { Router, type Request, type Response } from 'express';
+import { getAuth } from 'firebase-admin/auth';
+import { createRateLimiter } from '../middleware/rateLimit.ts';
+import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
+import { getAdminDb } from '../lib/adminDb.ts';
+import { partnerWorkspacesEnabled } from '../lib/partner/workspaceAccess.ts';
+import {
+  acceptPartner,
+  assignPartnerStaff,
+  partnerOverview,
+  removePartner,
+  unassignPartnerStaff,
+  type PartnerDeps,
+  type PartnerResult,
+  type PartnerStore,
+} from '../lib/partner/partnerAdmin.ts';
+
+type Data = Record<string, unknown>;
+type Principal = { uid?: unknown; portalAssessmentId?: unknown };
+
+/** Firestore-backed store. Admin SDK: these are the only writers of the two collections. */
+export function firestorePartnerStore(): PartnerStore {
+  const db = () => {
+    ensureAdmin();
+    return getAdminDb();
+  };
+  const one = async (collection: string, id: string): Promise<Data | null> => {
+    const snap = await db().collection(collection).doc(id).get();
+    return snap.exists ? (snap.data() as Data) || {} : null;
+  };
+  const pairQuery = (partnerOrgId: string, clientOrgId: string, limit: number) =>
+    db().collection('org_memberships')
+      .where('partnerOrgId', '==', partnerOrgId)
+      .where('organizationId', '==', clientOrgId)
+      .limit(limit);
+  return {
+    getUser: (uid) => one('users', uid),
+    getOrganization: (orgId) => one('organizations', orgId),
+    getLink: (id) => one('partner_links', id),
+    getMembership: (id) => one('org_memberships', id),
+    listLinksByClient: async (clientOrgId, limit) =>
+      (await db().collection('partner_links').where('clientOrgId', '==', clientOrgId).limit(limit).get())
+        .docs.map((d) => (d.data() as Data) || {}),
+    listLinksByPartner: async (partnerOrgId, limit) =>
+      (await db().collection('partner_links').where('partnerOrgId', '==', partnerOrgId).limit(limit).get())
+        .docs.map((d) => (d.data() as Data) || {}),
+    listMembershipsByPair: async (partnerOrgId, clientOrgId, limit) =>
+      (await pairQuery(partnerOrgId, clientOrgId, limit).get()).docs.map((d) => ({ id: d.id, data: (d.data() as Data) || {} })),
+    listMembershipsByUid: async (uid, limit) =>
+      (await db().collection('org_memberships').where('uid', '==', uid).limit(limit).get())
+        .docs.map((d) => (d.data() as Data) || {}),
+    transaction: (run) =>
+      db().runTransaction(async (tx) => {
+        const links = db().collection('partner_links');
+        const memberships = db().collection('org_memberships');
+        return run({
+          getLink: async (id) => {
+            const snap = await tx.get(links.doc(id));
+            return snap.exists ? (snap.data() as Data) || {} : null;
+          },
+          getMembership: async (id) => {
+            const snap = await tx.get(memberships.doc(id));
+            return snap.exists ? (snap.data() as Data) || {} : null;
+          },
+          listMembershipsByPair: async (partnerOrgId, clientOrgId, limit) =>
+            (await tx.get(pairQuery(partnerOrgId, clientOrgId, limit))).docs.map((d) => ({
+              id: d.id,
+              data: (d.data() as Data) || {},
+            })),
+          setLink: (id, data) => {
+            tx.set(links.doc(id), data);
+          },
+          setMembership: (id, data) => {
+            tx.set(memberships.doc(id), data);
+          },
+        });
+      }),
+  };
+}
+
+export interface PartnerRouterOptions {
+  verifyIdToken?: (token: string) => Promise<Principal>;
+  deps?: () => PartnerDeps;
+  perMinute?: number;
+}
+
+/**
+ * /api/partner: management of partner links and memberships (slice P2a).
+ * Every route verifies the ID token itself and answers 404 while
+ * PARTNER_WORKSPACES_ENABLED is not "true", which is the state everywhere today.
+ */
+export function createPartnerRouter(options: PartnerRouterOptions = {}): Router {
+  const router = Router();
+  const verify =
+    options.verifyIdToken ||
+    (async (token: string) => {
+      ensureAdmin();
+      return getAuth().verifyIdToken(token) as Promise<Principal>;
+    });
+  const deps = options.deps || (() => ({ store: firestorePartnerStore(), enabled: partnerWorkspacesEnabled() }));
+  router.use(createRateLimiter({ windowMs: 60_000, max: options.perMinute ?? 30 }));
+
+  const handle = (run: (principal: Principal, body: Data, d: PartnerDeps) => Promise<PartnerResult>) =>
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const d = deps();
+      // Off: the routes do not exist, before any token or database work.
+      if (!d.enabled) return res.status(404).json({ error: 'Not found.' });
+      const header = req.headers.authorization;
+      const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
+      if (!token) return res.status(401).json({ error: 'Authentication required.' });
+      let principal: Principal;
+      try {
+        principal = await verify(token);
+      } catch {
+        return res.status(401).json({ error: 'Invalid or expired session.' });
+      }
+      try {
+        const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as Data) : {};
+        const result = await run(principal, body, d);
+        return res.status(result.status).json(result.body);
+      } catch (err) {
+        console.error('[partner] request failed', err instanceof Error ? err.name : 'error');
+        return res.status(503).json({ error: 'Partner settings are temporarily unavailable.' });
+      }
+    };
+
+  router.get('/overview', handle((principal, _body, d) => partnerOverview(principal, d)));
+  router.post('/links/accept', handle((principal, body, d) => acceptPartner(principal, body, d)));
+  router.post('/links/remove', handle((principal, body, d) => removePartner(principal, body, d)));
+  router.post('/memberships/assign', handle((principal, body, d) => assignPartnerStaff(principal, body, d)));
+  router.post('/memberships/remove', handle((principal, body, d) => unassignPartnerStaff(principal, body, d)));
+  return router;
+}
