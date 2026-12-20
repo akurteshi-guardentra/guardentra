@@ -36,7 +36,7 @@ Merging the PR alone changes nothing on staging: staging keeps tracking `release
    - Bypass list: add **Deploy keys** only, set to "Always".
 5. The next RC push with green CI creates `deploy/staging`. Check that the `promote-staging` job succeeded and that the branch equals the RC head.
 6. **Firebase console:** guardentra-staging → App Hosting → backend `guardentra` → Settings → Deployment. Change the live branch from `release/rc-2026-10-08` to `deploy/staging` and keep automatic rollouts ON.
-7. Recommended: protect `release/**` with required checks `verify` + `dispatcher` and "Require branches to be up to date before merging".
+7. Recommended: protect `release/**` with required checks `verify` + `dispatcher` (and `flaky-check` from `flaky-check.yml`, see [PER_CHANGE_QA.md](PER_CHANGE_QA.md)) and "Require branches to be up to date before merging".
 
 **Check that the bypass is closed (optional):** on a throwaway branch, change the promote job to `contents: write` and push `deploy/staging` with the token. The ruleset should reject the push.
 
