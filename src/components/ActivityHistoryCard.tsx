@@ -34,6 +34,7 @@ export function ActivityHistoryCard() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
+  const [announce, setAnnounce] = useState('');
   // A newer request (filter change, reload) makes older answers irrelevant.
   const requestRef = useRef(0);
 
@@ -42,6 +43,9 @@ export function ActivityHistoryCard() {
     const request = ++requestRef.current;
     setView({ state: 'loading' });
     setMoreError('');
+    // An older "show older" request is dropped below; its button must not stay busy.
+    setLoadingMore(false);
+    setAnnounce('');
     const result = await fetchActivityPage({ tenantId: orgId, filter }, await authHeaders());
     if (request !== requestRef.current) return;
     if (result.state === 'ok') {
@@ -67,16 +71,20 @@ export function ActivityHistoryCard() {
     const request = requestRef.current;
     setLoadingMore(true);
     setMoreError('');
+    setAnnounce('Loading older activity');
     const result = await fetchActivityPage({ tenantId: orgId, filter, cursor: nextCursor }, await authHeaders());
     if (request !== requestRef.current) return;
     setLoadingMore(false);
     if (result.state === 'ok') {
-      setItems((prev) => {
-        const seen = new Set(prev.map((i) => i.eventId));
-        return [...prev, ...result.page.items.filter((i) => !seen.has(i.eventId))];
-      });
+      const seen = new Set(items.map((i) => i.eventId));
+      const added = result.page.items.filter((i) => !seen.has(i.eventId));
+      setItems([...items, ...added]);
       setNextCursor(result.page.nextCursor);
+      setAnnounce(
+        `${added.length} older ${added.length === 1 ? 'event' : 'events'} shown.${result.page.nextCursor ? '' : ' That is the start of the history.'}`,
+      );
     } else {
+      setAnnounce('');
       setMoreError(result.state === 'off' ? 'The activity history is no longer available.' : result.message);
     }
   };
@@ -89,7 +97,8 @@ export function ActivityHistoryCard() {
           Activity history
         </CardTitle>
         <CardDescription>
-          Who did what and when in this organization, newest first. This list is read-only.
+          Who did what in this organization, newest first, with the time each action was recorded.
+          This list is read-only.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 p-6">
@@ -163,13 +172,17 @@ export function ActivityHistoryCard() {
                 type="button"
                 variant="outline"
                 className="border-white/10"
-                disabled={loadingMore}
+                aria-disabled={loadingMore}
+                aria-busy={loadingMore}
                 onClick={() => void loadMore()}
               >
                 {loadingMore ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : null}
                 Show older activity
               </Button>
             ) : null}
+            <p className="sr-only" role="status" data-testid="activity-announce">
+              {announce}
+            </p>
             {moreError ? (
               <p className="text-sm text-rose-300" role="alert">
                 {moreError}

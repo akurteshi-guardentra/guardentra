@@ -47,8 +47,15 @@ describe('activity wording', () => {
     expect(activitySentence(item({ eventType: 'ai_review.finding_decided', detail: { decision: 'rejected' } }))).toBe(
       'Ada Admin rejected an AI finding for Acme Hosting.',
     );
-    expect(activitySentence(item({ eventType: 'report.exported', detail: { format: 'pdf' } }))).toBe(
-      'Ada Admin exported a report for Acme Hosting (PDF).',
+    expect(activitySentence(item({ eventType: 'report.exported' }))).toBe(
+      'Ada Admin exported a report for Acme Hosting.',
+    );
+    expect(activitySentence(item({ eventType: 'vendor.imported' }))).toBe(
+      'Ada Admin imported Acme Hosting from a file.',
+    );
+    // The record does not say how the check ended, so the line does not claim it.
+    expect(activitySentence(item({ eventType: 'audit.chain_verified', objectName: null }))).toBe(
+      'Ada Admin checked the audit trail.',
     );
     expect(activitySentence(item({ eventType: 'triage.completed', detail: { tier: 'HIGH' } }))).toBe(
       'Ada Admin completed triage for Acme Hosting (tier: high).',
@@ -75,7 +82,12 @@ describe('fetchActivityPage', () => {
         return res;
       }) as typeof fetch;
     const opts = { tenantId: 'org 1', filter: 'decisions' as const, cursor: 'abc' };
-    expect(await fetchActivityPage(opts, {}, answer(json(503, { error: 'off' })))).toEqual({ state: 'off' });
+    expect(
+      await fetchActivityPage(opts, {}, answer(json(503, { error: 'Audit spine disabled', code: 'audit_spine_disabled' }))),
+    ).toEqual({ state: 'off' });
+    // An outage 503 is an error to retry, never "nothing is being recorded".
+    expect((await fetchActivityPage(opts, {}, answer(json(503, { error: 'Service Unavailable' })))).state).toBe('error');
+    expect((await fetchActivityPage(opts, {}, answer(new Response('upstream', { status: 503 })))).state).toBe('error');
     expect(calls[0]).toBe('/api/audit/activity?tenantId=org+1&filter=decisions&cursor=abc');
     expect((await fetchActivityPage(opts, {}, answer(json(403, {})))).state).toBe('error');
     expect((await fetchActivityPage(opts, {}, answer(json(200, { nope: true })))).state).toBe('error');
@@ -99,7 +111,7 @@ describe('ActivityHistoryCard', () => {
   });
 
   it('says plainly when the audit trail is off and offers no controls', async () => {
-    fetchMock.mockResolvedValue(json(503, { error: 'Audit spine disabled' }));
+    fetchMock.mockResolvedValue(json(503, { error: 'Audit spine disabled', code: 'audit_spine_disabled' }));
     render(<ActivityHistoryCard />);
     expect(await screen.findByTestId('activity-off')).toHaveTextContent(/not switched on for this workspace yet/);
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
@@ -122,6 +134,30 @@ describe('ActivityHistoryCard', () => {
     expect(screen.getByTestId('activity-list').querySelectorAll('li')).toHaveLength(3);
     expect(String(fetchMock.mock.calls[1][0])).toContain('cursor=c1');
     expect(screen.queryByRole('button', { name: 'Show older activity' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('activity-announce')).toHaveTextContent(
+      '1 older event shown. That is the start of the history.',
+    );
+  });
+
+  it('does not leave "Show older activity" busy when the filter changes mid-load', async () => {
+    let releaseOlder: (res: Response) => void = () => {};
+    fetchMock
+      .mockResolvedValueOnce(json(200, { items: [item()], nextCursor: 'c1' }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => (releaseOlder = resolve)))
+      .mockResolvedValueOnce(json(200, { items: [item({ eventId: 'e9', eventType: 'vendor.archived' })], nextCursor: 'c9' }));
+    render(<ActivityHistoryCard />);
+    await screen.findByTestId('activity-list');
+    fireEvent.click(screen.getByRole('button', { name: 'Show older activity' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'vendors' } });
+    expect(await screen.findByText('Ada Admin archived Acme Hosting.')).toBeInTheDocument();
+    // The answer to the old request arrives late and must change nothing.
+    releaseOlder(json(200, { items: [item({ eventId: 'old' })], nextCursor: null }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId('activity-list').querySelectorAll('li')).toHaveLength(1);
+    const button = screen.getByRole('button', { name: 'Show older activity' });
+    expect(button).toHaveAttribute('aria-busy', 'false');
+    expect(button).toHaveAttribute('aria-disabled', 'false');
   });
 
   it('reloads from the top when the filter changes and shows an empty note', async () => {

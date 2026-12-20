@@ -26,6 +26,7 @@ router.use(createRateLimiter({ windowMs: 60_000, max: 60 }));
 function spineDisabled(res: import('express').Response) {
   return res.status(503).json({
     error: 'Audit spine disabled',
+    code: 'audit_spine_disabled',
     hint: 'Set AUDIT_SPINE_ENABLED=true and AUDIT_DATABASE_URL (see docs/FASTTRACK_PHASE2.md)',
   });
 }

@@ -53,6 +53,9 @@ export function decodeActivityCursor(raw: string): ActivityCursor | null {
   const text = Buffer.from(raw, 'base64url').toString('utf8');
   const [at, eventId, ...rest] = text.split('|');
   if (rest.length || !CURSOR_AT.test(at || '') || !UUID.test(eventId || '')) return null;
+  // Shape alone lets "2026-99-99" through, which the database would reject.
+  const parsed = new Date(at);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 19) !== at.slice(0, 19)) return null;
   return { at, eventId };
 }
 
@@ -63,7 +66,7 @@ export function clampActivityLimit(raw: unknown): number {
 }
 
 /** Payload fields that may be shown as plain text. Everything else stays in the export. */
-const DETAIL_KEYS = ['outcome', 'decision', 'tier', 'triageTier', 'fileName', 'format', 'residualRiskLevel'] as const;
+const DETAIL_KEYS = ['outcome', 'decision', 'tier', 'triageTier', 'fileName'] as const;
 export type ActivityDetail = Partial<Record<(typeof DETAIL_KEYS)[number], string>>;
 
 export function activityDetail(payload: unknown): ActivityDetail {
@@ -79,6 +82,7 @@ export function activityDetail(payload: unknown): ActivityDetail {
 export interface ActivityItem {
   eventId: string;
   eventType: string;
+  /** When the event was written to the audit trail (normally seconds after the action). */
   at: string;
   actorType: string;
   /** Person's name, only for a current member of this organization. */
@@ -87,7 +91,11 @@ export interface ActivityItem {
   /** Vendor name for a vendor or assessment of this organization. */
   objectName: string | null;
   detail: ActivityDetail;
-  /** True once the event has its link in the tamper-evident chain. */
+  /**
+   * True once the event has its link in the tamper-evident chain. The worker writes
+   * the event and its link in one transaction, so this is normally always true; the
+   * flag is kept so a row without a link is never shown as sealed.
+   */
   sealed: boolean;
 }
 

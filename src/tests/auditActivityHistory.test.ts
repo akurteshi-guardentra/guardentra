@@ -131,6 +131,7 @@ describe('GET /api/audit/activity access', () => {
     h.enabled = false;
     const res = await get('/api/audit/activity?tenantId=org-1', member());
     expect(res.status).toBe(503);
+    expect(res.body.code).toBe('audit_spine_disabled');
     expect(h.queries).toEqual([]);
   });
 
@@ -148,6 +149,17 @@ describe('GET /api/audit/activity access', () => {
     expect((await get('/api/audit/activity?tenantId=org-1&filter=__proto__', member())).status).toBe(400);
     const forged = Buffer.from("2026-12-20T10:00:00.000001Z' OR 1=1 --|x").toString('base64url');
     expect((await get(`/api/audit/activity?tenantId=org-1&cursor=${forged}`, member())).status).toBe(400);
+    const impossible = Buffer.from(`2026-99-99T10:00:00.000000Z|${E1}`).toString('base64url');
+    expect((await get(`/api/audit/activity?tenantId=org-1&cursor=${impossible}`, member())).status).toBe(400);
+    expect(h.queries).toEqual([]);
+  });
+
+  it('refuses a request with no signed-in user and a member with an unclaimed invite seat', async () => {
+    expect((await get('/api/audit/activity?tenantId=org-1', {})).status).toBe(401);
+    h.docs.set('users/pending', { organizationId: 'org-1', role: 'analyst', seatCountApplied: false });
+    const res = await get('/api/audit/activity?tenantId=org-1', { 'x-test-uid': 'pending' });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('seat_unclaimed');
     expect(h.queries).toEqual([]);
   });
 
@@ -274,7 +286,8 @@ describe('activity helpers', () => {
       activityDetail({
         outcome: ' approved ',
         fileName: 'x'.repeat(500),
-        format: 42,
+        format: 'pdf',
+        residualRiskLevel: 'high',
         tier: { nested: true },
         token: 'secret',
         reasons: ['a'],

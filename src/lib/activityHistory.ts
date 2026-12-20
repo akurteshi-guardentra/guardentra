@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'format' | 'residualRiskLevel', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName', string>
   >;
   sealed: boolean;
 }
@@ -65,7 +65,7 @@ export function activityAction(item: ActivityItem): string {
     case 'vendor.created':
       return `added ${vendor(item)}`;
     case 'vendor.imported':
-      return 'imported vendors from a file';
+      return `imported ${vendor(item)} from a file`;
     case 'vendor.invite_queued':
       return `queued the invite email for ${vendor(item, 'a vendor contact')}`;
     case 'vendor.archived':
@@ -103,9 +103,9 @@ export function activityAction(item: ActivityItem): string {
       return `${decision === 'accepted' || decision === 'rejected' ? decision : 'decided on'} an AI finding${forVendor(item)}`;
     }
     case 'report.exported':
-      return `exported a report${forVendor(item)}${d.format ? ` (${d.format.toUpperCase()})` : ''}`;
+      return `exported a report${forVendor(item)}`;
     case 'audit.chain_verified':
-      return 'checked the audit trail and it was intact';
+      return 'checked the audit trail';
     case 'audit.chain_verification_failed':
       return 'checked the audit trail and the check failed';
     default:
@@ -129,7 +129,7 @@ export type ActivityLoad =
   | { state: 'off' }
   | { state: 'error'; message: string };
 
-/** Reads one page. 503 means the audit trail is not switched on for this deployment. */
+/** Reads one page. `off` = the server said the audit trail is not switched on for this deployment. */
 export async function fetchActivityPage(
   opts: { tenantId: string; filter: ActivityFilterValue; cursor?: string | null },
   headers: Record<string, string>,
@@ -143,14 +143,23 @@ export async function fetchActivityPage(
   } catch {
     return { state: 'error', message: 'Could not reach Guardentra. Check your connection and try again.' };
   }
-  if (res.status === 503) return { state: 'off' };
   if (res.status === 403) {
     return { state: 'error', message: 'Your account cannot view the activity history of this organization.' };
   }
   if (res.status === 429) {
     return { state: 'error', message: 'Too many requests just now. Wait a minute and try again.' };
   }
-  const body = (await res.json().catch(() => null)) as Partial<ActivityPage> | null;
+  const body = (await res.json().catch(() => null)) as
+    | (Partial<ActivityPage> & { code?: unknown; error?: unknown })
+    | null;
+  // Only the server's own "disabled" answer means the audit trail is off. Any other
+  // 503 (an outage, a restart) must not tell a customer that nothing is recorded.
+  if (
+    res.status === 503 &&
+    (body?.code === 'audit_spine_disabled' || body?.error === 'Audit spine disabled')
+  ) {
+    return { state: 'off' };
+  }
   if (!res.ok || !body || !Array.isArray(body.items)) {
     return { state: 'error', message: 'The activity history could not be loaded. Try again.' };
   }
