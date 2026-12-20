@@ -57,6 +57,12 @@ import {
   type AnswerProposal,
   type PortalAttestations,
 } from '../lib/vendor/portalProposals';
+import {
+  firstUnansweredRequired,
+  missingRequiredCount,
+  orderPortalQuestions,
+  portalReviewSummary,
+} from '../lib/vendor/portalReview';
 import { createAuditBatcher } from '../lib/auditClient';
 import { startProjectedTrustRefresh } from '../lib/vendor/projectedTrustRefresh';
 import { safeOrgLogoPath } from '../lib/orgLogo';
@@ -121,6 +127,9 @@ export function VendorPortal() {
   const [portalAccess, setPortalAccess] = useState<PortalSessionFailure | 'ready'>('ready');
   const [activeCategory, setActiveCategory] = useState<string>(QUESTION_CATEGORIES[0]);
   const [questionIndex, setQuestionIndex] = useState(0);
+  // The "Review and submit" step: reachable from every question, and where a
+  // returning vendor lands once every required question has an answer.
+  const [reviewStep, setReviewStep] = useState(false);
   const [answers, setAnswers] = useState<AnswersMap>({});
   const [comments, setComments] = useState<CommentsMap>({});
   const [evidence, setEvidence] = useState<EvidenceMap>({});
@@ -341,6 +350,21 @@ export function VendorPortal() {
           setStarted(true);
         }
         if (qs.length) setActiveCategory(qs[0].category);
+        // A returning vendor continues where work is left: the first required
+        // question without an answer, or the review step when none is left.
+        if (qs.length && !isReceiptMode(data) && (data.progressPct > 0 || data.progress > 0)) {
+          const effective = effectiveAnswersForProgress(
+            (data.answers || {}) as Parameters<typeof effectiveAnswersForProgress>[0],
+            (data.answerProposals || {}) as Record<string, AnswerProposal>,
+          );
+          const open = firstUnansweredRequired(orderPortalQuestions(qs), effective);
+          if (open) {
+            setActiveCategory(open.category);
+            setQuestionIndex(Math.max(0, qs.filter((q) => q.category === open.category).findIndex((q) => q.id === open.id)));
+          } else {
+            setReviewStep(true);
+          }
+        }
       } catch (err) {
         console.error('Failed to load assessment', err);
       } finally {
@@ -1017,9 +1041,21 @@ export function VendorPortal() {
   // are already built in this order, but ones created before that fix have the
   // rich-answer-type questions grouped at the end, which made this counter jump
   // (…14, then 49). Ordering here keeps those existing assessments correct too.
-  const orderedQuestions = QUESTION_CATEGORIES.flatMap((cat) =>
-    questions.filter((q) => q.category === cat)
-  ).concat(questions.filter((q) => !QUESTION_CATEGORIES.includes(q.category as any)));
+  const orderedQuestions = orderPortalQuestions(questions);
+  const reviewSummary = portalReviewSummary(orderedQuestions, progressAnswers);
+  const reviewMissing = missingRequiredCount(reviewSummary);
+  const goToQuestion = (q: PortalQuestion) => {
+    setActiveCategory(q.category);
+    setQuestionIndex(Math.max(0, questions.filter((x) => x.category === q.category).findIndex((x) => x.id === q.id)));
+    setReviewStep(false);
+    setUploadError('');
+  };
+  const openReviewStep = () => {
+    setReviewStep(true);
+    setUploadError('');
+    void persistDraft(answers, comments, evidence);
+  };
+  const attestationReady = attestationsComplete(attestations) && Boolean(attestedByName.trim());
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
 
   return (
@@ -1029,7 +1065,11 @@ export function VendorPortal() {
           <div className="min-w-0">
             <PortalBrandMark
               branding={branding}
-              subtitle={`${assessment.vendorName || 'Vendor'} · Q${Math.max(1, globalIndex + 1)} of ${questions.length}`}
+              subtitle={
+                reviewStep
+                  ? `${assessment.vendorName || 'Vendor'} · Review and submit`
+                  : `${assessment.vendorName || 'Vendor'} · Q${Math.max(1, globalIndex + 1)} of ${questions.length}`
+              }
             />
           </div>
           <div className="flex items-center gap-4">
@@ -1088,11 +1128,12 @@ export function VendorPortal() {
                 onClick={() => {
                   setActiveCategory(cat);
                   setQuestionIndex(0);
+                  setReviewStep(false);
                 }}
-                aria-current={activeCategory === cat ? 'true' : undefined}
+                aria-current={!reviewStep && activeCategory === cat ? 'true' : undefined}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap',
-                  activeCategory === cat
+                  !reviewStep && activeCategory === cat
                     ? 'border border-primary/30 bg-primary/15 text-white'
                     : 'text-slate-300 hover:bg-white/5'
                 )}
@@ -1104,22 +1145,154 @@ export function VendorPortal() {
                 ) : (
                   <Circle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
                 )}
-                <span className="min-w-0 flex-1 truncate max-lg:flex-none">{cat}</span>
-                <span
-                  className={cn(
-                    'shrink-0 text-xs font-medium max-lg:sr-only',
-                    done ? 'text-emerald-300' : inProgress ? 'text-sky-300' : 'text-slate-400'
-                  )}
-                >
-                  {done ? 'Complete' : inProgress ? 'In progress' : 'Not started'}
+                <span className="min-w-0 flex-1 leading-snug max-lg:flex-none">
+                  {cat}
+                  <span
+                    className={cn(
+                      'block text-xs font-medium max-lg:sr-only',
+                      done ? 'text-emerald-300' : inProgress ? 'text-sky-300' : 'text-slate-400'
+                    )}
+                  >
+                    {done ? 'Complete' : inProgress ? 'In progress' : 'Not started'}
+                    <span className="tabular-nums"> · {stats.answered} of {stats.total}</span>
+                  </span>
                 </span>
               </button>
             );
           })}
+          <button
+            type="button"
+            data-testid="portal-review-step-link"
+            onClick={openReviewStep}
+            aria-current={reviewStep ? 'true' : undefined}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap lg:mt-2 lg:border-t lg:border-white/5 lg:pt-3',
+              reviewStep ? 'border border-primary/30 bg-primary/15 text-white' : 'text-slate-200 hover:bg-white/5'
+            )}
+          >
+            <Send className="h-3.5 w-3.5 shrink-0 text-primary-text" aria-hidden="true" />
+            Review and submit
+          </button>
         </aside>
 
         <main className="space-y-4">
-          {currentQuestion && (
+          {reviewStep && (
+            <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6" data-testid="portal-review-step">
+              <h2 className="text-lg font-semibold text-white">Review and submit</h2>
+              <p className="mt-1 text-sm text-slate-300" data-testid="portal-review-status">
+                {reviewMissing === 0
+                  ? 'Every required question has an answer. Confirm the two statements below and submit.'
+                  : `${reviewMissing} required ${reviewMissing === 1 ? 'question still needs' : 'questions still need'} an answer before you can submit.`}
+              </p>
+              <ul className="mt-4 divide-y divide-white/5 rounded-lg border border-white/5">
+                {reviewSummary.map((row) => (
+                  <li key={row.category} className="p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-sm font-medium text-white">
+                        {row.missing.length === 0 ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                        ) : (
+                          <Circle className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                        )}
+                        {row.category}
+                      </span>
+                      <span className="text-xs tabular-nums text-slate-300">
+                        {row.answered} of {row.total} answered
+                      </span>
+                    </div>
+                    {row.missing.length > 0 && (
+                      <ul className="mt-2 space-y-1 pl-6">
+                        {row.missing.map((q) => (
+                          <li key={q.id}>
+                            <button
+                              type="button"
+                              className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                              onClick={() => goToQuestion(q as PortalQuestion)}
+                            >
+                              <span className="sr-only">Answer: </span>
+                              {q.question}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-6 space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+                <p className="text-sm font-medium text-amber-100">Attestations required to submit</p>
+                <label className="flex items-start gap-2 text-sm text-slate-300">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
+                    checked={attestations.accuracy}
+                    onChange={(e) => setAttestations((a) => ({ ...a, accuracy: e.target.checked }))}
+                  />
+                  I attest that the answers and evidence provided are accurate to the best of my knowledge.
+                </label>
+                <label className="flex items-start gap-2 text-sm text-slate-300">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
+                    checked={attestations.authority}
+                    onChange={(e) => setAttestations((a) => ({ ...a, authority: e.target.checked }))}
+                  />
+                  I attest that I am authorized to respond on behalf of this vendor.
+                </label>
+                <label className="block text-sm text-slate-300">
+                  Full name
+                  <input
+                    value={attestedByName}
+                    onChange={(e) => setAttestedByName(e.target.value)}
+                    autoComplete="name"
+                    className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
+                    placeholder="Your name"
+                  />
+                </label>
+              </div>
+
+              {uploadError && (
+                <p className="mt-6 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100" role="alert">
+                  {uploadError}
+                </p>
+              )}
+              {(!attestationReady || reviewMissing > 0) && (
+                <p className="mt-4 text-xs text-slate-400" id="portal-submit-hint">
+                  {reviewMissing > 0
+                    ? 'To submit, answer the open questions listed above, tick both attestations and enter your full name.'
+                    : 'To submit, tick both attestations and enter your full name.'}
+                </p>
+              )}
+              <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
+                <Button
+                  variant="outline"
+                  className="border-white/10 text-slate-300"
+                  onClick={() => {
+                    const open = firstUnansweredRequired(orderedQuestions, progressAnswers);
+                    const target = open || orderedQuestions[orderedQuestions.length - 1];
+                    if (target) goToQuestion(target);
+                  }}
+                >
+                  Back to questions
+                </Button>
+                <Button
+                  className="bg-emerald-600 text-white hover:bg-emerald-500"
+                  aria-describedby={!attestationReady || reviewMissing > 0 ? 'portal-submit-hint' : undefined}
+                  disabled={isSubmitting || !attestationReady || reviewMissing > 0}
+                  onClick={() => void handleSubmit()}
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="mr-2 h-4 w-4" />
+                  )}
+                  Submit
+                </Button>
+              </div>
+            </div>
+          )}
+          {!reviewStep && currentQuestion && (
             <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
@@ -1320,55 +1493,11 @@ export function VendorPortal() {
                 )}
               </div>
 
-              {globalIndex >= questions.length - 1 && (
-                <div className="mt-6 space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
-                  <p className="text-sm font-medium text-amber-100">Attestations required to submit</p>
-                  <label className="flex items-start gap-2 text-sm text-slate-300">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
-                      checked={attestations.accuracy}
-                      onChange={(e) =>
-                        setAttestations((a) => ({ ...a, accuracy: e.target.checked }))
-                      }
-                    />
-                    I attest that the answers and evidence provided are accurate to the best of my knowledge.
-                  </label>
-                  <label className="flex items-start gap-2 text-sm text-slate-300">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
-                      checked={attestations.authority}
-                      onChange={(e) =>
-                        setAttestations((a) => ({ ...a, authority: e.target.checked }))
-                      }
-                    />
-                    I attest that I am authorized to respond on behalf of this vendor.
-                  </label>
-                  <label className="block text-sm text-slate-300">
-                    Full name
-                    <input
-                      value={attestedByName}
-                      onChange={(e) => setAttestedByName(e.target.value)}
-                      autoComplete="name"
-                      className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
-                      placeholder="Your name"
-                    />
-                  </label>
-                </div>
-              )}
-
               {uploadError && (
                 <p className="mt-6 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100" role="alert">
                   {uploadError}
                 </p>
               )}
-              {globalIndex >= questions.length - 1 &&
-                (!attestationsComplete(attestations) || !attestedByName.trim()) && (
-                  <p className="mt-4 text-xs text-slate-400" id="portal-submit-hint">
-                    To submit, tick both attestations and enter your full name.
-                  </p>
-                )}
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
                 <Button
                   variant="outline"
@@ -1400,26 +1529,8 @@ export function VendorPortal() {
                     Save Draft
                   </Button>
                   {globalIndex >= questions.length - 1 ? (
-                    <Button
-                      className="bg-emerald-600 text-white hover:bg-emerald-500"
-                      aria-describedby={
-                        !attestationsComplete(attestations) || !attestedByName.trim()
-                          ? 'portal-submit-hint'
-                          : undefined
-                      }
-                      disabled={
-                        isSubmitting ||
-                        !attestationsComplete(attestations) ||
-                        !attestedByName.trim()
-                      }
-                      onClick={() => void handleSubmit()}
-                    >
-                      {isSubmitting ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="mr-2 h-4 w-4" />
-                      )}
-                      Submit
+                    <Button className="bg-primary text-white hover:bg-primary/90" onClick={openReviewStep}>
+                      Review and submit
                     </Button>
                   ) : (
                     <Button
@@ -1445,7 +1556,8 @@ export function VendorPortal() {
             </div>
           )}
           <p className="text-center text-xs text-slate-400">
-            Progress saves automatically · Unconfirmed AI suggestions do not count as complete
+            Progress saves automatically
+            {Object.keys(proposals).length > 0 && ' · Unconfirmed AI suggestions do not count as complete'}
           </p>
         </main>
       </div>

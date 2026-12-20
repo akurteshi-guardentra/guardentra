@@ -564,6 +564,9 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     phase = '8';
     await vendorPage.reload();
     await startQuestionnaire(vendorPage);
+    // A returning vendor lands on the first question without an answer; the saved
+    // answer is one step back.
+    await vendorPage.getByRole('button', { name: 'Previous', exact: true }).click();
     const panel = questionPanel(vendorPage);
     await expect(panel.locator('.grid button.border-primary')).toHaveCount(1);
     mark('8', 'PASS');
@@ -575,6 +578,10 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await next.click();
       await answerCurrent(vendorPage);
     }
+    // The last question leads to the "Review and submit" step, which holds the
+    // attestations and Submit.
+    await vendorPage.getByRole('main').getByRole('button', { name: 'Review and submit', exact: true }).click();
+    await expect(vendorPage.getByTestId('portal-review-status')).toContainText('Every required question has an answer');
     await vendorPage.getByRole('checkbox', { name: /answers and evidence provided are accurate/i }).check();
     await vendorPage.getByRole('checkbox', { name: /authorized to respond/i }).check();
     await vendorPage.getByPlaceholder('Your name').fill('E2E Journey');

@@ -72,6 +72,8 @@ describe('no-upload launch: portal draft save keeps stored evidence (Dot, Dec 13
   }] }, evidenceTrustByStoragePath: {} });
 
   async function editCommentAndWaitForSave() {
+    // Every required question is answered, so the vendor lands on the review step.
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to questions' }));
     const box = await screen.findByPlaceholderText('Explain controls, exceptions, or compensating measures…');
     fireEvent.change(box, { target: { value: 'Updated vendor context' } });
     const draftSave = () =>
@@ -111,6 +113,8 @@ describe('#124 portal consumes safe projected data', () => {
   it('restores an editable historical questionnaire and saved vendor context', async () => {
     boundary.assessment = editable();
     page();
+    // Every required question is answered, so the vendor lands on the review step.
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to questions' }));
     expect(await screen.findByText('MFA enabled?')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Explain controls, exceptions, or compensating measures…')).toHaveValue('Saved vendor context');
     expect(getDoc).not.toHaveBeenCalled();
@@ -134,6 +138,66 @@ describe('#124 portal consumes safe projected data', () => {
     expect(screen.queryByRole('button', { name: 'AI suggestion from uploaded evidence' })).toBeNull();
     expect(screen.getByText('Progress saves automatically · Unconfirmed AI suggestions do not count as complete')).toBeInTheDocument();
     expect(screen.queryByText(/AI proposal/)).toBeNull();
+  });
+  it('a returning vendor with every required answer lands on "Review and submit"', async () => {
+    boundary.assessment = editable();
+    page();
+    const step = await screen.findByTestId('portal-review-step');
+    expect(step).toHaveTextContent('Every required question has an answer.');
+    expect(step).toHaveTextContent('1 of 1 answered');
+    expect(screen.queryByText('Progress saves automatically · Unconfirmed AI suggestions do not count as complete')).toBeNull();
+    // Submit waits for both attestations and the name.
+    const submit = screen.getByRole('button', { name: 'Submit' });
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /accurate to the best of my knowledge/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /authorized to respond/ }));
+    fireEvent.change(screen.getByPlaceholderText('Your name'), { target: { value: 'Vendor Person' } });
+    expect(submit).toBeEnabled();
+  });
+  it('a returning vendor with open questions lands on the first one, and the review step lists it', async () => {
+    boundary.assessment = {
+      ...editable(),
+      questions: [
+        { id: 'q1', category: 'Company Profile', question: 'MFA enabled?', type: 'yesno', options: ['Yes', 'No'], required: true },
+        { id: 'q2', category: 'Access Control', question: 'Access reviewed quarterly?', type: 'yesno', options: ['Yes', 'No'], required: true },
+        { id: 'q3', category: 'Access Control', question: 'Privileged access logged?', type: 'yesno', options: ['Yes', 'No'], required: true },
+      ],
+      answers: { q1: 'Yes', q2: 'Yes' },
+      attestations: { accuracy: true, authority: true, attestedByName: 'Vendor' },
+    };
+    page();
+    // Lands on q3, the first required question without an answer, not on q1.
+    expect(await screen.findByText('Privileged access logged?')).toBeInTheDocument();
+    expect(screen.getByText('Question 3 of 3')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Your name')).toBeNull();
+
+    // The step is reachable from any question and names what is open.
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    const step = await screen.findByTestId('portal-review-step');
+    expect(screen.getByTestId('portal-review-status')).toHaveTextContent('1 required question still needs an answer');
+    expect(step).toHaveTextContent('1 of 2 answered');
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+    expect(boundary.submit).not.toHaveBeenCalled();
+
+    // The open question is a link back to it.
+    fireEvent.click(screen.getByRole('button', { name: /Privileged access logged\?/ }));
+    expect(await screen.findByText('Question 3 of 3')).toBeInTheDocument();
+    expect(screen.queryByTestId('portal-review-step')).toBeNull();
+  });
+  it('the last question leads to the review step, not straight to Submit', async () => {
+    boundary.assessment = { ...editable(), answers: {}, progressPct: 0 };
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: 'Start Questionnaire' }));
+    expect(await screen.findByText('MFA enabled?')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Next Question' })).toBeNull();
+    // One in the side list, one in place of "Next Question".
+    const links = screen.getAllByRole('button', { name: 'Review and submit' });
+    expect(links).toHaveLength(2);
+    fireEvent.click(links[1]);
+    expect(await screen.findByTestId('portal-review-status')).toHaveTextContent(
+      '1 required question still needs an answer',
+    );
   });
   it('downloads a receipt without inventing a missing historical submission time', async () => {
     delete boundary.assessment.completedAt;
