@@ -37,6 +37,12 @@ import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { decisionReadiness } from '../../lib/vendor/decisionReadiness';
+import {
+  inQuestionnaireOrder,
+  questionNumbers,
+  questionnaireOrder,
+  summariseAnswersByCategory,
+} from '../../lib/vendor/reviewAnswerSummary';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -177,7 +183,16 @@ export function AssessmentReviewPanel({
   decidedByLabel,
   reviewerFields = 'ready',
 }: AssessmentReviewPanelProps) {
-  const groupedExceptions = groupExceptionsByQuestion(reviewExceptions);
+  const reviewQuestions = (reviewAssessment.questions || []) as { id?: string; question?: string; category?: string }[];
+  // Shown in the order and with the numbers the vendor saw, not by category name.
+  const groupedExceptions = inQuestionnaireOrder(groupExceptionsByQuestion(reviewExceptions), reviewQuestions);
+  const orderedQuestions = questionnaireOrder(reviewQuestions);
+  const numberOf = questionNumbers(reviewQuestions);
+  const answerSummary = summariseAnswersByCategory(reviewQuestions, reviewAssessment.answers);
+  const vendorHasAnswered =
+    reviewAssessment.status === 'Under Review' ||
+    reviewAssessment.status === 'Completed' ||
+    progressOf(reviewAssessment) > 0;
   const dialogRef = React.useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, onClose);
   const titleId = `review-title-${reviewAssessment.id}`;
@@ -247,9 +262,7 @@ export function AssessmentReviewPanel({
                 </h3>
                 {!hasEmptyQuestionSnapshot(reviewAssessment) && (
                   <div className="flex flex-wrap items-center gap-2">
-                    {(reviewAssessment.status === 'Under Review' ||
-                      reviewAssessment.status === 'Completed' ||
-                      progressOf(reviewAssessment) > 0) && (
+                    {vendorHasAnswered && (
                       <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
                         {groupedExceptions.length} exception
                         {groupedExceptions.length === 1 ? '' : 's'}
@@ -286,6 +299,40 @@ export function AssessmentReviewPanel({
                   </div>
                 )}
               </div>
+              {!hasEmptyQuestionSnapshot(reviewAssessment) && vendorHasAnswered && answerSummary.length > 0 && (
+                <div className="mb-5 overflow-x-auto rounded-xl border border-white/5" data-testid="answer-summary">
+                  <table className="w-full min-w-[30rem] text-left text-xs">
+                    <caption className="sr-only">Answers per category</caption>
+                    <thead className="text-slate-400">
+                      <tr className="border-b border-white/5">
+                        <th scope="col" className="px-3 py-2 font-medium">Category</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">Yes</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">Partially</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">No</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">N/A</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">Other</th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">No answer</th>
+                      </tr>
+                    </thead>
+                    <tbody className="tabular-nums text-slate-200">
+                      {answerSummary.map((row) => (
+                        <tr key={row.category} className="border-b border-white/5 last:border-0">
+                          <th scope="row" className="px-3 py-2 font-medium text-slate-200">
+                            {row.category}
+                            <span className="ml-1.5 font-normal text-slate-400">({row.total})</span>
+                          </th>
+                          <td className={cn('px-2 py-2 text-right', row.yes ? 'text-emerald-300' : 'text-slate-400')}>{row.yes}</td>
+                          <td className={cn('px-2 py-2 text-right', row.partially ? 'font-semibold text-amber-300' : 'text-slate-400')}>{row.partially}</td>
+                          <td className={cn('px-2 py-2 text-right', row.no ? 'font-semibold text-rose-300' : 'text-slate-400')}>{row.no}</td>
+                          <td className={cn('px-2 py-2 text-right', row.notApplicable ? 'text-slate-200' : 'text-slate-400')}>{row.notApplicable}</td>
+                          <td className={cn('px-2 py-2 text-right', row.other ? 'text-slate-200' : 'text-slate-400')}>{row.other}</td>
+                          <td className={cn('px-3 py-2 text-right', row.unanswered ? 'font-semibold text-amber-300' : 'text-slate-400')}>{row.unanswered}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {hasEmptyQuestionSnapshot(reviewAssessment) ? (
                 <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-6 space-y-4">
                   <div className="flex items-start gap-3">
@@ -392,8 +439,9 @@ export function AssessmentReviewPanel({
                     groupedExceptions.map((ex, idx) => (
                       <div key={ex.id} className="space-y-3">
                         <div className="flex gap-4">
-                          <span className="mt-1 font-mono text-xs text-slate-400" aria-hidden="true">
-                            {String(idx + 1).padStart(2, '0')}
+                          <span className="mt-1 font-mono text-xs text-slate-400" title="Question number in the questionnaire">
+                            <span className="sr-only">Question </span>
+                            {String(numberOf.get(ex.id) ?? idx + 1).padStart(2, '0')}
                           </span>
                           <div className="flex-1">
                             <p className="mb-2 text-sm font-medium text-slate-200">{ex.question}</p>
@@ -430,11 +478,7 @@ export function AssessmentReviewPanel({
                 </>
               ) : (
                 <>
-                  {((reviewAssessment.questions || []) as {
-                    id?: string;
-                    question?: string;
-                    category?: string;
-                  }[]).map((q, idx) => (
+                  {orderedQuestions.map((q, idx) => (
                     <div key={q.id || idx} className="space-y-3">
                       <div className="flex gap-4">
                         <span className="mt-1 font-mono text-xs text-slate-400" aria-hidden="true">
