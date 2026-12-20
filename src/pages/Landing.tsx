@@ -2,11 +2,12 @@ import React, { useEffect } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
 import { FREE_PLAN, PLANS } from '../lib/plans';
 import { PRICING_PLANS } from '../lib/pricingPlans';
-import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
+import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks, ChevronDown } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DEMO_MAILTO, PublicFooter, PublicHeader } from '../components/public/PublicChrome';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
+import { LANDING_FAQ } from '../lib/landingFaq';
 
 
 const WORKFLOW = [
@@ -233,6 +234,26 @@ export function Landing() {
                 </li>
               ))}
             </ul>
+          </div>
+        </section>
+
+        <section id="faq" className="container mx-auto max-w-3xl px-6 pt-28" aria-labelledby="faq-heading">
+          <h2 id="faq-heading" className="text-3xl md:text-5xl font-bold mb-10 tracking-tight text-center">
+            Questions and answers
+          </h2>
+          <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-card/70">
+            {LANDING_FAQ.map((item) => (
+              <details key={item.id} className="group px-6">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 -mx-3 rounded-lg px-3 py-5 text-left text-base font-semibold text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [&::-webkit-details-marker]:hidden">
+                  {item.question}
+                  <ChevronDown
+                    className="h-5 w-5 shrink-0 text-slate-400 transition-transform group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                </summary>
+                <p className="pb-5 text-sm leading-relaxed text-slate-300">{item.answer}</p>
+              </details>
+            ))}
           </div>
         </section>
 

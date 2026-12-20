@@ -27,6 +27,9 @@ export function PublicHeader() {
           <Link to="/pricing" className="hover:text-white">
             Pricing
           </Link>
+          <Link to={{ pathname: '/', hash: '#faq' }} className="hover:text-white">
+            Questions
+          </Link>
           <a href={SUPPORT_MAILTO} className="hover:text-white">
             Contact
           </a>

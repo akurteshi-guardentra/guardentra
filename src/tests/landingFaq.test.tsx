@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { LANDING_FAQ } from '../lib/landingFaq';
+import { FREE_PLAN, PLANS } from '../lib/plans';
+import { PRICING_PLANS } from '../lib/pricingPlans';
+import { SUPPORT_EMAIL } from '../lib/brand';
+import { UNSUPPORTED_AUTHORITY_CLAIM_RE } from '../lib/vendor/safePackWording';
+
+vi.mock('../lib/sessionRedirect', () => ({
+  hasPersistedFirebaseSession: () => false,
+  resolveSignedInRedirect: vi.fn(),
+}));
+
+import { Landing } from '../pages/Landing';
+
+const answerOf = (id: string) => LANDING_FAQ.find((item) => item.id === id)!.answer;
+
+describe('homepage questions and answers', () => {
+  it('shows every question in a section the header can link to, closed until opened', () => {
+    render(
+      <MemoryRouter>
+        <Landing />
+      </MemoryRouter>,
+    );
+    const section = screen.getByRole('region', { name: 'Questions and answers' });
+    expect(section).toHaveAttribute('id', 'faq');
+    for (const item of LANDING_FAQ) {
+      const summary = within(section).getByText(item.question);
+      const details = summary.closest('details')!;
+      expect(details).not.toHaveAttribute('open');
+      expect(details).toHaveTextContent(item.answer);
+    }
+    expect(within(section).getAllByRole('group')).toHaveLength(LANDING_FAQ.length);
+  });
+
+  it('takes every number from the plan constants', () => {
+    const price = (id: string) => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
+    expect(answerOf('card')).toContain(`up to ${FREE_PLAN.vendorCap} vendors`);
+    expect(answerOf('team')).toContain(`Starter includes ${PLANS.starter.seatCap} seats and Growth ${PLANS.growth.seatCap}`);
+    expect(answerOf('paid')).toContain(`Starter is $${price('starter')} a month and Growth is $${price('growth')} a month`);
+    expect(answerOf('paid')).toContain(SUPPORT_EMAIL);
+    // No other digits may be written by hand into an answer.
+    const allowed = [FREE_PLAN.vendorCap, PLANS.starter.seatCap, PLANS.growth.seatCap, price('starter'), price('growth')].map(String);
+    for (const item of LANDING_FAQ) {
+      for (const n of item.answer.match(/\d[\d,.]*\d|\d/g) || []) {
+        expect(allowed, `${item.id}: ${n}`).toContain(n.replace(/[,.]$/, ''));
+      }
+    }
+  });
+
+  it('makes no authority, popularity, upload or automation claim', () => {
+    const source = readFileSync(path.resolve(__dirname, '../lib/landingFaq.ts'), 'utf8');
+    expect(source).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
+    expect(source).not.toMatch(/Most Popular|trusted by|\+ evidence|upload|certif(?!y compliance)|guarantee|AI\b/i);
+    expect(answerOf('packs')).toContain('they do not certify compliance');
+    expect(answerOf('decision')).toContain('Nothing is approved automatically');
+  });
+
+  it('keeps Firebase out of the homepage data', () => {
+    const source = readFileSync(path.resolve(__dirname, '../lib/landingFaq.ts'), 'utf8');
+    expect(source).not.toMatch(/from ['"][^'"]*(AuthContext|firebase)[^'"]*['"]/);
+  });
+
+  it('has unique ids and non-empty text', () => {
+    expect(new Set(LANDING_FAQ.map((i) => i.id)).size).toBe(LANDING_FAQ.length);
+    for (const item of LANDING_FAQ) {
+      expect(item.question.trim().endsWith('?')).toBe(true);
+      expect(item.answer.trim().length).toBeGreaterThan(20);
+    }
+  });
+});
