@@ -2797,9 +2797,10 @@ async function main() {
       'del-sent': { status: 'Sent', sentAt: 't' },
       'del-progress': { status: 'In Progress', sentAt: 't' },
       'del-review': { status: 'Under Review', sentAt: 't', submittedAt: 't' },
-      'del-approved': { status: 'Completed', sentAt: 't', submittedAt: 't', completedAt: 't', decision: 'approved' },
+      'del-approved': { status: 'Completed', sentAt: 't', submittedAt: 't', completedAt: 't', decidedAt: 't', decisionOutcome: 'approved' },
       'del-relabelled': { status: 'Not Started', sentAt: 't' },
-      'del-decided-draft': { status: 'Not Started', decision: 'approved' },
+      'del-decided-draft': { status: 'Not Started', decisionOutcome: 'approved' },
+      'del-legacy-decision': { status: 'Not Started', decision: 'approved' },
       'del-no-status': {},
     };
     for (const [id, data] of Object.entries(kept)) {
@@ -2810,6 +2811,14 @@ async function main() {
     await seedDel('del-draft', { status: 'Not Started' });
     await check('org member CANNOT delete a draft assessment', () =>
       assertFails(deleteDoc(doc(memberDb, 'assessments', 'del-draft'))));
+    await testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'users', 'del-other-admin'), { organizationId: 'del-other-org', role: 'admin', email: 'del-other@example.test' }));
+    const delOtherAdmin = testEnv.authenticatedContext('del-other-admin', { email: 'del-other@example.test', email_verified: true }).firestore();
+    await check('admin of ANOTHER organization CANNOT delete a draft assessment', () =>
+      assertFails(deleteDoc(doc(delOtherAdmin, 'assessments', 'del-draft'))));
+    const delPortal = testEnv.authenticatedContext('del-portal', { portalAssessmentId: 'del-draft' }).firestore();
+    await check('vendor portal session CANNOT delete its own draft assessment', () =>
+      assertFails(deleteDoc(doc(delPortal, 'assessments', 'del-draft'))));
     await check('org admin CAN delete a draft assessment that was never sent', () =>
       assertSucceeds(deleteDoc(doc(db, 'assessments', 'del-draft'))));
   }

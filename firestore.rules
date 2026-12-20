@@ -813,7 +813,7 @@ service cloud.firestore {
       // can remove an approved review without a trace.
       allow delete: if isDocOrgMember() && isAdmin()
         && resource.data.get('status', '') == 'Not Started'
-        && !resource.data.keys().hasAny(['sentAt', 'submittedAt', 'completedAt', 'decidedAt', 'decision', 'submittedSnapshot']);
+        && !resource.data.keys().hasAny(['sentAt', 'submittedAt', 'completedAt', 'decidedAt', 'decision', 'decisionOutcome', 'submittedSnapshot']);
     }
 
     // The private key of a vendor's portal link. Server/Admin-only: an org
