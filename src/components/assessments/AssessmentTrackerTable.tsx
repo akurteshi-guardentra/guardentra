@@ -1,4 +1,4 @@
-import { SELECT_CLASS } from '../ui/select';
+import { SelectMenu } from '../ui/SelectMenu';
 import React from 'react';
 import { assessmentDueDay } from '../../lib/vendor/dueDate';
 import { useMediaQuery } from '../../lib/useMediaQuery';
@@ -112,7 +112,7 @@ function AssessmentEmptyState({
 }) {
   return (
     <tr>
-      <td colSpan={6} className="px-4 py-14 text-center text-slate-500">
+      <td colSpan={6} className="px-4 py-14 text-center text-slate-400">
         <p className="mb-4 text-sm text-slate-400">
           {hasAnyAssessments
             ? 'No assessments match this filter.'
@@ -168,7 +168,7 @@ export function AssessmentTrackerTable({
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-white/5 p-4">
         <div className="relative min-w-[200px] max-w-sm flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <Input
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -176,25 +176,22 @@ export function AssessmentTrackerTable({
             className="border-white/10 bg-black/20 pl-10 text-white"
           />
         </div>
-        <select
-          className={SELECT_CLASS}
-          value={vendorFilter}
-          onChange={(e) => onVendorFilterChange(e.target.value)}
+        <SelectMenu
           aria-label="Filter by vendor"
-        >
-          <option value="all">All vendors</option>
-          {vendorOptions.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </select>
+          className="min-w-[12rem]"
+          value={vendorFilter}
+          onChange={onVendorFilterChange}
+          options={[
+            { value: 'all', label: 'All vendors' },
+            ...vendorOptions.map((v) => ({ value: v.id, label: v.name })),
+          ]}
+        />
         {vendorFilter !== 'all' && (
           <Button type="button" variant="outline" className="border-white/10" onClick={onClearVendorFilter}>
             Clear vendor filter
           </Button>
         )}
-        <span className="text-xs text-slate-500" aria-live="polite">
+        <span className="text-xs text-slate-400" aria-live="polite">
           Showing {filtered.length} of {assessmentsCount}
         </span>
       </div>
@@ -339,7 +336,7 @@ export function AssessmentTrackerTable({
           <tbody className="divide-y divide-white/5">
             {loading ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-slate-500">
+                <td colSpan={6} className="py-12 text-center text-slate-400">
                   <Loader2 className="mx-auto mb-2 h-6 w-6 animate-spin" />
                   Loading assessments…
                 </td>
@@ -372,7 +369,7 @@ export function AssessmentTrackerTable({
                         >
                           {a.vendorName || 'Vendor'}
                         </Link>
-                        <p className="text-xs text-slate-500">Linked vendor</p>
+                        <p className="text-xs text-slate-400">Linked vendor</p>
                         {hasEmptyQuestionSnapshot(a) && a.status !== 'Completed' && (
                           <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-amber-300">
                             <AlertTriangle className="h-3 w-3" />

@@ -83,7 +83,7 @@ export function EvidenceGapCard({
       </div>
 
       {gaps.length === 0 ? (
-        <div className="py-8 text-center text-slate-500 text-xs border border-dashed border-white/5 rounded-xl flex flex-col items-center justify-center gap-2">
+        <div className="py-8 text-center text-slate-400 text-xs border border-dashed border-white/5 rounded-xl flex flex-col items-center justify-center gap-2">
           <FileCheck className="h-5 w-5 text-emerald-400" />
           <span>All expected evidence and policies are uploaded in this locker.</span>
         </div>
@@ -153,7 +153,7 @@ export function EvidenceGapCard({
           ) : (
             <div className="flex-1 space-y-3 py-3 overflow-hidden flex flex-col">
               <div className="space-y-1 shrink-0">
-                <label className="text-[9px] text-slate-500 uppercase font-mono block">Subject Line</label>
+                <label className="text-[9px] text-slate-400 uppercase font-mono block">Subject Line</label>
                 <input 
                   type="text" 
                   value={draftSubject} 
@@ -162,7 +162,7 @@ export function EvidenceGapCard({
                 />
               </div>
               <div className="flex-1 min-h-0 flex flex-col space-y-1">
-                <label className="text-[9px] text-slate-500 uppercase font-mono block">Email Body</label>
+                <label className="text-[9px] text-slate-400 uppercase font-mono block">Email Body</label>
                 <textarea 
                   value={draftBody} 
                   onChange={(e) => setDraftBody(e.target.value)}

@@ -55,7 +55,7 @@ export function PublicPricing() {
         <PlanGrid
           isAnnual={isAnnual}
           freeAction={
-            <Link to="/login" className={`${ACTION_CLASS} border border-white/10 bg-white/5 hover:bg-white/10`}>
+            <Link to="/login?signup=1" className={`${ACTION_CLASS} border border-white/10 bg-white/5 hover:bg-white/10`}>
               Start free
             </Link>
           }

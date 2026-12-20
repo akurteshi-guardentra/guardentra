@@ -114,7 +114,8 @@ test('F3 the PDF vendor report downloads as a real PDF, marked DRAFT before a de
   await page.getByRole('row').filter({ hasText: vendorName }).click();
 
   const button = page.getByTestId('download-vendor-report');
-  await expect(button).toHaveText('Download draft PDF report (no decision yet)');
+  await expect(button).toHaveText('Download draft PDF report');
+  await expect(page.getByTestId('draft-downloads-note')).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
   expect(download.suggestedFilename()).toMatch(
     /^guardentra-vendor-report-first-vendor-[a-z0-9]+-\d{4}-\d{2}-\d{2}\.pdf$/,

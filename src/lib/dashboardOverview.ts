@@ -1,3 +1,4 @@
+import { submittedTimeOf } from './vendor/submittedTime';
 import { deriveAttentionItems, type AttentionItem } from './dashboardAttention';
 import { effectiveRiskLevel } from './vendor/risk';
 import type { RiskLevel } from './vendor/types';
@@ -20,7 +21,65 @@ export type DashboardOverview = {
   risk: OverviewCount<RiskLevel>[];
   /** Vendors the Vendors page lists (archived ones are left out there too). */
   activeVendorCount: number;
+  /** Active vendors placed by how important they are and what the latest review found. */
+  matrix: RiskMatrix;
 };
+
+/** "Not reviewed" comes first: on a narrow screen it is the column that must not be scrolled away. */
+export const MATRIX_COLUMNS = ['Not reviewed', 'Critical', 'High', 'Medium', 'Low'] as const;
+export type MatrixColumn = (typeof MATRIX_COLUMNS)[number];
+export type RiskMatrix = {
+  /** One row per criticality that has vendors, highest first; counts follow MATRIX_COLUMNS. */
+  rows: { criticality: RiskLevel; counts: number[]; total: number }[];
+  /** Critical or High vendors that have no recorded review result yet. */
+  importantNotReviewed: number;
+};
+
+/**
+ * Criticality (set when the vendor is added) against the residual risk a reviewer
+ * recorded in the latest decision. A vendor with no recorded decision is "Not reviewed".
+ * Stored labels only: nothing is scored or estimated here.
+ */
+export function deriveRiskMatrix(activeVendors: Row[]): RiskMatrix {
+  const byCriticality = new Map<RiskLevel, number[]>();
+  let importantNotReviewed = 0;
+  for (const row of activeVendors) {
+    const criticality = row.criticality as RiskLevel;
+    if (!RISK_LEVELS.has(criticality as string)) continue;
+    const residual = RISK_LEVELS.has(row.residualRiskLevel as string) ? (row.residualRiskLevel as MatrixColumn) : 'Not reviewed';
+    const counts = byCriticality.get(criticality) ?? MATRIX_COLUMNS.map(() => 0);
+    counts[MATRIX_COLUMNS.indexOf(residual)] += 1;
+    byCriticality.set(criticality, counts);
+    if (residual === 'Not reviewed' && (criticality === 'Critical' || criticality === 'High')) importantNotReviewed += 1;
+  }
+  return {
+    rows: RISK_ORDER.filter((c) => byCriticality.has(c)).map((c) => {
+      const counts = byCriticality.get(c)!;
+      return { criticality: c, counts, total: counts.reduce((n, v) => n + v, 0) };
+    }),
+    importantNotReviewed,
+  };
+}
+
+export type SinceLastVisit = { submitted: number; decided: number };
+
+/**
+ * What changed since the reader last opened the overview: questionnaires vendors
+ * submitted and decisions recorded, by their stored times. `since` is an ISO time;
+ * an unusable value gives zeros so a first visit shows nothing.
+ */
+export function deriveSinceLastVisit(assessments: Row[], since: string | null): SinceLastVisit {
+  const from = since ? Date.parse(since) : NaN;
+  if (!Number.isFinite(from)) return { submitted: 0, decided: 0 };
+  const after = (value: unknown) => typeof value === 'string' && Date.parse(value) > from;
+  let submitted = 0;
+  let decided = 0;
+  for (const row of assessments) {
+    if (after(submittedTimeOf(row))) submitted += 1;
+    if (after(row.decidedAt)) decided += 1;
+  }
+  return { submitted, decided };
+}
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -63,6 +122,7 @@ export function deriveDashboardOverview(assessments: Row[], vendors: Row[], toda
     pipelineTotal: assessments.length,
     activeVendorCount: activeVendors.length,
     risk: RISK_ORDER.filter((l) => byRisk.has(l)).map((l) => ({ label: l, count: byRisk.get(l)! })),
+    matrix: deriveRiskMatrix(activeVendors),
   };
 }
 

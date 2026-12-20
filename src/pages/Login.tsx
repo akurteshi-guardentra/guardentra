@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
 import { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } from '../lib/firebase-utils';
@@ -14,7 +14,10 @@ import { isGoogleSignInReady, warmGoogleSignIn, whenGoogleSignInReady } from '..
 export function Login() {
   usePageTitle('Sign in');
   const { user, profile, loading: authLoading, profileError } = useAuth();
-  const [isSignUp, setIsSignUp] = useState(false);
+  // "Start free" on the public pages links to /login?signup=1 so a new visitor
+  // lands on the create-account form, not the sign-in form.
+  const [searchParams] = useSearchParams();
+  const [isSignUp, setIsSignUp] = useState(() => searchParams.get('signup') === '1');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');

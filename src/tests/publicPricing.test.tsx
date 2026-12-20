@@ -23,7 +23,7 @@ describe('public pricing page', () => {
     const free = screen.getByTestId('pricing-free-plan');
     expect(free).toHaveTextContent('$0');
     expect(free).toHaveTextContent(`Up to ${FREE_PLAN.vendorCap} vendors`);
-    expect(screen.getByRole('link', { name: 'Start free' })).toHaveAttribute('href', '/login');
+    expect(screen.getByRole('link', { name: 'Start free' })).toHaveAttribute('href', '/login?signup=1');
     expect(screen.getByText('$149')).toBeInTheDocument();
     expect(screen.getByText('$399')).toBeInTheDocument();
     expect(screen.getByText(`Up to ${PLANS.starter.vendorCap} vendors`)).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { SELECT_CLASS } from '../ui/select';
+import { SelectMenu } from '../ui/SelectMenu';
 import React from 'react';
 import { ANSWERS_ONLY_LABEL } from '../../lib/uploadsSwitch';
 import {
@@ -36,6 +36,7 @@ import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
+import { decisionReadiness } from '../../lib/vendor/decisionReadiness';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -195,7 +196,7 @@ export function AssessmentReviewPanel({
               {reviewAssessment.vendorName}
             </h2>
             <p className="text-xs font-medium text-slate-400">
-              {frameworkLabel(reviewAssessment)} · Exceptions-first review
+              {frameworkLabel(reviewAssessment)} · Answers that need a closer look come first
             </p>
             <p className="mt-1 text-xs text-slate-400">
               Due {dueLabel(reviewAssessment)}
@@ -207,7 +208,7 @@ export function AssessmentReviewPanel({
           </div>
           <Button
             variant="ghost"
-            size="sm"
+            size="icon"
             onClick={onClose}
             aria-label="Close review"
             className="shrink-0 text-slate-400 hover:text-white"
@@ -239,14 +240,18 @@ export function AssessmentReviewPanel({
                 <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">
                   {hasEmptyQuestionSnapshot(reviewAssessment)
                     ? 'Empty Snapshot Recovery'
-                    : 'Response Intelligence'}
+                    : 'Vendor answers'}
                 </h3>
                 {!hasEmptyQuestionSnapshot(reviewAssessment) && (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
-                      {groupedExceptions.length} exception
-                      {groupedExceptions.length === 1 ? '' : 's'}
-                    </span>
+                    {(reviewAssessment.status === 'Under Review' ||
+                      reviewAssessment.status === 'Completed' ||
+                      progressOf(reviewAssessment) > 0) && (
+                      <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
+                        {groupedExceptions.length} exception
+                        {groupedExceptions.length === 1 ? '' : 's'}
+                      </span>
+                    )}
                     <div className="inline-flex rounded-lg border border-white/10 p-0.5" role="group" aria-label="Show answers">
                       <button
                         type="button"
@@ -375,7 +380,7 @@ export function AssessmentReviewPanel({
                     groupedExceptions.map((ex, idx) => (
                       <div key={ex.id} className="space-y-3">
                         <div className="flex gap-4">
-                          <span className="mt-1 font-mono text-xs text-slate-500" aria-hidden="true">
+                          <span className="mt-1 font-mono text-xs text-slate-400" aria-hidden="true">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <div className="flex-1">
@@ -420,7 +425,7 @@ export function AssessmentReviewPanel({
                   }[]).map((q, idx) => (
                     <div key={q.id || idx} className="space-y-3">
                       <div className="flex gap-4">
-                        <span className="mt-1 font-mono text-xs text-slate-500" aria-hidden="true">
+                        <span className="mt-1 font-mono text-xs text-slate-400" aria-hidden="true">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <div className="flex-1">
@@ -704,7 +709,7 @@ function AssessmentDecisionBar({
     return (
       <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
         <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
-          Decision Terminal
+          Your decision
         </h4>
         <p className="text-xs text-slate-300">
           {reviewerFields === 'error'
@@ -714,10 +719,20 @@ function AssessmentDecisionBar({
       </div>
     );
   }
+  const readiness = decisionReadiness({
+    vendorHasAnswered:
+      assessment.status === 'Under Review' ||
+      assessment.status === 'Completed' ||
+      progressOf(assessment) > 0,
+    outcome: decisionOutcome,
+    notes: decisionNotes,
+    remediationOwner,
+    remediationDueDate,
+  });
   return (
     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
       <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
-        Decision Terminal
+        Your decision
       </h4>
       <fieldset className="mb-3">
       <legend className="mb-2 text-xs font-semibold text-slate-300">Outcome</legend>
@@ -761,22 +776,25 @@ function AssessmentDecisionBar({
             ? 'Required: conditions / remediation notes…'
             : 'Optional notes for the audit trail…'
         }
-        className="mb-3 min-h-[88px] w-full rounded-xl border border-input bg-black/30 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+        className="mb-3 min-h-[88px] w-full rounded-xl border border-input bg-black/30 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
       />
-      <label className="mb-3 block text-xs font-semibold text-slate-300">
-        Residual risk
-        <select
+      <div className="mb-3">
+        <span id={`residual-risk-label-${assessment.id}`} className="block text-xs font-semibold text-slate-300">
+          Residual risk
+        </span>
+        <SelectMenu
+          aria-labelledby={`residual-risk-label-${assessment.id}`}
+          className="mt-1 block w-full"
           value={residualRiskLevel}
-          onChange={(e) => onResidualRiskLevelChange(e.target.value as RiskLevel)}
-          className={cn(SELECT_CLASS, 'mt-1 w-full')}
-        >
-          {(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => (
-            <option key={level} value={level}>{level}</option>
-          ))}
-        </select>
-      </label>
+          onChange={(level) => onResidualRiskLevelChange(level as RiskLevel)}
+          options={(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => ({
+            value: level,
+            label: level,
+          }))}
+        />
+      </div>
       {(decisionOutcome === 'conditional' || decisionOutcome === 'remediate') && (
-        <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="mb-3 grid grid-cols-1 gap-3">
           <label className="text-xs font-semibold text-slate-300">
             Remediation owner
             <input
@@ -784,7 +802,7 @@ function AssessmentDecisionBar({
               value={remediationOwner}
               onChange={(e) => onRemediationOwnerChange(e.target.value)}
               placeholder="Accountable owner"
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-3 text-sm text-white placeholder:text-slate-400"
             />
           </label>
           <label className="text-xs font-semibold text-slate-300">
@@ -793,12 +811,32 @@ function AssessmentDecisionBar({
               type="date"
               value={remediationDueDate}
               onChange={(e) => onRemediationDueDateChange(e.target.value)}
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-3 text-sm text-white [color-scheme:dark] placeholder:text-slate-400"
             />
           </label>
         </div>
       )}
       <div className="space-y-3">
+        {readiness.some((item) => !item.done) && (
+          <div data-testid="decision-readiness">
+            <p className="mb-1 text-xs font-semibold text-slate-300">Before you can record this</p>
+            <ul className="space-y-1">
+              {readiness.map((item) => (
+                <li key={item.id} className="flex items-center gap-2 text-xs text-slate-300">
+                  {item.done ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-slate-400" aria-hidden="true" />
+                  )}
+                  <span>
+                    {item.label}
+                    <span className="sr-only">{item.done ? ' (done)' : ' (still needed)'}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <Button
           className={cn(
             'w-full font-bold text-white disabled:opacity-40',
@@ -808,14 +846,7 @@ function AssessmentDecisionBar({
                 ? 'bg-amber-600 hover:bg-amber-500'
                 : 'bg-emerald-600 hover:bg-emerald-500'
           )}
-          disabled={
-            approving ||
-            ((decisionOutcome === 'conditional' || decisionOutcome === 'remediate') &&
-              (!decisionNotes.trim() || !remediationOwner.trim() || !remediationDueDate)) ||
-            (assessment.status !== 'Under Review' &&
-              assessment.status !== 'Completed' &&
-              progressOf(assessment) <= 0)
-          }
+          disabled={approving || !readiness.every((item) => item.done)}
           onClick={() => onDecide(decisionOutcome)}
         >
           {approving ? (
@@ -842,7 +873,7 @@ function AssessmentDecisionBar({
           >
             {recordedDecisionOutcome(assessment)
               ? 'Download decision PDF'
-              : 'Download draft summary (no decision yet)'}
+              : 'Download draft summary'}
           </Button>
         )}
         {onDownloadVendorReport && (
@@ -859,12 +890,12 @@ function AssessmentDecisionBar({
               ? 'Preparing PDF…'
               : recordedDecisionOutcome(assessment)
                 ? 'Download PDF report'
-                : 'Download draft PDF report (no decision yet)'}
+                : 'Download draft PDF report'}
           </Button>
         )}
-        {assessment.status !== 'Under Review' && progressOf(assessment) <= 0 && (
-          <p className="text-xs text-slate-400">
-            Enabled after the vendor starts answering or submits for review.
+        {!recordedDecisionOutcome(assessment) && (onDownloadDecisionPacket || onDownloadVendorReport) && (
+          <p className="text-xs text-slate-400" data-testid="draft-downloads-note">
+            Downloads are drafts until a decision is recorded.
           </p>
         )}
       </div>

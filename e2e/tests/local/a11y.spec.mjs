@@ -209,3 +209,52 @@ test('A5 the first-visit guide waits while another dialog is open', async ({ bro
   await expect(guide).toHaveCount(0);
   await context.close();
 });
+
+test('A6 the vendor list sorts by column and keeps the view in the address', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  await page.goto('/vendors?sort=risk&dir=desc');
+  const riskHeader = page.getByRole('columnheader', { name: 'Risk' });
+  await expect(riskHeader).toHaveAttribute('aria-sort', 'descending');
+
+  // First press on another column sorts it ascending and the address follows.
+  await page.getByRole('button', { name: 'Vendor', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Vendor', exact: true })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(page).toHaveURL(/\/vendors\?sort=name$/);
+  await expect(riskHeader).not.toHaveAttribute('aria-sort', /.+/);
+
+  // The view survives a reload.
+  await page.reload();
+  await expect(page.getByRole('columnheader', { name: 'Vendor', exact: true })).toHaveAttribute('aria-sort', 'ascending');
+  await expectAccessible(page, 'sorted vendor list');
+
+  // A quick view is a pressed chip, sets its filter in the address, and a
+  // second press clears it again while the sort stays.
+  const highRisk = page.getByRole('button', { name: 'High risk' });
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'false');
+  await highRisk.click();
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/risk=High/);
+  await expect(page).toHaveURL(/sort=name/);
+  await highRisk.click();
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).toHaveURL(/\/vendors\?sort=name$/);
+  await expectAccessible(page, 'vendor list quick views');
+
+  // The filter dropdown is a styled list that works from the keyboard.
+  const category = page.getByRole('combobox', { name: 'Category' });
+  await category.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('listbox', { name: 'Category' })).toBeVisible();
+  await expectAccessible(page, 'open filter dropdown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(category).toHaveAttribute('data-value', 'Cloud Services');
+  await expect(page).toHaveURL(/category=Cloud\+Services/);
+});

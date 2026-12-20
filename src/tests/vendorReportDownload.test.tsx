@@ -161,7 +161,7 @@ describe('PDF vendor report download from the review panel', () => {
     ];
     renderPage();
     const button = await openReview();
-    expect(button).toHaveTextContent('Download draft PDF report (no decision yet)');
+    expect(button).toHaveTextContent('Download draft PDF report');
     fireEvent.click(button);
 
     const input = vi.mocked(downloadVendorReportPdf).mock.calls[0][0];

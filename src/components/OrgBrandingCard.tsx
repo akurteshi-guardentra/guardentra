@@ -1,5 +1,5 @@
 import { cn } from '../lib/utils';
-import { SELECT_CLASS } from './ui/select';
+import { SelectMenu } from './ui/SelectMenu';
 import React, { useEffect, useRef, useState } from 'react';
 import { Building2, Loader2 } from 'lucide-react';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
@@ -170,7 +170,7 @@ export function OrgBrandingCard() {
       </CardHeader>
       <CardContent className="space-y-4 p-6">
         {loading ? (
-          <p className="text-sm text-slate-500">Loading…</p>
+          <p className="text-sm text-slate-400">Loading…</p>
         ) : loadError ? (
           <div role="alert" data-testid="org-profile-load-error" className="space-y-3">
             <p className="text-sm text-rose-200">{loadError}</p>
@@ -187,7 +187,7 @@ export function OrgBrandingCard() {
                 {logoUrl ? (
                   <img src={logoUrl} alt="" className="h-full w-full object-contain" />
                 ) : (
-                  <Building2 className="h-6 w-6 text-slate-500" />
+                  <Building2 className="h-6 w-6 text-slate-400" />
                 )}
               </div>
               <div className="space-y-2">
@@ -224,7 +224,7 @@ export function OrgBrandingCard() {
                     ) : null}
                   </div>
                 ) : null}
-                <p className="text-xs text-slate-500">PNG or JPG, up to 5 MB.</p>
+                <p className="text-xs text-slate-400">PNG or JPG, up to 5 MB.</p>
                 {logoMessage ? (
                   <p role="status" className="text-xs text-slate-400">{logoMessage}</p>
                 ) : null}
@@ -240,25 +240,25 @@ export function OrgBrandingCard() {
                 placeholder="Acme Corp"
               />
             </label>
-            <label className="block text-sm text-slate-400">
-              Industry
-              <select
+            <div className="block text-sm text-slate-400">
+              <span id="org-industry-label">Industry</span>
+              <SelectMenu
+                aria-labelledby="org-industry-label"
+                className="mt-2 block w-full"
                 value={industry}
                 disabled={!isAdmin}
-                onChange={(e) => setIndustry(e.target.value)}
-                className={cn(SELECT_CLASS, 'mt-2 w-full')}
-              >
-                <option value="">Select industry…</option>
-                {INDUSTRY_OPTIONS.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
+                onChange={setIndustry}
+                options={[
+                  { value: '', label: 'Select industry…' },
+                  ...INDUSTRY_OPTIONS.map(([value, label]) => ({ value, label })),
+                ]}
+              />
+            </div>
             <Button type="button" disabled={!isAdmin || saving} onClick={() => void save()}>
               {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Save organization profile
             </Button>
-            {!isAdmin ? <p className="text-xs text-slate-500">Only organization admins can change these shared settings.</p> : null}
+            {!isAdmin ? <p className="text-xs text-slate-400">Only organization admins can change these shared settings.</p> : null}
             {message ? <p className="text-xs text-slate-400">{message}</p> : null}
           </>
         )}

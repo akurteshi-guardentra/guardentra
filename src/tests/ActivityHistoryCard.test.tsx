@@ -149,7 +149,8 @@ describe('ActivityHistoryCard', () => {
     await screen.findByTestId('activity-list');
     fireEvent.click(screen.getByRole('button', { name: 'Show older activity' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'vendors' } });
+    fireEvent.click(screen.getByLabelText('Show'));
+    fireEvent.click(screen.getByRole('option', { name: 'Vendors and triage' }));
     expect(await screen.findByText('Ada Admin archived Acme Hosting.')).toBeInTheDocument();
     // The answer to the old request arrives late and must change nothing.
     releaseOlder(json(200, { items: [item({ eventId: 'old' })], nextCursor: null }));
@@ -166,7 +167,8 @@ describe('ActivityHistoryCard', () => {
       .mockResolvedValueOnce(json(200, { items: [], nextCursor: null }));
     render(<ActivityHistoryCard />);
     await screen.findByTestId('activity-list');
-    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'ai' } });
+    fireEvent.click(screen.getByLabelText('Show'));
+    fireEvent.click(screen.getByRole('option', { name: 'AI evidence review' }));
     expect(await screen.findByTestId('activity-empty')).toHaveTextContent('Nothing recorded for this filter.');
     expect(String(fetchMock.mock.calls[1][0])).toContain('filter=ai');
     expect(String(fetchMock.mock.calls[1][0])).not.toContain('cursor=');
