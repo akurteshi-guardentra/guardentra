@@ -222,6 +222,7 @@ export function VendorPortal() {
     setAttestations({ accuracy: false, authority: false });
     setAttestedByName('');
     setQuestionIndex(0);
+    setReviewStep(false);
     setUploadError('');
     /**
      * Establish a session scoped to THIS assessment before reading anything.
@@ -335,10 +336,15 @@ export function VendorPortal() {
         if (data.answerProposals && typeof data.answerProposals === 'object') {
           setProposals(data.answerProposals as Record<string, AnswerProposal>);
         }
+        // Sent back to the vendor after a submit (correction or remediation): the
+        // earlier attestation covered the earlier answers, so it must be given again.
+        const reopened = Boolean(
+          data.correctionReopenedAt || data.completedAt || data.decisionOutcome === 'remediate',
+        );
         if (data.attestations && typeof data.attestations === 'object') {
           setAttestations({
-            accuracy: Boolean(data.attestations.accuracy),
-            authority: Boolean(data.attestations.authority),
+            accuracy: !reopened && Boolean(data.attestations.accuracy),
+            authority: !reopened && Boolean(data.attestations.authority),
             attestedAt: data.attestations.attestedAt,
             attestedByName: data.attestations.attestedByName,
           });
@@ -361,9 +367,11 @@ export function VendorPortal() {
           if (open) {
             setActiveCategory(open.category);
             setQuestionIndex(Math.max(0, qs.filter((q) => q.category === open.category).findIndex((q) => q.id === open.id)));
-          } else {
+          } else if (!reopened) {
             setReviewStep(true);
           }
+          // Reopened with every answer in place: start at question 1 so the vendor
+          // looks at the answers again instead of landing on Submit.
         }
       } catch (err) {
         console.error('Failed to load assessment', err);
@@ -1044,16 +1052,23 @@ export function VendorPortal() {
   const orderedQuestions = orderPortalQuestions(questions);
   const reviewSummary = portalReviewSummary(orderedQuestions, progressAnswers);
   const reviewMissing = missingRequiredCount(reviewSummary);
+  // The control that was pressed leaves the page with its view, so focus moves to
+  // the new view's heading for keyboard and screen-reader users.
+  const focusAfterRender = (id: string) => {
+    window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+  };
   const goToQuestion = (q: PortalQuestion) => {
     setActiveCategory(q.category);
     setQuestionIndex(Math.max(0, questions.filter((x) => x.category === q.category).findIndex((x) => x.id === q.id)));
     setReviewStep(false);
     setUploadError('');
+    focusAfterRender('portal-question');
   };
   const openReviewStep = () => {
     setReviewStep(true);
     setUploadError('');
-    void persistDraft(answers, comments, evidence);
+    // No save here: answers are saved as they change, and a waiting save still goes out.
+    focusAfterRender('portal-review-heading');
   };
   const attestationReady = attestationsComplete(attestations) && Boolean(attestedByName.trim());
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
@@ -1160,6 +1175,7 @@ export function VendorPortal() {
               </button>
             );
           })}
+          {questions.length > 0 && (
           <button
             type="button"
             data-testid="portal-review-step-link"
@@ -1173,12 +1189,15 @@ export function VendorPortal() {
             <Send className="h-3.5 w-3.5 shrink-0 text-primary-text" aria-hidden="true" />
             Review and submit
           </button>
+          )}
         </aside>
 
         <main className="space-y-4">
           {reviewStep && (
             <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6" data-testid="portal-review-step">
-              <h2 className="text-lg font-semibold text-white">Review and submit</h2>
+              <h2 id="portal-review-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none">
+                Review and submit
+              </h2>
               <p className="mt-1 text-sm text-slate-300" data-testid="portal-review-status">
                 {reviewMissing === 0
                   ? 'Every required question has an answer. Confirm the two statements below and submit.'
@@ -1279,7 +1298,7 @@ export function VendorPortal() {
                 <Button
                   className="bg-emerald-600 text-white hover:bg-emerald-500"
                   aria-describedby={!attestationReady || reviewMissing > 0 ? 'portal-submit-hint' : undefined}
-                  disabled={isSubmitting || !attestationReady || reviewMissing > 0}
+                  disabled={isSubmitting || !attestationReady || reviewMissing > 0 || questions.length === 0}
                   onClick={() => void handleSubmit()}
                 >
                   {isSubmitting ? (
@@ -1302,7 +1321,7 @@ export function VendorPortal() {
                   Question {Math.max(1, globalIndex + 1)} of {questions.length}
                 </p>
               </div>
-              <h2 id="portal-question" className="text-lg font-semibold leading-snug text-white sm:text-xl">{currentQuestion.question}</h2>
+              <h2 id="portal-question" tabIndex={-1} className="outline-none text-lg font-semibold leading-snug text-white sm:text-xl">{currentQuestion.question}</h2>
 
               <div className="mt-6 grid gap-2 sm:grid-cols-2" role="group" aria-labelledby="portal-question">
                 {currentQuestion.options.map((option) => {

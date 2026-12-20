@@ -184,6 +184,47 @@ describe('#124 portal consumes safe projected data', () => {
     expect(await screen.findByText('Question 3 of 3')).toBeInTheDocument();
     expect(screen.queryByTestId('portal-review-step')).toBeNull();
   });
+  it('a questionnaire sent back after a submit must be attested again and opens on the questions', async () => {
+    for (const reopenedBy of [
+      { correctionReopenedAt: '2026-12-01T00:00:00Z' },
+      { decisionOutcome: 'remediate' },
+      { correctionReopenedAt: '2026-12-01T00:00:00Z', completedAt: '2026-11-30T00:00:00Z' },
+    ]) {
+      boundary.assessment = {
+        ...editable(), progressPct: 100, ...reopenedBy,
+        attestations: { accuracy: true, authority: true, attestedByName: 'Vendor' },
+      };
+      const view = page();
+      // Not the review step with Submit ready: the first question.
+      expect(await screen.findByText('MFA enabled?')).toBeInTheDocument();
+      expect(screen.queryByTestId('portal-review-step')).toBeNull();
+      fireEvent.click(screen.getByTestId('portal-review-step-link'));
+      expect(screen.getByRole('checkbox', { name: /accurate to the best of my knowledge/ })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /authorized to respond/ })).not.toBeChecked();
+      expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+      view.unmount();
+    }
+    expect(boundary.submit).not.toHaveBeenCalled();
+  });
+  it('opening the review step writes nothing by itself and moves focus to its heading', async () => {
+    boundary.assessment = { ...editable(), answers: {}, progressPct: 0 };
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: 'Start Questionnaire' }));
+    await screen.findByText('MFA enabled?');
+    vi.mocked(updateDoc).mockClear();
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Review and submit' })).toHaveFocus());
+    expect(updateDoc).not.toHaveBeenCalled();
+  });
+  it('a questionnaire with no questions offers no review step', async () => {
+    boundary.assessment = { ...editable(), questions: [], answers: {}, progressPct: 0 };
+    page();
+    await waitFor(() => expect(screen.queryByText('Loading secure questionnaire…')).toBeNull());
+    const start = screen.queryByRole('button', { name: 'Start Questionnaire' });
+    if (start) fireEvent.click(start);
+    expect(screen.queryByTestId('portal-review-step-link')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
+  });
   it('the last question leads to the review step, not straight to Submit', async () => {
     boundary.assessment = { ...editable(), answers: {}, progressPct: 0 };
     page();

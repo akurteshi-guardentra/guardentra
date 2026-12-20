@@ -86,7 +86,8 @@ export const COMPANY_NAME_MAX = 120;
 
 /** Trim, collapse inner whitespace and cap the length of a typed company name. */
 export function cleanCompanyName(raw: string | null | undefined): string {
-  return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, COMPANY_NAME_MAX);
+  // Array.from keeps a character made of two code units (an emoji) whole at the cut.
+  return Array.from(String(raw || '').replace(/\s+/g, ' ').trim()).slice(0, COMPANY_NAME_MAX).join('').trim();
 }
 
 function normalizeEmail(email: string | null | undefined): string {
