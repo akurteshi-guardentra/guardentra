@@ -17,7 +17,11 @@ import { authHeaders } from '../lib/authHeaders';
 import { cn } from '../lib/utils';
 import { useOrgAssessments } from '../lib/vendor/useOrgAssessments';
 import { useOrgVendors } from '../lib/vendor/useOrgVendors';
-import { sendNotificationIntent } from '../lib/notifications';
+import {
+  confirmVendorLinkRecipient,
+  NotificationRequestError,
+  sendNotificationIntent,
+} from '../lib/notifications';
 import {
   deriveStatusFromAssessments,
   upsertLocalAssessment,
@@ -162,6 +166,14 @@ export function Assessments() {
   >([]);
   const [orgPackDefaults, setOrgPackDefaults] = useState<FrameworkPackDefaults>({});
   const [toast, setToast] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  // An administrator is asked before the vendor's private link goes to a
+  // contact address that changed after the assessment was created.
+  const [recipientConfirm, setRecipientConfirm] = useState<{
+    assessment: StoredAssessment;
+    from: string | null;
+    to: string;
+    busy: boolean;
+  } | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
   const reportBusyRef = useRef(false);
   const [reviewAnalysis, setReviewAnalysis] = useState<{
@@ -240,8 +252,38 @@ export function Assessments() {
       });
       return;
     }
-    const url = `${window.location.origin}/portal/${encodeURIComponent(a.id)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    // The vendor's link is private: whoever holds it can answer as the vendor.
+    // The server hands it to an administrator only and records each time.
+    // The tab opens now, inside the click, so the browser does not block it.
+    const tab = window.open('about:blank', '_blank');
+    if (tab) tab.opener = null;
+    void (async () => {
+      try {
+        const res = await fetch('/api/org/portal-link', {
+          method: 'POST',
+          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ assessmentId: a.id }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { url?: string };
+        if (res.ok && typeof body.url === 'string' && body.url) {
+          if (tab) tab.location.replace(body.url);
+          else setToast({ tone: 'warn', text: 'Allow pop-ups for this site, then open the vendor link again.' });
+          return;
+        }
+        tab?.close();
+        setToast({
+          tone: res.status === 403 ? 'warn' : 'err',
+          text:
+            res.status === 403
+              ? 'Only an administrator can open the vendor’s private link. Send a reminder to email it to the vendor again.'
+              : 'The vendor link could not be opened. Try again.',
+        });
+      } catch (e) {
+        console.warn('Vendor link request failed', e);
+        tab?.close();
+        setToast({ tone: 'err', text: 'The vendor link could not be opened. Try again.' });
+      }
+    })();
   };
 
   const handleSendReminder = async (assessment: StoredAssessment) => {
@@ -271,6 +313,19 @@ export function Assessments() {
         text: `Reminder queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
       });
     } catch (e) {
+      if (e instanceof NotificationRequestError && e.code === 'recipient_confirmation_required' && e.recipientChange) {
+        setReminderState((prev) => {
+          const { [assessment.id]: _cleared, ...rest } = prev;
+          return rest;
+        });
+        setRecipientConfirm({ assessment, from: e.recipientChange.from, to: e.recipientChange.to, busy: false });
+        return;
+      }
+      if (e instanceof NotificationRequestError && e.code === 'recipient_changed') {
+        setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
+        setToast({ tone: 'warn', text: e.message });
+        return;
+      }
       console.warn('Send reminder failed', e);
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
       setToast({
@@ -280,14 +335,40 @@ export function Assessments() {
     }
   };
 
+  const confirmRecipientAndSend = async () => {
+    if (!recipientConfirm || recipientConfirm.busy) return;
+    const { assessment, to } = recipientConfirm;
+    setRecipientConfirm({ ...recipientConfirm, busy: true });
+    try {
+      await confirmVendorLinkRecipient(assessment.id, to);
+      await sendNotificationIntent({ intentType: 'assessment_reminder', objectId: assessment.id });
+      setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
+      setToast({
+        tone: 'ok',
+        text: `New vendor link queued to ${to}. The earlier link no longer works. (Queue success is not delivery proof.)`,
+      });
+    } catch (e) {
+      console.warn('Vendor link re-address failed', e);
+      setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
+      setToast({
+        tone: 'err',
+        text: e instanceof Error && e.message ? e.message : 'The vendor link could not be changed. Try again.',
+      });
+    } finally {
+      setRecipientConfirm(null);
+    }
+  };
+
   useEffect(() => {
     if (presetVendorId) setVendorFilter(presetVendorId);
   }, [presetVendorId]);
 
   useEffect(() => {
     if (!createdId || createdId.startsWith('local_')) return;
-    const url = `${window.location.origin}/portal/${createdId}`;
-    setToast({ tone: 'ok', text: `Assessment created. Portal link ready — open it from the row actions: ${url}` });
+    setToast({
+      tone: 'ok',
+      text: 'Assessment created. The vendor receives a private link by email. Use Send reminder to email it again.',
+    });
     // Drop ?created= so refresh doesn't re-toast
     const next = new URLSearchParams(params);
     next.delete('created');
@@ -956,6 +1037,57 @@ export function Assessments() {
           >
             ×
           </button>
+        </div>
+      )}
+
+      {recipientConfirm && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="recipient-confirm-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-6 text-sm text-slate-200">
+            <h2 id="recipient-confirm-title" className="text-base font-semibold text-white">
+              Send the vendor link to a new address?
+            </h2>
+            <p className="mt-3">
+              The contact email for {recipientConfirm.assessment.vendorName || 'this vendor'} changed after this
+              assessment was created.
+            </p>
+            <dl className="mt-3 space-y-1">
+              <div className="flex gap-2">
+                <dt className="w-16 shrink-0 text-slate-400">Before</dt>
+                <dd className="min-w-0 break-all">{recipientConfirm.from || 'No address recorded'}</dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-16 shrink-0 text-slate-400">Now</dt>
+                <dd className="min-w-0 break-all font-medium text-white">{recipientConfirm.to}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-slate-300">
+              Whoever receives this link can answer and sign as the vendor. If you continue, the vendor gets a new
+              link at the new address, the earlier link stops working, and the change is recorded with your name.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded-lg border border-white/15 px-3 py-2 text-slate-200 hover:bg-white/5"
+                onClick={() => setRecipientConfirm(null)}
+                disabled={recipientConfirm.busy}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-primary px-3 py-2 font-medium text-white hover:opacity-90 disabled:opacity-60"
+                onClick={() => void confirmRecipientAndSend()}
+                disabled={recipientConfirm.busy}
+              >
+                {recipientConfirm.busy ? 'Sending…' : 'Use new address and send'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

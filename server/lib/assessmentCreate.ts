@@ -20,6 +20,7 @@ import { FRAMEWORK_CATALOG } from '../../src/lib/vendor/constants.ts';
 import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
 import { vendorAnswerReuseEnabled } from './portalPreviousAnswers.ts';
 import type { FrameworkId } from '../../src/lib/vendor/types.ts';
+import { PORTAL_LINK_COLLECTION, buildPortalLinkRecord, newPortalLinkKey } from './portalLink.ts';
 
 export type AssessmentCreateDeps = {
   db?: Firestore;
@@ -291,7 +292,24 @@ export async function handleAssessmentCreate(
         createdAt: at,
       });
 
-      tx.create(assessmentRef, fields);
+      // The vendor's link needs this private key from the first moment the
+      // assessment exists. It is created in the same transaction, so there is
+      // never an assessment whose id alone opens the portal.
+      tx.create(assessmentRef, { ...fields, portalLinkProtected: true });
+      // `set`, not `create`: the id is derived from the request, so a record
+      // left behind by a deleted assessment is replaced with a fresh key
+      // instead of failing the retry. The assessment itself was just proven
+      // not to exist in this transaction.
+      tx.set(
+        db.collection(PORTAL_LINK_COLLECTION).doc(assessmentId),
+        buildPortalLinkRecord({
+          organizationId,
+          key: newPortalLinkKey(),
+          createdAt: at,
+          createdBy: decoded.uid,
+          recipientEmail: vendor.primaryContactEmail,
+        }),
+      );
       tx.update(vendorRef, {
         assessmentStatus: 'Not Started',
         lastAssessmentAt: at,

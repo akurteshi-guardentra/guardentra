@@ -187,6 +187,15 @@ describe('#162 hosted assessment create authority', () => {
       assessmentStatus: 'Not Started',
     });
 
+    // The vendor's private link key is created with the assessment, in the
+    // server-only collection, and never on the document a member can read.
+    const link = rows.get(`assessment_portal_links/${assessmentId}`);
+    expect(link?.organizationId).toBe('org-1');
+    expect(String(link?.key)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(assessment?.portalLinkProtected).toBe(true);
+    expect(JSON.stringify(assessment)).not.toContain(String(link?.key));
+    expect(JSON.stringify(res.body)).not.toContain(String(link?.key));
+
     const auditRows = [...rows.entries()].filter(([key]) =>
       key.startsWith('audit_material_intents/'),
     );
@@ -222,6 +231,7 @@ describe('#162 hosted assessment create authority', () => {
     expect(second.body.assessmentId).toBe(first.body.assessmentId);
 
     expect([...rows.keys()].filter((k) => k.startsWith('assessments/'))).toHaveLength(1);
+    expect([...rows.keys()].filter((k) => k.startsWith('assessment_portal_links/'))).toHaveLength(1);
     expect(
       [...rows.keys()].filter((k) => k.startsWith('audit_material_intents/')),
     ).toHaveLength(1);
