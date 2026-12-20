@@ -1,7 +1,30 @@
 import { getAdminDb } from '../adminDb.ts';
-import { buildMailQueueDocument, MAIL_COLLECTION } from '../mailQueue.ts';
+import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
+import { resolvePublicAppUrl } from '../notificationIntent.ts';
+import {
+  DAY_MS,
+  MAX_DAYS_BEFORE_DUE,
+  MAX_OVERDUE_HORIZON_DAYS,
+  planReminder,
+  type PlannedReminder,
+} from './plan.ts';
 
 let timer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Assessments read per page and pages per tick: a bounded scan, oldest due date
+ * first. Every tick starts from the oldest again, so the limit is a hard one:
+ * with more than PAGE_SIZE x MAX_PAGES assessments due inside the scan window,
+ * the later due dates are not reached until older ones leave the window. That
+ * is far above today's volume; raise it, or filter the query, before it is not.
+ */
+const PAGE_SIZE = 200;
+const MAX_PAGES = 10;
+
+/** The vendor can still answer in these states; anything else gets no reminder. */
+const OPEN_STATUSES = new Set(['Sent', 'In Progress', 'Due Soon', 'Overdue']);
+
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 function enabled(): boolean {
   const raw = (process.env.ASSESSMENT_REMINDER_WORKER_ENABLED || '').toLowerCase();
@@ -10,6 +33,11 @@ function enabled(): boolean {
 
 function pollMs(): number {
   return Math.max(60_000, parseInt(process.env.ASSESSMENT_REMINDER_POLL_MS || '300000', 10) || 300_000);
+}
+
+function productionLike(): boolean {
+  const env = (process.env.APP_ENV || process.env.NODE_ENV || '').toLowerCase();
+  return env === 'production' || env === 'prod' || env === 'staging';
 }
 
 export function assessmentReminderQueueId(assessmentId: string, kind: string): string {
@@ -21,78 +49,154 @@ export function isAlreadyExistsError(err: unknown): boolean {
   return code === 6 || code === 'already-exists';
 }
 
-export async function processAssessmentReminders(): Promise<number> {
+function cleanLabel(value: unknown, fallback: string, max = 120): string {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  return cleaned ? cleaned.slice(0, max) : fallback;
+}
+
+function validEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && EMAIL_RE.test(email) ? email : null;
+}
+
+/**
+ * The questionnaire link a reminder carries. One place on purpose: when the
+ * vendor link gains a private key (#360), only this function changes.
+ */
+export function reminderPortalUrl(baseUrl: string, assessmentId: string): string {
+  return `${baseUrl}/portal/${encodeURIComponent(assessmentId)}`;
+}
+
+function days(n: number): string {
+  return n === 1 ? '1 day' : `${n} days`;
+}
+
+export type ReminderMailInput = {
+  planned: PlannedReminder;
+  organizationName: string;
+  vendorName: string;
+  contactName: string;
+  frameworkName: string;
+  /** Stored calendar due day, YYYY-MM-DD, or '' when unknown. */
+  dueDay: string;
+  portalUrl: string;
+};
+
+/** Subject and plain text for one automatic reminder. No html: same as every other notification. */
+export function buildReminderMail(input: ReminderMailInput): { subject: string; text: string } {
+  const { planned, organizationName, vendorName, frameworkName, dueDay, portalUrl } = input;
+  const greeting = input.contactName ? `Hi ${input.contactName}` : 'Hello';
+  const dueOn = dueDay ? ` on ${dueDay}` : '';
+  const link = `Complete it here: ${portalUrl}`;
+  const saved = 'Your progress saves automatically, so you can continue where you stopped.';
+
+  if (planned.phase === 'before') {
+    return {
+      subject: `Due in ${days(planned.daysUntilDue)}: security assessment for ${organizationName}`,
+      text:
+        `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
+        `It is due${dueOn}, in ${days(planned.daysUntilDue)}.\n\n${link}\n\n${saved}`,
+    };
+  }
+  if (planned.phase === 'due') {
+    const today = planned.dueIsToday || !dueDay;
+    return {
+      subject: today
+        ? `Due today: security assessment for ${organizationName}`
+        : `Due ${dueDay}: security assessment for ${organizationName}`,
+      text:
+        `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
+        `${today ? 'It is due today.' : `It was due on ${dueDay}.`}\n\n${link}\n\n${saved}`,
+    };
+  }
+  const closing = planned.isLast
+    ? `This is the last automatic reminder. If you need more time, please contact ${organizationName} directly.`
+    : `If you need more time, please contact ${organizationName} directly.`;
+  return {
+    subject: `Overdue: security assessment for ${organizationName}`,
+    text:
+      `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
+      `It was due${dueOn} and is now ${days(planned.daysLate)} overdue.\n\n${link}\n\n${saved}\n\n${closing}`,
+  };
+}
+
+type AssessmentData = {
+  dueAt?: unknown;
+  dueDate?: unknown;
+  status?: unknown;
+  portalOpen?: unknown;
+  submittedAt?: unknown;
+  completedAt?: unknown;
+  correctionReopenedAt?: unknown;
+  inviteEmail?: unknown;
+  sentAt?: unknown;
+  vendorId?: unknown;
+  vendorName?: unknown;
+  frameworkName?: unknown;
+  organizationId?: unknown;
+  requesterOrgName?: unknown;
+  reminderSchedule?: { daysBeforeDue?: unknown; onDue?: unknown; daysAfterDue?: unknown } | null;
+  reminderScheduleId?: unknown;
+  lastReminderKind?: unknown;
+};
+
+function dueDayOf(data: AssessmentData, dueMs: number): string {
+  if (typeof data.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dueDate.trim())) {
+    return data.dueDate.trim();
+  }
+  return new Date(dueMs).toISOString().slice(0, 10);
+}
+
+/** True while the vendor still owes a first submission. */
+function awaitingVendor(data: AssessmentData): boolean {
+  if (data.portalOpen !== true) return false;
+  if (typeof data.status !== 'string' || !OPEN_STATUSES.has(data.status)) return false;
+  // A submitted or reopened-for-correction assessment is past "you have not answered yet".
+  if (data.submittedAt || data.completedAt || data.correctionReopenedAt) return false;
+  return true;
+}
+
+export async function processAssessmentReminders(nowMs: number = Date.now()): Promise<number> {
   if (!enabled()) return 0;
   try {
+    // No link, no reminder: a reminder the vendor cannot act on is noise.
+    const baseUrl = resolvePublicAppUrl(process.env.PUBLIC_APP_URL, productionLike());
     const db = getAdminDb();
-    const snap = await db
-      .collection('assessments')
-      .where('portalOpen', '==', true)
-      .where('status', 'in', ['Sent', 'In Progress', 'Due Soon'])
-      .limit(40)
-      .get();
+
+    // Only due dates a schedule can still act on. `dueAt` is an ISO string, so a
+    // string range on its single-field index is a date range; no composite index.
+    const oldest = new Date(nowMs - (MAX_OVERDUE_HORIZON_DAYS + 1) * DAY_MS).toISOString();
+    const newest = new Date(nowMs + (MAX_DAYS_BEFORE_DUE + 1) * DAY_MS).toISOString();
+
     let queued = 0;
-    const now = Date.now();
-    for (const docSnap of snap.docs) {
-      const data = docSnap.data() as {
-        dueAt?: string;
-        inviteEmail?: string;
-        vendorName?: string;
-        organizationId?: string;
-        reminderSchedule?: { daysBeforeDue?: number; onDue?: boolean; daysAfterDue?: number };
-        reminderScheduleId?: string;
-        lastReminderKind?: string;
-      };
-      if (!data.dueAt || !data.inviteEmail || data.reminderScheduleId === 'none') continue;
-      const dueMs = Date.parse(data.dueAt);
-      if (!Number.isFinite(dueMs)) continue;
-      const daysBefore = Number(data.reminderSchedule?.daysBeforeDue || 0);
-      const daysAfter = Number(data.reminderSchedule?.daysAfterDue || 0);
-      const onDue = Boolean(data.reminderSchedule?.onDue);
-      const dayMs = 86_400_000;
-      let kind: string | null = null;
-      if (daysBefore > 0 && now >= dueMs - daysBefore * dayMs && now < dueMs - (daysBefore - 1) * dayMs) {
-        kind = `before_${daysBefore}`;
-      } else if (onDue && now >= dueMs && now < dueMs + dayMs) {
-        kind = 'on_due';
-      } else if (daysAfter > 0 && now >= dueMs + daysAfter * dayMs && now < dueMs + (daysAfter + 1) * dayMs) {
-        kind = `after_${daysAfter}`;
-      }
-      if (!kind || data.lastReminderKind === kind) continue;
-      const queueRef = db
-        .collection(MAIL_COLLECTION)
-        .doc(assessmentReminderQueueId(docSnap.id, kind));
-      let created = false;
-      try {
-        // Same builder (and therefore the same `source`) as /api/notify/mail: the
-        // self-managed worker only delivers `guardentra.notify` documents, so a
-        // separate reminder source would be rejected as INVALID_QUEUE (#191).
-        await queueRef.create({
-          ...buildMailQueueDocument({
-            to: data.inviteEmail,
-            subject: `Reminder: security assessment for ${data.vendorName || 'your organization'}`,
-            text: `This is a Guardentra reminder (${kind.replace(/_/g, ' ')}) for the open security assessment. Please complete it before or as soon as possible after the due date.`,
-          }),
-          notification: {
-            intentType: 'assessment_reminder',
-            assessmentId: docSnap.id,
-            organizationId: data.organizationId || null,
-            reminderKind: kind,
-          },
-        });
-        created = true;
-      } catch (err) {
-        if (!isAlreadyExistsError(err)) throw err;
+    let cursor: unknown = null;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      let query = db
+        .collection('assessments')
+        .where('dueAt', '>=', oldest)
+        .where('dueAt', '<=', newest)
+        .orderBy('dueAt')
+        .limit(PAGE_SIZE);
+      if (cursor) query = query.startAfter(cursor);
+      const snap = await query.get();
+      if (!snap.docs.length) break;
+
+      for (const docSnap of snap.docs) {
+        try {
+          if (await remindOne(db, docSnap, nowMs, baseUrl)) queued += 1;
+        } catch (err) {
+          // One bad record must not stop the reminders behind it.
+          console.warn(`[reminder-worker] assessment ${docSnap.id} skipped (non-fatal)`, err);
+        }
       }
 
-      // Marker repair is intentionally after the durable queue create. If this write
-      // fails, the next cycle reuses the same deterministic queue id, observes the
-      // existing mail intent, and retries only the marker instead of sending twice.
-      await docSnap.ref.set(
-        { lastReminderKind: kind, lastReminderAt: new Date().toISOString() },
-        { merge: true }
-      );
-      if (created) queued += 1;
+      if (snap.docs.length < PAGE_SIZE) break;
+      cursor = snap.docs[snap.docs.length - 1];
+      if (page === MAX_PAGES - 1) {
+        console.warn('[reminder-worker] scan limit reached; later due dates were not checked this tick (raise PAGE_SIZE x MAX_PAGES)');
+      }
     }
     if (queued) console.log(`[reminder-worker] queued ${queued} reminder(s)`);
     return queued;
@@ -100,6 +204,96 @@ export async function processAssessmentReminders(): Promise<number> {
     console.warn('[reminder-worker] tick failed (non-fatal)', err);
     return 0;
   }
+}
+
+type Db = ReturnType<typeof getAdminDb>;
+type AssessmentSnap = {
+  id: string;
+  data: () => unknown;
+  ref: { update: (data: Record<string, unknown>) => Promise<unknown> };
+};
+
+async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl: string): Promise<boolean> {
+  const data = (docSnap.data() || {}) as AssessmentData;
+  if (!awaitingVendor(data) || data.reminderScheduleId === 'none') return false;
+  if (typeof data.dueAt !== 'string') return false;
+  const dueMs = Date.parse(data.dueAt);
+  if (!Number.isFinite(dueMs)) return false;
+
+  const sentMs = typeof data.sentAt === 'string' ? Date.parse(data.sentAt) : Number.NaN;
+  const planned = planReminder({ nowMs, dueMs, schedule: data.reminderSchedule, sentMs });
+  if (!planned || data.lastReminderKind === planned.kind) return false;
+
+  const organizationId = typeof data.organizationId === 'string' ? data.organizationId : '';
+  if (!organizationId) return false;
+
+  // The vendor record is the authority for who gets mail, exactly as for a
+  // manual reminder: its current primary contact, and only when the vendor
+  // still exists in the same organization. A contact the customer removed, a
+  // deleted vendor or a vendor of another organization means no email. The
+  // address copied at creation is used only by an assessment with no vendor.
+  let vendor: Record<string, unknown> = {};
+  let recipient: string | null;
+  const vendorId = typeof data.vendorId === 'string' ? data.vendorId.trim() : '';
+  if (vendorId) {
+    const vendorSnap = await db.collection('vendors').doc(vendorId).get();
+    const vendorData = vendorSnap.exists ? vendorSnap.data() || {} : null;
+    if (!vendorData || vendorData.organizationId !== organizationId) return false;
+    vendor = vendorData;
+    recipient = validEmail(vendor.primaryContactEmail);
+  } else {
+    recipient = validEmail(data.inviteEmail);
+  }
+  if (!recipient) return false;
+
+  let organizationName = cleanLabel(data.requesterOrgName, '');
+  if (!organizationName) {
+    const orgSnap = await db.collection('organizations').doc(organizationId).get();
+    organizationName = cleanLabel(orgSnap.exists ? orgSnap.data()?.name : '', 'A Guardentra customer');
+  }
+
+  const mail = buildReminderMail({
+    planned,
+    organizationName,
+    vendorName: cleanLabel(vendor.name ?? data.vendorName, 'your organization'),
+    contactName: cleanLabel(vendor.primaryContactName, '', 80),
+    frameworkName: cleanLabel(data.frameworkName, 'a security assessment', 160),
+    dueDay: dueDayOf(data, dueMs),
+    portalUrl: reminderPortalUrl(baseUrl, docSnap.id),
+  });
+  const input = { to: recipient, subject: mail.subject, text: mail.text };
+  if (validateMailInput(input)) return false;
+
+  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind));
+  let created = false;
+  try {
+    // Same builder (and therefore the same `source`) as /api/notify/mail: the
+    // self-managed worker only delivers `guardentra.notify` documents, so a
+    // separate reminder source would be rejected as INVALID_QUEUE (#191).
+    await queueRef.create({
+      ...buildMailQueueDocument(input),
+      notification: {
+        intentType: 'assessment_reminder',
+        assessmentId: docSnap.id,
+        organizationId,
+        reminderKind: planned.kind,
+      },
+    });
+    created = true;
+  } catch (err) {
+    if (!isAlreadyExistsError(err)) throw err;
+  }
+
+  // Marker repair is intentionally after the durable queue create. If this write
+  // fails, the next cycle reuses the same deterministic queue id, observes the
+  // existing mail intent, and retries only the marker instead of sending twice.
+  // `update`, not a merging `set`: an assessment deleted since it was read must
+  // stay deleted rather than come back as a two-field stub.
+  await docSnap.ref.update({
+    lastReminderKind: planned.kind,
+    lastReminderAt: new Date(nowMs).toISOString(),
+  });
+  return created;
 }
 
 export function startAssessmentReminderWorker(): void {
@@ -112,4 +306,3 @@ export function startAssessmentReminderWorker(): void {
   void processAssessmentReminders();
   timer = setInterval(() => void processAssessmentReminders(), pollMs());
 }
-

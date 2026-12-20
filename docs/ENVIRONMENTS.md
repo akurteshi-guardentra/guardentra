@@ -62,6 +62,28 @@ Replace placeholder IDs in `.firebaserc` once projects exist (`guardentra-dev`, 
 - Per-env secrets: `GEMINI_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`.
 - Staging Stripe = test mode; prod Stripe = live mode.
 
+## Automatic assessment reminders (#365)
+
+`server/lib/reminders/worker.ts` runs inside the app server and queues reminder
+emails into the same `mail` collection as invitations. It is **off unless**
+`ASSESSMENT_REMINDER_WORKER_ENABLED=true` (optional `ASSESSMENT_REMINDER_POLL_MS`,
+default 5 minutes, minimum 1 minute). It also needs `PUBLIC_APP_URL`: without the
+public address there is no questionnaire link, and nothing is queued.
+
+- Per assessment schedule (chosen in the send step): 3 days before, on the due
+  date, then 3, 7 and 14 days overdue. Each is queued once (deterministic queue id).
+  The recipient is the vendor's current primary contact; a removed contact or a
+  deleted vendor means no email.
+  Before and due-day reminders have a one-day window; an overdue step stays due
+  until the next one starts, and nothing is sent from 21 days after the due date.
+- Reminders stop when the vendor submits, the portal closes or the schedule is "none".
+- The timer only runs while the server instance has CPU, so on App Hosting a tick
+  can be late on a quiet day. The catch-up window above covers that; the worker is
+  not a precise scheduler.
+- Queued is not delivered: delivery depends on the mail consumer of that environment.
+- Switching it on is an `apphosting.<env>.yaml` change (release lane), staging first.
+  Production needs the owner's approval because it starts sending email to vendors.
+
 ## Phase 2 audit spine (optional Postgres)
 
 Default **off** so App Hosting boots without Cloud SQL. Local:

@@ -1,6 +1,9 @@
 /**
  * FastTrack send-step reminder configuration (stored on assessment docs).
  * Delivery still depends on Trigger Email + SMTP (see docs/ENVIRONMENTS.md).
+ *
+ * `daysAfterDue` is the first overdue reminder. The server follows it up at 7
+ * and 14 days late and then stops (server/lib/reminders/plan.ts, #365).
  */
 export type ReminderScheduleId = 'none' | 'due_only' | 'before_and_due' | 'before_due_after';
 
@@ -10,7 +13,7 @@ export type ReminderSchedule = {
   daysBeforeDue: number;
   /** Send on the due date. */
   onDue: boolean;
-  /** Days after dueAt for overdue nudge (0 = skip). */
+  /** Days after dueAt for the first overdue reminder (0 = no overdue reminders). */
   daysAfterDue: number;
   label: string;
 };
@@ -42,9 +45,12 @@ export const REMINDER_SCHEDULES: ReminderSchedule[] = [
     daysBeforeDue: 3,
     onDue: true,
     daysAfterDue: 3,
-    label: '3 days before, on due, and 3 days overdue',
+    label: '3 days before, on the due date, then 3, 7 and 14 days overdue',
   },
 ];
+
+/** What a new assessment starts with: overdue vendors are chased without anyone pressing Remind. */
+export const DEFAULT_REMINDER_SCHEDULE_ID: ReminderScheduleId = 'before_due_after';
 
 export function reminderScheduleById(id: string | null | undefined): ReminderSchedule {
   return REMINDER_SCHEDULES.find((s) => s.id === id) || REMINDER_SCHEDULES[2];
