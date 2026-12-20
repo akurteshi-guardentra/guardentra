@@ -84,6 +84,32 @@ public address there is no questionnaire link, and nothing is queued.
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging first.
   Production needs the owner's approval because it starts sending email to vendors.
 
+## Assessment status emails (#372)
+
+`server/lib/reminders/statusMail.ts` runs inside the app server next to the
+reminder worker and queues two kinds of email into the same `mail` collection.
+It is **off unless** `ASSESSMENT_STATUS_MAIL_ENABLED=true` (optional
+`ASSESSMENT_STATUS_MAIL_POLL_MS`). It also needs `PUBLIC_APP_URL`.
+
+- **Answers are in** (to the customer): when a vendor submits, up to 5 admins of
+  the organization get one email each with a link to the assessments list. The
+  address comes from the sign-in account and must be verified; an organization
+  with no verified admin gets no email.
+- **Review outcome** (to the vendor): after a decision is recorded, the vendor's
+  current primary contact gets one email. "More detail needed" carries the
+  questionnaire link and is sent only while the questionnaire is open. Every other
+  outcome gets a neutral "review complete" email that does not state the outcome,
+  the notes or the risk rating; the customer tells the vendor those themselves.
+- Each event is queued once (deterministic queue id per submission / decision).
+  Only events from the last 2 days are picked up, so switching it on does not
+  email about old assessments, and a server that was down for longer skips them.
+  Each pass checks at most 1,000 events per kind in that window (a warning is logged
+  at the cap).
+- Same limits as reminders: the timer runs only while the instance has CPU, and
+  queued is not delivered.
+- Switching it on is an `apphosting.<env>.yaml` change (release lane), staging
+  first. Production needs the owner's approval because it starts sending email.
+
 ## Phase 2 audit spine (optional Postgres)
 
 Default **off** so App Hosting boots without Cloud SQL. Local:
