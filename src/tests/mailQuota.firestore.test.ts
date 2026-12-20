@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { reserveDailyMail } from '../../server/lib/mailQuota';
+import { releaseDailyMail, reserveDailyMail } from '../../server/lib/mailQuota';
 import { MAIL_QUOTA_COLLECTION, mailQuotaDocId } from '../../server/lib/mailText';
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
@@ -47,5 +47,16 @@ describe.skipIf(!host)('daily email allowance, real Firestore transaction (local
     expect(await reserveDailyMail(db, a, day, 1)).toBe(false);
     expect(await reserveDailyMail(db, b, day, 1)).toBe(true);
     expect(await reserveDailyMail(db, a, new Date('2026-12-21T00:00:01.000Z'), 1)).toBe(true);
+  });
+
+  it('a returned email can be used again, and the count never goes below zero', async () => {
+    const o = org();
+    expect(await reserveDailyMail(db, o, day, 1)).toBe(true);
+    expect(await reserveDailyMail(db, o, day, 1)).toBe(false);
+    await releaseDailyMail(db, o, day);
+    expect(await count(o, day)).toBe(0);
+    await releaseDailyMail(db, o, day);
+    expect(await count(o, day)).toBe(0);
+    expect(await reserveDailyMail(db, o, day, 1)).toBe(true);
   });
 });

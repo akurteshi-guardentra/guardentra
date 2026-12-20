@@ -1,6 +1,6 @@
 import { Router, type Request } from 'express';
 import { dailyMailCap } from '../lib/mailText';
-import { reserveDailyMail } from '../lib/mailQuota';
+import { releaseDailyMail, reserveDailyMail } from '../lib/mailQuota';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth';
 import { getAdminDb } from '../lib/adminDb';
 import { createRateLimiter } from '../middleware/rateLimit';
@@ -49,6 +49,8 @@ function productionLike(): boolean {
  * delivery.* and provider/SMTP acceptance; inbox receipt remains separate proof.
  */
 router.post('/mail', async (req, res) => {
+  // Set once an email has been counted against the daily allowance and not yet queued.
+  let reserved: { organizationId: string; at: Date } | null = null;
   try {
     const decoded = (
       req as Request & { user?: { uid?: string; portalAssessmentId?: unknown; email_verified?: unknown } }
@@ -117,8 +119,14 @@ router.post('/mail', async (req, res) => {
     const ref = db.collection(MAIL_COLLECTION).doc(resolved.queueId);
 
     // A workspace can queue only so many emails a day through the app. A
-    // repeat of an email that is already queued is not counted again.
-    if (!(await ref.get()).exists && !(await reserveDailyMail(db, resolved.organizationId, new Date(), dailyMailCap()))) {
+    // repeat of an email that is already queued is not counted, and a request
+    // that ends without queuing anything gives its count back (see catch).
+    const countedAt = new Date();
+    if ((await ref.get()).exists) {
+      // already queued: nothing new will be sent
+    } else if (await reserveDailyMail(db, resolved.organizationId, countedAt, dailyMailCap())) {
+      reserved = { organizationId: resolved.organizationId, at: countedAt };
+    } else {
       throw new NotificationIntentError(
         429,
         'daily_limit',
@@ -273,6 +281,11 @@ router.post('/mail', async (req, res) => {
       throw err;
     }
   } catch (err) {
+    if (reserved) {
+      await releaseDailyMail(getAdminDb(), reserved.organizationId, reserved.at).catch(() => {
+        console.warn('[notify] allowance not returned');
+      });
+    }
     if (err instanceof NotificationIntentError) {
       console.warn('[notify] intent refused', err.code);
       return res.status(err.status).json({ error: err.message, code: err.code, ...(err.details || {}) });

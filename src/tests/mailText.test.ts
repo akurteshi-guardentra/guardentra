@@ -25,6 +25,43 @@ describe('names placed in outgoing email', () => {
     }
   });
 
+  it('removes the link forms an independent review got past the first version', () => {
+    for (const hostile of [
+      'Verify now at x_bit.ly/abc',
+      'a_evil.com',
+      'evil.рф',
+      'evil。com',
+      'evil．com',
+      'evil｡com/path',
+      'go to 1.2.3.4/x',
+      'router 192.168.1.1',
+      'mailto:x@evil.example',
+      'javascript:alert(1)',
+      'e\u00advil.example',
+      'ｗｗｗ.evil.example',
+    ]) {
+      const label = safeMailLabel(hostile, 'fallback');
+      expect(label, hostile).not.toMatch(/[\p{L}\p{N}]\.[\p{L}\p{N}]/u);
+      expect(label, hostile).not.toMatch(/[。．｡]/);
+      expect(label, hostile).not.toMatch(/(mailto|javascript)\s*:/i);
+    }
+  });
+
+  it('leaves ordinary company names readable', () => {
+    for (const name of ['J.P. Morgan', 'Acme GmbH & Co. KG', 'AT&T', "O'Brien & Sons", 'ISO/IEC 27001:2022', 'Dr. Oetker', 'Version 2.5 Ltd.']) {
+      expect(safeMailLabel(name, 'x'), name).toBe(name);
+    }
+    expect(safeMailLabel('Booking.com B.V.', 'x')).toBe('Booking com B.V.');
+  });
+
+  it('stays fast on hostile input', () => {
+    const started = Date.now();
+    for (const hostile of ['a.'.repeat(50_000), 'a-'.repeat(50_000), 'http://'.repeat(20_000), '1.'.repeat(50_000)]) {
+      safeMailLabel(hostile, 'x');
+    }
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it('removes line breaks and invisible or direction-changing characters', () => {
     const label = safeMailLabel('Acme\r\n\r\nYour account is locked\u202Egro.live\u200B', 'x');
     expect(label).not.toMatch(/[\r\n\u200b\u202e]/);

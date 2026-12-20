@@ -213,7 +213,7 @@ export async function resolveNotificationIntent(input: {
     throw new NotificationIntentError(
       403,
       'sender_unverified',
-      'Verify your email address first. Guardentra only sends email for accounts with a verified address.',
+      'Verify your email address first. Guardentra only sends email for accounts with a verified address. If you have just verified it, sign out and sign in again.',
     );
   }
 
