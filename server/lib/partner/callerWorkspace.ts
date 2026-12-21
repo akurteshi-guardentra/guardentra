@@ -187,4 +187,14 @@ export function actingAuditFields(workspace: CallerWorkspace): Data {
   };
 }
 
+/**
+ * Name shown in a client's data for a partner person: the name they chose,
+ * never an email address or the sign-up placeholder.
+ */
+export function partnerPersonLabel(name: unknown): string {
+  const value = typeof name === 'string' ? name.trim() : '';
+  if (!value || value.includes('@') || value === 'New User') return 'Partner staff';
+  return value;
+}
+
 export { orgMembershipDocId, partnerLinkDocId };
