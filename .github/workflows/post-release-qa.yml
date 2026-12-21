@@ -41,6 +41,10 @@ on:
         description: 'journey only: minutes (0 to 10) to leave the submission undecided before the decision. Blank = no pause.'
         type: string
         required: false
+      uploads_rehearsal:
+        description: 'journey only, scanner rehearsal (#73): true = staging uploads and the scanner are ON for this run; the journey uploads synthetic files and checks the reviewer side. Blank = normal journey (uploads off).'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -232,7 +236,8 @@ jobs:
   journey:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.suite == 'journey' && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 50 covers the scanner rehearsal (one scan per question); a normal journey takes about 10.
+    timeout-minutes: 50
     environment: staging-e2e
     defaults:
       run:
@@ -265,6 +270,7 @@ jobs:
           E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
           E2E_MAIL_TO: ${{ inputs.mail_to || secrets.E2E_ADMIN_EMAIL }}
           E2E_JOURNEY_HOLD_MINUTES: ${{ inputs.hold_minutes }}
+          E2E_JOURNEY_UPLOADS: ${{ inputs.uploads_rehearsal }}
         run: npx playwright test --project=journey --retries=0
 
       - name: Evidence summary
