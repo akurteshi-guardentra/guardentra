@@ -186,4 +186,17 @@ describe('Approve on the review page', () => {
     expect(await screen.findByText(APPROVAL_UNLINKED_EVIDENCE)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
   });
+
+  it('reopening a review starts with no outcome again', async () => {
+    await openReview({});
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByRole('button', { name: 'Reject & close' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close review' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    const record = await screen.findByRole('button', { name: 'Record decision' }, { timeout: 8000 });
+    expect(record).toBeDisabled();
+    expect(record).toHaveAccessibleDescription(/Outcome chosen/);
+    expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-pressed', 'false');
+  });
 });

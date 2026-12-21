@@ -954,7 +954,7 @@ function AssessmentDecisionBar({
       )}
       <div className="space-y-3">
         {readiness.some((item) => !item.done) && (
-          <div data-testid="decision-readiness">
+          <div data-testid="decision-readiness" id={`decision-readiness-${assessment.id}`}>
             <p className="mb-1 text-xs font-semibold text-slate-300">Before you can record this</p>
             <ul className="space-y-1">
               {readiness.map((item) => (
@@ -977,7 +977,7 @@ function AssessmentDecisionBar({
           className={cn(
             'w-full font-bold text-white disabled:opacity-40',
             decisionOutcome === null
-              ? 'bg-slate-600 hover:bg-slate-500'
+              ? 'bg-slate-600'
               : decisionOutcome === 'rejected'
                 ? 'bg-rose-600 hover:bg-rose-500'
                 : decisionOutcome === 'remediate'
@@ -985,6 +985,9 @@ function AssessmentDecisionBar({
                   : 'bg-emerald-600 hover:bg-emerald-500'
           )}
           disabled={approving || decisionOutcome === null || !readiness.every((item) => item.done)}
+          aria-describedby={
+            readiness.some((item) => !item.done) ? `decision-readiness-${assessment.id}` : undefined
+          }
           onClick={() => {
             if (decisionOutcome) onDecide(decisionOutcome);
           }}
