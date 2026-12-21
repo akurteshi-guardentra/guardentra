@@ -188,7 +188,7 @@ export function Assessments() {
   const [reviewFilter, setReviewFilter] = useState<'exceptions' | 'all'>('exceptions');
   const [openConditionsOnly, setOpenConditionsOnly] = useState(monitorFocus);
   const [decisionNotes, setDecisionNotes] = useState('');
-  const [decisionOutcome, setDecisionOutcome] = useState<DecisionOutcome>('approved');
+  const [decisionOutcome, setDecisionOutcome] = useState<DecisionOutcome | null>(null);
   const [remediationOwner, setRemediationOwner] = useState('');
   const [remediationDueDate, setRemediationDueDate] = useState('');
   const [residualRiskLevel, setResidualRiskLevel] = useState<RiskLevel>('Medium');
@@ -428,7 +428,8 @@ export function Assessments() {
     setReviewManual(false);
     setReviewFilter('exceptions');
     setDecisionNotes('');
-    setDecisionOutcome('approved');
+    // No outcome is selected in advance: the reviewer picks one each time.
+    setDecisionOutcome(null);
     setRemediationOwner('');
     setRemediationDueDate('');
     setResidualRiskLevel('Medium');
