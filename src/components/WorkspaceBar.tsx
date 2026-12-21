@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Building2 } from 'lucide-react';
 import { Button } from './ui/button';
@@ -157,14 +157,15 @@ export function WorkspaceGate({ children }: { children: React.ReactNode }) {
   // The visit (router location key) on which this gate last hid a page for a client workspace.
   const gatedVisit = useRef<string | null>(null);
   const allowedHere = pageWorksInClientWorkspace(location.pathname);
-  // Written during render so the very render in which the workspace is left already sees it. The value
-  // depends only on the visit, so a render React throws away writes nothing a later one would not.
-  if (workspace.acting && !allowedHere) gatedVisit.current = location.key;
-  // Forgotten once the person has moved on, so coming back to that visit later (browser Back) shows the
-  // page normally. Cleared after commit only: clearing during render could let the hidden page mount.
-  useEffect(() => {
-    if (gatedVisit.current !== location.key) gatedVisit.current = null;
-  }, [location.key]);
+  const hidden = workspace.acting && !allowedHere;
+  // Written and forgotten after commit only, never during render: a move to a hidden page that React
+  // starts and then abandons must leave no mark, and a mark must be gone once the person has moved on
+  // (so the browser's Back button shows their own page). The comparison below still runs in render,
+  // so the render in which the workspace is left already keeps the hidden page unmounted.
+  useLayoutEffect(() => {
+    if (hidden) gatedVisit.current = location.key;
+    else if (gatedVisit.current !== location.key) gatedVisit.current = null;
+  });
   if (!workspace.acting && gatedVisit.current === location.key) {
     // The workspace was just left on a page it had hidden. The move to the own vendor list is under
     // way; until it lands, the hidden page (possibly a client's record opened by id) stays unmounted.

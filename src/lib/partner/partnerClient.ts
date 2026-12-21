@@ -89,7 +89,11 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 }
 
 export async function fetchPartnerOverview(fetcher: typeof fetch = fetch): Promise<PartnerOverviewResult> {
-  const res = await fetcher('/api/partner/overview', { headers: await authHeaders() });
+  const headers = await authHeaders();
+  // No sign-in token could be fetched (for example a failed refresh). Asking without one would only
+  // produce a 401 that says nothing about this person, so it counts as a failed request.
+  if (!headers.Authorization) throw new Error('Partner settings could not be loaded.');
+  const res = await fetcher('/api/partner/overview', { headers });
   if (res.status === 404) return { available: false };
   if (!res.ok) {
     throw Object.assign(new Error(await errorMessage(res, 'Partner settings could not be loaded.')), {
