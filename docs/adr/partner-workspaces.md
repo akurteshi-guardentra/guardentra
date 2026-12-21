@@ -42,10 +42,48 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 |---|---|---|
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
-| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | data routes not started |
+| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | first two data routes (add a vendor, start an assessment) added 21 Dec 2026, switched off; the other routes not started |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
+
+## What the first P2b data routes do and do not do (21 Dec 2026)
+
+- One helper, `server/lib/partner/callerWorkspace.ts`, answers "which
+  organization does this signed-in request act in". A request may name another
+  organization in the `X-Guardentra-Workspace` header. Without the header the
+  answer is the caller's own organization and no extra record is read, so
+  every existing caller behaves as before. Body and query fields naming an
+  organization are still ignored.
+- When the header names another organization, the decision module from slice
+  P1 decides (server switch on, active membership for this person, active link
+  accepted by the client, caller a settled member of the partner). A refusal
+  is always the same 403 answer and never falls back to the caller's own
+  organization, because the write would then land in a different company than
+  the one on the person's screen.
+- Used by two routes only: `POST /api/org/vendor-create` and
+  `POST /api/org/assessment-create`. Partner staff act there as a plain
+  `member` of the client whatever their role at home, so restoring an archived
+  vendor (admin only) stays refused. The client's plan limit, name and logo
+  apply. Both routes check the access again inside their write transaction, so
+  access taken away in between stops the write.
+- The audit entry stays in the client's trail (`tenantId` = client) with the
+  partner person as actor, and its payload names `homeOrganizationId`,
+  `actingOrganizationId` and `partnerOrgId`. Entries for the home path keep
+  their exact shape.
+- Not opened: every other server route (vendor archive and triage, decisions,
+  private vendor link, evidence and attachment downloads, AI review, mail,
+  audit verify/export/activity, team, logo, billing). They ignore the header
+  and stay bound to the caller's own organization.
+- Open before the switch goes on anywhere: the person's name is stored as the
+  new vendor's owner in the client's data, and the activity history shows
+  names only for people of the same organization, so the client sees the
+  partner person's action without a name; the server switch
+  (`PARTNER_WORKSPACES_ENABLED`) and the rules switch (`system/partner_access`)
+  are separate and both must be on for a partner screen to work end to end;
+  no browser code sends the header yet (slice P4); the vendor welcome and
+  reminder mails for an assessment started by partner staff have not been
+  walked through; not seen on a hosted project.
 
 ## What slice P1 does and does not do
 
