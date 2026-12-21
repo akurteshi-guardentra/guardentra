@@ -47,11 +47,33 @@ describe('#119 customer trust readiness contract', () => {
     for (const file of row.evidence) {
       expect(fs.existsSync(path.join(root, file))).toBe(true);
     }
-    // The footer link is the only place the provider's host appears in the app.
+    expect(row.runtime_status).toBe('ACTIVE_VERIFIED');
+    expect(typeof row.exposure_notes).toBe('string');
+    expect(row.exposure_notes.length).toBeGreaterThan(0);
+  });
+
+  it('names the status page host in one application file only: the footer link address (#367)', () => {
+    // "Sends nothing, loads nothing" holds only while no page, script, style or
+    // server file mentions the provider's host. Tests are not part of the app.
+    const allowed = new Set([path.join('src', 'lib', 'brand.ts')]);
+    const skipDirs = new Set(['node_modules', 'tests', '__tests__', 'dist']);
+    const found: string[] = [];
+    const scan = (rel: string) => {
+      const abs = path.join(root, rel);
+      if (!fs.existsSync(abs)) return;
+      if (fs.statSync(abs).isDirectory()) {
+        for (const name of fs.readdirSync(abs)) {
+          if (!skipDirs.has(name)) scan(path.join(rel, name));
+        }
+        return;
+      }
+      if (!/\.(tsx?|jsx?|mjs|cjs|html|css|json)$/.test(rel) || /\.test\.[a-z]+$/.test(rel)) return;
+      if (/uptimerobot/i.test(fs.readFileSync(abs, 'utf8')) && !allowed.has(rel)) found.push(rel);
+    };
+    for (const entry of ['index.html', 'public', 'src', 'server', 'server.ts']) scan(entry);
+    expect(found).toEqual([]);
     const brand = fs.readFileSync(path.join(root, 'src', 'lib', 'brand.ts'), 'utf8');
-    expect(brand).toMatch(/STATUS_PAGE_URL = 'https:\/\/stats\.uptimerobot\.com\//);
-    const edge = fs.readFileSync(path.join(root, 'server', 'middleware', 'edgeSecurity.ts'), 'utf8');
-    expect(edge).not.toMatch(/uptimerobot/i);
+    expect(brand).toMatch(/uptimerobot/i);
   });
 
   it('keeps current technical release limitations explicit', () => {
