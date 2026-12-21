@@ -139,7 +139,13 @@ export async function fetchOrgEvidenceDownloadUrl(input: {
   storagePath: string;
 }): Promise<string> {
   const { authHeaders } = await import('../authHeaders');
-  const headers = await authHeaders();
+  // In a client workspace (partner staff, switched off by default) the request names that workspace;
+  // the server then checks the assignment and records the download. At home nothing is added.
+  const [{ workspaceHeaders }, { auth }] = await Promise.all([
+    import('../partner/activeWorkspace'),
+    import('../../firebase'),
+  ]);
+  const headers = await authHeaders(workspaceHeaders(auth.currentUser?.uid));
   const params = new URLSearchParams({
     assessmentId: input.assessmentId,
     storagePath: input.storagePath,

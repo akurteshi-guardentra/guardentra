@@ -60,6 +60,17 @@ import {
 import type { AuditEmitEnvelope } from './audit/types.ts';
 import { clearDownloadTokenAtGeneration } from './downloadToken.ts';
 import { authoritativeGeneration, fileAtGeneration } from './storageGeneration.ts';
+import {
+  WORKSPACE_REFUSED_MESSAGE,
+  WorkspaceRefusedError,
+  actingAuditFields,
+  assertWorkspaceStillAllowed,
+  firestoreWorkspaceLoaders,
+  partnerPersonLabel,
+  requestedWorkspaceId,
+  resolveCallerWorkspace,
+  type CallerWorkspace,
+} from './partner/callerWorkspace.ts';
 
 const DECISION_OUTCOMES: readonly DecisionOutcome[] = [
   'approved',
@@ -78,6 +89,27 @@ export type EvidenceDeps = {
   verifyIdToken: (token: string) => Promise<DecodedIdToken>;
   getAssessment: (assessmentId: string) => Promise<Record<string, unknown> | null>;
   getUser: (uid: string) => Promise<Record<string, unknown> | null>;
+  /**
+   * Partner workspaces: decides whether the caller may act in another
+   * organization named by the request. Absent means nobody can.
+   */
+  resolveWorkspace?: (args: {
+    uid: string;
+    user: Record<string, unknown>;
+    requestedOrganizationId: string;
+  }) => Promise<CallerWorkspace>;
+  /**
+   * Partner workspaces: writes the "file opened by partner staff" entry into
+   * the client's audit journal. Must throw when it cannot write; the download
+   * is then refused. Absent means a partner caller gets no file.
+   */
+  recordPartnerDownload?: (args: {
+    workspace: CallerWorkspace;
+    actorId: string;
+    assessmentId: string;
+    storagePath: string;
+    generation: string;
+  }) => Promise<void>;
   /** Current private-link version; portal sessions from an earlier link are refused. */
   getPortalLinkVersion?: PortalLinkVersionReader;
   getStorageMetadata: (storagePath: string) => Promise<StorageObjectMeta | null>;
@@ -329,6 +361,113 @@ export async function requireOrgAssessmentAccess(
   }
 }
 
+/**
+ * Same gate as `requireOrgAssessmentAccess`, for the routes partner staff may
+ * use. Without the `X-Guardentra-Workspace` header (or when it names the
+ * caller's own organization) it IS that gate, unchanged. With the header, the
+ * caller must be assigned partner staff for exactly the organization that owns
+ * this assessment; they act as a plain member. Returns the partner workspace,
+ * or null for the home path. Never falls back to the home organization.
+ */
+export async function requireWorkspaceAssessmentAccess(
+  req: Pick<Request, 'headers'>,
+  decoded: DecodedIdToken,
+  assessment: Record<string, unknown>,
+  deps: Pick<EvidenceDeps, 'getUser' | 'resolveWorkspace'>,
+): Promise<CallerWorkspace | null> {
+  let requested: string;
+  try {
+    requested = requestedWorkspaceId(req as { headers?: Record<string, string | string[] | undefined> });
+  } catch {
+    throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+  }
+  if (!requested) {
+    await requireOrgAssessmentAccess(decoded, assessment, deps.getUser);
+    return null;
+  }
+  if (decoded.portalAssessmentId) {
+    throw new HttpError(403, 'Portal sessions cannot use organization evidence routes');
+  }
+  if (!decoded.uid) throw new HttpError(401, 'Authentication required');
+  const user = await deps.getUser(decoded.uid);
+  if (!user) throw new HttpError(403, 'Organization membership required');
+  if (requested === String(user.organizationId || '')) {
+    await requireOrgAssessmentAccess(decoded, assessment, async () => user);
+    return null;
+  }
+  if (!deps.resolveWorkspace) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+  let workspace: CallerWorkspace;
+  try {
+    workspace = await deps.resolveWorkspace({
+      uid: decoded.uid,
+      user,
+      requestedOrganizationId: requested,
+    });
+  } catch (err) {
+    if (err instanceof WorkspaceRefusedError) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+    throw err;
+  }
+  const assessOrg = String(assessment.organizationId || '');
+  if (workspace.via !== 'partner' || !assessOrg || workspace.organizationId !== assessOrg) {
+    // Assigned to the named client, but this assessment belongs to someone else.
+    throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+  }
+  return workspace;
+}
+
+/**
+ * Journals "partner staff opened an evidence file" in the client's audit
+ * trail. The file is named by a short fingerprint of its path, not by the
+ * path or file name, so the entry carries no vendor document title. Access is
+ * read again in the same transaction, so a removed assignment writes nothing
+ * and the caller gets no link.
+ */
+export async function recordPartnerEvidenceDownload(
+  db: Firestore,
+  args: {
+    workspace: CallerWorkspace;
+    actorId: string;
+    assessmentId: string;
+    storagePath: string;
+    generation: string;
+  },
+  options: { now?: Date; enabled?: boolean } = {},
+): Promise<void> {
+  const { workspace, actorId, assessmentId, storagePath, generation } = args;
+  if (workspace.via !== 'partner') return;
+  const at = (options.now || new Date()).toISOString();
+  const fileRef = materialAuditEventId([assessmentId, storagePath]).slice(4, 20);
+  const eventId = materialAuditEventId([
+    workspace.organizationId,
+    'evidence.partner_download',
+    assessmentId,
+    storagePath,
+    generation,
+    actorId,
+    at,
+  ]);
+  await db.runTransaction(async (tx) => {
+    try {
+      await assertWorkspaceStillAllowed(tx, db, actorId, workspace, options.enabled);
+    } catch (err) {
+      if (err instanceof WorkspaceRefusedError) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+      throw err;
+    }
+    const prepared = await prepareMaterialAuditIntent(tx, db, {
+      eventId,
+      tenantId: workspace.organizationId,
+      eventType: 'evidence.partner_download',
+      actorId,
+      actorType: 'user',
+      objectType: 'assessment',
+      objectId: assessmentId,
+      createdAt: at,
+      payload: { fileRef, generation, ...actingAuditFields(workspace) },
+    });
+    commitPreparedMaterialAuditIntent(tx, prepared);
+  });
+}
+
 type RunAssessmentTransaction = EvidenceDeps['runAssessmentTransaction'];
 
 export async function executeAssessmentTransaction(
@@ -403,6 +542,14 @@ export function liveEvidenceDeps(): EvidenceDeps {
       ensureAdmin();
       const snap = await getAdminDb().collection('users').doc(uid).get();
       return snap.exists ? (snap.data() as Record<string, unknown>) : null;
+    },
+    async resolveWorkspace(args) {
+      ensureAdmin();
+      return resolveCallerWorkspace({ ...args, ...firestoreWorkspaceLoaders(getAdminDb()) });
+    },
+    async recordPartnerDownload(args) {
+      ensureAdmin();
+      await recordPartnerEvidenceDownload(getAdminDb(), args);
     },
     async getStorageMetadata(storagePath) {
       const { getStorage } = await import('firebase-admin/storage');
@@ -841,6 +988,7 @@ export async function handleEvidenceDownload(
       return;
     }
 
+    let acting: CallerWorkspace | null = null;
     if (kind === 'portal') {
       await requirePortalAssessment(decoded, assessmentId, deps.getPortalLinkVersion);
       if (assessment.portalOpen !== true) {
@@ -848,7 +996,7 @@ export async function handleEvidenceDownload(
         return;
       }
     } else {
-      await requireOrgAssessmentAccess(decoded, assessment, deps.getUser);
+      acting = await requireWorkspaceAssessmentAccess(req, decoded, assessment, deps);
     }
 
     const meta = await deps.getStorageMetadata(storagePath);
@@ -898,6 +1046,19 @@ export async function handleEvidenceDownload(
         });
         return;
       }
+    }
+
+    if (acting) {
+      // A person from another company is about to open this client's file:
+      // the client's trail gets the entry first, or there is no link.
+      if (!deps.recordPartnerDownload) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+      await deps.recordPartnerDownload({
+        workspace: acting,
+        actorId: decoded.uid,
+        assessmentId,
+        storagePath,
+        generation,
+      });
     }
 
     const url = await deps.signReadUrl(storagePath, generation);
@@ -991,10 +1152,13 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
+    let acting: CallerWorkspace | null = null;
     const patch = await deps.runAssessmentTransaction(
       assessmentId,
       async (current) => {
-      await requireOrgAssessmentAccess(decoded, current, deps.getUser);
+      // Checked inside the transaction callback, so access (own member or
+      // assigned partner staff) is read again on every attempt.
+      acting = await requireWorkspaceAssessmentAccess(req, decoded, current, deps);
       if (hasTerminalOrgDecision(current)) {
         throw new HttpError(409, 'A terminal decision already exists');
       }
@@ -1087,7 +1251,11 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       return buildOrgDecisionPatch({
         outcome,
         decidedBy: decoded.uid,
-        decidedByName: decoded.name || decoded.email || undefined,
+        // A partner person's email address is never written into the client's
+        // data: their name when it is not an address, or a neutral label.
+        decidedByName: acting
+          ? partnerPersonLabel(decoded.name)
+          : decoded.name || decoded.email || undefined,
         decisionNotes,
         remediationOwner,
         remediationDueAt: remediationDueAt || undefined,
@@ -1136,11 +1304,22 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             remediationDueAt: remediationDueAt || null,
             hasNotes: Boolean(decisionNotes.trim()),
             approvalBasis: decisionPatch.approvalBasis === 'answers_only' ? 'answers_only' : null,
+            ...(acting ? actingAuditFields(acting) : {}),
           },
         };
       },
       undefined,
       async (tx, db, current, decisionPatch) => {
+        // Partner staff: profile, membership and link are read again in this
+        // transaction, so access taken away meanwhile stops the decision.
+        if (acting) {
+          try {
+            await assertWorkspaceStillAllowed(tx, db, decoded.uid, acting);
+          } catch (err) {
+            if (err instanceof WorkspaceRefusedError) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+            throw err;
+          }
+        }
         // Vendor projection (#124 findings 7–8) commits atomically with the decision.
         // A missing or foreign vendor never blocks the decision; it is simply not projected.
         const tenantId = String(current.organizationId || '').trim();

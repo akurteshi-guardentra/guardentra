@@ -290,6 +290,28 @@ describe('Audit Lab readiness engine', () => {
     expect(r.summary).toMatch(/Score = 50% control coverage/);
   });
 
+  it('counts only the vendors without their own line in the "send an assessment" action', () => {
+    const vendors = [
+      { id: 'v1', name: 'Acme', status: 'Active', criticality: 'High' },
+      { id: 'v2', name: 'Beta', status: 'Active', criticality: 'Low' },
+      { id: 'v3', name: 'Gamma', status: 'Active', criticality: 'Low' },
+    ];
+    const withCritical = computeReadiness({ framework: FRAMEWORK, vendors, assessments: [], now: NOW });
+    expect(withCritical.recommendations.join(' ')).toMatch(/to the 2 other vendors that have none\./);
+    const oneLeft = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: vendors.slice(1),
+      assessments: [assessment('a2', 'v2', 'Yes')],
+      now: NOW,
+    });
+    expect(oneLeft.recommendations.join(' ')).toMatch(/to the 1 vendor that has none\./);
+    // A Critical/High vendor with an open assessment is not one of the vendors with none.
+    const open = { ...assessment('a1', 'v1', 'Yes'), status: 'Sent', completedAt: undefined, answers: {} };
+    const withOpen = computeReadiness({ framework: FRAMEWORK, vendors, assessments: [open], now: NOW });
+    expect(withOpen.vendorCoverage.find((v) => v.vendorName === 'Acme')!.state).not.toBe('Not assessed');
+    expect(withOpen.recommendations.join(' ')).toMatch(/to the 2 other vendors that have none\./);
+  });
+
   it('measures only Yes/No controls, not single or multiple choice profile questions', () => {
     const { questions } = packQuestions();
     const r = computeReadiness({ framework: FRAMEWORK, vendors: [], assessments: [], now: NOW });

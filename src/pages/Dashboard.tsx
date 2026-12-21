@@ -6,6 +6,7 @@ import { AlertTriangle, Building2, CheckCircle2, ChevronRight, ClipboardCheck, L
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/src/components/ui/card';
 import { Button } from '@/src/components/ui/button';
 import { SetupChecklist } from '../components/SetupChecklist';
+import { ClientRollupCard } from '../components/ClientRollupCard';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import {
@@ -13,7 +14,7 @@ import {
   isSetupChecklistComplete,
   type OrgSetupSnapshot,
 } from '../lib/setupProgress';
-import { parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
+import { latestReadinessRow, parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
 import { dashboardGreeting } from '../lib/greeting';
 import {
   MATRIX_COLUMNS,
@@ -100,7 +101,9 @@ export function Dashboard() {
         const [vendorsSnap, assessSnap, auditSnap, invitesSnap, orgSnap] = await Promise.all([
           getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
-          getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(5))),
+          // Read enough reports to find the newest one: there is no index to order them on the server.
+          // Past READ_LIMIT reports the newest could be missed; an (organizationId, createdAt) index is the follow-up.
+          getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(
             query(
               collection(db, 'org_invites'),
@@ -116,14 +119,23 @@ export function Dashboard() {
         const completed = assessSnap.docs.filter((d) => d.data().status === 'Completed').length;
         let readiness: number | null = null;
         let readinessSample = false;
-        if (!auditSnap.empty) {
-          const auditRow = auditSnap.docs[0].data() as {
-            readinessScore?: unknown;
-            score?: unknown;
-            syntheticLabel?: unknown;
-          };
+        const auditRow = latestReadinessRow(
+          auditSnap.docs.map(
+            (d) =>
+              d.data() as {
+                readinessScore?: unknown;
+                score?: unknown;
+                syntheticLabel?: unknown;
+                isSample?: unknown;
+                createdAt?: unknown;
+              },
+          ),
+        );
+        if (auditRow) {
           readiness = parseReadinessScore(auditRow);
-          readinessSample = readinessMetricCaption(auditRow.syntheticLabel).startsWith('Sample');
+          // Sample rows from the starter data carry isSample instead of a label.
+          readinessSample =
+            auditRow.isSample === true || readinessMetricCaption(auditRow.syntheticLabel).startsWith('Sample');
         }
 
         const orgData = orgSnap.exists() ? (orgSnap.data() as OrgSetupSnapshot) : null;
@@ -257,6 +269,8 @@ export function Dashboard() {
           </Button>
         </div>
       )}
+
+      <ClientRollupCard />
 
       {showChecklistFirst && <SetupChecklist items={checklist} hidden={checklistComplete || countUnavailable} />}
 

@@ -48,6 +48,16 @@ test('A1 public pages have no serious accessibility violations', async ({ page }
   await expect(page.getByText('$149')).toBeVisible();
   await expectAccessible(page, 'public pricing');
 
+  // An address with no page says so, instead of showing a sign-in form for it.
+  await page.goto('/security');
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  await expect(page).toHaveTitle('Page not found | Guardentra');
+  await expect(page).toHaveURL(/\/security$/);
+  await expectAccessible(page, 'public page not found');
+  // A real page still leads a signed-out visitor to sign in.
+  await page.goto('/vendors');
+  await expect(page).toHaveURL(/\/login$/);
+
   await page.goto('/login');
   await expect(page).toHaveTitle('Sign in | Guardentra');
   await expectAccessible(page, 'login');

@@ -10,6 +10,8 @@ export type AuditEventType =
   | 'assessment.created'
   | 'assessment.sent'
   | 'assessment.link_recipient_changed'
+  | 'member.role_changed'
+  | 'member.removed'
   | 'answer.saved'
   | 'evidence.uploaded'
   | 'answer.proposed'
@@ -24,6 +26,7 @@ export type AuditEventType =
   | 'partner.removed'
   | 'partner.staff_assigned'
   | 'partner.staff_removed'
+  | 'evidence.partner_download'
   | 'audit.chain_verified'
   | 'audit.chain_verification_failed';
 

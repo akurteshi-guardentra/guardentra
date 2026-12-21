@@ -36,6 +36,7 @@ import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
+import { useWorkspace } from '../../lib/partner/activeWorkspace';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { decisionReadiness } from '../../lib/vendor/decisionReadiness';
 import {
@@ -112,7 +113,7 @@ export type AssessmentReviewPanelProps = {
   exceptionsNote?: string;
   decisionNotes: string;
   onDecisionNotesChange: (notes: string) => void;
-  decisionOutcome: DecisionOutcome;
+  decisionOutcome: DecisionOutcome | null;
   onDecisionOutcomeChange: (outcome: DecisionOutcome) => void;
   remediationOwner: string;
   onRemediationOwnerChange: (owner: string) => void;
@@ -210,6 +211,8 @@ export function AssessmentReviewPanel({
   // than the two-column layout a third tab, "Decision", takes the place of the
   // long scroll down to the decision form.
   const narrow = useMediaQuery('(max-width: 1023px)');
+  // AI review runs on the caller's own organization's allowance, so it is not offered to partner staff.
+  const { acting: inClientWorkspace } = useWorkspace();
   const [pane, setPane] = React.useState<'answers' | 'decision'>('answers');
   const tabsOn = !hasEmptyQuestionSnapshot(reviewAssessment);
   const showAnswersPane = !tabsOn || !narrow || pane === 'answers';
@@ -339,7 +342,7 @@ export function AssessmentReviewPanel({
               hidden={!showAnswersPane}
               className="space-y-8 lg:col-span-2"
             >
-              {!hasEmptyQuestionSnapshot(reviewAssessment) && (
+              {!inClientWorkspace && !hasEmptyQuestionSnapshot(reviewAssessment) && (
                 <AiEvidenceReviewCard
                   assessment={reviewAssessment}
                   isLocal={isLocal}
@@ -809,7 +812,7 @@ function AssessmentDecisionBar({
   reviewerFields,
   approvalNotice,
 }: {
-  decisionOutcome: DecisionOutcome;
+  decisionOutcome: DecisionOutcome | null;
   onDecisionOutcomeChange: (outcome: DecisionOutcome) => void;
   decisionNotes: string;
   onDecisionNotesChange: (notes: string) => void;
@@ -954,7 +957,7 @@ function AssessmentDecisionBar({
       )}
       <div className="space-y-3">
         {readiness.some((item) => !item.done) && (
-          <div data-testid="decision-readiness">
+          <div data-testid="decision-readiness" id={`decision-readiness-${assessment.id}`}>
             <p className="mb-1 text-xs font-semibold text-slate-300">Before you can record this</p>
             <ul className="space-y-1">
               {readiness.map((item) => (
@@ -976,20 +979,28 @@ function AssessmentDecisionBar({
         <Button
           className={cn(
             'w-full font-bold text-white disabled:opacity-40',
-            decisionOutcome === 'rejected'
-              ? 'bg-rose-600 hover:bg-rose-500'
-              : decisionOutcome === 'remediate'
-                ? 'bg-amber-600 hover:bg-amber-500'
-                : 'bg-emerald-600 hover:bg-emerald-500'
+            decisionOutcome === null
+              ? 'bg-slate-600'
+              : decisionOutcome === 'rejected'
+                ? 'bg-rose-600 hover:bg-rose-500'
+                : decisionOutcome === 'remediate'
+                  ? 'bg-amber-600 hover:bg-amber-500'
+                  : 'bg-emerald-600 hover:bg-emerald-500'
           )}
-          disabled={approving || !readiness.every((item) => item.done)}
-          onClick={() => onDecide(decisionOutcome)}
+          disabled={approving || decisionOutcome === null || !readiness.every((item) => item.done)}
+          aria-describedby={
+            readiness.some((item) => !item.done) ? `decision-readiness-${assessment.id}` : undefined
+          }
+          onClick={() => {
+            if (decisionOutcome) onDecide(decisionOutcome);
+          }}
         >
           {approving ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           ) : (
             <CheckCircle2 className="mr-2 h-4 w-4" />
           )}
+          {decisionOutcome === null && 'Record decision'}
           {decisionOutcome === 'approved' && 'Approve & close'}
           {decisionOutcome === 'conditional' && 'Conditional approve'}
           {decisionOutcome === 'remediate' && 'Record remediation'}

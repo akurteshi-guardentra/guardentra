@@ -46,6 +46,75 @@ service cloud.firestore {
         callerSeatSettled();
     }
 
+    // Partner (MSP) workspaces, slice 3 (docs/adr/partner-workspaces.md).
+    // Assigned partner staff may read and work on a client's vendors and
+    // assessments like a team member of that client. Nothing else opens:
+    // only the rules that name isDocWorkspaceMember() accept it, and none of the
+    // administrator, billing, team or settings rules do. isAdmin() is only
+    // ever combined with membership of the caller's HOME organization, so a
+    // partner administrator gains no administrator rights in a client.
+    //
+    // Fail closed. All of these must hold, on every request:
+    //   - system/partner_access.enabled is exactly true (server-written switch,
+    //     absent in every environment until the owner turns it on),
+    //   - the caller is a settled member of a home organization that is not
+    //     the client,
+    //   - org_memberships/{uid}_{client} is active, names this person, this
+    //     client and the caller's home organization, with role "member",
+    //   - partner_links/{home}_{client} is active and names the same pair.
+    // Cost: at most four document reads on top of the rule that calls it
+    // (profile, switch, membership, link); the switch is read first, so while
+    // it is off a non-member costs one extra read.
+    function partnerAccessEnabled() {
+      return exists(/databases/$(database)/documents/system/partner_access)
+        && get(/databases/$(database)/documents/system/partner_access).data.get('enabled', false) == true;
+    }
+
+    function partnerMembershipActive(data, orgId, home) {
+      return data.get('uid', null) == request.auth.uid
+        && data.get('organizationId', null) == orgId
+        && data.get('partnerOrgId', null) == home
+        && data.get('role', null) == 'member'
+        && data.get('status', null) == 'active';
+    }
+
+    function partnerLinkActive(data, orgId, home) {
+      return data.get('partnerOrgId', null) == home
+        && data.get('clientOrgId', null) == orgId
+        && data.get('status', null) == 'active';
+    }
+
+    function partnerRecordsActive(orgId, home) {
+      return home is string
+        && home != orgId
+        && exists(/databases/$(database)/documents/org_memberships/$(request.auth.uid + '_' + orgId))
+        && partnerMembershipActive(
+          get(/databases/$(database)/documents/org_memberships/$(request.auth.uid + '_' + orgId)).data, orgId, home)
+        && exists(/databases/$(database)/documents/partner_links/$(home + '_' + orgId))
+        && partnerLinkActive(
+          get(/databases/$(database)/documents/partner_links/$(home + '_' + orgId)).data, orgId, home);
+    }
+
+    function isPartnerStaffOf(orgId) {
+      return isOrganizationPrincipal()
+        && orgId is string
+        && partnerAccessEnabled()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && callerSeatSettled()
+        && partnerRecordsActive(orgId,
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('organizationId', null));
+    }
+
+    function isDocPartnerStaff() {
+      return isPartnerStaffOf(resource.data.organizationId);
+    }
+
+    // A member of the organization that owns the document, or partner staff
+    // assigned to it. Use ONLY on vendor and assessment working data.
+    function isDocWorkspaceMember() {
+      return isDocOrgMember() || isDocPartnerStaff();
+    }
+
     function isCreatingForOwnOrg() {
       return isOrganizationPrincipal() &&
         request.resource.data.organizationId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.organizationId &&
@@ -101,6 +170,9 @@ service cloud.firestore {
         && request.resource.data.inviteId is string
         && exists(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId))
         && pendingInviteData().status == 'pending'
+        // Joining uses the invitation up in the same write, in this person's name.
+        && getAfter(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId)).data.get('acceptedByUid', null) == request.auth.uid
         && hasVerifiedEmail(pendingInviteData().email)
         && pendingInviteData().organizationId == request.resource.data.organizationId
         && exists(/databases/$(database)/documents/organizations/$(request.resource.data.organizationId))
@@ -298,6 +370,8 @@ service cloud.firestore {
         || (request.resource.data.seatCount is int
             && resource.data.seatCount is int
             && request.resource.data.seatCount == resource.data.seatCount + 1
+            // The claim is where a seat is actually taken, so the cap is held here.
+            && request.resource.data.seatCount <= (resource.data.get('seatCap', 3) is int ? resource.data.get('seatCap', 3) : 3)
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('seatCountApplied', null) == false
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('seatCountApplied', null) == true);
     }
@@ -401,16 +475,24 @@ service cloud.firestore {
         && request.resource.data.email is string
         && request.resource.data.role is string
         && isAllowedBootstrapRole(request.resource.data.role)
+        && request.resource.data.status == 'pending'
         && orgField(request.resource.data.organizationId, 'seatCount', 1) <
         orgField(request.resource.data.organizationId, 'seatCap', 3);
-      allow update: if isOrganizationPrincipal() && (
+      // An invitation is used once: the invitee may only take a pending one to
+      // accepted, and an administrator may only revoke a pending one. Nobody can
+      // make a used or closed invitation pending again or point it at another
+      // address (that would be a second seat without a new invitation).
+      allow update: if isOrganizationPrincipal() && resource.data.status == 'pending' && (
         (hasVerifiedEmail(resource.data.email) &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt']) &&
+         request.resource.data.status == 'accepted' &&
+         request.resource.data.get('acceptedByUid', null) == request.auth.uid &&
          request.resource.data.organizationId == resource.data.organizationId &&
          request.resource.data.role == resource.data.role &&
          request.resource.data.email == resource.data.email) ||
         (isDocOrgMember() && isAdmin()
-          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'role'])
+          && request.resource.data.status in ['pending', 'revoked']
           && isAllowedBootstrapRole(request.resource.data.role))
       );
       allow delete: if isDocOrgMember() && isAdmin();
@@ -490,11 +572,11 @@ service cloud.firestore {
     }
 
     match /vendors/{vendorId} {
-      allow read: if isDocOrgMember();
+      allow read: if isDocWorkspaceMember();
       // Material vendor creation/archive is server-authoritative so its vendorCount
       // update and durable audit intent cannot be bypassed by an SDK/REST client.
       allow create: if false;
-      allow update: if isDocOrgMember()
+      allow update: if isDocWorkspaceMember()
         && orgIdUnchanged()
         && vendorFieldsValid()
         && vendorArchiveFieldsUnchanged()
@@ -515,7 +597,7 @@ service cloud.firestore {
     // FastTrack triage is a material transition. Hosted writes are server/Admin-only
     // so the triage record, vendor review date, and durable audit intent stay atomic.
     match /vendor_triage/{vendorId} {
-      allow read: if isDocOrgMember();
+      allow read: if isDocWorkspaceMember();
       allow create, update, delete: if false;
     }
 
@@ -771,11 +853,11 @@ service cloud.firestore {
     }
 
     match /assessments/{assessmentId} {
-      allow read: if isDocOrgMember() || (isPortalSessionForCurrentLink(assessmentId) && isPortalReadableAssessment());
+      allow read: if isDocWorkspaceMember() || (isPortalSessionForCurrentLink(assessmentId) && isPortalReadableAssessment());
       // Material assessment creation is server-authoritative so assessment.created
       // cannot be bypassed by a direct browser write.
       allow create: if false;
-      allow update: if (isDocOrgMember()
+      allow update: if (isDocWorkspaceMember()
           && orgIdUnchanged()
           && parentVendorUnchanged()
           && childVendorBoundIfPresent()
@@ -795,7 +877,12 @@ service cloud.firestore {
           && onlyPortalAssessmentFieldsChanged()
           && portalAutosaveStateValid()
           && evidenceReferencesAllowed());
-      allow delete: if isDocOrgMember() && isAdmin();
+      // Only a draft that never went to the vendor can be deleted from a
+      // browser. Once sent, an assessment is a record: it stays, and nothing
+      // can remove an approved review without a trace.
+      allow delete: if isDocOrgMember() && isAdmin()
+        && resource.data.get('status', '') == 'Not Started'
+        && !resource.data.keys().hasAny(['sentAt', 'submittedAt', 'completedAt', 'decidedAt', 'decision', 'decisionOutcome', 'submittedSnapshot']);
     }
 
     // The private key of a vendor's portal link. Server/Admin-only: an org
@@ -809,7 +896,7 @@ service cloud.firestore {
     // they live here. Admin SDK writes only. Portal edit/receipt stays on
     // assessments/{id}.
     match /assessment_reviews/{assessmentId} {
-      allow read: if isDocOrgMember();
+      allow read: if isDocWorkspaceMember();
       allow create, update, delete: if false;
     }
 
@@ -911,8 +998,9 @@ service cloud.firestore {
 
     // Partner (MSP) workspaces, slice 1 (docs/adr/partner-workspaces.md, proposed).
     // These two collections only RECORD that a client organization accepted a
-    // partner and which partner staff may act there. No rule in this file grants
-    // tenant data access from them: isOrgMember() and friends are unchanged.
+    // partner and which partner staff may act there. The only rules that grant
+    // tenant data access from them are the ones that name isDocWorkspaceMember()
+    // (slice 3, behind system/partner_access); isOrgMember() and friends are unchanged.
     // Every write is server-only (Admin SDK). A client that could write either
     // record could grant itself a way into another tenant.
     match /partner_links/{linkId} {

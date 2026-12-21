@@ -19,6 +19,7 @@ import {
 import { cn } from '@/src/lib/utils';
 import { Button } from './ui/button';
 import { useAuth } from '../lib/AuthContext';
+import { WorkspaceBar, WorkspaceGate } from './WorkspaceBar';
 import { logOut } from '../lib/firebase-utils';
 import { useOrgBranding } from '../lib/orgLogoClient';
 import { VerificationBanner } from './VerificationBanner';
@@ -319,7 +320,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8">
           <VerificationBanner />
           {showBackButton && <BackButton className="mb-2 sm:mb-4" />}
-          <div className="mx-auto max-w-7xl">{children}</div>
+          <div className="mx-auto max-w-7xl">
+            <WorkspaceBar />
+            <WorkspaceGate>{children}</WorkspaceGate>
+          </div>
         </main>
       </div>
 

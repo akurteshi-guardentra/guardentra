@@ -21,6 +21,14 @@ import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
 import { vendorAnswerReuseEnabled } from './portalPreviousAnswers.ts';
 import type { FrameworkId } from '../../src/lib/vendor/types.ts';
 import { PORTAL_LINK_COLLECTION, buildPortalLinkRecord, newPortalLinkKey } from './portalLink.ts';
+import {
+  actingAuditFields,
+  assertWorkspaceStillAllowed,
+  firestoreWorkspaceLoaders,
+  requestedWorkspaceId,
+  resolveCallerWorkspace,
+  WorkspaceRefusedError,
+} from './partner/callerWorkspace.ts';
 
 export type AssessmentCreateDeps = {
   db?: Firestore;
@@ -28,6 +36,8 @@ export type AssessmentCreateDeps = {
   now?: () => Date;
   /** Server switch for vendor answer reuse; defaults to VENDOR_ANSWER_REUSE_ENABLED. */
   answerReuseEnabled?: () => boolean;
+  /** Server switch for partner workspaces; defaults to PARTNER_WORKSPACES_ENABLED. */
+  partnerWorkspacesEnabled?: () => boolean;
 };
 
 class AssessmentCreateError extends Error {
@@ -75,6 +85,10 @@ function requestAssessmentId(
 function sendError(res: Response, err: unknown): void {
   if (err instanceof AssessmentCreateError) {
     res.status(err.status).json({ error: err.message });
+    return;
+  }
+  if (err instanceof WorkspaceRefusedError) {
+    res.status(err.status).json({ error: err.message, code: err.code });
     return;
   }
   console.error('[assessment-create] failed', err);
@@ -157,9 +171,25 @@ export async function handleAssessmentCreate(
       throw new AssessmentCreateError(403, 'Organization membership required.');
     }
     const userData = userSnap.data() || {};
-    const organizationId = String(userData.organizationId || '').trim();
-    const role = String(userData.role || 'member');
-    if (!organizationId || !['admin', 'owner', 'member'].includes(role)) {
+    const homeOrganizationId = String(userData.organizationId || '').trim();
+    if (!homeOrganizationId) {
+      throw new AssessmentCreateError(403, 'Organization membership required.');
+    }
+    // The request may name a client workspace (partner staff). With no name it
+    // is the caller's own organization and nothing else is read.
+    const partnerEnabled = deps.partnerWorkspacesEnabled
+      ? deps.partnerWorkspacesEnabled()
+      : undefined;
+    const workspace = await resolveCallerWorkspace({
+      uid: decoded.uid,
+      user: userData,
+      requestedOrganizationId: requestedWorkspaceId(req),
+      enabled: partnerEnabled,
+      ...firestoreWorkspaceLoaders(db),
+    });
+    const organizationId = workspace.organizationId;
+    const role = workspace.role;
+    if (!['admin', 'owner', 'member'].includes(role)) {
       throw new AssessmentCreateError(403, 'Organization membership required.');
     }
     if (inviteSeatUnclaimed(userData)) {
@@ -183,13 +213,15 @@ export async function handleAssessmentCreate(
       const currentUser = currentUserSnap.data();
       if (
         !currentUserSnap.exists ||
-        String(currentUser?.organizationId || '') !== organizationId
+        String(currentUser?.organizationId || '') !== homeOrganizationId
       ) {
         throw new AssessmentCreateError(403, 'Organization membership changed; retry.');
       }
       if (inviteSeatUnclaimed(currentUser)) {
         throw new AssessmentCreateError(403, INVITE_SEAT_UNCLAIMED_MESSAGE);
       }
+      // Partner staff: access taken away since the first check stops the write.
+      await assertWorkspaceStillAllowed(tx, db, decoded.uid, workspace, partnerEnabled);
 
       if (assessmentSnap.exists) {
         const existing = assessmentSnap.data() || {};
@@ -288,6 +320,7 @@ export async function handleAssessmentCreate(
           questionCount: fields.questionCount,
           // Recorded only when the sender allowed answer reuse for this assessment.
           ...(fields.allowAnswerReuse === true ? { allowAnswerReuse: true } : {}),
+          ...actingAuditFields(workspace),
         },
         createdAt: at,
       });

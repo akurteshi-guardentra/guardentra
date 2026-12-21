@@ -1,0 +1,217 @@
+/**
+ * Partner (MSP) workspaces, slice P4a: browser side of the partner settings.
+ *
+ * Talks to /api/partner (slice P2a). The server answers 404 while
+ * PARTNER_WORKSPACES_ENABLED is off; that is reported as `available: false`
+ * so the card can stay hidden instead of showing an error.
+ */
+import { authHeaders } from '../authHeaders';
+
+export interface PartnerRow {
+  partnerOrgId: string;
+  partnerName: string;
+  acceptedAt: string | null;
+  staffCount: number;
+}
+
+export interface ClientRow {
+  clientOrgId: string;
+  clientName: string;
+  staff: Array<{ uid: string; assignedAt: string | null }>;
+}
+
+export interface WorkspaceRow {
+  organizationId: string;
+  name: string;
+}
+
+export interface PartnerOverview {
+  /** The code another company types to accept this company as its partner. Admins only. */
+  partnerCode: string | null;
+  partners: PartnerRow[];
+  clients: ClientRow[];
+  workspaces: WorkspaceRow[];
+}
+
+export type PartnerOverviewResult =
+  | { available: true; overview: PartnerOverview }
+  | { available: false };
+
+/** Same pattern the server uses for organization ids. */
+const CODE = /^[A-Za-z0-9-]{1,128}$/;
+
+/** A pasted code with spaces around it is fine; anything else is refused before any request. */
+export function normalizePartnerCode(raw: string): string | null {
+  const value = String(raw || '').trim();
+  return CODE.test(value) ? value : null;
+}
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+const list = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object') : [];
+
+/** Reads the server answer defensively: a missing or odd field never breaks the screen. */
+export function parsePartnerOverview(body: unknown): PartnerOverview {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  return {
+    partnerCode: text(b.partnerCode) || null,
+    partners: list(b.partners)
+      .filter((p) => text(p.partnerOrgId))
+      .map((p) => ({
+        partnerOrgId: text(p.partnerOrgId),
+        partnerName: text(p.partnerName) || 'Partner organization',
+        acceptedAt: text(p.acceptedAt) || null,
+        staffCount: typeof p.staffCount === 'number' && p.staffCount >= 0 ? Math.floor(p.staffCount) : 0,
+      })),
+    clients: list(b.clients)
+      .filter((c) => text(c.clientOrgId))
+      .map((c) => ({
+        clientOrgId: text(c.clientOrgId),
+        clientName: text(c.clientName) || 'Client organization',
+        staff: list(c.staff)
+          .filter((s) => text(s.uid))
+          .map((s) => ({ uid: text(s.uid), assignedAt: text(s.assignedAt) || null })),
+      })),
+    workspaces: list(b.workspaces)
+      .filter((w) => text(w.organizationId))
+      .map((w) => ({ organizationId: text(w.organizationId), name: text(w.name) || 'Client organization' })),
+  };
+}
+
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: unknown };
+    if (typeof body.error === 'string' && body.error.trim()) return body.error;
+  } catch {
+    /* not JSON */
+  }
+  return fallback;
+}
+
+export async function fetchPartnerOverview(fetcher: typeof fetch = fetch): Promise<PartnerOverviewResult> {
+  const headers = await authHeaders();
+  // No sign-in token could be fetched (for example a failed refresh). Asking without one would only
+  // produce a 401 that says nothing about this person, so it counts as a failed request.
+  if (!headers.Authorization) throw new Error('Partner settings could not be loaded.');
+  const res = await fetcher('/api/partner/overview', { headers });
+  if (res.status === 404) return { available: false };
+  if (!res.ok) {
+    throw Object.assign(new Error(await errorMessage(res, 'Partner settings could not be loaded.')), {
+      status: res.status,
+    });
+  }
+  return { available: true, overview: parsePartnerOverview(await res.json()) };
+}
+
+async function post(path: string, body: Record<string, string>, fetcher: typeof fetch): Promise<void> {
+  const res = await fetcher(`/api/partner/${path}`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res, 'The change could not be saved.'));
+  forgetWorkspaceList();
+}
+
+export const acceptPartner = (partnerOrgId: string, fetcher: typeof fetch = fetch) =>
+  post('links/accept', { partnerOrgId }, fetcher);
+export const removePartner = (partnerOrgId: string, fetcher: typeof fetch = fetch) =>
+  post('links/remove', { partnerOrgId }, fetcher);
+export const assignPartnerStaff = (clientOrgId: string, uid: string, fetcher: typeof fetch = fetch) =>
+  post('memberships/assign', { clientOrgId, uid }, fetcher);
+export const unassignPartnerStaff = (clientOrgId: string, uid: string, fetcher: typeof fetch = fetch) =>
+  post('memberships/remove', { clientOrgId, uid }, fetcher);
+
+/** "2 people from this partner have access" style line for the client's list. */
+export function staffCountLine(count: number): string {
+  if (count <= 0) return 'No one from this partner has access yet.';
+  return count === 1 ? '1 person from this partner has access.' : `${count} people from this partner have access.`;
+}
+
+/**
+ * The client workspaces the server lists for this person, for the workspace
+ * bar that sits on every page. One request per person per minute at most:
+ * pages share the answer, so moving around the product does not use up the
+ * /api/partner request limit. A server that is switched off answers "none".
+ */
+const WORKSPACE_LIST_TTL_MS = 60_000;
+let workspaceList: { uid: string; at: number; rows: Promise<WorkspaceRow[]> } | null = null;
+
+export function loadWorkspaceList(uid: string, now: number = Date.now()): Promise<WorkspaceRow[]> {
+  if (workspaceList && workspaceList.uid === uid && now - workspaceList.at < WORKSPACE_LIST_TTL_MS) {
+    return workspaceList.rows;
+  }
+  const rows = fetchPartnerOverview().then(
+    (result) => (result.available ? result.overview.workspaces : []),
+    (error: unknown) => {
+      // "Not signed in" and "not allowed" are answers, not failures: this person has no workspace.
+      const status = (error as { status?: number } | null)?.status;
+      if (status === 401 || status === 403) return [] as WorkspaceRow[];
+      throw error;
+    },
+  );
+  const entry = { uid, at: now, rows };
+  workspaceList = entry;
+  // A failed load is not remembered, so the next page tries again.
+  rows.catch(() => {
+    if (workspaceList === entry) workspaceList = null;
+  });
+  return rows;
+}
+
+/** Forget the remembered list, after a change to partners or assignments and in tests. */
+export function forgetWorkspaceList(): void {
+  workspaceList = null;
+}
+
+/** One client in the roll-up: counts only, built by the server. */
+export interface ClientRollupRow {
+  organizationId: string;
+  name: string;
+  vendors: number;
+  toReview: number;
+  overdue: number;
+  withVendor: number;
+  /** The server stopped reading at its limit, so the numbers are a minimum. */
+  partial: boolean;
+}
+
+export interface ClientRollup {
+  clients: ClientRollupRow[];
+  /** Clients this person is assigned to that the answer left out. */
+  moreClients: number;
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+
+/** Reads the server answer defensively, like `parsePartnerOverview`. */
+export function parseClientRollup(body: unknown): ClientRollup {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  return {
+    clients: list(b.clients)
+      .filter((c) => text(c.organizationId))
+      .map((c) => ({
+        organizationId: text(c.organizationId),
+        name: text(c.name) || 'Client organization',
+        vendors: count(c.vendors),
+        toReview: count(c.toReview),
+        overdue: count(c.overdue),
+        withVendor: count(c.withVendor),
+        partial: c.partial === true,
+      })),
+    moreClients: count(b.moreClients),
+  };
+}
+
+/**
+ * Counts per client for the signed-in person. A server that is switched off
+ * (404), and "not signed in" or "not allowed", all mean "nothing to show".
+ */
+export async function fetchClientRollup(fetcher: typeof fetch = fetch): Promise<ClientRollup> {
+  const headers = await authHeaders();
+  if (!headers.Authorization) throw new Error('Client numbers could not be loaded.');
+  const res = await fetcher('/api/partner/rollup', { headers });
+  if (res.status === 404 || res.status === 401 || res.status === 403) return { clients: [], moreClients: 0 };
+  if (!res.ok) throw new Error(await errorMessage(res, 'Client numbers could not be loaded.'));
+  return parseClientRollup(await res.json());
+}

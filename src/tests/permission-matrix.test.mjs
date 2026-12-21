@@ -79,6 +79,7 @@ await row('I3', 'DENY', 'member rewrites answers of submitted assessment directl
 await row('I5', 'DENY', 'member changes questions on a sent, locked assessment', () =>
   updateDoc(doc(member(), 'assessments/sent'), { questions: [] }));
 await row('I7', 'DENY', 'member deletes an approved assessment', () => deleteDoc(doc(member(), 'assessments/done')));
+await row('I7b', 'DENY', 'ADMIN deletes an approved assessment', () => deleteDoc(doc(admin(), 'assessments/done')));
 await row('I10', 'DENY', 'member archives vendor via status field', () => updateDoc(doc(member(), 'vendors/v1'), { status: 'archived' }));
 await row('I11', 'DENY', 'member writes decision fields', () => updateDoc(doc(member(), 'assessments/sub'), { decisionOutcome: 'approved', decidedAt: 'now' }));
 await row('I12', 'DENY', 'member writes evidence trust map', () => updateDoc(doc(member(), 'assessments/sub'), { evidenceTrustByStoragePath: { a: { state: 'clean' } } }));
@@ -90,6 +91,8 @@ await row('I17', 'DENY', 'member renames the organization', () => updateDoc(doc(
 await row('I18', 'DENY', 'admin raises own seatCap / planId', () => updateDoc(doc(admin(), 'organizations/org1'), { seatCap: 100, planId: 'gov' }));
 await row('I19', 'DENY', 'member creates an invite', () => setDoc(doc(member(), 'org_invites/m-inv'), { organizationId: 'org1', email: 'z@z.test', role: 'admin', status: 'pending' }));
 await row('I20', 'DENY', 'admin creates an invite while at the seat cap (3/3)', () => setDoc(doc(admin(), 'org_invites/cap-inv'), { organizationId: 'org1', email: 'z@z.test', role: 'member', status: 'pending' }));
+await row('I21', 'DENY', 'admin makes an accepted invite pending again (seat reuse)', () => updateDoc(doc(admin(), 'org_invites/inv2'), { status: 'pending' }));
+await row('I22', 'DENY', 'admin points a pending invite at another address', () => updateDoc(doc(admin(), 'org_invites/inv1'), { email: 'second@org1.test' }));
 await row('I24', 'DENY', 'admin removes a member profile (offboarding)', () => deleteDoc(doc(admin(), 'users/m1')));
 await row('I25', 'DENY', 'admin demotes / changes another member role', () => updateDoc(doc(admin(), 'users/m1'), { role: 'member', disabled: true }));
 await row('I26', 'DENY', 'member stamps completedAt on a sent assessment (the #358 fix)', () => updateDoc(doc(member(), 'assessments/sent'), { completedAt: 'now' }));
