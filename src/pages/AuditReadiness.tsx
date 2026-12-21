@@ -460,19 +460,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
   return (
     <div className="flex flex-col gap-6 animate-in fade-in duration-700 lg:h-[calc(100vh-8rem)] lg:flex-row">
       <div className="flex w-full flex-col gap-4 lg:w-80">
-        <div className="flex items-center justify-between">
-          <h1 className={PAGE_TITLE_CLASS}>Audit Lab</h1>
-          <Button
-            size="sm"
-            onClick={() => runAuditScan(selectedFramework)}
-            disabled={isScanning}
-            aria-label="Run readiness scan"
-            title="Run readiness scan"
-            className="rounded-full border border-primary/30 bg-primary/20 text-primary-text hover:bg-primary/30"
-          >
-            {isScanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-          </Button>
-        </div>
+        <h1 className={PAGE_TITLE_CLASS}>Audit Lab</h1>
 
         <div className="space-y-2">
           <label htmlFor="audit-lab-framework" className="text-xs font-bold uppercase tracking-widest text-slate-400">
@@ -492,6 +480,26 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
           </p>
         </div>
 
+        {/* A labelled button: the old icon-only button gave no hint that it starts a scan. */}
+        <Button
+          onClick={() => runAuditScan(selectedFramework)}
+          disabled={isScanning}
+          data-testid="run-readiness-scan"
+          className="w-full bg-primary text-white hover:bg-primary/90"
+        >
+          {isScanning ? (
+            <>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Scanning…
+            </>
+          ) : (
+            <>
+              <RefreshCw className="mr-2 h-4 w-4" />
+              {assessments.length ? 'Run a new readiness scan' : 'Run readiness scan'}
+            </>
+          )}
+        </Button>
+
         {scanError && (
           <p role="alert" className="text-xs text-rose-400">
             {scanError}
@@ -503,7 +511,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
             report used to have no view anywhere in the active app (KNOWN_ISSUES #15). */}
         <div className="flex gap-1 rounded-lg border border-white/10 bg-black/20 p-1">
           {([
-            { id: 'audits' as const, label: 'Assessments' },
+            { id: 'audits' as const, label: 'Reports' },
             { id: 'remediation' as const, label: 'Remediation' },
           ]).map((tab) => (
             <button
@@ -531,7 +539,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
             <div className="rounded-2xl border border-dashed border-white/5 bg-white/5 py-12 text-center">
               <Scale className="mx-auto mb-2 h-8 w-8 text-slate-700" />
               <p className="mx-auto max-w-[180px] text-xs text-slate-400">
-                No assessments yet. Pick a framework and run a readiness scan.
+                No reports yet. Pick a framework and run a readiness scan.
               </p>
             </div>
           ) : (
@@ -572,12 +580,12 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                   </span>
                 </div>
                 <h3 className="mb-1 text-sm font-bold text-white">
-                  {formatReportDate(audit.createdAt, false)} Assessment
+                  {reportTime(audit.createdAt) ? `Report of ${formatReportDate(audit.createdAt, false)}` : 'Undated report'}
                 </h3>
                 <p className="font-mono text-xs text-slate-400">
                   Status:{' '}
                   <span className={audit.status === 'Ready' ? 'text-emerald-400' : 'text-amber-400'}>
-                    {audit.status || 'Unknown'}
+                    {audit.status || 'Older estimate'}
                   </span>
                 </p>
                 {selectedAudit?.id === audit.id && (
@@ -628,18 +636,20 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                 <div>
                   <div className="mb-1 flex items-center gap-3">
                     <h2 className="text-2xl font-bold text-white">
-                      {selectedAudit.framework} Readiness Report
+                      {[selectedAudit.framework, 'Readiness Report'].filter(Boolean).join(' ')}
                     </h2>
-                    <div
-                      className={cn(
-                        'rounded-full border bg-white/5 px-3 py-1 text-xs font-bold uppercase tracking-widest',
-                        selectedAudit.status === 'Ready'
-                          ? 'border-emerald-500/30 text-emerald-400'
-                          : 'border-amber-500/30 text-amber-400'
-                      )}
-                    >
-                      {selectedAudit.status}
-                    </div>
+                    {selectedAudit.status && (
+                      <div
+                        className={cn(
+                          'rounded-full border bg-white/5 px-3 py-1 text-xs font-bold uppercase tracking-widest',
+                          selectedAudit.status === 'Ready'
+                            ? 'border-emerald-500/30 text-emerald-400'
+                            : 'border-amber-500/30 text-amber-400'
+                        )}
+                      >
+                        {selectedAudit.status}
+                      </div>
+                    )}
                   </div>
                   <p className="text-sm text-slate-400">
                     Generated {formatReportDate(selectedAudit.createdAt, true)} ·{' '}
@@ -695,6 +705,26 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                   {selectedAudit.metrics && (
                     <MetricsStrip metrics={selectedAudit.metrics} />
                   )}
+                  {selectedAudit.source !== 'assessments' && (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-6 lg:col-span-2"
+                      data-testid="older-report-notice"
+                    >
+                      <p className="max-w-xl text-sm text-slate-300">
+                        This is an older estimate that was not calculated from your vendor assessments, so it has
+                        no control coverage or vendor details. Run a new scan to get a report based on your
+                        vendors' submitted answers.
+                      </p>
+                      <Button
+                        onClick={() => runAuditScan(selectedFramework)}
+                        disabled={isScanning}
+                        className="bg-primary text-white hover:bg-primary/90"
+                      >
+                        {isScanning ? 'Scanning…' : 'Run a new scan now'}
+                      </Button>
+                    </div>
+                  )}
+                  {selectedAudit.auditorOpinion && (
                   <div className="rounded-2xl border border-white/5 bg-white/5 p-6 lg:col-span-2">
                     <h3 className="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-400">
                       <Scale className="h-4 w-4 text-primary-text" />
@@ -704,6 +734,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       <ReactMarkdown>{selectedAudit.auditorOpinion}</ReactMarkdown>
                     </div>
                   </div>
+                  )}
 
                   {(selectedAudit.controlCoverage?.length || 0) > 0 && (
                     <div className="space-y-4 lg:col-span-2">
@@ -805,6 +836,9 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       Audit Red Flags
                     </h3>
                     <div className="space-y-4">
+                      {(selectedAudit.redFlags || []).length === 0 && (
+                        <p className="text-sm text-slate-400">No red flags in this report.</p>
+                      )}
                       {(selectedAudit.redFlags || []).map((flag, i) => (
                         <div
                           key={i}
@@ -823,6 +857,9 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       Remediation Checklist
                     </h3>
                     <div className="space-y-4">
+                      {(selectedAudit.recommendations || []).length === 0 && (
+                        <p className="text-sm text-slate-400">No recommended actions in this report.</p>
+                      )}
                       {(selectedAudit.recommendations || []).map((rec, i) => {
                         const key = `rec-${i}`;
                         const state = ticketState[key];

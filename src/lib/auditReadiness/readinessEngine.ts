@@ -485,7 +485,12 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
   }
   if (notAssessedVendors - criticalUnassessed > 0 && activeVendors.length > 0) {
     recommendations.push(
-      `Send a ${input.framework} assessment to the ${plural(notAssessedVendors, 'other vendor')} that have none.`
+      (() => {
+        // Critical/High vendors already have their own line above, so count only the rest.
+        const rest = notAssessedVendors - criticalUnassessed;
+        const who = plural(rest, criticalUnassessed > 0 ? 'other vendor' : 'vendor');
+        return `Send a ${input.framework} assessment to the ${who} that ${rest === 1 ? 'has' : 'have'} none.`;
+      })()
     );
   }
   if (overdueAssessments > 0) {

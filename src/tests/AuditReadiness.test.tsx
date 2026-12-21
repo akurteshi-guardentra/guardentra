@@ -275,7 +275,11 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
   let restore: () => void = () => undefined;
   afterEach(() => restore());
 
-  function showReport(metrics: Record<string, unknown>, controlCoverage: Record<string, unknown>[]) {
+  function showReport(
+    metrics: Record<string, unknown> | undefined,
+    controlCoverage: Record<string, unknown>[],
+    source: string | undefined = 'assessments'
+  ) {
     const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
     const original = onSnapshot.getMockImplementation() as (...args: unknown[]) => unknown;
     const collectionMock = firestore.collection as unknown as ReturnType<typeof vi.fn>;
@@ -287,7 +291,7 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
         id: 'r1',
         data: () => ({
           framework: 'SOC 2',
-          source: 'assessments',
+          source,
           readinessScore: 28,
           coveragePercent: 0,
           status: 'Not Ready',
@@ -345,6 +349,25 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
     );
     const strip = await screen.findByTestId('readiness-metrics');
     expect(strip.textContent).toMatch(/50% control coverage \+\s+30% vendors assessed/);
+  });
+
+  it('offers a labelled scan button and explains an older report that has no details', async () => {
+    showReport({ ...base, totalControls: 2, notAskedControls: 2, metControls: 0 }, []);
+    // The scan button says what it does (it used to be an icon with no text).
+    expect(await screen.findByRole('button', { name: 'Run a new readiness scan' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reports' })).toBeInTheDocument();
+    // This report is assessment-based, so no "older estimate" notice.
+    expect(screen.queryByTestId('older-report-notice')).not.toBeInTheDocument();
+    expect(screen.getByText('No red flags in this report.')).toBeInTheDocument();
+    expect(screen.getByText('No recommended actions in this report.')).toBeInTheDocument();
+  });
+
+  it('tells the user an older AI estimate has no details and offers a new scan', async () => {
+    showReport(undefined, [], 'ai');
+    const notice = await screen.findByTestId('older-report-notice');
+    expect(notice).toHaveTextContent(/older estimate that was not calculated from your vendor assessments/);
+    expect(screen.getByRole('button', { name: 'Run a new scan now' })).toBeInTheDocument();
+    expect(screen.queryByTestId('readiness-metrics')).not.toBeInTheDocument();
   });
 
   it('says "Not measured yet" instead of 0% and folds never-asked controls into one list', async () => {
