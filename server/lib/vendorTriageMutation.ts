@@ -160,12 +160,12 @@ export async function saveVendorTriageWithDurableAudit(input: {
   const completedAt = now.toISOString();
   const nextReviewAt = nextReviewAtFromCadence(answers.reviewCadence, now);
   const fingerprint = triageFingerprint(answers);
-  const eventId = materialAuditEventId([
-    organizationId,
-    'triage.completed',
-    vendorId,
-    fingerprint,
-  ]);
+  const eventId = materialAuditEventId(
+    partner
+      ? // A partner person's rating is its own entry, never folded into a member's earlier one.
+        [organizationId, 'triage.completed', vendorId, fingerprint, 'partner', partner.homeOrganizationId, actorId]
+      : [organizationId, 'triage.completed', vendorId, fingerprint],
+  );
 
   const userRef = db.collection('users').doc(actorId);
   const vendorRef = db.collection('vendors').doc(vendorId);
@@ -218,12 +218,12 @@ export async function saveVendorTriageWithDurableAudit(input: {
       };
     }
 
-    const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
-      eventId,
+    const auditInput = (id: string) => ({
+      eventId: id,
       tenantId: organizationId,
       eventType: 'triage.completed',
       actorId,
-      actorType: 'user',
+      actorType: 'user' as const,
       objectType: 'vendor',
       objectId: vendorId,
       createdAt: completedAt,
@@ -239,6 +239,15 @@ export async function saveVendorTriageWithDurableAudit(input: {
         ...(partner ? actingAuditFields(partner) : {}),
       },
     });
+    let auditEventId = eventId;
+    let preparedAudit = await prepareMaterialAuditIntent(tx, db, auditInput(auditEventId));
+    if (partner && preparedAudit.exists) {
+      // The same person saved these answers before and the rating changed in
+      // between. This write still changes the client's data, so it gets its own
+      // entry (the exact retry was already answered above).
+      auditEventId = materialAuditEventId([eventId, completedAt]);
+      preparedAudit = await prepareMaterialAuditIntent(tx, db, auditInput(auditEventId));
+    }
 
     tx.set(
       triageRef,
@@ -256,7 +265,7 @@ export async function saveVendorTriageWithDurableAudit(input: {
         completedBy: actorId,
         updatedAt: completedAt,
         nextReviewAt,
-        auditEventId: eventId,
+        auditEventId,
       },
       { merge: true },
     );

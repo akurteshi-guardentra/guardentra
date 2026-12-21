@@ -156,6 +156,42 @@ describe('vendor risk rating by partner staff', () => {
     expect(order.lastIndexOf('read')).toBeLessThan(order.indexOf('write'));
   });
 
+  it('a partner rating always gets its own entry, even when the same answers were journalled before', async () => {
+    const { db, rows } = seed({ 'users/member1': { organizationId: CLIENT, role: 'member' } });
+    const { saveVendorTriageWithDurableAudit } = await import('../../server/lib/vendorTriageMutation');
+    const other = { ...answers, businessCriticality: 'high' } as any;
+    // A client member saves A, then B.
+    await saveVendorTriageWithDurableAudit({ db, organizationId: CLIENT, actorId: 'member1', vendorId: 'vendor-1', answers: answers as any, now: new Date('2026-12-21T08:00:00.000Z') });
+    await saveVendorTriageWithDurableAudit({ db, organizationId: CLIENT, actorId: 'member1', vendorId: 'vendor-1', answers: other, now: new Date('2026-12-21T08:10:00.000Z') });
+    expect(auditRows(rows)).toHaveLength(2);
+
+    // The partner person saves A again: the client's data changes, so an entry naming the partner must exist.
+    const res = mockRes();
+    await handleOrgVendorTriage(triageReq('vendor-1', CLIENT), res, triageDeps(db));
+    expect(res.statusCode).toBe(200);
+    expect(rows.get('vendor_triage/vendor-1')?.completedBy).toBe(UID);
+    const partnerEntries = () => auditRows(rows).filter((a) => a.envelope.payload?.actingOrganizationId === CLIENT);
+    expect(auditRows(rows)).toHaveLength(3);
+    expect(partnerEntries()).toHaveLength(1);
+    expect(partnerEntries()[0].envelope).toMatchObject({ tenantId: CLIENT, actorId: UID });
+    expect(rows.get('vendor_triage/vendor-1')?.auditEventId).toBe(partnerEntries()[0].eventId);
+
+    // An exact retry by the same person writes nothing new.
+    const retry = mockRes();
+    await handleOrgVendorTriage(triageReq('vendor-1', CLIENT), retry, triageDeps(db));
+    expect(retry.statusCode).toBe(200);
+    expect(retry.body.deduplicated).toBe(true);
+    expect(auditRows(rows)).toHaveLength(3);
+
+    // Member changes it to B, the partner person saves A once more: a second partner entry.
+    await saveVendorTriageWithDurableAudit({ db, organizationId: CLIENT, actorId: 'member1', vendorId: 'vendor-1', answers: { ...other, reviewCadence: 'quarterly' }, now: new Date('2026-12-21T08:30:00.000Z') });
+    const again = mockRes();
+    await handleOrgVendorTriage(triageReq('vendor-1', CLIENT), again, { ...triageDeps(db), now: () => new Date('2026-12-21T09:30:00.000Z') });
+    expect(again.statusCode).toBe(200);
+    expect(partnerEntries()).toHaveLength(2);
+    expect(rows.get('vendor_triage/vendor-1')?.completedBy).toBe(UID);
+  });
+
   it('a home rating keeps its exact audit payload and reads no partner record', async () => {
     const { db, rows } = seed();
     const res = mockRes();
@@ -269,7 +305,7 @@ describe('recordPartnerEvidenceDownload', () => {
 
   it('reads as plain words in the activity history', () => {
     expect(
-      activityAction({ eventType: 'evidence.partner_download', details: {}, actorType: 'user' } as any),
+      activityAction({ eventType: 'evidence.partner_download', detail: {}, actorType: 'user' } as any),
     ).toContain('opened an evidence file as partner staff');
   });
 });
