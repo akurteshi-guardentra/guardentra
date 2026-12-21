@@ -118,6 +118,8 @@ export function activityAction(item: ActivityItem): string {
       return 'gave a partner team member access to this workspace';
     case 'partner.staff_removed':
       return 'ended a partner team member\'s access to this workspace';
+    case 'evidence.partner_download':
+      return `opened an evidence file as partner staff${forVendor(item)}`;
     case 'audit.chain_verified':
       return 'checked the audit trail';
     case 'audit.chain_verification_failed':

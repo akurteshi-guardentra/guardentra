@@ -274,17 +274,7 @@ describe('decision by partner staff', () => {
 
 describe('decision by partner staff: access taken away during the transaction', () => {
   it('stops the decision when membership, link or home organization changed before the writes', async () => {
-    const withSwitch = async (fn: () => Promise<void>) => {
-      const before = process.env.PARTNER_WORKSPACES_ENABLED;
-      process.env.PARTNER_WORKSPACES_ENABLED = 'true';
-      try {
-        await fn();
-      } finally {
-        if (before === undefined) delete process.env.PARTNER_WORKSPACES_ENABLED;
-        else process.env.PARTNER_WORKSPACES_ENABLED = before;
-      }
-    };
-    await withSwitch(async () => {
+    {
       for (const changed of [
         { membership: { ...membership(), status: 'removed' } },
         { link: { ...link(), status: 'removed' } },
@@ -304,7 +294,7 @@ describe('decision by partner staff: access taken away during the transaction', 
       const res = mockRes();
       await handleOrgDecision(decisionReq(CLIENT) as any, res, ok.deps);
       expect(res.statusCode).toBe(200);
-    });
+    }
   });
 
   it('stops the decision when the server switch is off at write time', async () => {
@@ -336,6 +326,7 @@ describe('evidence download by partner staff', () => {
       })),
       getStorageMetadata: vi.fn(async () => ({ contentType: 'application/pdf', size: 1200, generation: '1' })),
       signReadUrl: vi.fn(async () => 'https://signed.example/tmp'),
+      recordPartnerDownload: vi.fn(async () => undefined),
       clearDownloadToken: vi.fn(async () => undefined),
     }) as unknown as EvidenceDeps;
   const downloadReq = (workspace?: string) => ({
