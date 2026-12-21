@@ -30,6 +30,8 @@ import { AuditTrailSection } from '../components/AuditTrailSection';
 import { DataRegionCard } from '../components/DataRegionCard';
 import { OrgBrandingCard } from '../components/OrgBrandingCard';
 import { PlanUsageCard } from '../components/PlanUsageCard';
+import { TwoStepSignInCard } from '../components/TwoStepSignInCard';
+import { twoStepSettingsEnabled } from '../lib/twoStep';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -290,6 +292,7 @@ const SECTIONS = [
   { id: 'data-region', label: 'Data region' },
   { id: 'audit-trail', label: 'Audit trail' },
   { id: 'team', label: 'Team members' },
+  { id: 'sign-in', label: 'Two-step sign-in' },
   { id: 'support', label: 'Product support' },
 ] as const;
 
@@ -328,7 +331,7 @@ export function Settings() {
       <div className="max-w-3xl">
       <nav aria-label="Settings sections" className="mb-6">
         <ul className="flex flex-wrap gap-2">
-          {SECTIONS.map((s) => (
+          {SECTIONS.filter((s) => s.id !== 'sign-in' || twoStepSettingsEnabled()).map((s) => (
             <li key={s.id}>
               <a
                 href={`#${s.id}`}
@@ -350,6 +353,11 @@ export function Settings() {
           <AuditTrailSection />
         </Section>
         <Section id="team"><TeamMembersCard /></Section>
+        {twoStepSettingsEnabled() && (
+          <Section id="sign-in">
+            <TwoStepSignInCard />
+          </Section>
+        )}
 
         <Section id="support">
         <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl">
