@@ -143,6 +143,10 @@ describe('partnerPersonLabel', () => {
     expect(partnerPersonLabel('Pat Partner (Partner Staff)')).toBe('Pat Partner (Partner Staff)');
     expect(partnerPersonLabel('Client CISO')).toBe('Client CISO (partner staff)');
     expect(partnerPersonLabel('x'.repeat(300))).toBe(`${'x'.repeat(100)} (partner staff)`);
+    // Invisible and text-direction characters cannot hide or reorder the mark; a cut never splits a character.
+    expect(partnerPersonLabel('Pat\u202e Partner\u200b')).toBe('Pat Partner (partner staff)');
+    expect(partnerPersonLabel('\u200b\u202e')).toBe('Partner staff');
+    expect(partnerPersonLabel('😀'.repeat(150))).toBe(`${'😀'.repeat(100)} (partner staff)`);
     for (const v of ['pat@partner.example', 'New User', '', '   ', undefined, null, 42]) {
       expect(partnerPersonLabel(v)).toBe('Partner staff');
     }

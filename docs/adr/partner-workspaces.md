@@ -316,7 +316,7 @@ There are three switches and they are separate on purpose (the rules cannot read
 | Switch | Where | Alone it gives |
 |---|---|---|
 | `PARTNER_WORKSPACES_ENABLED=true` | server environment (`apphosting.<env>.yaml`) | `/api/partner` exists and the `/api/org` routes accept the workspace header. Partner staff can add a vendor, rate it, decide and download through the server, but their lists stay empty because the rules still refuse the reads. |
-| `system/partner_access {enabled: true}` | Firestore, server-written document | Nothing: no membership can be created while the server switch is off. |
+| `system/partner_access {enabled: true}` | Firestore, server-written document | At the first switch-on nothing, because no membership can be created while the server switch is off. Later, with memberships in place, it opens the browser reads and edits for every active assignment even if the server switch has been turned off again. |
 | `VITE_FEATURE_PARTNER_WORKSPACES=true` | browser build | The Partners settings section, the workspace bar and the "Your clients" card render; with the server off they hide again on the 404. |
 
 Order to switch on (staging first, each step its own owner-approved change):
@@ -325,10 +325,10 @@ Order to switch on (staging first, each step its own owner-approved change):
 2. Server switch and browser flag together in one `apphosting.<env>.yaml` change.
 3. Write `system/partner_access {enabled: true}` last, after a hosted check that steps 1 and 2 behave as the table says.
 
-Order to switch off in a hurry: delete `system/partner_access` first (closes every partner read at once, no deploy), then the server switch.
+Order to switch off in a hurry: delete `system/partner_access` first. That closes every partner read and edit made from the browser at once, with no deploy. It does not close the server routes: adding a vendor, rating, deciding and downloading for a client check only the server switch and stay open until `PARTNER_WORKSPACES_ENABLED` is turned off and the server is redeployed. Do that second, and treat partner access as closed only after both.
 
 ## Partner staff are marked in the client's records (21 Dec 2026)
 
-A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server and cannot be dropped by the person, so a partner person never reads like one of the client's own employees. Records written before this change (none on a hosted environment, the feature has never been on) keep the unmarked name.
+A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server. On a decision the person cannot drop it (the decision fields are not writable from a browser). On a vendor it is weaker: with the rules switch on, assigned partner staff may edit a client vendor like a member, the owner name included, so the mark there is a default and not a guarantee (issue #409, point 19). Records written before this change (none on a hosted environment, the feature has never been on) keep the unmarked name.
 
 Still open from the 21 Dec security review: a partner organization has no confirm or decline step when a client connects it (issue #409, point 16).

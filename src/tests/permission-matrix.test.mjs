@@ -157,8 +157,15 @@ await row('W15', 'DENY', 'partner admin writes a partner link from the browser',
 await row('W16', 'DENY', 'partner admin assigns a colleague from the browser', () => setDoc(doc(partner(), 'org_memberships/p2_org1'), { uid: 'p2', organizationId: 'org1', partnerOrgId: 'org3', role: 'member', status: 'active' }));
 await row('W17', 'DENY', 'client ADMIN writes a membership from the browser', () => setDoc(doc(admin(), 'org_memberships/p2_org1'), { uid: 'p2', organizationId: 'org1', partnerOrgId: 'org3', role: 'member', status: 'active' }));
 await row('W18', 'DENY', 'other-org admin reads the org1 partner link', () => getDoc(doc(other(), 'partner_links/org3_org1')));
+await row('W20', 'ALLOW', 'switch on: assigned partner staff edits a client vendor (works like a member)', () => updateDoc(doc(partner(), 'vendors/v1'), { name: 'Vendor' }));
+await row('W21', 'DENY', 'switch on: assigned partner staff (an admin at home) changes the client organization record', () => updateDoc(doc(partner(), 'organizations/org1'), { name: 'Renamed' }));
+await row('W22', 'DENY', 'switch on: assigned partner staff (an admin at home) invites a person into the client team', () => setDoc(doc(partner(), 'org_invites/byPartner'), { organizationId: 'org1', email: 'friend@org3.test', role: 'admin', status: 'pending' }));
+await row('W23', 'DENY', 'switch on: assigned partner staff (an admin at home) deletes a client assessment', () => deleteDoc(doc(partner(), 'assessments/sent')));
+await row('W24', 'DENY', 'switch on: assigned partner staff (an admin at home) removes a client team invite', () => deleteDoc(doc(partner(), 'org_invites/inv1')));
 await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'partner_links/org3_org1'), { status: 'removed' }));
 await row('W19', 'DENY', 'switch on, client removed the partner: staff with a leftover membership reads a client vendor', () => getDoc(doc(partner(), 'vendors/v1')));
+// Leave the seed as it was for any later row.
+await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'partner_links/org3_org1'), { status: 'active' }));
 await partnerSwitch(false);
 
 // --- Outsiders
