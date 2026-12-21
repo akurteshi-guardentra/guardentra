@@ -9,12 +9,13 @@ import { enterWorkspace, leaveWorkspace, useWorkspace } from '../lib/partner/act
 import { loadWorkspaceList, type WorkspaceRow } from '../lib/partner/partnerClient';
 
 /**
- * Pages that work inside a client workspace today (slice P4b part 1): the
- * vendor list with "add vendor", and the risk rating. Everything else keeps
+ * Pages that work inside a client workspace today: the vendor list with "add
+ * vendor", the risk rating, and the assessments list with review, file
+ * download and decision. Everything else keeps
  * showing the person's own organization, so it is not offered while they work
  * for a client.
  */
-const CLIENT_WORKSPACE_PATHS = ['/vendors', '/assessments/triage'];
+const CLIENT_WORKSPACE_PATHS = ['/vendors', '/assessments/triage', '/assessments'];
 
 export function pageWorksInClientWorkspace(pathname: string): boolean {
   const path = pathname.replace(/\/+$/, '') || '/';
@@ -193,8 +194,8 @@ export function WorkspaceGate({ children }: { children: React.ReactNode }) {
     <div data-testid="workspace-gate" className="mx-auto max-w-xl rounded-md border border-white/10 bg-slate-900/50 p-6">
       <h1 className="text-lg font-semibold text-white">Not available in a client workspace yet</h1>
       <p className="mt-2 text-sm text-slate-300">
-        While you work in {workspace.name || 'a client workspace'} you can open the vendor list, add vendors and
-        rate their risk. This page is not open to partner staff yet.
+        While you work in {workspace.name || 'a client workspace'} you can open the vendor list, add vendors,
+        rate their risk, and review assessments. This page is not open to partner staff yet.
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button size="sm" onClick={leave}>

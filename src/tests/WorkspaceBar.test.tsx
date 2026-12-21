@@ -199,7 +199,8 @@ describe('WorkspaceGate', () => {
     expect(pageWorksInClientWorkspace('/vendors')).toBe(true);
     expect(pageWorksInClientWorkspace('/vendors/')).toBe(true);
     expect(pageWorksInClientWorkspace('/assessments/triage')).toBe(true);
-    for (const path of ['/', '/dashboard', '/assessments', '/assessments/new', '/settings', '/pricing', '/vendorsx']) {
+    expect(pageWorksInClientWorkspace('/assessments')).toBe(true);
+    for (const path of ['/', '/dashboard', '/assessments/new', '/settings', '/pricing', '/vendorsx']) {
       expect(pageWorksInClientWorkspace(path)).toBe(false);
     }
   });
