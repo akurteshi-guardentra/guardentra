@@ -1,0 +1,290 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Handshake } from 'lucide-react';
+import { Button } from './ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import { Input } from './ui/input';
+import { SELECT_CLASS } from './ui/select';
+import { useAuth } from '../lib/AuthContext';
+import { listenOrgMembers, type OrgMemberRow } from '../lib/orgInvites';
+import {
+  acceptPartner,
+  assignPartnerStaff,
+  fetchPartnerOverview,
+  normalizePartnerCode,
+  removePartner,
+  staffCountLine,
+  unassignPartnerStaff,
+  type PartnerOverview,
+} from '../lib/partner/partnerClient';
+
+/**
+ * Settings card for partner (MSP) workspaces, slice P4a. Shown only while the
+ * browser flag is on, and it renders nothing while the server switch is off.
+ *
+ * As a client: accept a partner company by its code, see how many of its
+ * people have access, remove it. As a partner: show the code to give to
+ * clients and choose which of your own team members may work for each client.
+ * Only organization admins can change anything.
+ */
+export function PartnerWorkspacesCard() {
+  const { profile } = useAuth();
+  const isAdmin = profile?.role === 'admin' || profile?.role === 'owner';
+  const [overview, setOverview] = useState<PartnerOverview | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [members, setMembers] = useState<OrgMemberRow[]>([]);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState('');
+  const [picked, setPicked] = useState<Record<string, string>>({});
+
+  const load = useCallback(async () => {
+    try {
+      const result = await fetchPartnerOverview();
+      if (!result.available) {
+        setHidden(true);
+        return;
+      }
+      setOverview(result.overview);
+      setLoadError('');
+    } catch (e: unknown) {
+      setLoadError(e instanceof Error ? e.message : 'Partner settings could not be loaded.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!profile?.organizationId || !isAdmin) return;
+    return listenOrgMembers(profile.organizationId, setMembers);
+  }, [profile?.organizationId, isAdmin]);
+
+  const change = async (key: string, run: () => Promise<void>) => {
+    setError('');
+    setBusy(key);
+    try {
+      await run();
+      setConfirmRemove('');
+      await load();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'The change could not be saved.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const accept = () => {
+    const normalized = normalizePartnerCode(code);
+    if (!normalized) {
+      setError('Enter the partner code exactly as your partner gave it to you.');
+      return;
+    }
+    void change('accept', async () => {
+      await acceptPartner(normalized);
+      setCode('');
+    });
+  };
+
+  if (hidden) return null;
+
+  const memberName = (uid: string) => {
+    const m = members.find((row) => row.uid === uid);
+    return m ? m.displayName || m.email || 'Team member' : 'Team member';
+  };
+
+  return (
+    <Card className="bg-slate-900/50 border-white/10 backdrop-blur-xl" data-testid="partner-workspaces-card">
+      <CardHeader className="border-b border-white/5">
+        <CardTitle className="text-lg flex items-center gap-2">
+          <Handshake className="h-5 w-5 text-primary-text" aria-hidden="true" />
+          Partners
+        </CardTitle>
+        <CardDescription>
+          A partner is another company, such as a managed service provider, whose named people may work on your
+          vendors and assessments. They never see billing, your team or these settings.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-6 space-y-6">
+        {loadError && (
+          <p role="alert" className="text-sm text-rose-300">
+            {loadError}
+          </p>
+        )}
+        {!overview && !loadError && <p className="text-sm text-slate-400">Loading…</p>}
+        {overview && !isAdmin && (
+          <p className="text-sm text-slate-400">Only organization admins can manage partners. Contact your admin.</p>
+        )}
+
+        {overview && isAdmin && (
+          <>
+            <section aria-labelledby="partners-have-access" className="space-y-3">
+              <h3 id="partners-have-access" className="text-sm font-semibold text-white">
+                Partners with access to this workspace
+              </h3>
+              {overview.partners.length === 0 ? (
+                <p className="text-sm text-slate-400">No partner has access.</p>
+              ) : (
+                <ul className="space-y-2" data-testid="partner-list">
+                  {overview.partners.map((p) => (
+                    <li
+                      key={p.partnerOrgId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/10 p-3"
+                    >
+                      <div>
+                        <p className="text-sm text-white">{p.partnerName}</p>
+                        <p className="text-xs text-slate-400">{staffCountLine(p.staffCount)}</p>
+                      </div>
+                      {confirmRemove === p.partnerOrgId ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-slate-300">Remove and end all its access?</span>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={busy !== ''}
+                            onClick={() => void change(`remove:${p.partnerOrgId}`, () => removePartner(p.partnerOrgId))}
+                          >
+                            Yes, remove
+                          </Button>
+                          <Button size="sm" variant="outline" disabled={busy !== ''} onClick={() => setConfirmRemove('')}>
+                            Keep
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy !== ''}
+                          onClick={() => setConfirmRemove(p.partnerOrgId)}
+                        >
+                          Remove {p.partnerName}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="grow">
+                  <label htmlFor="partner-code" className="mb-1 block text-xs text-slate-300">
+                    Partner code
+                  </label>
+                  <Input
+                    id="partner-code"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+                <Button disabled={busy !== ''} onClick={accept}>
+                  Give this partner access
+                </Button>
+              </div>
+              <p className="text-xs text-slate-400">
+                Your partner finds its code on this same page. Accepting lets the partner choose which of its people
+                work here; you can remove the partner at any time.
+              </p>
+            </section>
+
+            <section aria-labelledby="partner-for-others" className="space-y-3 border-t border-white/5 pt-5">
+              <h3 id="partner-for-others" className="text-sm font-semibold text-white">
+                Working for other companies
+              </h3>
+              {overview.partnerCode && (
+                <p className="text-sm text-slate-300">
+                  Your partner code:{' '}
+                  <code data-testid="own-partner-code" className="rounded bg-white/10 px-1.5 py-0.5 text-white">
+                    {overview.partnerCode}
+                  </code>
+                  . Give it to a client so they can accept your company.
+                </p>
+              )}
+              {overview.clients.length === 0 ? (
+                <p className="text-sm text-slate-400">No client has accepted your company yet.</p>
+              ) : (
+                <ul className="space-y-3" data-testid="client-list">
+                  {overview.clients.map((c) => {
+                    const assigned = new Set(c.staff.map((s) => s.uid));
+                    const free = members.filter((m) => !assigned.has(m.uid));
+                    const choice = picked[c.clientOrgId] || '';
+                    return (
+                      <li key={c.clientOrgId} className="space-y-2 rounded-md border border-white/10 p-3">
+                        <p className="text-sm text-white">{c.clientName}</p>
+                        {c.staff.length === 0 ? (
+                          <p className="text-xs text-slate-400">None of your team members is assigned.</p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {c.staff.map((s) => (
+                              <li key={s.uid} className="flex items-center justify-between gap-3 text-sm text-slate-300">
+                                <span>{memberName(s.uid)}</span>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy !== ''}
+                                  onClick={() =>
+                                    void change(`unassign:${c.clientOrgId}:${s.uid}`, () =>
+                                      unassignPartnerStaff(c.clientOrgId, s.uid),
+                                    )
+                                  }
+                                >
+                                  End access for {memberName(s.uid)}
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {free.length > 0 && (
+                          <div className="flex flex-wrap items-end gap-2">
+                            <div>
+                              <label htmlFor={`assign-${c.clientOrgId}`} className="mb-1 block text-xs text-slate-300">
+                                Team member for {c.clientName}
+                              </label>
+                              <select
+                                id={`assign-${c.clientOrgId}`}
+                                className={SELECT_CLASS}
+                                value={choice}
+                                onChange={(e) => setPicked((prev) => ({ ...prev, [c.clientOrgId]: e.target.value }))}
+                              >
+                                <option value="">Choose a team member</option>
+                                {free.map((m) => (
+                                  <option key={m.uid} value={m.uid}>
+                                    {m.displayName || m.email || 'Team member'}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <Button
+                              size="sm"
+                              disabled={busy !== '' || !choice}
+                              onClick={() =>
+                                void change(`assign:${c.clientOrgId}`, async () => {
+                                  await assignPartnerStaff(c.clientOrgId, choice);
+                                  setPicked((prev) => ({ ...prev, [c.clientOrgId]: '' }));
+                                })
+                              }
+                            >
+                              Give access
+                            </Button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className="text-sm text-rose-300">
+            {error}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

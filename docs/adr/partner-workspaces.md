@@ -44,7 +44,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
 | P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
-| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | part 1 (Settings "Partners" card: client accepts and removes a partner by code, partner admin assigns own team members) built 21 Dec 2026, shown only while `VITE_FEATURE_PARTNER_WORKSPACES` is on and the server answers; workspace switcher not started |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
 
 ## What the first P2b data routes do and do not do (21 Dec 2026)
