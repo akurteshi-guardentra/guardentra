@@ -102,6 +102,7 @@ async function post(path: string, body: Record<string, string>, fetcher: typeof 
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await errorMessage(res, 'The change could not be saved.'));
+  forgetWorkspaceList();
 }
 
 export const acceptPartner = (partnerOrgId: string, fetcher: typeof fetch = fetch) =>
@@ -117,4 +118,32 @@ export const unassignPartnerStaff = (clientOrgId: string, uid: string, fetcher: 
 export function staffCountLine(count: number): string {
   if (count <= 0) return 'No one from this partner has access yet.';
   return count === 1 ? '1 person from this partner has access.' : `${count} people from this partner have access.`;
+}
+
+/**
+ * The client workspaces the server lists for this person, for the workspace
+ * bar that sits on every page. One request per person per minute at most:
+ * pages share the answer, so moving around the product does not use up the
+ * /api/partner request limit. A server that is switched off answers "none".
+ */
+const WORKSPACE_LIST_TTL_MS = 60_000;
+let workspaceList: { uid: string; at: number; rows: Promise<WorkspaceRow[]> } | null = null;
+
+export function loadWorkspaceList(uid: string, now: number = Date.now()): Promise<WorkspaceRow[]> {
+  if (workspaceList && workspaceList.uid === uid && now - workspaceList.at < WORKSPACE_LIST_TTL_MS) {
+    return workspaceList.rows;
+  }
+  const rows = fetchPartnerOverview().then((result) => (result.available ? result.overview.workspaces : []));
+  const entry = { uid, at: now, rows };
+  workspaceList = entry;
+  // A failed load is not remembered, so the next page tries again.
+  rows.catch(() => {
+    if (workspaceList === entry) workspaceList = null;
+  });
+  return rows;
+}
+
+/** Forget the remembered list, after a change to partners or assignments and in tests. */
+export function forgetWorkspaceList(): void {
+  workspaceList = null;
 }

@@ -6,7 +6,7 @@ import { SELECT_CLASS } from './ui/select';
 import { useAuth } from '../lib/AuthContext';
 import { FEATURES } from '../lib/featureFlags';
 import { enterWorkspace, leaveWorkspace, useWorkspace } from '../lib/partner/activeWorkspace';
-import { fetchPartnerOverview, type WorkspaceRow } from '../lib/partner/partnerClient';
+import { loadWorkspaceList, type WorkspaceRow } from '../lib/partner/partnerClient';
 
 /**
  * Pages that work inside a client workspace today (slice P4b part 1): the
@@ -36,10 +36,9 @@ export function WorkspaceBar() {
   useEffect(() => {
     if (!FEATURES.partnerWorkspaces || !uid) return;
     let cancelled = false;
-    fetchPartnerOverview()
-      .then((result) => {
-        if (cancelled) return;
-        setRows(result.available ? result.overview.workspaces : []);
+    loadWorkspaceList(uid)
+      .then((list) => {
+        if (!cancelled) setRows(list);
       })
       .catch(() => {
         // Unknown is treated as "none": a person is never left inside a workspace the server did not confirm.

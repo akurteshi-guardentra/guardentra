@@ -15,6 +15,7 @@ import {
   enterWorkspace,
   resetActiveWorkspaceForTests,
 } from '../lib/partner/activeWorkspace';
+import { forgetWorkspaceList, loadWorkspaceList } from '../lib/partner/partnerClient';
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -37,6 +38,7 @@ beforeEach(() => {
   flags.partnerWorkspaces = true;
   window.sessionStorage.clear();
   resetActiveWorkspaceForTests();
+  forgetWorkspaceList();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -58,6 +60,7 @@ describe('WorkspaceBar', () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('workspace-bar')).toBeNull();
     first.unmount();
+    forgetWorkspaceList();
     vi.stubGlobal('fetch', vi.fn(async () => json(404, {})));
     screenAt('/vendors');
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -90,6 +93,25 @@ describe('WorkspaceBar', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(500, {})));
     screenAt('/vendors');
     await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
+  });
+});
+
+describe('workspace list', () => {
+  it('asks the server once a minute per person, and again after a failure', async () => {
+    const fetcher = vi.fn(async () => json(200, overview([acme])));
+    vi.stubGlobal('fetch', fetcher);
+    await loadWorkspaceList('u-1', 1_000);
+    await loadWorkspaceList('u-1', 30_000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await loadWorkspaceList('u-2', 30_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await loadWorkspaceList('u-2', 100_000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    forgetWorkspaceList();
+    vi.stubGlobal('fetch', vi.fn(async () => json(500, {})));
+    await expect(loadWorkspaceList('u-1', 1_000)).rejects.toThrow();
+    await expect(loadWorkspaceList('u-1', 2_000)).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 
