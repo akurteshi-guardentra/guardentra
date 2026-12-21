@@ -86,6 +86,9 @@ await row('I5', 'DENY', 'member changes questions on a sent, locked assessment',
   updateDoc(doc(member(), 'assessments/sent'), { questions: [] }));
 await row('I7', 'DENY', 'member deletes an approved assessment', () => deleteDoc(doc(member(), 'assessments/done')));
 await row('I7b', 'DENY', 'ADMIN deletes an approved assessment', () => deleteDoc(doc(admin(), 'assessments/done')));
+await row('I9a', 'DENY', 'member changes the vendor contact email', () => updateDoc(doc(member(), 'vendors/v1'), { primaryContactEmail: 'me@elsewhere.test' }));
+await row('I9b', 'DENY', 'admin changes the vendor contact email from a browser', () => updateDoc(doc(admin(), 'vendors/v1'), { primaryContactEmail: 'me@elsewhere.test' }));
+await row('I4a', 'DENY', 'member relabels a sent assessment (framework, vendor name)', () => updateDoc(doc(member(), 'assessments/sent'), { frameworkName: 'ISO 27001', vendorName: 'Other' }));
 await row('I10', 'DENY', 'member archives vendor via status field', () => updateDoc(doc(member(), 'vendors/v1'), { status: 'archived' }));
 await row('I11', 'DENY', 'member writes decision fields', () => updateDoc(doc(member(), 'assessments/sub'), { decisionOutcome: 'approved', decidedAt: 'now' }));
 await row('I12', 'DENY', 'member writes evidence trust map', () => updateDoc(doc(member(), 'assessments/sub'), { evidenceTrustByStoragePath: { a: { state: 'clean' } } }));
@@ -107,7 +110,7 @@ await row('I28', 'DENY', 'member removes sentAt / submittedSnapshot', () => upda
 
 // --- Cross-tenant
 await row('X1', 'DENY', 'other-org admin reads org1 assessment', () => getDoc(doc(other(), 'assessments/sub')));
-await row('X2', 'DENY', 'other-org admin updates org1 vendor', () => updateDoc(doc(other(), 'vendors/v1'), { name: 'x' }));
+await row('X2', 'DENY', 'other-org admin updates org1 vendor', () => updateDoc(doc(other(), 'vendors/v1'), { riskScore: 1 }));
 await row('X3', 'DENY', 'other-org admin reads org1 user profile', () => getDoc(doc(other(), 'users/a1')));
 await row('X4', 'DENY', 'other-org admin reads org1 organization', () => getDoc(doc(other(), 'organizations/org1')));
 await row('X5', 'DENY', 'other-org admin moves own assessment into org1', () => updateDoc(doc(other(), 'assessments/other'), { organizationId: 'org1' }));
