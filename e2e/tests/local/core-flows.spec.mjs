@@ -20,6 +20,7 @@ const run = Date.now().toString(36);
 const founderEmail = `founder-${run}@example.test`;
 const teammateEmail = `teammate-${run}@example.test`;
 let founderOrgId = '';
+let syntheticVendorId = '';
 
 async function signUp(page, name, email) {
   await page.goto('/login');
@@ -100,6 +101,7 @@ test('L3 the vendor plan limit is shown and enforced by the server', async ({ pa
   // Below the limit a vendor is created and counted.
   const ok = await create(`Synthetic Vendor ${run}`);
   expect(ok.status(), await ok.text()).toBe(200);
+  syntheticVendorId = String((await ok.json()).vendorId || '');
   await expect
     .poll(async () => (await getDocFields(`organizations/${founderOrgId}`))?.vendorCount)
     .toBe(1);
@@ -116,6 +118,58 @@ test('L3 the vendor plan limit is shown and enforced by the server', async ({ pa
   await page.goto('/vendors');
   await expect(page.getByText(/limit reached/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Upgrade plan' })).toBeVisible();
+});
+
+test('L3b an administrator changes a vendor contact on the screen; a member is offered no such control', async ({ page, browser }) => {
+  expect(syntheticVendorId, 'L3 must run first').not.toBe('');
+  const vendorName = `Synthetic Vendor ${run}`;
+  const newEmail = `contact-${run}@example.test`;
+  // On a desktop the action sits in the row's "More actions" menu.
+  const moreActions = (p) => p.getByRole('button', { name: `More actions for ${vendorName}` });
+  const changeContact = (p) => p.getByRole('button', { name: 'Change contact', exact: true });
+
+  await signInAs(page, founderEmail);
+  await page.goto('/vendors');
+  // For an administrator the phone layout's button exists (hidden at this width); the member check below relies on that.
+  await expect(page.locator(`[aria-label="Change contact for ${vendorName}"]`)).toHaveCount(1);
+  await moreActions(page).click();
+  await changeContact(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Change contact' });
+  await dialog.getByLabel('Contact name').fill('Synthetic Contact');
+  await dialog.getByLabel('Contact email').fill(newEmail);
+  const [saved] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/org/vendor-contact')),
+    dialog.getByRole('button', { name: 'Save contact' }).click(),
+  ]);
+  expect(saved.status(), await saved.text()).toBe(200);
+  await expect(page.getByText(`Contact for ${vendorName} changed to ${newEmail}. Recorded in the activity history.`)).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect
+    .poll(async () => (await getDocFields(`vendors/${syntheticVendorId}`))?.primaryContactEmail)
+    .toBe(newEmail);
+
+  // A member sees the vendor but not the control, and the server refuses the same request.
+  const context = await browser.newContext();
+  const memberPage = await context.newPage();
+  await signInAs(memberPage, teammateEmail);
+  await memberPage.goto('/vendors');
+  await expect(memberPage.getByText(vendorName).locator('visible=true').first()).toBeVisible();
+  // The member's menu opens (it shows the actions a member has) and does not offer the change.
+  await moreActions(memberPage).click();
+  await expect(memberPage.getByRole('button', { name: 'Impact assessment', exact: true })).toBeVisible();
+  await expect(changeContact(memberPage)).toHaveCount(0);
+  // The phone layout has its own button for it; it is in the page but hidden at this width, so look by attribute.
+  await expect(memberPage.locator(`[aria-label="Change contact for ${vendorName}"]`)).toHaveCount(0);
+  const { idToken } = await emulatorSignIn(teammateEmail, PASSWORD);
+  const refused = await memberPage.request.post('/api/org/vendor-contact', {
+    headers: { Authorization: `Bearer ${idToken}` },
+    data: { vendorId: syntheticVendorId, primaryContactName: 'Member Pick', primaryContactEmail: `member-${run}@example.test` },
+  });
+  expect(refused.status()).toBe(403);
+  // Refused for the role, not for another reason that also answers 403.
+  expect((await refused.json()).code).toBe('admin_required');
+  expect((await getDocFields(`vendors/${syntheticVendorId}`))?.primaryContactEmail).toBe(newEmail);
+  await context.close();
 });
 
 test('L4 the journey housekeeping archives only synthetic journey vendors and frees their seats', async ({ page }) => {
