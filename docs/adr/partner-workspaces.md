@@ -43,7 +43,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
 | P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | data routes not started |
-| P3 | Tenant data rules accept an active membership (member-level, `isAdmin()` bound to home first, lookup budget measured against the 10-read limit) | not started |
+| P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
 
@@ -112,3 +112,56 @@ collections then return to closed-by-default. No data migration is involved.
   decline being named by a client (the client's chosen name then shows in the
   partner admins' client list); the partner has no trail entry of its own for
   these actions; the request limit is per address and per server process.
+
+## What slice P3 does and does not do
+
+Owner decision, 20 Dec 2026: assigned partner staff work like a normal team
+member on the client's vendors and assessments, and never see billing, team or
+settings.
+
+- `firestore.rules` gets one helper, `isDocWorkspaceMember()`: a member of the
+  organization that owns the document, **or** assigned partner staff. It is used
+  on exactly these rules and nowhere else: `vendors` read and update,
+  `vendor_triage` read, `assessments` read and update, `assessment_reviews`
+  read. Every limit a client member has on those rules (frozen fields, no
+  decision or completion writes, organization unchanged) binds partner staff
+  the same way.
+- Partner staff are accepted only while all of this holds on the request:
+  `system/partner_access.enabled` is exactly `true`; the caller is a settled
+  member of a home organization other than the client;
+  `org_memberships/{uid}_{client}` is active, names that person, that client and
+  the caller's home organization, with role `member`; and
+  `partner_links/{home}_{client}` is active for the same pair. Anything missing,
+  inactive or mismatched denies.
+- The switch is a document only the server can write (like `system/uploads`).
+  It does not exist in any environment, so publishing these rules changes
+  nothing for anyone until it is created. It is a second switch next to
+  `PARTNER_WORKSPACES_ENABLED`: the rules cannot read server settings.
+- Stays closed to partner staff, including an assigned partner administrator:
+  the client's organization record (plan, seats, billing), team members and
+  invites, vendor invites, every delete, creating vendors or assessments from
+  the browser, risks, policies, evidence records and all other collections,
+  reviewer notes and triage writes, and the audit journal. `isAdmin()` is only
+  ever combined with membership of the caller's home organization, so no
+  administrator right carries over.
+- Read cost: at most four document reads on top of the calling rule (profile,
+  switch, membership, link). The assessment update, the heaviest rule, passes
+  for partner staff in the emulator. While the switch is off, a request from a
+  non-member costs one extra read.
+- Not opened by this slice: evidence files in Storage (`storage.rules` is
+  unchanged, so partner staff cannot download a client's files), server routes
+  (slice P2b data routes), and any screen (slice P4). Changes partner staff
+  make directly in the browser carry no audit event naming the acting
+  organization, the same as a member's direct edits today.
+- Publishing rules is a separate owner step for staging and for production.
+  Rollback is the previously released ruleset, or removing
+  `system/partner_access`, which closes the access at once.
+- Open before the switch goes on anywhere: the switch is global, so creating
+  `system/partner_access` opens every active membership and link pair in that
+  project at once, leftover test records included; a staff member who leaves the
+  partner and is invited back regains access if the old membership was left
+  active (the server must end memberships when a person leaves); a browser
+  batch across several clients spends three extra reads per client; the
+  1000-expression limit of the assessment update has only been seen to hold in
+  the emulator; direct partner edits carry no audit event naming the acting
+  organization.
