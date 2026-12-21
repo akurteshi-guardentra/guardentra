@@ -6,6 +6,8 @@ import { BootstrapRecoveryPanel } from './components/BootstrapRecoveryPanel';
 import { ProfileLoadErrorPanel } from './components/ProfileLoadErrorPanel';
 import { ComingLater } from './pages/ComingLater';
 import { NotFound } from './pages/NotFound';
+import { PublicNotFound } from './pages/PublicNotFound';
+import { isKnownAppPath } from './lib/appRoutes';
 import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
 import { isFeatureEnabled, type FeatureKey } from './lib/featureFlags';
 import { LocalSyntheticBanner } from './components/LocalSyntheticBanner';
@@ -67,6 +69,7 @@ function FeatureGate({ flag, children }: { flag: FeatureKey; children: React.Rea
 /** Exported for regression tests of the #67 bootstrap gate (no tenant bypass). */
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, profile, loading, profileError } = useAuth();
+  const { pathname } = useLocation();
 
   // Hosted profile load exhausted retries with no cloud profile — recoverable UI,
   // never invent onboarding / local_org_*.
@@ -82,7 +85,9 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!user) {
-    return <Navigate to="/login" />;
+    // A saved session that turned out to be signed out: an address with no page
+    // still gets "Page not found", not a sign-in form.
+    return isKnownAppPath(pathname) ? <Navigate to="/login" /> : <PublicNotFound />;
   }
 
   // Profile exists but organizationId is unbound — recoverable, never Dashboard.
