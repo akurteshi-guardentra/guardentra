@@ -46,5 +46,12 @@ Important distinction:
 - `UNVERIFIED_CURRENT_PRODUCTION` = integration exists, but current exact production use is not proven;
 - `PLANNED_STAGING` = intended release path, not an active service assertion;
 - `PENDING_COUNSEL` = legal classification/disclosure has not been approved.
+- `NONE_SENT_BY_APPLICATION` (customer data exposure) = the application transmits nothing to the service. It says nothing about what the provider itself collects from people who visit the provider's own pages, and nothing about the provider's legal role.
 
 The engineering inventory must never silently convert a service into a legal "subprocessor" determination; counsel/Owner review owns that classification.
+
+### Availability monitoring and the public status page (added 21 Dec 2026, #367)
+
+- **UptimeRobot (free plan)** hosts the public status page linked as "Status" in the footer of the public pages. It checks two public addresses of `guardentra.com` from outside every five minutes. The application sends it nothing and loads no script, font or frame from it. A visitor who follows the link leaves the Guardentra site and is on the provider's own page, under the provider's terms; like any web host, the provider can see that visit. The register row is `NONE_SENT_BY_APPLICATION`; whether the link needs a mention in the privacy notice is a counsel question (`PENDING_COUNSEL`). Seen live once, on 20 Dec 2026 (#367 comment 7896620954).
+- **Google Cloud Monitoring** (inside the existing Google Cloud / Firebase row) has one uptime check of the public health address in the production project. It is set to notify one email channel when at least two regions fail for 10 minutes. This was reported from the owner's PC run (#367 comment 7892765388); no test notification has been sent, so delivery is not yet proven. The health address returns a fixed message and the release identity, no customer data.
+- Neither is a service-level commitment, and the "Status" link adds no uptime or availability promise: its text is only "Status".

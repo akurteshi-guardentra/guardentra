@@ -126,6 +126,19 @@
         "AGENTS.md",
         "docs/agent-ops/AGENTIC_MANAGEMENT_MODEL.md"
       ]
+    },
+    {
+      "service": "UptimeRobot (hosted public status page)",
+      "runtime_status": "ACTIVE_VERIFIED",
+      "purpose": "outside availability checks of two public guardentra.com addresses every 5 minutes, and the public status page linked from the public site footer (#367)",
+      "customer_data_exposure": "NONE_SENT_BY_APPLICATION",
+      "exposure_notes": "The application sends nothing to this service and loads no script, font or frame from it. The service requests two public addresses from outside. A visitor who follows the footer Status link leaves the Guardentra site and is then on the provider's own page, under the provider's terms; like any web host, the provider can see that visit. ACTIVE_VERIFIED rests on one sighting of the live page and its two checks on 20 Dec 2026 (issue #367, comment 7896620954); the evidence files below only prove the link in code.",
+      "legal_classification": "PENDING_COUNSEL",
+      "evidence": [
+        "src/lib/brand.ts",
+        "src/components/public/PublicChrome.tsx",
+        "src/tests/publicFooterStatusLink.test.tsx"
+      ]
     }
   ],
   "release_invariants": [
