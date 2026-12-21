@@ -71,6 +71,13 @@ async function openReview(extra: Partial<StoredAssessment>) {
     </MemoryRouter>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+  // Nothing is selected in advance: the record button is off until an outcome is picked.
+  const record = await screen.findByRole('button', { name: 'Record decision' }, { timeout: 8000 });
+  expect(record).toBeDisabled();
+  for (const name of ['Approve', 'Conditional', 'Remediate', 'Reject']) {
+    expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
   return screen.findByRole('button', { name: 'Approve & close' }, { timeout: 8000 });
 }
 
@@ -178,5 +185,18 @@ describe('Approve on the review page', () => {
     fireEvent.click(approve);
     expect(await screen.findByText(APPROVAL_UNLINKED_EVIDENCE)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
+  });
+
+  it('reopening a review starts with no outcome again', async () => {
+    await openReview({});
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByRole('button', { name: 'Reject & close' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close review' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    const record = await screen.findByRole('button', { name: 'Record decision' }, { timeout: 8000 });
+    expect(record).toBeDisabled();
+    expect(record).toHaveAccessibleDescription(/Outcome chosen/);
+    expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-pressed', 'false');
   });
 });

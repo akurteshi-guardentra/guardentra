@@ -112,7 +112,7 @@ export type AssessmentReviewPanelProps = {
   exceptionsNote?: string;
   decisionNotes: string;
   onDecisionNotesChange: (notes: string) => void;
-  decisionOutcome: DecisionOutcome;
+  decisionOutcome: DecisionOutcome | null;
   onDecisionOutcomeChange: (outcome: DecisionOutcome) => void;
   remediationOwner: string;
   onRemediationOwnerChange: (owner: string) => void;
@@ -809,7 +809,7 @@ function AssessmentDecisionBar({
   reviewerFields,
   approvalNotice,
 }: {
-  decisionOutcome: DecisionOutcome;
+  decisionOutcome: DecisionOutcome | null;
   onDecisionOutcomeChange: (outcome: DecisionOutcome) => void;
   decisionNotes: string;
   onDecisionNotesChange: (notes: string) => void;
@@ -954,7 +954,7 @@ function AssessmentDecisionBar({
       )}
       <div className="space-y-3">
         {readiness.some((item) => !item.done) && (
-          <div data-testid="decision-readiness">
+          <div data-testid="decision-readiness" id={`decision-readiness-${assessment.id}`}>
             <p className="mb-1 text-xs font-semibold text-slate-300">Before you can record this</p>
             <ul className="space-y-1">
               {readiness.map((item) => (
@@ -976,20 +976,28 @@ function AssessmentDecisionBar({
         <Button
           className={cn(
             'w-full font-bold text-white disabled:opacity-40',
-            decisionOutcome === 'rejected'
-              ? 'bg-rose-600 hover:bg-rose-500'
-              : decisionOutcome === 'remediate'
-                ? 'bg-amber-600 hover:bg-amber-500'
-                : 'bg-emerald-600 hover:bg-emerald-500'
+            decisionOutcome === null
+              ? 'bg-slate-600'
+              : decisionOutcome === 'rejected'
+                ? 'bg-rose-600 hover:bg-rose-500'
+                : decisionOutcome === 'remediate'
+                  ? 'bg-amber-600 hover:bg-amber-500'
+                  : 'bg-emerald-600 hover:bg-emerald-500'
           )}
-          disabled={approving || !readiness.every((item) => item.done)}
-          onClick={() => onDecide(decisionOutcome)}
+          disabled={approving || decisionOutcome === null || !readiness.every((item) => item.done)}
+          aria-describedby={
+            readiness.some((item) => !item.done) ? `decision-readiness-${assessment.id}` : undefined
+          }
+          onClick={() => {
+            if (decisionOutcome) onDecide(decisionOutcome);
+          }}
         >
           {approving ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           ) : (
             <CheckCircle2 className="mr-2 h-4 w-4" />
           )}
+          {decisionOutcome === null && 'Record decision'}
           {decisionOutcome === 'approved' && 'Approve & close'}
           {decisionOutcome === 'conditional' && 'Conditional approve'}
           {decisionOutcome === 'remediate' && 'Record remediation'}
