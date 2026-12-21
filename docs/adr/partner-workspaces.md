@@ -78,8 +78,9 @@ not approval to deploy rules, spend money or offer the feature to anyone.
   or a third company's assessment. The decision check runs inside the
   transaction callback on every attempt, with plain (not transactional) reads
   of the profile, membership and link, the same strength as the member check
-  it sits beside. The decision's audit entry names home and acting
-  organization. The name stored with a decision or as a vendor's owner is the
+  it sits beside, and once more with transactional reads before the writes,
+  so access taken away meanwhile stops the decision. The decision's audit
+  entry names home and acting organization. The name stored with a decision or as a vendor's owner is the
   person's chosen name, never an email address or the sign-up placeholder
   ("Partner staff" instead). The evidence download is the first way partner
   staff can open a client's files: `storage.rules` stays closed to them, the
@@ -88,7 +89,14 @@ not approval to deploy rules, spend money or offer the feature to anyone.
   vendor link, attachment downloads, emptying an assessment, AI review, mail,
   audit verify/export/activity, team, logo, billing). They ignore the header
   and stay bound to the caller's own organization.
-- Open before the switch goes on anywhere: the person's chosen name is stored as
+- Open before the switch goes on anywhere: a partner person opening a
+  client's evidence file leaves no entry in the client's trail (no download is
+  recorded for members either), and for the first cross-company file read that
+  needs an audit event with the three organization fields; a signed file link
+  stays usable for up to 300 seconds after access was removed; the stored name
+  comes from the session for a decision and from the profile for a vendor
+  owner, and carries no marker that the person belongs to a partner; the
+  person's chosen name is stored as
   the new vendor's owner and with a decision in the client's data, and the activity history shows
   names only for people of the same organization, so the client sees the
   partner person's action without a name; the server switch

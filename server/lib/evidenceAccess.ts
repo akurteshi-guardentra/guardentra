@@ -64,6 +64,7 @@ import {
   WORKSPACE_REFUSED_MESSAGE,
   WorkspaceRefusedError,
   actingAuditFields,
+  assertWorkspaceStillAllowed,
   firestoreWorkspaceLoaders,
   partnerPersonLabel,
   requestedWorkspaceId,
@@ -1226,6 +1227,16 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       },
       undefined,
       async (tx, db, current, decisionPatch) => {
+        // Partner staff: profile, membership and link are read again in this
+        // transaction, so access taken away meanwhile stops the decision.
+        if (acting) {
+          try {
+            await assertWorkspaceStillAllowed(tx, db, decoded.uid, acting);
+          } catch (err) {
+            if (err instanceof WorkspaceRefusedError) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+            throw err;
+          }
+        }
         // Vendor projection (#124 findings 7–8) commits atomically with the decision.
         // A missing or foreign vendor never blocks the decision; it is simply not projected.
         const tenantId = String(current.organizationId || '').trim();

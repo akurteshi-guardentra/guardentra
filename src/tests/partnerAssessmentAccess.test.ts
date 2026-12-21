@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   HttpError,
   handleEvidenceDownload,
@@ -11,12 +11,24 @@ import {
   partnerPersonLabel,
   resolveCallerWorkspace,
 } from '../../server/lib/partner/callerWorkspace';
+import { encodeTrustMapKey } from '../lib/vendor/evidenceTrust';
 
 /**
  * Partner workspaces, slice P2b data routes part 2 (#354): assigned partner
  * staff may record a decision on a client's assessment and open its evidence
  * files, as a plain member of that client. Nothing else in these handlers opens.
  */
+
+// The transactional re-check reads the server switch from the environment.
+let switchBefore: string | undefined;
+beforeEach(() => {
+  switchBefore = process.env.PARTNER_WORKSPACES_ENABLED;
+  process.env.PARTNER_WORKSPACES_ENABLED = 'true';
+});
+afterEach(() => {
+  if (switchBefore === undefined) delete process.env.PARTNER_WORKSPACES_ENABLED;
+  else process.env.PARTNER_WORKSPACES_ENABLED = switchBefore;
+});
 
 const PARTNER = 'partner-co';
 const CLIENT = 'client-co';
@@ -158,14 +170,14 @@ const QUESTION = {
   required: true,
 };
 
-function decisionDeps(records: Records, token: Record<string, unknown>, organizationId = CLIENT) {
+function decisionDeps(records: Records, token: Record<string, unknown>, organizationId = CLIENT, txRecords: Records = records) {
   const intents: Array<Record<string, any>> = [];
   const patches: Array<Record<string, unknown>> = [];
   const deps = {
     verifyIdToken: vi.fn(async () => token as any),
     ...gate(records),
     uploadsEnabled: vi.fn(async () => false),
-    runAssessmentTransaction: vi.fn(async (_id: string, updater: any, auditFactory: any) => {
+    runAssessmentTransaction: vi.fn(async (_id: string, updater: any, auditFactory: any, _skip: any, prepareRelatedWrites: any) => {
       const current = {
         organizationId,
         vendorId: 'vendor-1',
@@ -176,6 +188,20 @@ function decisionDeps(records: Records, token: Record<string, unknown>, organiza
       };
       const patch = await updater(current);
       const intent = auditFactory?.(current, patch);
+      // The related-writes step reads through the transaction before any write.
+      const rows: Record<string, Record<string, unknown> | null | undefined> = {
+        [`users/${UID}`]: txRecords.user === undefined ? { organizationId: PARTNER, role: 'admin' } : txRecords.user,
+        [`org_memberships/${UID}_${CLIENT}`]: txRecords.membership === undefined ? membership() : txRecords.membership,
+        [`partner_links/${PARTNER}_${CLIENT}`]: txRecords.link === undefined ? link() : txRecords.link,
+        'vendors/vendor-1': { organizationId },
+      };
+      const db = { collection: (c: string) => ({ doc: (id: string) => ({ key: `${c}/${id}` }) }) };
+      const tx = {
+        get: vi.fn(async (ref: { key: string }) => ({ exists: Boolean(rows[ref.key]), data: () => rows[ref.key] || undefined })),
+        set: vi.fn(),
+      };
+      const commit = await prepareRelatedWrites?.(tx, db, current, patch);
+      commit?.();
       if (intent) intents.push(intent);
       patches.push(patch);
       return patch;
@@ -246,12 +272,68 @@ describe('decision by partner staff', () => {
   });
 });
 
+describe('decision by partner staff: access taken away during the transaction', () => {
+  it('stops the decision when membership, link or home organization changed before the writes', async () => {
+    const withSwitch = async (fn: () => Promise<void>) => {
+      const before = process.env.PARTNER_WORKSPACES_ENABLED;
+      process.env.PARTNER_WORKSPACES_ENABLED = 'true';
+      try {
+        await fn();
+      } finally {
+        if (before === undefined) delete process.env.PARTNER_WORKSPACES_ENABLED;
+        else process.env.PARTNER_WORKSPACES_ENABLED = before;
+      }
+    };
+    await withSwitch(async () => {
+      for (const changed of [
+        { membership: { ...membership(), status: 'removed' } },
+        { link: { ...link(), status: 'removed' } },
+        { link: null },
+        { user: { organizationId: OTHER, role: 'admin' } },
+      ] as Records[]) {
+        const { deps, intents, patches } = decisionDeps({}, { uid: UID, name: 'Pat Partner' }, CLIENT, changed);
+        const res = mockRes();
+        await handleOrgDecision(decisionReq(CLIENT) as any, res, deps);
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toMatchObject({ error: WORKSPACE_REFUSED_MESSAGE });
+        expect(intents).toHaveLength(0);
+        expect(patches).toHaveLength(0);
+      }
+      // Unchanged records: the same path records the decision.
+      const ok = decisionDeps({}, { uid: UID, name: 'Pat Partner' });
+      const res = mockRes();
+      await handleOrgDecision(decisionReq(CLIENT) as any, res, ok.deps);
+      expect(res.statusCode).toBe(200);
+    });
+  });
+
+  it('stops the decision when the server switch is off at write time', async () => {
+    const before = process.env.PARTNER_WORKSPACES_ENABLED;
+    delete process.env.PARTNER_WORKSPACES_ENABLED;
+    try {
+      const { deps, patches } = decisionDeps({}, { uid: UID, name: 'Pat Partner' });
+      const res = mockRes();
+      await handleOrgDecision(decisionReq(CLIENT) as any, res, deps);
+      expect(res.statusCode).toBe(403);
+      expect(patches).toHaveLength(0);
+    } finally {
+      if (before !== undefined) process.env.PARTNER_WORKSPACES_ENABLED = before;
+    }
+  });
+});
+
 describe('evidence download by partner staff', () => {
   const downloadDeps = (records: Records, assessmentOrg = CLIENT) =>
     ({
       verifyIdToken: vi.fn(async () => ({ uid: UID, name: 'Pat Partner' }) as any),
       ...gate(records),
-      getAssessment: vi.fn(async () => ({ organizationId: assessmentOrg, portalOpen: true })),
+      getAssessment: vi.fn(async () => ({
+        organizationId: assessmentOrg,
+        portalOpen: true,
+        evidenceTrustByStoragePath: {
+          [encodeTrustMapKey('portal/asmA/a.pdf')]: { state: 'clean', storagePath: 'portal/asmA/a.pdf', generation: '1' },
+        },
+      })),
       getStorageMetadata: vi.fn(async () => ({ contentType: 'application/pdf', size: 1200, generation: '1' })),
       signReadUrl: vi.fn(async () => 'https://signed.example/tmp'),
       clearDownloadToken: vi.fn(async () => undefined),
@@ -280,14 +362,20 @@ describe('evidence download by partner staff', () => {
     }
   });
 
-  it('assigned staff pass the access gate for a file of the client\'s assessment', async () => {
+  it('assigned staff get a signed link for a clean file of the client\'s assessment', async () => {
     const deps = downloadDeps({});
     const res = mockRes();
     await handleEvidenceDownload(downloadReq(CLIENT) as any, res, deps, 'org');
-    // Past the gate: the storage record was looked up. (What happens next is
-    // the unchanged scan and generation logic, covered in evidenceAccess.test.ts.)
-    expect(deps.getStorageMetadata).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(res.body)).not.toContain(WORKSPACE_REFUSED_MESSAGE);
-    expect(JSON.stringify(res.body)).not.toContain('Cross-tenant');
+    expect(res.statusCode).toBe(200);
+    expect(deps.signReadUrl).toHaveBeenCalledTimes(1);
+    expect(res.body).toMatchObject({ storagePath: 'portal/asmA/a.pdf', kind: 'org' });
+  });
+
+  it('naming the caller\'s own organization does not open the client\'s file', async () => {
+    const deps = downloadDeps({});
+    const res = mockRes();
+    await handleEvidenceDownload(downloadReq(PARTNER) as any, res, deps, 'org');
+    expect(res.statusCode).toBe(403);
+    expect(deps.signReadUrl).not.toHaveBeenCalled();
   });
 });
