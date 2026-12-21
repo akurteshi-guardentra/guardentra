@@ -36,6 +36,7 @@ import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
+import { useWorkspace } from '../../lib/partner/activeWorkspace';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { decisionReadiness } from '../../lib/vendor/decisionReadiness';
 import {
@@ -210,6 +211,8 @@ export function AssessmentReviewPanel({
   // than the two-column layout a third tab, "Decision", takes the place of the
   // long scroll down to the decision form.
   const narrow = useMediaQuery('(max-width: 1023px)');
+  // AI review runs on the caller's own organization's allowance, so it is not offered to partner staff.
+  const { acting: inClientWorkspace } = useWorkspace();
   const [pane, setPane] = React.useState<'answers' | 'decision'>('answers');
   const tabsOn = !hasEmptyQuestionSnapshot(reviewAssessment);
   const showAnswersPane = !tabsOn || !narrow || pane === 'answers';
@@ -339,7 +342,7 @@ export function AssessmentReviewPanel({
               hidden={!showAnswersPane}
               className="space-y-8 lg:col-span-2"
             >
-              {!hasEmptyQuestionSnapshot(reviewAssessment) && (
+              {!inClientWorkspace && !hasEmptyQuestionSnapshot(reviewAssessment) && (
                 <AiEvidenceReviewCard
                   assessment={reviewAssessment}
                   isLocal={isLocal}

@@ -4,6 +4,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
+import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { PageBand } from '../components/spine/PageShell';
 import { AssessmentsPageHeader, AssessmentsStatsGrid } from '../components/assessments/AssessmentsTop';
 import { AssessmentTrackerTable } from '../components/assessments/AssessmentTrackerTable';
@@ -145,7 +146,18 @@ export function Assessments() {
   // 'unknown' (loading/error) keeps the strict rule; the server decides either way.
   const uploadsState = useUploadsSwitchState(profile?.organizationId ? db : null);
   const uploadsOffForApproval = uploadsState === 'off';
-  const orgId = profile?.organizationId;
+  // Partner staff may be working in a client workspace (switched off by default). There they review
+  // answers, open files and record the decision; mail, the vendor's private link, AI review and
+  // rebuilding or archiving an empty assessment stay with the client's own team.
+  const workspace = useWorkspace();
+  const partner = workspace.acting;
+  const orgId = workspace.organizationId;
+  const notForPartner = () => {
+    setToast({
+      tone: 'warn',
+      text: 'This step is done by the client’s own team. As partner staff you can review the answers, open files and record the decision.',
+    });
+  };
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const presetVendorId = params.get('vendorId') || '';
@@ -209,12 +221,17 @@ export function Assessments() {
   }, [toast, isReviewing]);
 
   useEffect(() => {
-    if (!orgId) return;
+    // The client's organization record is not open to partner staff.
+    if (!orgId || partner) {
+      setOrgPackDefaults({});
+      setPackNotices([]);
+      return;
+    }
     void loadOrgFrameworkPackDefaults(orgId).then((defaults) => {
       setOrgPackDefaults(defaults);
       setPackNotices(packsNeedingUpgradeNotice(defaults));
     });
-  }, [orgId]);
+  }, [orgId, partner]);
 
   const listedReview = sameOrgReviewRecord(assessments, reviewId, orgId);
   const reviewAssessment = listedReview
@@ -245,6 +262,10 @@ export function Assessments() {
     a.id.startsWith('local_asm_') || mode === 'local';
 
   const openPortalLink = (a: StoredAssessment) => {
+    if (partner) {
+      notForPartner();
+      return;
+    }
     if (isLocalAssessment(a)) {
       setToast({
         tone: 'warn',
@@ -287,6 +308,10 @@ export function Assessments() {
   };
 
   const handleSendReminder = async (assessment: StoredAssessment) => {
+    if (partner) {
+      notForPartner();
+      return;
+    }
     if (isLocalAssessment(assessment)) {
       setToast({
         tone: 'warn',
@@ -336,7 +361,7 @@ export function Assessments() {
   };
 
   const confirmRecipientAndSend = async () => {
-    if (!recipientConfirm || recipientConfirm.busy) return;
+    if (!recipientConfirm || recipientConfirm.busy || partner) return;
     const { assessment, to } = recipientConfirm;
     setRecipientConfirm({ ...recipientConfirm, busy: true });
     try {
@@ -449,6 +474,12 @@ export function Assessments() {
     const hasAnswers = answerEntries.length > 0 || progressOf(assessment) > 0;
     if (!hasAnswers) {
       setReviewAiError('Waiting for vendor responses before AI analysis is available.');
+      return;
+    }
+
+    // AI review is counted against the caller's own organization, so it is not run for a client.
+    if (partner) {
+      setReviewManual(true);
       return;
     }
 
@@ -581,7 +612,8 @@ export function Assessments() {
         reviewCadence: (current as { reviewCadence?: string }).reviewCadence,
       };
       const recordExport = (exportKind: string) => {
-        if (!orgId) return;
+        // The browser's audit note is for the person's own organization only.
+        if (!orgId || partner) return;
         void emitAuditBestEffort({
           tenantId: orgId,
           eventType: 'report.exported',
@@ -764,7 +796,7 @@ export function Assessments() {
       } else {
         const res = await fetch('/api/org/assessment-decision', {
           method: 'POST',
-          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          headers: await authHeaders({ 'Content-Type': 'application/json', ...workspace.headers }),
           body: JSON.stringify({
             assessmentId: reviewAssessment.id,
             outcome,
@@ -794,7 +826,7 @@ export function Assessments() {
       }
 
       const exceptions = reviewExceptions;
-      if (exceptions.length) {
+      if (exceptions.length && !partner) {
         void emitAuditBestEffort({
           tenantId: orgId,
           eventType: 'exception.reviewed',
@@ -847,6 +879,10 @@ export function Assessments() {
 
   const handleRecoverEmptyAssessment = async () => {
     if (!reviewAssessment || !orgId) return;
+    if (partner) {
+      notForPartner();
+      return;
+    }
     setRecoveringEmpty(true);
     try {
       const patch = buildRecoverEmptyAssessmentPatch(reviewAssessment, orgPackDefaults);
@@ -877,6 +913,10 @@ export function Assessments() {
 
   const handleArchiveEmptyAssessment = async () => {
     if (!reviewAssessment || !orgId) return;
+    if (partner) {
+      notForPartner();
+      return;
+    }
     setArchivingEmpty(true);
     try {
       const preferLocal = mode === 'local' || reviewAssessment.id.startsWith('local_');

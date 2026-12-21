@@ -44,7 +44,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
 | P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
-| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | part 1 built 21 Dec 2026, switched off: Settings "Partners" card (client accepts and removes a partner by code; partner admin assigns own team members), workspace bar for assigned partner staff, and the vendor list, "add vendor" and risk rating inside a client workspace. Assessments, review, sending and the dashboard inside a client workspace are not built |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, switched off: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
 
 ## What the first P2b data routes do and do not do (21 Dec 2026)
@@ -266,3 +266,20 @@ settings.
     address.
   - Keyboard focus is not moved when the bar changes between the chooser and the banner or when "Remove"
     becomes "Yes, remove / Keep"; the banner may not be announced by screen readers.
+
+## Assessments inside a client workspace (P4 part 2, 21 Dec 2026)
+
+- The assessments page reads the client's assessments and vendors, and the review dialog works as for a
+  member: answers, findings, evidence download and the decision. The decision and the download carry the
+  workspace header, so the server checks the assignment each time and writes the download entry.
+- Not done there, by design for now: the vendor's private link, reminders and other mail, AI review
+  (both kinds; the allowance is counted per calling organization), rebuilding or archiving an empty
+  assessment, and the browser's own audit notes. Their buttons are still shown and answer with a short
+  notice; no request is sent. The client's organization record is not read.
+- Seen in a real browser on the local emulators (21 Dec 2026): an assigned partner person opened a
+  client's answered assessment and recorded "Approve"; the stored decision is on the client's
+  assessment. No AI request was made. Not seen on a hosted environment; evidence download not seen in
+  a browser (uploads are off and the emulator cannot pass file validation).
+- Open before any switch-on, in addition to the lists above: who the client sees as the decider (the
+  stored name comes from the partner person's sign-in name); the review dialog's export (PDF report,
+  decision packet) is available to partner staff and is not recorded for the client.

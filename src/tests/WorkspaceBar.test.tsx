@@ -8,7 +8,10 @@ vi.mock('../lib/featureFlags', () => ({ FEATURES: flags }));
 vi.mock('../lib/AuthContext', () => ({
   useAuth: () => ({ user: { uid: 'u-1' }, profile: { organizationId: 'org-home', role: 'member' } }),
 }));
-vi.mock('../lib/authHeaders', () => ({ authHeaders: async () => ({ Authorization: 'Bearer test' }) }));
+const token = vi.hoisted(() => ({ present: true }));
+vi.mock('../lib/authHeaders', () => ({
+  authHeaders: async () => (token.present ? { Authorization: 'Bearer test' } : {}),
+}));
 
 import { WorkspaceBar, WorkspaceGate, pageWorksInClientWorkspace } from '../components/WorkspaceBar';
 import {
@@ -64,6 +67,7 @@ function screenAt(path: string) {
 
 beforeEach(() => {
   flags.partnerWorkspaces = true;
+  token.present = true;
   window.sessionStorage.clear();
   resetActiveWorkspaceForTests();
   forgetWorkspaceList();
@@ -135,6 +139,23 @@ describe('WorkspaceBar', () => {
     await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
   });
 
+  it('drops the choice on "not signed in", but not when no sign-in token could be fetched', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    token.present = false;
+    const unreached = vi.fn(async () => json(401, {}));
+    vi.stubGlobal('fetch', unreached);
+    const first = screenAt('/vendors');
+    await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument());
+    await Promise.resolve();
+    expect(unreached).not.toHaveBeenCalled();
+    expect(activeWorkspaceFor('u-1')?.organizationId).toBe('org-client');
+    first.unmount();
+    forgetWorkspaceList();
+    token.present = true;
+    screenAt('/vendors');
+    await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
+  });
+
   it('drops the choice when the server says the person is not allowed', async () => {
     enterWorkspace('u-1', 'org-client', 'Acme Ltd');
     vi.stubGlobal('fetch', vi.fn(async () => json(403, { error: 'no' })));
@@ -178,7 +199,8 @@ describe('WorkspaceGate', () => {
     expect(pageWorksInClientWorkspace('/vendors')).toBe(true);
     expect(pageWorksInClientWorkspace('/vendors/')).toBe(true);
     expect(pageWorksInClientWorkspace('/assessments/triage')).toBe(true);
-    for (const path of ['/', '/dashboard', '/assessments', '/assessments/new', '/settings', '/pricing', '/vendorsx']) {
+    expect(pageWorksInClientWorkspace('/assessments')).toBe(true);
+    for (const path of ['/', '/dashboard', '/assessments/new', '/settings', '/pricing', '/vendorsx']) {
       expect(pageWorksInClientWorkspace(path)).toBe(false);
     }
   });
