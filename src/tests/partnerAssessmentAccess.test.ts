@@ -136,8 +136,17 @@ describe('requireWorkspaceAssessmentAccess', () => {
 });
 
 describe('partnerPersonLabel', () => {
-  it('keeps a chosen name and never returns an address or the sign-up placeholder', () => {
-    expect(partnerPersonLabel('Pat Partner')).toBe('Pat Partner');
+  it('marks a chosen name as partner staff and never returns an address or the sign-up placeholder', () => {
+    expect(partnerPersonLabel('Pat Partner')).toBe('Pat Partner (partner staff)');
+    expect(partnerPersonLabel('  Pat   Partner ')).toBe('Pat Partner (partner staff)');
+    // The mark is the server's: a name cannot drop it, and is not marked twice.
+    expect(partnerPersonLabel('Pat Partner (Partner Staff)')).toBe('Pat Partner (Partner Staff)');
+    expect(partnerPersonLabel('Client CISO')).toBe('Client CISO (partner staff)');
+    expect(partnerPersonLabel('x'.repeat(300))).toBe(`${'x'.repeat(100)} (partner staff)`);
+    // Invisible and text-direction characters cannot hide or reorder the mark; a cut never splits a character.
+    expect(partnerPersonLabel('Pat\u202e Partner\u200b')).toBe('Pat Partner (partner staff)');
+    expect(partnerPersonLabel('\u200b\u202e')).toBe('Partner staff');
+    expect(partnerPersonLabel('😀'.repeat(150))).toBe(`${'😀'.repeat(100)} (partner staff)`);
     for (const v of ['pat@partner.example', 'New User', '', '   ', undefined, null, 42]) {
       expect(partnerPersonLabel(v)).toBe('Partner staff');
     }
@@ -229,7 +238,7 @@ describe('decision by partner staff', () => {
       actingOrganizationId: CLIENT,
       partnerOrgId: PARTNER,
     });
-    expect(patches[0]).toMatchObject({ decidedBy: UID, decidedByName: 'Pat Partner' });
+    expect(patches[0]).toMatchObject({ decidedBy: UID, decidedByName: 'Pat Partner (partner staff)' });
     expect(JSON.stringify([patches, intents])).not.toContain('@');
   });
 
