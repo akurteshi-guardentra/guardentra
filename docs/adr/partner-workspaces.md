@@ -45,7 +45,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, switched off: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
-| P5 | Partner roll-up page (server-built, counts only) | not started |
+| P5 | Partner roll-up (server-built, counts only) | built, switched off (see "The roll-up" below) |
 
 ## What the first P2b data routes do and do not do (21 Dec 2026)
 
@@ -283,3 +283,28 @@ settings.
 - Open before any switch-on, in addition to the lists above: who the client sees as the decider (the
   stored name comes from the partner person's sign-in name); the review dialog's export (PDF report,
   decision packet) is available to partner staff and is not recorded for the client.
+
+## The roll-up (P5, 21 Dec 2026)
+
+What it is: a "Your clients" card on the overview page of a person who is assigned to client workspaces. One row per client: vendors, answers waiting for a review, late questionnaires, questionnaires still with the vendor, and an "Open" button that enters that client workspace.
+
+What it does:
+
+- `GET /api/partner/rollup` (`server/lib/partner/partnerRollup.ts`). Answers 404 while `PARTNER_WORKSPACES_ENABLED` is off, before any token or database work, like every other `/api/partner` route.
+- Per person. The server lists the caller's own assignments and puts each one through `resolveWorkspaceAccess` (membership, link, home organization), the same decision the data routes use. A partner admin who is not assigned to a client gets no numbers for it. Removal of the person or of the partner ends the numbers on the next request.
+- Counts only. The answer holds the client's name (already shown in the workspace switcher) and five numbers. No vendor name, answer, file, person or id other than the client organization's.
+- The counting rules are the client's own overview rules (`src/lib/dashboardAttention.ts`): archived vendors left out, a "remediate" row counts as with the vendor, late from the UTC day after the due day.
+- The reads use a field mask (`status` for vendors; `status`, `decisionOutcome`, `dueDate`, `dueAt` for assessments), so no other field of a client record reaches the server process for this route.
+- The browser card (`src/components/ClientRollupCard.tsx`) renders nothing while the browser flag is off, for a person with no client, on a failed load, and while the person is working inside a client workspace.
+
+What it does not do:
+
+- No write and no audit event. It reads what the assigned person can already open one client at a time.
+- No totals across clients and no per-vendor detail. A partner-wide risk view would need its own decision on what a partner may see side by side.
+- No view for a partner admin over clients they are not assigned to.
+
+Limits and open points before any switch-on:
+
+- At most 20 clients per answer and 500 vendor and 500 assessment records per client. A client at the limit is marked and the card shows its numbers with a "+". Worst case is about 20,000 document reads for one request; the route shares the `/api/partner` limiter (30 requests a minute per address, per process). If partners with many large clients appear, replace the scans with stored counters or count queries.
+- The two list queries filter on `organizationId` only, which needs no composite index, but they have not run against a hosted project.
+- The client cannot see that a partner looked at its numbers (the same is true of the partner opening the client's lists; see the audit points above).

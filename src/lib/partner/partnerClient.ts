@@ -163,3 +163,55 @@ export function loadWorkspaceList(uid: string, now: number = Date.now()): Promis
 export function forgetWorkspaceList(): void {
   workspaceList = null;
 }
+
+/** One client in the roll-up: counts only, built by the server. */
+export interface ClientRollupRow {
+  organizationId: string;
+  name: string;
+  vendors: number;
+  toReview: number;
+  overdue: number;
+  withVendor: number;
+  /** The server stopped reading at its limit, so the numbers are a minimum. */
+  partial: boolean;
+}
+
+export interface ClientRollup {
+  clients: ClientRollupRow[];
+  /** Clients this person is assigned to that the answer left out. */
+  moreClients: number;
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+
+/** Reads the server answer defensively, like `parsePartnerOverview`. */
+export function parseClientRollup(body: unknown): ClientRollup {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  return {
+    clients: list(b.clients)
+      .filter((c) => text(c.organizationId))
+      .map((c) => ({
+        organizationId: text(c.organizationId),
+        name: text(c.name) || 'Client organization',
+        vendors: count(c.vendors),
+        toReview: count(c.toReview),
+        overdue: count(c.overdue),
+        withVendor: count(c.withVendor),
+        partial: c.partial === true,
+      })),
+    moreClients: count(b.moreClients),
+  };
+}
+
+/**
+ * Counts per client for the signed-in person. A server that is switched off
+ * (404), and "not signed in" or "not allowed", all mean "nothing to show".
+ */
+export async function fetchClientRollup(fetcher: typeof fetch = fetch): Promise<ClientRollup> {
+  const headers = await authHeaders();
+  if (!headers.Authorization) throw new Error('Client numbers could not be loaded.');
+  const res = await fetcher('/api/partner/rollup', { headers });
+  if (res.status === 404 || res.status === 401 || res.status === 403) return { clients: [], moreClients: 0 };
+  if (!res.ok) throw new Error(await errorMessage(res, 'Client numbers could not be loaded.'));
+  return parseClientRollup(await res.json());
+}
