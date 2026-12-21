@@ -2163,12 +2163,14 @@ async function main() {
         assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { ...BRANDING })),
       );
     } else {
-      await check(`member CAN still edit vendorName on ${label}`, () =>
-        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
+      // The vendor name is set by the server at creation and cannot be changed
+      // from a browser in any state (security review 2026-12, #360).
+      await check(`member CANNOT edit vendorName on ${label} (set at creation)`, () =>
+        assertFails(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
       );
       await check(`member CAN save with requester branding unchanged on ${label}`, () =>
         assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), {
-          vendorName: `Saved ${label}`,
+          dueAt: '2027-02-01T00:00:00.000Z',
           ...BRANDING,
         })),
       );
@@ -3033,6 +3035,36 @@ async function main() {
       assertFails(deleteDoc(doc(delPortal, 'assessments', 'del-draft'))));
     await check('org admin CAN delete a draft assessment that was never sent', () =>
       assertSucceeds(deleteDoc(doc(db, 'assessments', 'del-draft'))));
+  }
+
+  {
+    // Security review 2026-12 (#360): the vendor's contact and an assessment's
+    // labels are set by the server; a browser cannot change them afterwards.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'vendors', 'v-contact'), {
+        organizationId: ORG, name: 'Contact Vendor', primaryContactEmail: 'real@vendor.test', primaryContactName: 'Real Person', riskScore: 50,
+      });
+      await setDoc(doc(ctx.firestore(), 'assessments', 'asm-labels'), {
+        organizationId: ORG, vendorId: 'v-contact', vendorName: 'Contact Vendor', frameworkName: 'SOC 2',
+        status: 'Sent', sentAt: 't', inviteEmail: 'real@vendor.test', dueAt: '2027-01-01T00:00:00.000Z',
+      });
+    });
+    for (const [who, fs] of [['member', memberDb], ['admin', db]]) {
+      await check(`org ${who} CANNOT change a vendor's contact email from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'vendors', 'v-contact'), { primaryContactEmail: 'me@elsewhere.test' })));
+      await check(`org ${who} CANNOT change a vendor's contact name from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'vendors', 'v-contact'), { primaryContactName: 'Someone Else' })));
+      await check(`org ${who} CANNOT remove a vendor's contact email from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'vendors', 'v-contact'), { primaryContactEmail: deleteField() })));
+      await check(`org ${who} CANNOT change frameworkName on a sent assessment`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { frameworkName: 'ISO 27001' })));
+      await check(`org ${who} CANNOT change the invited address on a sent assessment`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { inviteEmail: 'me@elsewhere.test' })));
+    }
+    await check('org member CAN still change other vendor fields (risk score)', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { riskScore: 60 })));
+    await check('org member CAN still extend the due date of a sent assessment', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }
 
   await testEnv.cleanup();

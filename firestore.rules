@@ -550,9 +550,15 @@ service cloud.firestore {
 
     // Soft-archive fields are server-only (#226). Client updates may still edit
     // contacts/risk/impact, but cannot flip lifecycle status or forge archive metadata.
+    //
+    // The vendor's contact is also server-only after creation: it decides who
+    // receives the vendor's assessment link, and a change from a browser would
+    // leave no record. No screen edits it today; a future edit goes through a
+    // recorded server route.
     function vendorArchiveFieldsUnchanged() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return !affected.hasAny(['status', 'archivedAt', 'archivedBy', 'archiveReason']);
+      return !affected.hasAny(['status', 'archivedAt', 'archivedBy', 'archiveReason',
+                               'primaryContactEmail', 'primaryContactName']);
     }
 
     // Seat-cap helper. Hosted vendor create/delete are not client writes: the vendors
@@ -710,9 +716,14 @@ service cloud.firestore {
     // Browser clients may not mint the durable truth fields that prove those events.
     // completedAt is one of them: the portal shows the "already submitted" receipt
     // whenever it is set, so an org browser must not be able to stamp it.
+    // What the vendor was asked and who was invited is set by the server at
+    // creation (framework, vendor name, invited address). An org browser cannot
+    // relabel an assessment afterwards. The due date stays editable: extending
+    // a deadline is ordinary work and changes nothing the vendor stated.
     function orgDeniesClientMaterialTransitionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion']);
+        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion',
+                 'frameworkName', 'vendorName', 'inviteEmail']);
     }
 
     // The vendor's statement belongs to the vendor. An org browser can never
