@@ -1,3 +1,4 @@
+import { deriveVendorsHeaderMode } from '../lib/vendor/vendorsHeaderMode';
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -173,7 +174,8 @@ export function VendorsDirectory() {
       return;
     }
     let cancelled = false;
-    setPlanMeter(null);
+    // Keep the last reading while the count is re-read after an add or archive, so the
+    // plan line does not blink. A change of workspace clears it above.
     setPlanMeterError(null);
     void getDoc(doc(db, 'organizations', orgId))
       .then((snap) => {
@@ -709,10 +711,9 @@ export function VendorsDirectory() {
   // With vendors on the list the page header is compact and the plan meter is one
   // line under the title. At the limit the full banner stays: that is the moment
   // to offer the upgrade.
-  const compactHeader = !loading && activeVendors.length > 0;
-  const planBelowLimit = Boolean(planMeter && planMeter.vendorCount < planMeter.vendorCap);
+  const headerMode = deriveVendorsHeaderMode({ loading, activeVendorCount: activeVendors.length, planMeter });
   const planLine =
-    compactHeader && planMeter && planBelowLimit ? (
+    planMeter && headerMode.showPlanLine ? (
       <span className="text-sm" data-testid="plan-meter-line">
         <span className="font-medium text-slate-200">{planMeter.planName}</span>
         {' · '}
@@ -728,7 +729,7 @@ export function VendorsDirectory() {
 
   return (
     <VendorsPageHeader
-      compact={compactHeader}
+      compact={headerMode.compact}
       planLine={planLine}
       dataMode={dataMode === 'local' ? 'local' : 'firestore'}
       onOpenBulk={openBulkModal}
@@ -787,7 +788,7 @@ export function VendorsDirectory() {
             {planMeterError}
           </div>
         )}
-        {planMeter && !planLine ? (
+        {planMeter && headerMode.showPlanBanner ? (
           <div
             className={
               planMeter.vendorCount >= planMeter.vendorCap
