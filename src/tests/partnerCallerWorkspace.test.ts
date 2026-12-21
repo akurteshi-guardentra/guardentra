@@ -267,7 +267,7 @@ describe('vendor create by partner staff', () => {
       await handleOrgVendorCreate(vendorReq(CLIENT), res, vendorDeps(db, rows));
       expect(res.statusCode).toBe(200);
       const created = rows.get(`vendors/${res.body.vendorId}`);
-      expect(created).toMatchObject({ organizationId: CLIENT, name: 'Acme Cloud', ownerName: 'Pat Partner' });
+      expect(created).toMatchObject({ organizationId: CLIENT, name: 'Acme Cloud', ownerName: 'Pat Partner (partner staff)' });
       expect(rows.get(`organizations/${CLIENT}`)?.vendorCount).toBe(1);
       expect(rows.get(`organizations/${PARTNER}`)?.vendorCount).toBe(0);
       const audit = auditRows(rows);

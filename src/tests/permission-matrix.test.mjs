@@ -47,6 +47,12 @@ async function seed() {
     await setDoc(doc(d, 'assessments/other'), { ...base, organizationId: 'org2', vendorId: 'v2', status: 'Sent', portalOpen: true });
     await setDoc(doc(d, 'assessment_portal_links/sent'), { organizationId: 'org1', key: 'seeded-private-key' });
     await setDoc(doc(d, 'assessment_reviews/done'), { organizationId: 'org1', decisionNotes: 'private' });
+    // Partner workspaces: org3 is a partner that org1 accepted; p1 is assigned to org1, p2 is not.
+    await setDoc(doc(d, 'organizations/org3'), { name: 'Partner Org', seatCount: 2, seatCap: 3, vendorCount: 0, vendorCap: 25, planId: 'starter' });
+    await setDoc(doc(d, 'users/p1'), { organizationId: 'org3', role: 'admin', email: 'p1@org3.test' });
+    await setDoc(doc(d, 'users/p2'), { organizationId: 'org3', role: 'member', email: 'p2@org3.test' });
+    await setDoc(doc(d, 'partner_links/org3_org1'), { partnerOrgId: 'org3', clientOrgId: 'org1', status: 'active' });
+    await setDoc(doc(d, 'org_memberships/p1_org1'), { uid: 'p1', organizationId: 'org1', partnerOrgId: 'org3', role: 'member', status: 'active' });
     await setDoc(doc(d, 'org_invites/inv1'), { organizationId: 'org1', email: 'new@org1.test', role: 'member', status: 'pending' });
     await setDoc(doc(d, 'org_invites/inv2'), { organizationId: 'org1', email: 'old@org1.test', role: 'member', status: 'accepted', acceptedByUid: 'gone' });
   });
@@ -128,6 +134,42 @@ await row('P11', 'DENY', 'portal session reads private reviewer record', () => g
 await row('P13', 'DENY', 'portal session reads the private key of its own link', () => getDoc(doc(portal('sent'), 'assessment_portal_links/sent')));
 await row('X9', 'DENY', 'other-org admin reads the private key of an org1 vendor link', () => getDoc(doc(other(), 'assessment_portal_links/sent')));
 await row('P12', 'DENY', 'portal session deletes its assessment', () => deleteDoc(doc(portal('sent'), 'assessments/sent')));
+
+// --- Partner workspaces (rules switch system/partner_access; absent everywhere today)
+const partner = () => as('p1', { email: 'p1@org3.test', email_verified: true });
+const colleague = () => as('p2', { email: 'p2@org3.test', email_verified: true });
+const partnerSwitch = (on) => env.withSecurityRulesDisabled((ctx) => (on
+  ? setDoc(doc(ctx.firestore(), 'system/partner_access'), { enabled: true })
+  : deleteDoc(doc(ctx.firestore(), 'system/partner_access'))));
+await row('W1', 'DENY', 'switch absent: assigned partner staff reads a client vendor', () => getDoc(doc(partner(), 'vendors/v1')));
+await row('W2', 'DENY', 'switch absent: assigned partner staff reads a client assessment', () => getDoc(doc(partner(), 'assessments/sub')));
+await row('W3', 'DENY', 'assigned partner staff turns the partner switch on', () => setDoc(doc(partner(), 'system/partner_access'), { enabled: true }));
+await partnerSwitch(true);
+await row('W4', 'ALLOW', 'switch on: assigned partner staff reads a client vendor', () => getDoc(doc(partner(), 'vendors/v1')));
+await row('W5', 'ALLOW', 'switch on: assigned partner staff reads a client assessment', () => getDoc(doc(partner(), 'assessments/sub')));
+await row('W6', 'ALLOW', 'switch on: assigned partner staff reads the reviewer record of a client assessment', () => getDoc(doc(partner(), 'assessment_reviews/done')));
+await row('W7', 'DENY', 'switch on: partner colleague who is NOT assigned reads a client vendor', () => getDoc(doc(colleague(), 'vendors/v1')));
+await row('W8', 'DENY', 'switch on: assigned partner staff reads the client organization record (plan, billing)', () => getDoc(doc(partner(), 'organizations/org1')));
+await row('W9', 'DENY', 'switch on: assigned partner staff reads a client team member', () => getDoc(doc(partner(), 'users/m1')));
+await row('W10', 'DENY', 'switch on: assigned partner staff reads a client team invite', () => getDoc(doc(partner(), 'org_invites/inv1')));
+await row('W11', 'DENY', 'switch on: assigned partner staff reads the private key of a client vendor link', () => getDoc(doc(partner(), 'assessment_portal_links/sent')));
+await row('W12', 'DENY', 'switch on: assigned partner staff rewrites submitted vendor answers', () => updateDoc(doc(partner(), 'assessments/done'), { answers: { q1: 'No' } }));
+await row('W13', 'DENY', 'switch on: assigned partner staff deletes a client vendor', () => deleteDoc(doc(partner(), 'vendors/v1')));
+await row('W14', 'DENY', 'switch on: assigned partner staff reads another organization (org2) assessment', () => getDoc(doc(partner(), 'assessments/other')));
+await row('W15', 'DENY', 'partner admin writes a partner link from the browser', () => setDoc(doc(partner(), 'partner_links/org3_org2'), { partnerOrgId: 'org3', clientOrgId: 'org2', status: 'active' }));
+await row('W16', 'DENY', 'partner admin assigns a colleague from the browser', () => setDoc(doc(partner(), 'org_memberships/p2_org1'), { uid: 'p2', organizationId: 'org1', partnerOrgId: 'org3', role: 'member', status: 'active' }));
+await row('W17', 'DENY', 'client ADMIN writes a membership from the browser', () => setDoc(doc(admin(), 'org_memberships/p2_org1'), { uid: 'p2', organizationId: 'org1', partnerOrgId: 'org3', role: 'member', status: 'active' }));
+await row('W18', 'DENY', 'other-org admin reads the org1 partner link', () => getDoc(doc(other(), 'partner_links/org3_org1')));
+await row('W20', 'ALLOW', 'switch on: assigned partner staff edits a client vendor (works like a member)', () => updateDoc(doc(partner(), 'vendors/v1'), { name: 'Vendor' }));
+await row('W21', 'DENY', 'switch on: assigned partner staff (an admin at home) changes the client organization record', () => updateDoc(doc(partner(), 'organizations/org1'), { name: 'Renamed' }));
+await row('W22', 'DENY', 'switch on: assigned partner staff (an admin at home) invites a person into the client team', () => setDoc(doc(partner(), 'org_invites/byPartner'), { organizationId: 'org1', email: 'friend@org3.test', role: 'admin', status: 'pending' }));
+await row('W23', 'DENY', 'switch on: assigned partner staff (an admin at home) deletes a client assessment', () => deleteDoc(doc(partner(), 'assessments/sent')));
+await row('W24', 'DENY', 'switch on: assigned partner staff (an admin at home) removes a client team invite', () => deleteDoc(doc(partner(), 'org_invites/inv1')));
+await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'partner_links/org3_org1'), { status: 'removed' }));
+await row('W19', 'DENY', 'switch on, client removed the partner: staff with a leftover membership reads a client vendor', () => getDoc(doc(partner(), 'vendors/v1')));
+// Leave the seed as it was for any later row.
+await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'partner_links/org3_org1'), { status: 'active' }));
+await partnerSwitch(false);
 
 // --- Outsiders
 await row('O1', 'DENY', 'signed-out reads assessment', () => getDoc(doc(anon(), 'assessments/sent')));
