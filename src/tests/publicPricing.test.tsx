@@ -58,7 +58,7 @@ describe('public pricing page', () => {
   });
 
   it('keeps Firebase out of the public page (no auth context import)', () => {
-    for (const file of ['../pages/PublicPricing.tsx', '../components/pricing/PlanGrid.tsx', '../components/public/PublicChrome.tsx', '../lib/pricingPlans.ts', '../lib/plans.ts', '../lib/brand.ts', '../lib/pageTitle.ts']) {
+    for (const file of ['../pages/PublicPricing.tsx', '../components/pricing/PlanGrid.tsx', '../components/public/PublicChrome.tsx', '../lib/pricingPlans.ts', '../lib/plans.ts', '../lib/brand.ts', '../lib/pageTitle.ts', '../pages/PublicNotFound.tsx', '../lib/appRoutes.ts']) {
       const source = readFileSync(path.resolve(__dirname, file), 'utf8');
       expect(source).not.toMatch(/from ['"][^'"]*(AuthContext|firebase)[^'"]*['"]/);
     }
