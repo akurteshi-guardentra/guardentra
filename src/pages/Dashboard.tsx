@@ -6,6 +6,7 @@ import { AlertTriangle, Building2, CheckCircle2, ChevronRight, ClipboardCheck, L
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/src/components/ui/card';
 import { Button } from '@/src/components/ui/button';
 import { SetupChecklist } from '../components/SetupChecklist';
+import { ClientRollupCard } from '../components/ClientRollupCard';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import {
@@ -268,6 +269,8 @@ export function Dashboard() {
           </Button>
         </div>
       )}
+
+      <ClientRollupCard />
 
       {showChecklistFirst && <SetupChecklist items={checklist} hidden={checklistComplete || countUnavailable} />}
 

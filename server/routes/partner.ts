@@ -20,6 +20,12 @@ import {
   type PartnerResult,
   type PartnerStore,
 } from '../lib/partner/partnerAdmin.ts';
+import {
+  partnerRollup,
+  ROLLUP_ASSESSMENT_FIELDS,
+  ROLLUP_VENDOR_FIELDS,
+  type RollupStore,
+} from '../lib/partner/partnerRollup.ts';
 
 type Data = Record<string, unknown>;
 
@@ -119,14 +125,38 @@ export function firestorePartnerStore(database?: () => ReturnType<typeof getAdmi
   };
 }
 
+/**
+ * Reads for the roll-up: a few fields of one organization's vendors and
+ * assessments (field mask), never whole records. Admin SDK; the caller has
+ * already been checked against the organization by partnerRollup.
+ */
+export function firestoreRollupStore(database?: () => ReturnType<typeof getAdminDb>): RollupStore {
+  const db =
+    database ||
+    (() => {
+      ensureAdmin();
+      return getAdminDb();
+    });
+  const fields = async (collection: string, organizationId: string, mask: readonly string[], limit: number) =>
+    (await db().collection(collection).where('organizationId', '==', organizationId).select(...mask).limit(limit).get())
+      .docs.map((d) => (d.data() as Data) || {});
+  return {
+    listVendorFields: (organizationId, limit) => fields('vendors', organizationId, ROLLUP_VENDOR_FIELDS, limit),
+    listAssessmentFields: (organizationId, limit) => fields('assessments', organizationId, ROLLUP_ASSESSMENT_FIELDS, limit),
+  };
+}
+
 export interface PartnerRouterOptions {
   verifyIdToken?: (token: string) => Promise<Principal>;
   deps?: () => PartnerDeps;
+  /** Reads for the roll-up; the Firestore one unless a test passes its own. */
+  rollupData?: () => RollupStore;
   perMinute?: number;
 }
 
 /**
- * /api/partner: management of partner links and memberships (slice P2a).
+ * /api/partner: management of partner links and memberships (slice P2a) and
+ * the read-only roll-up of counts per client (slice P5).
  * Every route verifies the ID token itself and answers 404 while
  * PARTNER_WORKSPACES_ENABLED is not "true", which is the state everywhere today.
  */
@@ -166,6 +196,8 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
       }
     };
 
+  const rollupData = options.rollupData || (() => firestoreRollupStore());
+  router.get('/rollup', handle((principal, _body, d) => partnerRollup(principal, { ...d, data: rollupData() })));
   router.get('/overview', handle((principal, _body, d) => partnerOverview(principal, d)));
   router.post('/links/accept', handle((principal, body, d) => acceptPartner(principal, body, d)));
   router.post('/links/remove', handle((principal, body, d) => removePartner(principal, body, d)));
