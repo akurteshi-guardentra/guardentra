@@ -333,13 +333,15 @@ export function Settings() {
 
       <div className="max-w-3xl">
       <nav aria-label="Settings sections" className="mb-6">
-        <ul className="flex flex-wrap gap-2">
+        {/* On a phone the links are one row that scrolls sideways (it runs to the screen edge, so a
+            cut-off link shows there is more); wrapped, they took half the first screen. */}
+        <ul className="-mx-3 flex gap-2 -my-1 overflow-x-auto px-3 py-1 [scrollbar-width:none] sm:mx-0 sm:my-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:py-0 [&::-webkit-scrollbar]:hidden">
           {SECTIONS.filter((s) => s.id !== 'sign-in' || twoStepSettingsEnabled()).filter((s) => s.id !== 'partners' || FEATURES.partnerWorkspaces).map((s) => (
-            <li key={s.id}>
+            <li key={s.id} className="shrink-0">
               <a
                 href={`#${s.id}`}
                 onClick={(e) => goToSection(e, s.id)}
-                className="inline-flex min-h-10 items-center rounded-md border border-white/10 px-3 text-sm text-slate-300 hover:bg-white/5 hover:text-white"
+                className="inline-flex min-h-10 items-center whitespace-nowrap rounded-md border border-white/10 px-3 text-sm text-slate-300 hover:bg-white/5 hover:text-white"
               >
                 {s.label}
               </a>

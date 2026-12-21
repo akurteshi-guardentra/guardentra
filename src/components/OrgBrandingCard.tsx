@@ -182,8 +182,8 @@ export function OrgBrandingCard() {
           <p className="text-sm text-slate-400">No organization is bound to this profile.</p>
         ) : (
           <>
-            <div className="flex items-center gap-4">
-              <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30">
+            <div className="flex items-start gap-4 sm:items-center">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30">
                 {logoUrl ? (
                   <img src={logoUrl} alt="" className="h-full w-full object-contain" />
                 ) : (
