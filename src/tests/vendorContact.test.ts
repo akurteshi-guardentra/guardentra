@@ -32,6 +32,20 @@ describe('change vendor contact: input', () => {
   ])('refuses %s', (_label, body) => {
     expect(() => parseVendorContactInput(body)).toThrow(VendorContactError);
   });
+  it.each(['a,b@vendor.test', 'a@.vendor.test', 'a@vendor..test', 'a@-vendor.test', '<a>@vendor.test', 'a;b@vendor.test', '.a@vendor.test', 'a..b@vendor.test'])(
+    'refuses an address the mail service could not deliver to: %s',
+    (email) => {
+      expect(() => parseVendorContactInput({ ...good, primaryContactEmail: email })).toThrow(VendorContactError);
+    },
+  );
+
+  it.each(["first.o'last+tag@mail.vendor.co.uk", 'a_b-c@xn--bcher-kva.example', 'x@vendor.xn--p1ai', 'ops@sub-domain.vendor.io'])(
+    'accepts a common valid address: %s',
+    (email) => {
+      expect(parseVendorContactInput({ ...good, primaryContactEmail: email }).primaryContactEmail).toBe(email.toLowerCase());
+    },
+  );
+
   it('removes control characters from the name', () => {
     expect(parseVendorContactInput({ ...good, primaryContactName: 'Jane\r\nDoe\u0000' }).primaryContactName).toBe('Jane Doe');
   });

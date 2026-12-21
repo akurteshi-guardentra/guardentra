@@ -20,6 +20,7 @@ describe('change contact dialog', () => {
     render(<EditVendorContactDialog {...base} saving error="The contact email is not valid." onClose={() => {}} onSave={() => {}} />);
     expect(screen.getByRole('alert').textContent).toBe('The contact email is not valid.');
     expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('cancel closes without saving', () => {
@@ -33,6 +34,11 @@ describe('change contact dialog', () => {
 });
 
 describe('activity history text', () => {
+  it('a name-only change does not read as a new address', () => {
+    const item = { eventType: 'vendor.contact_changed', objectName: 'Vendor Co', detail: { contactEmail: 'same@vendor.test', contactChange: 'name' } };
+    expect(activityAction(item as never)).toBe('changed the contact name for Vendor Co');
+  });
+
   it('says whose contact changed and to which address', () => {
     const item = { eventType: 'vendor.contact_changed', objectName: 'Vendor Co', detail: { contactEmail: 'new@vendor.test' } };
     expect(activityAction(item as never)).toBe('changed the contact for Vendor Co to new@vendor.test');

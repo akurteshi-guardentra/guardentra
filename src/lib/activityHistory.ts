@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange', string>
   >;
   sealed: boolean;
 }
@@ -71,6 +71,7 @@ export function activityAction(item: ActivityItem): string {
     case 'vendor.archived':
       return `archived ${vendor(item)}`;
     case 'vendor.contact_changed':
+      if (d.contactChange === 'name') return `changed the contact name for ${vendor(item)}`;
       return `changed the contact for ${vendor(item)}${d.contactEmail ? ` to ${d.contactEmail}` : ''}`;
     case 'vendor.restored':
       return `restored ${vendor(item)} from the archive`;

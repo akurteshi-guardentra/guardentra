@@ -74,7 +74,7 @@ export function EditVendorContactDialog({
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" className="border-white/10" onClick={onClose}>
+            <Button type="button" variant="outline" className="border-white/10" onClick={onClose} disabled={saving}>
               Cancel
             </Button>
             <Button type="submit" className="bg-primary text-white hover:bg-primary/90" disabled={saving}>

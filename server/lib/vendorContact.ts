@@ -46,7 +46,9 @@ export interface VendorContactInput {
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 /** Printable ASCII only: the link flow refuses other addresses, and look-alike letters hide here. */
-const EMAIL_RE = /^[\x21-\x3f\x41-\x7e]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+// Plain ASCII only, and nothing the mail worker would later refuse: no
+// brackets, quotes, commas or colons, and well-formed domain labels.
+const EMAIL_RE = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])$/;
 
 export function parseVendorContactInput(raw: unknown): VendorContactInput {
   const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -129,6 +131,7 @@ export async function changeVendorContactWithDurableAudit(input: {
         contactEmail: contact.primaryContactEmail,
         emailChanged,
         nameChanged,
+        contactChange: emailChanged ? 'email' : 'name',
       },
     });
     // Two changes in the same millisecond: refuse the second instead of
