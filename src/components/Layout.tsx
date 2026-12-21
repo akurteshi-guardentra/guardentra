@@ -249,25 +249,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span className="sr-only">Open navigation</span>
             <Menu className="h-6 w-6" aria-hidden="true" />
           </Button>
-          <div className="flex flex-1 items-center justify-between gap-x-4 self-stretch lg:gap-x-6">
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-x-2 self-stretch sm:gap-x-4 lg:gap-x-6">
             {/* The signed-in company's own name and logo (#359). */}
-            <div className="flex min-w-0 items-center gap-x-3" data-testid="org-brand">
+            {/* On a phone the brand sits centred between the menu button and the account buttons,
+                and the name shows there too. */}
+            <div className="flex min-w-0 flex-1 items-center justify-center gap-x-2 sm:flex-none sm:justify-start sm:gap-x-3" data-testid="org-brand">
               {orgBranding?.logoUrl && !orgLogoFailed ? (
                 <img
                   src={orgBranding.logoUrl}
                   alt=""
                   data-testid="org-brand-logo"
-                  className="h-8 max-w-[8rem] shrink-0 rounded object-contain"
+                  className="h-8 max-w-[5rem] shrink-0 rounded object-contain sm:max-w-[8rem]"
                   onError={() => setOrgLogoFailed(true)}
                 />
               ) : null}
               {orgBranding?.name ? (
-                <span className="hidden truncate text-sm font-medium text-slate-200 sm:block">
+                <span className="min-w-0 truncate text-sm font-medium text-slate-200">
                   {orgBranding.name}
                 </span>
               ) : null}
             </div>
-            <div className="flex items-center gap-x-4 lg:gap-x-6">
+            <div className="flex shrink-0 items-center gap-x-2 sm:gap-x-4 lg:gap-x-6">
               <Button
                 variant="ghost"
                 size="icon"
