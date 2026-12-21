@@ -383,10 +383,19 @@ describe('Approve on written answers needs the required answers', () => {
     expect(res.body.patch.approvalBasis).toBe('answers_only');
   });
 
-  it('uploads on: a blank required answer is handled as before', async () => {
-    const { res } = await decide({ ...noFiles, answers: {} }, 'on');
-    expect(res.statusCode).toBe(200);
-    expect(res.body.patch.approvalBasis).toBeUndefined();
+  it('uploads on: a blank required answer blocks too', async () => {
+    const { res, audits } = await decide({ ...noFiles, answers: {} }, 'on');
+    expect(res.statusCode).toBe(409);
+    expect(String(res.body.error)).toMatch(/required question has no answer/i);
+    expect(audits).toHaveLength(0);
+  });
+
+  it('uploads on: blanking the answer does not lift the block from an untrusted file', async () => {
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const { res, audits } = await decide({ ...withFile(state), answers: {} }, 'on');
+      expect(res.statusCode, state).toBe(409);
+      expect(audits, state).toHaveLength(0);
+    }
   });
 });
 
@@ -528,11 +537,19 @@ describe('a clean file on a current question does not vouch for another one next
     }
   });
 
-  it('uploads on: one clean file still satisfies the question, as before', async () => {
+  it('uploads on: a clean file does not vouch for an untrusted one next to it either', async () => {
     for (const state of BAD_STATES) {
-      const { res } = await decide(currentQuestion(state), 'on');
-      expect(res.statusCode, state).toBe(200);
+      const { res, audits } = await decide(currentQuestion(state), 'on');
+      expect(res.statusCode, state).toBe(409);
+      expect(String(res.body.error), state).toMatch(/not verified clean/i);
+      expect(audits, state).toHaveLength(0);
     }
+  });
+
+  it.each(BAD_STATES)('uploads on: %s on an optional question blocks too', async (state) => {
+    const { res, audits } = await decide(currentQuestion(state, false), 'on');
+    expect(res.statusCode).toBe(409);
+    expect(audits).toHaveLength(0);
   });
 
   it('the other outcomes stay available', async () => {
