@@ -39,6 +39,21 @@ describe('#119 customer trust readiness contract', () => {
     }
   });
 
+  it('lists the hosted status page provider, with nothing sent to it by the application (#367)', () => {
+    const row = readiness.service_register.find((r: any) => /UptimeRobot/.test(r.service));
+    expect(row).toBeTruthy();
+    expect(row.customer_data_exposure).toBe('NONE_SENT_BY_APPLICATION');
+    expect(row.legal_classification).toBe('PENDING_COUNSEL');
+    for (const file of row.evidence) {
+      expect(fs.existsSync(path.join(root, file))).toBe(true);
+    }
+    // The footer link is the only place the provider's host appears in the app.
+    const brand = fs.readFileSync(path.join(root, 'src', 'lib', 'brand.ts'), 'utf8');
+    expect(brand).toMatch(/STATUS_PAGE_URL = 'https:\/\/stats\.uptimerobot\.com\//);
+    const edge = fs.readFileSync(path.join(root, 'server', 'middleware', 'edgeSecurity.ts'), 'utf8');
+    expect(edge).not.toMatch(/uptimerobot/i);
+  });
+
   it('keeps current technical release limitations explicit', () => {
     const security = fs.readFileSync(path.join(trustDir, 'SECURITY_OVERVIEW.md'), 'utf8');
     expect(security).toMatch(/Invitation email delivery \(#72\)/);

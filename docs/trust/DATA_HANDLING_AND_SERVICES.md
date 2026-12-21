@@ -48,3 +48,9 @@ Important distinction:
 - `PENDING_COUNSEL` = legal classification/disclosure has not been approved.
 
 The engineering inventory must never silently convert a service into a legal "subprocessor" determination; counsel/Owner review owns that classification.
+
+### Availability monitoring and the public status page (added 21 Dec 2026, #367)
+
+- **UptimeRobot (free plan)** hosts the public status page linked as "Status" in the footer of the public pages. It checks two public addresses of `guardentra.com` from outside every five minutes. The application sends it nothing and loads no script, font or frame from it. A visitor who follows the link leaves the Guardentra site and is on the provider's own page, under the provider's terms. The register row is `NONE_SENT_BY_APPLICATION`; whether the link needs a mention in the privacy notice is a counsel question (`PENDING_COUNSEL`).
+- **Google Cloud Monitoring** (inside the existing Google Cloud / Firebase row) runs one uptime check of the public health address in the production project and emails a company mailbox when it fails. It reads no customer data.
+- Neither is a service-level commitment. The product makes no uptime or availability promise; the link text is only "Status".
