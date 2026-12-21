@@ -75,8 +75,9 @@ not approval to deploy rules, spend money or offer the feature to anyone.
   private vendor link, evidence and attachment downloads, AI review, mail,
   audit verify/export/activity, team, logo, billing). They ignore the header
   and stay bound to the caller's own organization.
-- Open before the switch goes on anywhere: the person's name is stored as the
-  new vendor's owner in the client's data, and the activity history shows
+- Open before the switch goes on anywhere: the person's display name (never their
+  email address; "Partner staff" when they have no display name) is stored as
+  the new vendor's owner in the client's data, and the activity history shows
   names only for people of the same organization, so the client sees the
   partner person's action without a name; the server switch
   (`PARTNER_WORKSPACES_ENABLED`) and the rules switch (`system/partner_access`)

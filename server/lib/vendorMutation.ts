@@ -156,6 +156,9 @@ export async function createVendorWithDurableAudit(input: {
       throw new VendorMutationError(404, 'organization_missing', 'Organization not found.');
     }
     if (input.workspace) {
+      if (input.workspace.organizationId !== organizationId) {
+        throw new VendorMutationError(403, 'workspace_mismatch', 'Workspace does not match the organization.');
+      }
       // Partner staff: access taken away since the first check stops the write.
       await assertWorkspaceStillAllowed(tx, db, actorId, input.workspace);
     }
@@ -576,8 +579,12 @@ export async function handleOrgVendorCreate(
     }
 
     const vendor = parseVendorCreateInput(req.body);
+    // A partner person's email address is never written into the client's data:
+    // only the display name they chose, or a neutral label.
     const ownerName =
-      normalize(user.displayName) || normalize(user.email) || decoded.email || 'Unassigned';
+      workspace.via === 'partner'
+        ? normalize(user.displayName) || 'Partner staff'
+        : normalize(user.displayName) || normalize(user.email) || decoded.email || 'Unassigned';
 
     const result = await deps.createVendor({
       organizationId,

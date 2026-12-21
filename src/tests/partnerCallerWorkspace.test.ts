@@ -365,6 +365,33 @@ describe('vendor create by partner staff', () => {
     });
   });
 
+  it('never writes the partner person\'s email address into the client vendor', async () => {
+    await withSwitch('true', async () => {
+      const { db, rows } = seed({ [`users/${UID}`]: { organizationId: PARTNER, role: 'member', email: 'pat@partner.example' } });
+      const res = mockRes();
+      await handleOrgVendorCreate(vendorReq(CLIENT), res, vendorDeps(db, rows));
+      expect(res.statusCode).toBe(200);
+      expect(rows.get(`vendors/${res.body.vendorId}`)?.ownerName).toBe('Partner staff');
+      expect(JSON.stringify([...rows.entries()].filter(([k]) => !k.startsWith('users/')))).not.toContain('@partner.example');
+      expect(JSON.stringify([...rows.entries()].filter(([k]) => !k.startsWith('users/')))).not.toContain('staff@example.test');
+    });
+  });
+
+  it('refuses a workspace that does not match the organization being written', async () => {
+    const { db, rows } = seed();
+    await expect(
+      createVendorWithDurableAudit({
+        db,
+        organizationId: OTHER,
+        actorId: UID,
+        ownerName: 'x',
+        vendor,
+        workspace: { via: 'partner', organizationId: CLIENT, role: 'member', homeOrganizationId: PARTNER, partnerOrgId: PARTNER },
+      }),
+    ).rejects.toMatchObject({ code: 'workspace_mismatch' });
+    expect([...rows.keys()].some((k) => k.startsWith('vendors/'))).toBe(false);
+  });
+
   it('vendor archive does not read the header: it stays bound to the home organization', async () => {
     const { db, rows } = seed();
     const deps = vendorDeps(db, rows);
@@ -375,6 +402,7 @@ describe('vendor create by partner staff', () => {
       deps,
     );
     const calls = (deps.archiveVendor as any).mock.calls;
+    expect(calls).toHaveLength(1);
     for (const [args] of calls) expect(args.organizationId).toBe(PARTNER);
   });
 });
