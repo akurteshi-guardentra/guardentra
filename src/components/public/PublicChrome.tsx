@@ -38,13 +38,13 @@ export function PublicHeader() {
           {/* The main links are hidden below lg; pricing is the one a phone visitor looks for. */}
           <Link
             to="/pricing"
-            className="inline-flex h-11 items-center rounded-lg px-3 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white lg:hidden"
+            className="inline-flex h-11 items-center whitespace-nowrap rounded-lg px-3 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white lg:hidden"
           >
             Pricing
           </Link>
           <Link
             to="/login"
-            className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
+            className="inline-flex h-11 items-center whitespace-nowrap rounded-lg px-3 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white sm:px-4"
             onPointerEnter={warmLogin}
             onFocus={warmLogin}
           >
@@ -54,7 +54,7 @@ export function PublicHeader() {
               sees opens sign-up. A demo request (an email) stays on the home page. */}
           <Link
             to="/login?signup=1"
-            className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+            className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 sm:px-5"
             onPointerEnter={warmLogin}
             onFocus={warmLogin}
           >

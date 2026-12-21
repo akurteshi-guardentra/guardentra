@@ -138,6 +138,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
     }))
     .filter((group) => group.items.length > 0);
 
+  const orgLogoUrl = orgBranding?.logoUrl && !orgLogoFailed ? orgBranding.logoUrl : null;
+  const showOrgLogo = orgLogoUrl !== null;
+
   return (
     <div className="flex min-h-screen bg-transparent">
       <UserGuide isOpen={isUserGuideOpen} onClose={() => setIsUserGuideOpen(false)} />
@@ -251,12 +254,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </Button>
           <div className="flex min-w-0 flex-1 items-center justify-between gap-x-2 self-stretch sm:gap-x-4 lg:gap-x-6">
             {/* The signed-in company's own name and logo (#359). */}
-            {/* On a phone the brand sits centred between the menu button and the account buttons,
-                and the name shows there too. */}
-            <div className="flex min-w-0 flex-1 items-center justify-center gap-x-2 sm:flex-none sm:justify-start sm:gap-x-3" data-testid="org-brand">
-              {orgBranding?.logoUrl && !orgLogoFailed ? (
+            {/* On a phone the brand is centred in the room between the menu button and the
+                account buttons (the true centre of the bar has only about 30 px free on the
+                smallest phones). From sm up the brand is at the left. A long name is cut with
+                an ellipsis at every width. */}
+            <div
+              className="flex min-w-0 flex-1 items-center justify-center gap-x-2 sm:flex-initial sm:justify-start sm:gap-x-3"
+              data-testid="org-brand"
+            >
+              {showOrgLogo ? (
                 <img
-                  src={orgBranding.logoUrl}
+                  src={orgLogoUrl ?? undefined}
                   alt=""
                   data-testid="org-brand-logo"
                   className="h-8 max-w-[5rem] shrink-0 rounded object-contain sm:max-w-[8rem]"
@@ -269,7 +277,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 </span>
               ) : null}
             </div>
-            <div className="flex shrink-0 items-center gap-x-2 sm:gap-x-4 lg:gap-x-6">
+            <div className="ml-auto flex shrink-0 items-center gap-x-2 sm:gap-x-4 lg:gap-x-6">
               <Button
                 variant="ghost"
                 size="icon"
