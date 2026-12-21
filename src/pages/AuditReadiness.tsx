@@ -54,7 +54,7 @@ const RemediationBoard = React.lazy(() =>
 interface ControlCoverageItem {
   id: string;
   name: string;
-  status: 'Met' | 'Partial' | 'Gap';
+  status: 'Met' | 'Partial' | 'Gap' | 'Not asked';
   evidenceHint: string;
   category?: string;
 }
@@ -354,6 +354,7 @@ export function AuditReadiness() {
           const prompt = `Act as a readiness reviewer for a Guardentra-authored assessment pack labelled ${resolvedFramework}. You are not an auditor of record; do not claim an audit or a compliance determination, and do not invent publisher control IDs.
 The numbers below were computed from the organization's own vendor assessments and are final. Do not change or re-estimate them.
 Facts: ${readinessFactsForAi(report)}
+If controlsMeasured is false, say control coverage is not measured yet; never call it 0%.
 Write 3-6 short sentences of plain-language readiness notes: what the score means, the biggest third-party risk to fix first, and what to do next.`;
           const response = await fetch('/api/ai/generate', {
             method: 'POST',
@@ -389,7 +390,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
 
       // A partial report (some sources unreadable) must not move the compliance status,
       // or a missing remediation list could mark a framework Compliant.
-      if (matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0 && !skipped.length) {
+      // Neither may a report in which no control was measured: its score has no control part.
+      const controlsMeasured = report.metrics.totalControls > report.metrics.notAskedControls;
+      if (
+        matchingCompliance?.id &&
+        report.packId &&
+        report.metrics.activeVendors > 0 &&
+        !skipped.length &&
+        controlsMeasured
+      ) {
         try {
           await updateDoc(doc(db, 'compliance', matchingCompliance.id), {
             progress: report.readinessScore,
@@ -419,6 +428,10 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
       setMainView('audits');
       if (skipped.length) {
         setScanNotice(`Report saved without ${skipped.join(', ')} (could not be read). Compliance status was not updated.`);
+      } else if (!controlsMeasured && matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0) {
+        setScanNotice(
+          'Report saved. Compliance status was not updated because no submitted questionnaire contains the controls of this pack yet.'
+        );
       } else if (!aiNotes && report.metrics.activeVendors > 0) {
         setScanNotice('Report saved. AI notes were unavailable, so the summary is shown instead.');
       }
@@ -546,7 +559,9 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                   <span
                     className={cn(
                       'font-mono text-xs',
-                      audit.readinessScore > 80
+                      nothingMeasured(audit)
+                        ? 'text-amber-400'
+                        : audit.readinessScore > 80
                         ? 'text-emerald-400'
                         : audit.readinessScore > 50
                           ? 'text-amber-400'
@@ -639,9 +654,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
                         Estimated coverage
                       </p>
-                      <p className="font-mono text-2xl font-bold text-sky-300">
-                        {selectedAudit.coveragePercent}%
-                      </p>
+                      {nothingMeasured(selectedAudit) ? (
+                        <p className="text-sm font-semibold text-slate-300">
+                          Not measured yet
+                        </p>
+                      ) : (
+                        <p className="font-mono text-2xl font-bold text-sky-300">
+                          {selectedAudit.coveragePercent}%
+                        </p>
+                      )}
                     </div>
                   )}
                   <div className="text-right">
@@ -651,11 +672,20 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     <p
                       className={cn(
                         'font-mono text-4xl font-bold',
-                        selectedAudit.readinessScore > 80 ? 'text-emerald-400' : 'text-rose-400'
+                        nothingMeasured(selectedAudit)
+                          ? 'text-amber-400'
+                          : selectedAudit.readinessScore > 80
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
                       )}
                     >
                       {selectedAudit.readinessScore}%
                     </p>
+                    {nothingMeasured(selectedAudit) && (
+                      <p className="text-xs text-amber-300" data-testid="score-controls-not-measured">
+                        Controls not measured yet
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -681,8 +711,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                         <ListChecks className="h-4 w-4" />
                         Estimated coverage
                       </h3>
+                      {nothingMeasured(selectedAudit) && (
+                        <p className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-slate-300">
+                          No submitted vendor questionnaire contains the controls of this pack yet, so
+                          coverage cannot be measured. Send a {selectedAudit.framework} assessment to a
+                          vendor; coverage appears here once they submit it.
+                        </p>
+                      )}
                       <div className="grid gap-3 md:grid-cols-2">
-                        {selectedAudit.controlCoverage!.map((c) => (
+                        {selectedAudit.controlCoverage!.filter((c) => c.status !== 'Not asked').map((c) => (
                           <div
                             key={c.id}
                             className={cn('rounded-xl border p-4', coverageStatusClass(c.status))}
@@ -700,6 +737,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                           </div>
                         ))}
                       </div>
+                      <NotAskedControls items={selectedAudit.controlCoverage!.filter((c) => c.status === 'Not asked')} />
                     </div>
                   )}
 
@@ -860,7 +898,37 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
   );
 }
 
+/** True when a scan ran but no submitted questionnaire contained any control of the pack. */
+function nothingMeasured(audit: AuditAssessment): boolean {
+  const m = audit.metrics;
+  return Boolean(m && m.totalControls > 0 && (m.notAskedControls ?? 0) >= m.totalControls);
+}
+
+/** Controls no vendor was asked: one collapsed list instead of a wall of identical cards. */
+function NotAskedControls({ items }: { items: ControlCoverageItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="rounded-xl border border-white/10 bg-white/5 p-4">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-200">
+        {items.length} {items.length === 1 ? 'control was' : 'controls were'} not in any submitted
+        questionnaire (left out of coverage)
+      </summary>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-400">
+        {items.map((c) => (
+          <li key={c.id}>
+            {c.name}
+            {c.category ? ` (${c.category})` : ''}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
+  const measured = metrics.totalControls - (metrics.notAskedControls ?? 0);
+  // Reports saved before the score change (no scoreWeights) keep the weights they were scored with.
+  const weights = metrics.scoreWeights ?? READINESS_WEIGHTS;
   const tiles: { label: string; value: string; tone?: 'bad' | 'warn' | 'good' }[] = [
     {
       label: 'Vendors assessed',
@@ -869,8 +937,9 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
     },
     {
       label: 'Controls met',
-      value: `${metrics.metControls}/${metrics.totalControls}`,
-      tone: metrics.gapControls === 0 && metrics.totalControls > 0 ? 'good' : 'warn',
+      // Out of the controls that could be measured; never-asked controls are listed separately.
+      value: measured > 0 ? `${metrics.metControls}/${measured}` : '—',
+      tone: measured > 0 && metrics.gapControls === 0 ? 'good' : 'warn',
     },
     { label: 'Open controls', value: String(metrics.gapControls), tone: metrics.gapControls ? 'bad' : 'good' },
     {
@@ -907,9 +976,12 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
         ))}
       </div>
       <p className="text-xs text-slate-400">
-        How the score is calculated: {Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage +{' '}
-        {Math.round(READINESS_WEIGHTS.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
-        count double) + {Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
+        How the score is calculated:{' '}
+        {weights.controls > 0
+          ? `${Math.round(weights.controls * 100)}% control coverage + `
+          : 'control coverage is not measured yet and is left out, so it is '}
+        {Math.round(weights.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
+        count double) + {Math.round(weights.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
         A readiness estimate from your own data, not an audit opinion.
       </p>
     </div>

@@ -117,6 +117,8 @@ export interface ReadinessMetrics {
   gapControls: number;
   vendorCoveragePercent: number;
   hygienePercent: number;
+  /** Weights this report was scored with (control part is 0 when nothing was measured). */
+  scoreWeights: { controls: number; vendors: number; hygiene: number };
 }
 
 export interface ReadinessReport {
@@ -153,6 +155,8 @@ const SEVERE: Set<string> = new Set<RiskLevel>(['Critical', 'High']);
 
 /** Weights are fixed and documented on the page so a score can be explained to a customer. */
 export const READINESS_WEIGHTS = { controls: 0.5, vendors: 0.3, hygiene: 0.2 } as const;
+/** Highest score a report can get while no control has been measured (one below "Ready"). */
+export const UNMEASURED_SCORE_CAP = 84;
 
 export function packForDisplayName(displayName: string) {
   return (
@@ -203,6 +207,16 @@ function plural(n: number, one: string, many = `${one}s`): string {
 function listNames(names: string[], max = 3): string {
   if (names.length <= max) return names.join(', ');
   return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+}
+
+/**
+ * Weights used for one report. With no measured control the control part is dropped and
+ * vendors/hygiene are scaled up in the same ratio (30:20 becomes 60:40).
+ */
+export function scoreWeights(controlsMeasured: boolean): { controls: number; vendors: number; hygiene: number } {
+  if (controlsMeasured) return { ...READINESS_WEIGHTS };
+  const rest = READINESS_WEIGHTS.vendors + READINESS_WEIGHTS.hygiene;
+  return { controls: 0, vendors: READINESS_WEIGHTS.vendors / rest, hygiene: READINESS_WEIGHTS.hygiene / rest };
 }
 
 export function statusForScore(score: number): ReadinessStatus {
@@ -421,14 +435,23 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     activeVendors.length === 0
       ? 0
       : Math.round(100 * (1 - Math.min(1, hygieneIssues / activeVendors.length)));
-  const readinessScore =
+  // When no pack control was in any submitted questionnaire, control coverage is unknown,
+  // not zero. It is then left out of the score and the other two parts keep their ratio.
+  const controlsMeasured = measured > 0;
+  // A framework without a pack has no controls at all and scores 0 below; keep the normal weights there.
+  const weights = scoreWeights(controlsMeasured || controls.length === 0);
+  const rawScore =
     activeVendors.length === 0 || controls.length === 0
       ? 0
       : Math.round(
-          coveragePercent * READINESS_WEIGHTS.controls +
-            vendorCoveragePercent * READINESS_WEIGHTS.vendors +
-            hygienePercent * READINESS_WEIGHTS.hygiene
+          coveragePercent * weights.controls +
+            vendorCoveragePercent * weights.vendors +
+            hygienePercent * weights.hygiene
         );
+  // Without a single measured control the report can never read "Ready": the score stops
+  // just below the Ready line, so every screen that shows the number agrees with the status.
+  const scoreCapped = !controlsMeasured && controls.length > 0 && rawScore > UNMEASURED_SCORE_CAP;
+  const readinessScore = scoreCapped ? UNMEASURED_SCORE_CAP : rawScore;
   const status = statusForScore(readinessScore);
 
   // Evidence gaps: control "No" answers first, then evidence-review gaps.
@@ -491,6 +514,11 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     redFlags.push(`${plural(overdueRemediations, 'remediation ticket')} past the deadline.`);
     recommendations.push('Follow up overdue remediation tickets in the Remediation tab.');
   }
+  if (!controlsMeasured && controls.length > 0 && activeVendors.length > 0) {
+    redFlags.push(
+      `No submitted questionnaire contains the ${input.framework} controls yet, so control coverage is not measured and is left out of the score.`
+    );
+  }
   if (redFlags.length === 0 && activeVendors.length > 0) {
     recommendations.push('Keep vendor reviews on schedule and re-run this scan after each new assessment.');
   }
@@ -501,9 +529,12 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
       : `${assessedVendors} of ${activeVendors.length} active vendors have a submitted ${input.framework} assessment. ` +
         `${metControls} of ${controls.length} controls are met, ${partialControls} partial and ${gapControls} open` +
         `${notAskedControls ? ` (${notAskedControls} not asked, left out of coverage)` : ''}. ` +
-        `Score = ${Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage (${coveragePercent}%) + ` +
-        `${Math.round(READINESS_WEIGHTS.vendors * 100)}% vendor coverage (${vendorCoveragePercent}%) + ` +
-        `${Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene (${hygienePercent}%). ` +
+        (controlsMeasured
+          ? `Score = ${Math.round(weights.controls * 100)}% control coverage (${coveragePercent}%) + `
+          : 'Control coverage is not measured yet, so it is left out of the score. Score = ') +
+        `${Math.round(weights.vendors * 100)}% vendor coverage (${vendorCoveragePercent}%) + ` +
+        `${Math.round(weights.hygiene * 100)}% follow-up hygiene (${hygienePercent}%). ` +
+        (scoreCapped ? `The score stops at ${UNMEASURED_SCORE_CAP}% until at least one control is measured. ` : '') +
         'This is a Guardentra readiness estimate from your own assessment data, not an audit opinion.';
 
   return {
@@ -536,6 +567,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
       gapControls,
       vendorCoveragePercent,
       hygienePercent,
+      scoreWeights: weights,
     },
     summary,
   };
@@ -546,10 +578,13 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
  * names, answer comments or contact data (red flags name vendors, so they stay out).
  */
 export function readinessFactsForAi(report: ReadinessReport): string {
+  const controlsMeasured = report.metrics.totalControls > report.metrics.notAskedControls;
   return JSON.stringify({
     framework: report.framework,
     readinessScore: report.readinessScore,
-    coveragePercent: report.coveragePercent,
+    // Unknown is sent as null so the notes never call it "0% coverage".
+    coveragePercent: controlsMeasured ? report.coveragePercent : null,
+    controlsMeasured,
     status: report.status,
     metrics: report.metrics,
     openControls: report.controlCoverage

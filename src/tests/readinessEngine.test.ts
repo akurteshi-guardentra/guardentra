@@ -176,6 +176,8 @@ describe('Audit Lab readiness engine', () => {
     expect(r.controlCoverage).toEqual([]);
     expect(r.readinessScore).toBe(0);
     expect(r.redFlags[0]).toMatch(/not a shipped Guardentra assessment pack/);
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0.5, vendors: 0.3, hygiene: 0.2 });
+    expect(r.redFlags.join(' ')).not.toMatch(/left out of the score/);
   });
 
   it('keeps AI facts free of vendor names, answer text and contact data', () => {
@@ -230,6 +232,62 @@ describe('Audit Lab readiness engine', () => {
     expect(r.metrics.totalControls).toBe(yesno.length);
     expect(r.coveragePercent).toBe(100);
     expect(r.controlCoverage.find((c) => c.status === 'Not asked')!.evidenceHint).toMatch(/Not in any submitted/);
+    // Partly measured: normal weights, no cap, coverage sent to the notes as a number.
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0.5, vendors: 0.3, hygiene: 0.2 });
+    expect(r.readinessScore).toBe(100);
+    expect(r.summary).toMatch(/Score = 50% control coverage \(100%\)/);
+    expect(JSON.parse(readinessFactsForAi(r))).toMatchObject({ coveragePercent: 100, controlsMeasured: true });
+  });
+
+  it('leaves control coverage out of the score when no control was measured, instead of counting it as zero', () => {
+    const { questions } = packQuestions();
+    // Submitted, but the questionnaire holds none of the pack's Yes/No controls.
+    const noControls = assessment('a1', 'v1', 'Yes', { questions: questions.filter((q) => q.type !== 'yesno').slice(0, 1) });
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
+      assessments: [noControls],
+      now: NOW,
+    });
+    expect(r.metrics.notAskedControls).toBe(r.metrics.totalControls);
+    expect(r.metrics.vendorCoveragePercent).toBe(100);
+    expect(r.metrics.hygienePercent).toBe(100);
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0, vendors: 0.6, hygiene: 0.4 });
+    // 60% x 100 + 40% x 100 = 100, held at 84 so it can never read "Ready" (85+)
+    // without one measured control. Under the old weighting this was 50.
+    expect(r.readinessScore).toBe(84);
+    expect(r.status).toBe('Near Ready');
+    expect(r.summary).toMatch(/stops at 84% until at least one control is measured/);
+    expect(r.redFlags.join(' ')).toMatch(/control coverage is not measured/);
+    expect(r.summary).toMatch(/left out of the score\. Score = 60% vendor coverage \(100%\) \+ 40% follow-up hygiene/);
+    const facts = JSON.parse(readinessFactsForAi(r));
+    expect(facts.readinessScore).toBe(84);
+    expect(facts.coveragePercent).toBeNull();
+    expect(facts.controlsMeasured).toBe(false);
+  });
+
+  it('still counts controls as open gaps (full weights) when no vendor has submitted anything', () => {
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
+      assessments: [],
+      now: NOW,
+    });
+    expect(r.metrics.notAskedControls).toBe(0);
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0.5, vendors: 0.3, hygiene: 0.2 });
+    expect(r.readinessScore).toBe(Math.round(r.metrics.hygienePercent * 0.2));
+    expect(r.status).toBe('Not Ready');
+  });
+
+  it('keeps the 50/30/20 weights as soon as one control is measured', () => {
+    const r = computeReadiness({
+      framework: FRAMEWORK,
+      vendors: [{ id: 'v1', name: 'Acme', status: 'Active' }],
+      assessments: [assessment('a1', 'v1', 'Yes')],
+      now: NOW,
+    });
+    expect(r.metrics.scoreWeights).toEqual({ controls: 0.5, vendors: 0.3, hygiene: 0.2 });
+    expect(r.summary).toMatch(/Score = 50% control coverage/);
   });
 
   it('measures only Yes/No controls, not single or multiple choice profile questions', () => {

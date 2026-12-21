@@ -15,6 +15,7 @@ import {
 } from '../lib/vendorMutation.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
 import { handleOrgPortalLink, handleOrgPortalLinkRecipient } from '../lib/portalLinkIssue.ts';
+import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts';
 import { createOrgLogoRouter } from './orgLogo.ts';
 
 const router = Router();
@@ -45,6 +46,9 @@ router.post('/assessment-decision', limiter, (req, res) => handleOrgDecision(req
 
 router.post('/portal-link', limiter, (req, res) => handleOrgPortalLink(req, res, deps));
 router.post('/portal-link-recipient', limiter, (req, res) => handleOrgPortalLinkRecipient(req, res, deps));
+
+router.post('/member-role', limiter, (req, res) => handleOrgMemberRole(req, res, deps));
+router.post('/member-remove', limiter, (req, res) => handleOrgMemberRemove(req, res, deps));
 
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)

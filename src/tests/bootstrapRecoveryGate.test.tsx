@@ -122,4 +122,30 @@ describe('ProtectedRoute bootstrap recovery (#67)', () => {
     });
     expect(screen.queryByTestId('bootstrap-recovery-panel')).not.toBeInTheDocument();
   });
+  it('signed out: a real page sends to sign-in, an unknown address shows page not found', async () => {
+    authState.user = null;
+    authState.profile = null;
+    const known = render(
+      <MemoryRouter initialEntries={['/vendors']}>
+        <Routes>
+          <Route path="/login" element={<div>Sign-in form</div>} />
+          <Route path="*" element={<ProtectedRoute><div>Dashboard Secret</div></ProtectedRoute>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Sign-in form')).toBeInTheDocument();
+    known.unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/security']}>
+        <Routes>
+          <Route path="/login" element={<div>Sign-in form</div>} />
+          <Route path="*" element={<ProtectedRoute><div>Dashboard Secret</div></ProtectedRoute>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+    expect(screen.queryByText('Sign-in form')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dashboard Secret')).not.toBeInTheDocument();
+  });
 });

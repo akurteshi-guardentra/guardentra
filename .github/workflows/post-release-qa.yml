@@ -37,6 +37,10 @@ on:
         description: 'mail or journey: one @guardentra.com recipient (mail blank = the synthetic admin). Visible in the run inputs.'
         type: string
         required: false
+      hold_minutes:
+        description: 'journey only: minutes (0 to 10) to leave the submission undecided before the decision. Blank = no pause.'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -260,6 +264,7 @@ jobs:
           E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
           E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
           E2E_MAIL_TO: ${{ inputs.mail_to || secrets.E2E_ADMIN_EMAIL }}
+          E2E_JOURNEY_HOLD_MINUTES: ${{ inputs.hold_minutes }}
         run: npx playwright test --project=journey --retries=0
 
       - name: Evidence summary

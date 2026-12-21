@@ -4,10 +4,12 @@ import { DemoProvider } from './lib/DemoContext';
 import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
 import { hasPersistedFirebaseSession } from './lib/sessionRedirect';
 import { loadAppAuthenticated, preload, routesToPreload } from './lib/routePreload';
+import { isKnownAppPath } from './lib/appRoutes';
 
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
 const AppAuthenticated = lazy(loadAppAuthenticated);
 const PublicPricing = lazy(() => import('./pages/PublicPricing').then((m) => ({ default: m.PublicPricing })));
+const PublicNotFound = lazy(() => import('./pages/PublicNotFound').then((m) => ({ default: m.PublicNotFound })));
 
 // Start the downloads this visit needs before React renders (see routePreload.ts).
 if (typeof window !== 'undefined') {
@@ -18,11 +20,18 @@ if (typeof window !== 'undefined') {
  * Pricing is public. A visitor with no saved session gets the static page (no
  * Firebase); anyone who may be signed in gets the in-app Pricing page as before.
  * This sits on the catch-all route so the signed-in app still sees the full path.
+ *
+ * An address the app has no page for gets the static "Page not found" page when
+ * there is no saved session, instead of a sign-in form (and without loading Firebase).
  */
 function AppOrPublicPage() {
   const { pathname } = useLocation();
   const isPricing = pathname === '/pricing' || pathname === '/pricing/';
-  return isPricing && !hasPersistedFirebaseSession() ? <PublicPricing /> : <AppAuthenticated />;
+  if (!hasPersistedFirebaseSession()) {
+    if (isPricing) return <PublicPricing />;
+    if (!isKnownAppPath(pathname)) return <PublicNotFound />;
+  }
+  return <AppAuthenticated />;
 }
 
 function RouteFallback() {

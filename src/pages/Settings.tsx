@@ -13,13 +13,18 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../co
 import { Input } from '../components/ui/input';
 import { useAuth } from '../lib/AuthContext';
 import {
+  changeOrgMemberRole,
   createOrgInvite,
   listenOrgInvites,
+  listenOrgMembers,
+  removeOrgMember,
   revokeOrgInvite,
   type OrgInviteRole,
   type OrgInviteRow,
+  type OrgMemberRow,
 } from '../lib/orgInvites';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
+import { sendNotificationIntent } from '../lib/notifications';
 import { FrameworkPacksCard } from '../components/FrameworkPacksCard';
 import { AuditTrailSection } from '../components/AuditTrailSection';
 import { DataRegionCard } from '../components/DataRegionCard';
@@ -36,16 +41,41 @@ function TeamMembersCard() {
   const [role, setRole] = useState<OrgInviteRole>('member');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<false | 'emailed' | 'saved'>(false);
+  const [mailNote, setMailNote] = useState('');
+
+  const [members, setMembers] = useState<OrgMemberRow[]>([]);
+  const [confirmRemove, setConfirmRemove] = useState('');
+  const [memberBusy, setMemberBusy] = useState('');
+  const [memberError, setMemberError] = useState('');
 
   useEffect(() => {
     if (!profile?.organizationId) return;
     return listenOrgInvites(profile.organizationId, setInvites);
   }, [profile?.organizationId]);
 
+  useEffect(() => {
+    if (!profile?.organizationId) return;
+    return listenOrgMembers(profile.organizationId, setMembers);
+  }, [profile?.organizationId]);
+
+  const changeMember = async (uid: string, run: () => Promise<void>) => {
+    setMemberError('');
+    setMemberBusy(uid);
+    try {
+      await run();
+      setConfirmRemove('');
+    } catch (e: unknown) {
+      setMemberError(e instanceof Error ? e.message : 'The change could not be saved.');
+    } finally {
+      setMemberBusy('');
+    }
+  };
+
   const handleInvite = async () => {
     setError('');
     setSent(false);
+    setMailNote('');
     const trimmed = email.trim();
     if (!trimmed) {
       setError('Enter an email address.');
@@ -58,14 +88,21 @@ function TeamMembersCard() {
     if (!profile?.organizationId) return;
     setSending(true);
     try {
-      await createOrgInvite({
+      const inviteId = await createOrgInvite({
         organizationId: profile.organizationId,
         email: trimmed,
         role,
         invitedByEmail: user?.email || undefined,
       });
       setEmail('');
-      setSent(true);
+      try {
+        await sendNotificationIntent({ intentType: 'team_invite', objectId: inviteId });
+        setSent('emailed');
+      } catch (mailEx: unknown) {
+        // The invitation itself is saved; only the email was refused.
+        setSent('saved');
+        setMailNote(mailEx instanceof Error ? mailEx.message : '');
+      }
     } catch (e: any) {
       setError(e?.message || 'Could not send invite.');
     } finally {
@@ -87,6 +124,81 @@ function TeamMembersCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="p-6 space-y-4">
+        {members.length > 0 && (
+          <div className="space-y-2" data-testid="team-member-list">
+            {members.map((m) => {
+              const self = m.uid === user?.uid;
+              const editable = isAdmin && !self && (m.role === 'admin' || m.role === 'member');
+              const busy = memberBusy === m.uid;
+              return (
+                <div
+                  key={m.uid}
+                  className="flex flex-col gap-2 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <span className="text-slate-200 break-all">{m.displayName || m.email || 'Member'}</span>
+                    {m.displayName && m.email && <span className="text-slate-400 break-all"> · {m.email}</span>}
+                    {self && <span className="text-slate-400"> (you)</span>}
+                  </div>
+                  {editable ? (
+                    confirmRemove === m.uid ? (
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-slate-300">Remove from this workspace?</span>
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => changeMember(m.uid, () => removeOrgMember(m.uid))}
+                          className="bg-rose-600 text-white hover:bg-rose-500"
+                        >
+                          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Remove'}
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmRemove('')}>
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <SelectMenu
+                          value={m.role}
+                          disabled={busy}
+                          onChange={(next) =>
+                            changeMember(m.uid, () => changeOrgMemberRole(m.uid, next as OrgInviteRole))
+                          }
+                          options={[
+                            { value: 'member', label: 'Member' },
+                            { value: 'admin', label: 'Admin' },
+                          ]}
+                          aria-label={`Role of ${m.email || 'member'}`}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            setMemberError('');
+                            setConfirmRemove(m.uid);
+                          }}
+                          className="text-slate-300 hover:text-rose-400"
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    )
+                  ) : (
+                    <span className="text-xs text-slate-400">
+                      {m.role === 'admin' ? 'Admin' : m.role === 'member' ? 'Member' : m.role}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            {memberError && (
+              <p className="text-xs text-rose-400" role="alert">
+                {memberError}
+              </p>
+            )}
+          </div>
+        )}
         {isAdmin && (
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
@@ -116,7 +228,17 @@ function TeamMembersCard() {
           </div>
         )}
         {error && <p className="text-xs text-rose-400">{error}</p>}
-        {sent && <p className="text-xs text-emerald-400">Invite created. Ask them to sign up using this exact email.</p>}
+        {sent === 'emailed' && (
+          <p className="text-xs text-emerald-400">
+            Invitation emailed. They join this workspace when they sign up with this exact email address.
+          </p>
+        )}
+        {sent === 'saved' && (
+          <p className="text-xs text-amber-400">
+            Invitation saved, but the email was not sent{mailNote ? ` (${mailNote})` : ''}. Ask them to sign up using
+            this exact email address.
+          </p>
+        )}
 
         {isAdmin && invites.length > 0 && (
           <div className="space-y-2 pt-2">
@@ -126,7 +248,7 @@ function TeamMembersCard() {
                 className="flex items-center justify-between rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2 text-sm"
               >
                 <div>
-                  <span className="text-slate-200">{inv.email}</span>{' '}
+                  <span className="text-slate-200">{inv.email || inv.removedEmail || 'Removed member'}</span>{' '}
                   <span className="text-slate-400">({inv.role})</span>
                 </div>
                 <div className="flex items-center gap-2">
