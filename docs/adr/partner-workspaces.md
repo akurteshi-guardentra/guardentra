@@ -44,7 +44,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
 | P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
-| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | part 1 (Settings "Partners" card: client accepts and removes a partner by code, partner admin assigns own team members) built 21 Dec 2026, shown only while `VITE_FEATURE_PARTNER_WORKSPACES` is on and the server answers; workspace switcher not started |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | part 1 built 21 Dec 2026, switched off: Settings "Partners" card (client accepts and removes a partner by code; partner admin assigns own team members), workspace bar for assigned partner staff, and the vendor list, "add vendor" and risk rating inside a client workspace. Assessments, review, sending and the dashboard inside a client workspace are not built |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
 
 ## What the first P2b data routes do and do not do (21 Dec 2026)
@@ -229,3 +229,22 @@ settings.
   1000-expression limit of the assessment update has only been seen to hold in
   the emulator; direct partner edits carry no audit event naming the acting
   organization.
+
+## What the first screens do and do not do (P4 part 1, 21 Dec 2026)
+
+- Everything is behind the browser flag `VITE_FEATURE_PARTNER_WORKSPACES` (off). With it off no screen
+  changes, no request is added and no request carries the workspace header.
+- The chosen client workspace is kept per browser tab and per signed-in person. It is only a request:
+  the server and the security rules decide on every read and write. The choices offered come from the
+  server's own list, and a stored choice the server no longer lists, or cannot confirm, is dropped.
+- While a client workspace is open only the vendor list, "add vendor" (also in bulk) and the risk rating
+  are shown. Every other page is replaced by a notice, so data of two organizations is never mixed on
+  one screen. Plan usage, archiving, vendor invites and sending an assessment are not offered there.
+- Seen in a real browser on the local emulators with the rules from slice 3 loaded (21 Dec 2026): with
+  `system/partner_access` absent the client's vendor list stays closed; with it present the assigned
+  person sees the client's vendors and adds one, the client sees it, and removing the partner ends the
+  access. Not seen on a hosted environment.
+- Open before any switch-on, in addition to the lists above: the partner code is the organization id;
+  the workspace bar's list is remembered for up to one minute, so a removed workspace can still be
+  offered for that long (the server refuses it); the per-process request limit of 30 a minute on
+  `/api/partner` is shared by everyone behind one address.
