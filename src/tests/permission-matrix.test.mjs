@@ -79,6 +79,7 @@ await row('I3', 'DENY', 'member rewrites answers of submitted assessment directl
 await row('I5', 'DENY', 'member changes questions on a sent, locked assessment', () =>
   updateDoc(doc(member(), 'assessments/sent'), { questions: [] }));
 await row('I7', 'DENY', 'member deletes an approved assessment', () => deleteDoc(doc(member(), 'assessments/done')));
+await row('I7b', 'DENY', 'ADMIN deletes an approved assessment', () => deleteDoc(doc(admin(), 'assessments/done')));
 await row('I10', 'DENY', 'member archives vendor via status field', () => updateDoc(doc(member(), 'vendors/v1'), { status: 'archived' }));
 await row('I11', 'DENY', 'member writes decision fields', () => updateDoc(doc(member(), 'assessments/sub'), { decisionOutcome: 'approved', decidedAt: 'now' }));
 await row('I12', 'DENY', 'member writes evidence trust map', () => updateDoc(doc(member(), 'assessments/sub'), { evidenceTrustByStoragePath: { a: { state: 'clean' } } }));
