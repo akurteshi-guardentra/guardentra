@@ -42,7 +42,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 |---|---|---|
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
-| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | first two data routes (add a vendor, start an assessment) added 21 Dec 2026, switched off; the other routes not started |
+| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | four data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, record a decision, open an evidence file); the other routes not started |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
@@ -71,13 +71,25 @@ not approval to deploy rules, spend money or offer the feature to anyone.
   partner person as actor, and its payload names `homeOrganizationId`,
   `actingOrganizationId` and `partnerOrgId`. Entries for the home path keep
   their exact shape.
-- Not opened: every other server route (vendor archive and triage, decisions,
-  private vendor link, evidence and attachment downloads, AI review, mail,
+- Second part (21 Dec 2026): `POST /api/org/assessment-decision` and
+  `GET /api/org/evidence-download` use the same decision through
+  `requireWorkspaceAssessmentAccess`. The assessment must belong to exactly the
+  organization the header names; naming a client never opens the caller's own
+  or a third company's assessment. The decision check runs inside the
+  transaction callback on every attempt, with plain (not transactional) reads
+  of the profile, membership and link, the same strength as the member check
+  it sits beside. The decision's audit entry names home and acting
+  organization. The name stored with a decision or as a vendor's owner is the
+  person's chosen name, never an email address or the sign-up placeholder
+  ("Partner staff" instead). The evidence download is the first way partner
+  staff can open a client's files: `storage.rules` stays closed to them, the
+  server signs the short-lived link after the same scan checks as for a member.
+- Not opened: every other server route (vendor archive and triage, private
+  vendor link, attachment downloads, emptying an assessment, AI review, mail,
   audit verify/export/activity, team, logo, billing). They ignore the header
   and stay bound to the caller's own organization.
-- Open before the switch goes on anywhere: the person's display name (never their
-  email address; "Partner staff" when they have no display name) is stored as
-  the new vendor's owner in the client's data, and the activity history shows
+- Open before the switch goes on anywhere: the person's chosen name is stored as
+  the new vendor's owner and with a decision in the client's data, and the activity history shows
   names only for people of the same organization, so the client sees the
   partner person's action without a name; the server switch
   (`PARTNER_WORKSPACES_ENABLED`) and the rules switch (`system/partner_access`)

@@ -14,6 +14,7 @@ import {
   actingAuditFields,
   assertWorkspaceStillAllowed,
   firestoreWorkspaceLoaders,
+  partnerPersonLabel,
   requestedWorkspaceId,
   resolveCallerWorkspace,
   WorkspaceRefusedError,
@@ -149,6 +150,9 @@ export async function createVendorWithDurableAudit(input: {
   const vendorId = deterministicVendorId(organizationId, vendor);
   const vendorRef = db.collection('vendors').doc(vendorId);
   const orgRef = db.collection('organizations').doc(organizationId);
+  if (input.workspace && input.workspace.organizationId !== organizationId) {
+    throw new VendorMutationError(403, 'workspace_mismatch', 'Workspace does not match the organization.');
+  }
 
   return db.runTransaction(async (tx) => {
     const orgSnap = await tx.get(orgRef);
@@ -156,9 +160,6 @@ export async function createVendorWithDurableAudit(input: {
       throw new VendorMutationError(404, 'organization_missing', 'Organization not found.');
     }
     if (input.workspace) {
-      if (input.workspace.organizationId !== organizationId) {
-        throw new VendorMutationError(403, 'workspace_mismatch', 'Workspace does not match the organization.');
-      }
       // Partner staff: access taken away since the first check stops the write.
       await assertWorkspaceStillAllowed(tx, db, actorId, input.workspace);
     }
@@ -583,7 +584,7 @@ export async function handleOrgVendorCreate(
     // only the display name they chose, or a neutral label.
     const ownerName =
       workspace.via === 'partner'
-        ? normalize(user.displayName) || 'Partner staff'
+        ? partnerPersonLabel(user.displayName)
         : normalize(user.displayName) || normalize(user.email) || decoded.email || 'Unassigned';
 
     const result = await deps.createVendor({

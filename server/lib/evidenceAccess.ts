@@ -60,6 +60,16 @@ import {
 import type { AuditEmitEnvelope } from './audit/types.ts';
 import { clearDownloadTokenAtGeneration } from './downloadToken.ts';
 import { authoritativeGeneration, fileAtGeneration } from './storageGeneration.ts';
+import {
+  WORKSPACE_REFUSED_MESSAGE,
+  WorkspaceRefusedError,
+  actingAuditFields,
+  firestoreWorkspaceLoaders,
+  partnerPersonLabel,
+  requestedWorkspaceId,
+  resolveCallerWorkspace,
+  type CallerWorkspace,
+} from './partner/callerWorkspace.ts';
 
 const DECISION_OUTCOMES: readonly DecisionOutcome[] = [
   'approved',
@@ -78,6 +88,15 @@ export type EvidenceDeps = {
   verifyIdToken: (token: string) => Promise<DecodedIdToken>;
   getAssessment: (assessmentId: string) => Promise<Record<string, unknown> | null>;
   getUser: (uid: string) => Promise<Record<string, unknown> | null>;
+  /**
+   * Partner workspaces: decides whether the caller may act in another
+   * organization named by the request. Absent means nobody can.
+   */
+  resolveWorkspace?: (args: {
+    uid: string;
+    user: Record<string, unknown>;
+    requestedOrganizationId: string;
+  }) => Promise<CallerWorkspace>;
   /** Current private-link version; portal sessions from an earlier link are refused. */
   getPortalLinkVersion?: PortalLinkVersionReader;
   getStorageMetadata: (storagePath: string) => Promise<StorageObjectMeta | null>;
@@ -329,6 +348,60 @@ export async function requireOrgAssessmentAccess(
   }
 }
 
+/**
+ * Same gate as `requireOrgAssessmentAccess`, for the routes partner staff may
+ * use. Without the `X-Guardentra-Workspace` header (or when it names the
+ * caller's own organization) it IS that gate, unchanged. With the header, the
+ * caller must be assigned partner staff for exactly the organization that owns
+ * this assessment; they act as a plain member. Returns the partner workspace,
+ * or null for the home path. Never falls back to the home organization.
+ */
+export async function requireWorkspaceAssessmentAccess(
+  req: Pick<Request, 'headers'>,
+  decoded: DecodedIdToken,
+  assessment: Record<string, unknown>,
+  deps: Pick<EvidenceDeps, 'getUser' | 'resolveWorkspace'>,
+): Promise<CallerWorkspace | null> {
+  let requested: string;
+  try {
+    requested = requestedWorkspaceId(req as { headers?: Record<string, string | string[] | undefined> });
+  } catch {
+    throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+  }
+  if (!requested) {
+    await requireOrgAssessmentAccess(decoded, assessment, deps.getUser);
+    return null;
+  }
+  if (decoded.portalAssessmentId) {
+    throw new HttpError(403, 'Portal sessions cannot use organization evidence routes');
+  }
+  if (!decoded.uid) throw new HttpError(401, 'Authentication required');
+  const user = await deps.getUser(decoded.uid);
+  if (!user) throw new HttpError(403, 'Organization membership required');
+  if (requested === String(user.organizationId || '')) {
+    await requireOrgAssessmentAccess(decoded, assessment, async () => user);
+    return null;
+  }
+  if (!deps.resolveWorkspace) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+  let workspace: CallerWorkspace;
+  try {
+    workspace = await deps.resolveWorkspace({
+      uid: decoded.uid,
+      user,
+      requestedOrganizationId: requested,
+    });
+  } catch (err) {
+    if (err instanceof WorkspaceRefusedError) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+    throw err;
+  }
+  const assessOrg = String(assessment.organizationId || '');
+  if (workspace.via !== 'partner' || !assessOrg || workspace.organizationId !== assessOrg) {
+    // Assigned to the named client, but this assessment belongs to someone else.
+    throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+  }
+  return workspace;
+}
+
 type RunAssessmentTransaction = EvidenceDeps['runAssessmentTransaction'];
 
 export async function executeAssessmentTransaction(
@@ -403,6 +476,10 @@ export function liveEvidenceDeps(): EvidenceDeps {
       ensureAdmin();
       const snap = await getAdminDb().collection('users').doc(uid).get();
       return snap.exists ? (snap.data() as Record<string, unknown>) : null;
+    },
+    async resolveWorkspace(args) {
+      ensureAdmin();
+      return resolveCallerWorkspace({ ...args, ...firestoreWorkspaceLoaders(getAdminDb()) });
     },
     async getStorageMetadata(storagePath) {
       const { getStorage } = await import('firebase-admin/storage');
@@ -848,7 +925,7 @@ export async function handleEvidenceDownload(
         return;
       }
     } else {
-      await requireOrgAssessmentAccess(decoded, assessment, deps.getUser);
+      await requireWorkspaceAssessmentAccess(req, decoded, assessment, deps);
     }
 
     const meta = await deps.getStorageMetadata(storagePath);
@@ -991,10 +1068,13 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
+    let acting: CallerWorkspace | null = null;
     const patch = await deps.runAssessmentTransaction(
       assessmentId,
       async (current) => {
-      await requireOrgAssessmentAccess(decoded, current, deps.getUser);
+      // Checked inside the transaction callback, so access (own member or
+      // assigned partner staff) is read again on every attempt.
+      acting = await requireWorkspaceAssessmentAccess(req, decoded, current, deps);
       if (hasTerminalOrgDecision(current)) {
         throw new HttpError(409, 'A terminal decision already exists');
       }
@@ -1087,7 +1167,11 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       return buildOrgDecisionPatch({
         outcome,
         decidedBy: decoded.uid,
-        decidedByName: decoded.name || decoded.email || undefined,
+        // A partner person's email address is never written into the client's
+        // data: their name when it is not an address, or a neutral label.
+        decidedByName: acting
+          ? partnerPersonLabel(decoded.name)
+          : decoded.name || decoded.email || undefined,
         decisionNotes,
         remediationOwner,
         remediationDueAt: remediationDueAt || undefined,
@@ -1136,6 +1220,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             remediationDueAt: remediationDueAt || null,
             hasNotes: Boolean(decisionNotes.trim()),
             approvalBasis: decisionPatch.approvalBasis === 'answers_only' ? 'answers_only' : null,
+            ...(acting ? actingAuditFields(acting) : {}),
           },
         };
       },
