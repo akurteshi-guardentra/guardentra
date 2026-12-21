@@ -65,6 +65,13 @@ describe('local demo startup isolation', () => {
     expect(isIsolatedLocalStartup(env)).toBe(true);
   });
 
+  it('refuses to start with an automatic email worker switched on', () => {
+    for (const flag of ['ASSESSMENT_REMINDER_WORKER_ENABLED', 'ASSESSMENT_STATUS_MAIL_ENABLED']) {
+      expect(isolatedEnv()[flag]).toBe('false');
+      expect(() => isIsolatedLocalStartup({ ...isolatedEnv(), [flag]: 'true' })).toThrow(new RegExp(flag));
+    }
+  });
+
   it('rejects a local-demo flag that is missing isolation', () => {
     const env = buildLocalDemoEnv();
     expect(isIsolatedLocalStartup({ APP_ENV: 'production' })).toBe(false);

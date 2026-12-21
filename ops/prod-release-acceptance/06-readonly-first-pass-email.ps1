@@ -11,7 +11,9 @@
 # It mirrors server/lib/reminders/plan.ts, worker.ts and statusMail.ts as of Release 4. It is an
 # upper bound: the server also holds an email back when the vendor contact or the private link is
 # missing or was changed, which this script does not read.
-# Windows PowerShell 5.1, gcloud signed in as the owner. Output: .\out\first-pass-email-<project>-<time>.json
+# Windows PowerShell 5.1 only (PowerShell 7 turns ISO strings into dates, which breaks paging), gcloud
+# signed in as the owner. String comparisons are case-sensitive on purpose, like the server's. Output: .\out\first-pass-email-<project>-<time>.json
+#Requires -PSEdition Desktop
 param(
   [ValidateSet('guardentra-prod', 'guardentra-staging')][string]$Project = 'guardentra-prod'
 )
@@ -36,7 +38,7 @@ $OpenStatuses = @('Sent', 'In Progress', 'Due Soon', 'Overdue')
 $DecisionOutcomes = @('approved', 'conditional', 'remediate', 'rejected')  # statusMail.ts DECISION_OUTCOMES
 
 $now = [DateTime]::UtcNow
-function Iso([DateTime]$d) { $d.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+function Iso([DateTime]$d) { $d.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture) }
 function Ms([string]$iso) {
   $d = [DateTime]::MinValue
   $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
@@ -61,7 +63,14 @@ function F($doc, [string]$name) {
   if ($null -ne $v.PSObject.Properties['nullValue']) { return $null }
   return $v
 }
-function Has($doc, [string]$name) { $x = F $doc $name; return ($null -ne $x -and "$x" -ne '') }
+# Present in the server's sense (JavaScript truthiness): absent, empty, false and 0 all count as not set.
+function Has($doc, [string]$name) {
+  $x = F $doc $name
+  if ($null -eq $x) { return $false }
+  if ($x -is [bool]) { return $x }
+  if ($x -is [double]) { return ($x -ne 0) }
+  return ("$x" -ne '')
+}
 function IdOf($doc) { ($doc.name -split '/')[-1] }
 
 # All assessments whose string field lies in [from, to]. Ordered by the field and the document
@@ -97,6 +106,7 @@ function Read-Range([string]$field, [string]$from, [string]$to) {
 # plan.ts wholeDays and overdueSteps.
 function WholeDays($value, [int]$max) {
   $n = 0.0
+  if ($value -is [bool]) { if ($value) { return 1 } else { return 0 } }   # JavaScript Number(true) is 1
   if ($null -eq $value -or -not [double]::TryParse("$value", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n)) { return 0 }
   $n = [Math]::Floor($n)
   if ($n -le 0) { return 0 }
@@ -138,16 +148,16 @@ $dueTo = Iso ($now.AddDays($MaxDaysBeforeDue + 1))
 $inRange = Read-Range 'dueAt' $dueFrom $dueTo
 $reminders = @(); $awaiting = 0; $noSchedule = 0
 foreach ($d in $inRange) {
-  $open = ((F $d 'portalOpen') -eq $true) -and ($OpenStatuses -contains (F $d 'status')) -and
+  $open = ((F $d 'portalOpen') -eq $true) -and ($OpenStatuses -ccontains (F $d 'status')) -and
     -not (Has $d 'submittedAt') -and -not (Has $d 'completedAt') -and -not (Has $d 'correctionReopenedAt')
-  if (-not $open -or (F $d 'reminderScheduleId') -eq 'none') { continue }
+  if (-not $open -or (F $d 'reminderScheduleId') -ceq 'none') { continue }
   $awaiting++
   $schedule = F $d 'reminderSchedule'
   if (-not $schedule -or -not $schedule.fields) { $noSchedule++ }
   $dueMs = Ms (F $d 'dueAt'); if ($null -eq $dueMs) { continue }
   $sentMs = if (Has $d 'sentAt') { Ms (F $d 'sentAt') } else { $null }
   $kind = Plan-Reminder $dueMs $schedule $sentMs
-  if (-not $kind -or (F $d 'lastReminderKind') -eq $kind) { continue }
+  if (-not $kind -or (F $d 'lastReminderKind') -ceq $kind) { continue }
   if (-not (Has $d 'organizationId')) { continue }
   $reminders += [pscustomobject]@{ assessment = (IdOf $d); kind = $kind; dueAt = (F $d 'dueAt'); organization = (F $d 'organizationId') }
 }
@@ -156,11 +166,11 @@ foreach ($d in $inRange) {
 $winFrom = Iso ($now.AddDays( - $StatusWindowDays)); $winTo = Iso ($now.AddMinutes(1))
 $submitted = @()
 foreach ($d in (Read-Range 'completedAt' $winFrom $winTo)) {
-  if ((F $d 'status') -ne 'Under Review' -or (F $d 'portalOpen') -ne $false) { continue }
+  if ((F $d 'status') -cne 'Under Review' -or (F $d 'portalOpen') -ne $false) { continue }
   $snap = F $d 'submittedSnapshot'
   $at = if ($snap -and $snap.fields) { F $snap 'submittedAt' } else { $null }
   if (-not $at -or $null -eq (Ms $at)) { continue }
-  if ((F $d 'submittedNoticeFor') -eq $at) { continue }
+  if ((F $d 'submittedNoticeFor') -ceq $at) { continue }
   if (-not (Has $d 'organizationId')) { continue }
   $submitted += [pscustomobject]@{ assessment = (IdOf $d); submittedAt = $at; organization = (F $d 'organizationId') }
 }
@@ -169,12 +179,31 @@ foreach ($d in (Read-Range 'completedAt' $winFrom $winTo)) {
 $decided = @()
 foreach ($d in (Read-Range 'decidedAt' $winFrom $winTo)) {
   $outcome = F $d 'decisionOutcome'; $at = F $d 'decidedAt'
-  if (-not ($DecisionOutcomes -contains $outcome) -or -not $at) { continue }
-  if ((F $d 'decisionNoticeFor') -eq $at) { continue }
-  if ($outcome -eq 'remediate' -and (F $d 'portalOpen') -ne $true) { continue }
+  if (-not ($DecisionOutcomes -ccontains $outcome) -or -not $at -or $null -eq (Ms $at)) { continue }
+  if ((F $d 'decisionNoticeFor') -ceq $at) { continue }
+  if ($outcome -ceq 'remediate' -and (F $d 'portalOpen') -ne $true) { continue }
   if (-not (Has $d 'organizationId')) { continue }
   $decided += [pscustomobject]@{ assessment = (IdOf $d); outcome = $outcome; decidedAt = $at; organization = (F $d 'organizationId') }
 }
+
+# ---------- 4. Is something delivering the `mail` queue? (read-only, newest 20 queue documents) ----------
+# Queued is not delivered: without a working consumer the automatic emails would pile up and go out
+# late. This shows the delivery state of the newest queue documents; no addresses or text are read out.
+$mailStates = @{}; $mailNewest = $null; $mailRead = 0
+try {
+  $mq = @{ structuredQuery = @{ from = @(@{ collectionId = 'mail' }); orderBy = @(@{ field = @{ fieldPath = 'createdAt' }; direction = 'DESCENDING' }); limit = 20 } } | ConvertTo-Json -Depth 8
+  $mres = Invoke-RestMethod -Method Post -Uri "${docs}:runQuery" -Headers $hdr -Body ([Text.Encoding]::UTF8.GetBytes($mq))
+  foreach ($m in @($mres | Where-Object { $_.document } | ForEach-Object { $_.document })) {
+    $mailRead++
+    $c = $m.fields.PSObject.Properties['createdAt']
+    if ($c -and -not $mailNewest) { $mailNewest = if ($c.Value.PSObject.Properties['timestampValue']) { [string]$c.Value.timestampValue } else { [string]$c.Value.stringValue } }
+    $del = F $m 'delivery'
+    $state = if ($del -and $del.fields) { [string](F $del 'state') } else { '' }
+    if (-not $state) { $state = '(no delivery record)' }
+    $mailStates[$state] = 1 + [int]$mailStates[$state]
+  }
+} catch { $mailStates['(mail queue unreadable)'] = 1 }
+$mailSummary = (($mailStates.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')
 
 $result = [pscustomobject]@{
   project                    = $Project
@@ -186,6 +215,8 @@ $result = [pscustomobject]@{
   vendorRemindersOnFirstPass = $reminders.Count
   answersAreInOnFirstPass    = $submitted.Count
   decisionEmailsOnFirstPass  = $decided.Count
+  mailQueueNewest            = $mailNewest
+  mailQueueNewest20States    = $mailSummary
   reminders                  = $reminders
   answersAreIn               = $submitted
   decisions                  = $decided
@@ -199,5 +230,8 @@ $result | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 $file
 "'Answers are in' emails to administrators:     $($submitted.Count) assessment(s), up to 5 administrators each"
 "Decision emails to vendors:                   $($decided.Count)"
 if ($reminders.Count) { $reminders | Group-Object kind | ForEach-Object { "   $($_.Name): $($_.Count)" } }
+"Mail queue, newest $mailRead documents (newest created $mailNewest): $mailSummary"
+"   Expect mostly SUCCESS. Documents without a delivery record, or PENDING or ERROR, mean the consumer needs a look before the rollout."
+"The status emails only look back $StatusWindowDays days, so these counts depend on the time of the rollout: run this again right before it."
 "Upper bound: the server also holds an email back when the vendor contact or private link is missing or changed."
 "Nothing changed. Saved: $file"

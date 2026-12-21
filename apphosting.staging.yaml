@@ -167,7 +167,8 @@ env:
   # Switched on after a read-only check that every staging recipient these would reach
   # is a synthetic or owner address (result linked in the PR that added these lines).
   # Rollback: set both back to "false" (queued documents stay, nothing new is queued).
-  # Production: unchanged; it needs the owner's approval (docs/ENVIRONMENTS.md).
+  # Production: switched on from Release 4 in apphosting.prod.yaml, on the owner's approval of
+  # 21 Dec 2026 (docs/ENVIRONMENTS.md).
   - variable: ASSESSMENT_REMINDER_WORKER_ENABLED
     value: "true"
     availability:

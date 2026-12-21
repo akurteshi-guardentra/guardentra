@@ -6,7 +6,8 @@
 # Windows PowerShell 5.1, gcloud signed in as the owner. Output: .\out\prechecks-<sha>.json
 # -AutomaticEmailRollout: the release that switches the automatic vendor emails on in production
 #   (ASSESSMENT_REMINDER_WORKER_ENABLED + ASSESSMENT_STATUS_MAIL_ENABLED, owner approval required).
-#   With it, E7 requires both to be "true" in apphosting.prod.yaml; without it, E7 fails if either is set.
+#   With it, E7 requires both to be "true" in apphosting.prod.yaml and apphosting.production.yaml (never in
+#   apphosting.yaml); without it, E7 fails if either is set in any of the three files.
 param(
   [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha,
   [switch]$AutomaticEmailRollout
@@ -91,7 +92,7 @@ $switchRx = '(?m)^\s*-\s*variable:\s*(EVIDENCE_SCANNER_ENABLED|MAIL_WORKER_ENABL
 $emailNames = @('ASSESSMENT_REMINDER_WORKER_ENABLED', 'ASSESSMENT_STATUS_MAIL_ENABLED')
 $spineRx = '(?m)^\s*-\s*variable:\s*AUDIT_SPINE_ENABLED\s*\r?\n\s*value:\s*"?(true|1)"?'
 $e7bad = @()
-foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $prodYaml))) {
+foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $prodYaml), @('apphosting.production.yaml', $productionYaml))) {
   if (-not $pair[1]) { $e7bad += "$($pair[0]) unreadable"; continue }
   if ($pair[1] -match $switchRx) { $e7bad += "$($pair[0]): $($Matches[1]) is active" }
   if ($pair[1] -match $spineRx) { $e7bad += "$($pair[0]): AUDIT_SPINE_ENABLED=true" }
@@ -102,14 +103,14 @@ foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $
     $isOn = $pair[1] -match $onRx
     # The automatic emails are switched on in the production file only, and only in the release
     # the owner approved for it. The shared base file never carries them.
-    if ($AutomaticEmailRollout -and $pair[0] -eq 'apphosting.prod.yaml') {
+    if ($AutomaticEmailRollout -and $pair[0] -ne 'apphosting.yaml') {
       if (-not $isOn) { $e7bad += "$($pair[0]): $name is not ""true"" (expected with -AutomaticEmailRollout)" }
     } elseif ($isSet) {
       $e7bad += "$($pair[0]): $name is set"
     }
   }
 }
-$e7label = if ($AutomaticEmailRollout) { 'Scanner/mail-worker/spine switches stay off; both automatic email switches are on in apphosting.prod.yaml only' } else { 'Scanner/email/reminder/status-mail/spine switches stay off in prod config' }
+$e7label = if ($AutomaticEmailRollout) { 'Scanner/mail-worker/spine switches stay off; both automatic email switches are on in the two production files only' } else { 'Scanner/email/reminder/status-mail/spine switches stay off in prod config' }
 Add-Check 'E7' $e7label (PassFail ($e7bad.Count -eq 0)) $e7bad
 
 # ---------- E8: staging serves the SHA ----------

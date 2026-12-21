@@ -122,7 +122,10 @@ It is **off unless** `ASSESSMENT_STATUS_MAIL_ENABLED=true` (optional
 switches from that release. Before the rollout, run the read-only count
 `ops/prod-release-acceptance/06-readonly-first-pass-email.ps1` and show the result in the
 release approval: it lists how many reminders, "answers are in" and decision emails the
-first pass would queue. Rollback: set both to `"false"` and roll out again.
+first pass would queue, and the delivery state of the newest `mail` queue documents (the
+automatic emails use the same queue and consumer as invitations, which production has
+delivered since 19 Dec 2026). The status emails only look back 2 days, so repeat the count
+right before the rollout. Rollback: set both to `"false"` and roll out again.
 
 **Staging:** while the staging switches are on, repeat the recipient check before a
 promotion that changes who is mailed (new test organizations or vendor contacts): every
@@ -271,7 +274,7 @@ App code path (already implemented):
 
 What code cannot do: deliver the message. That requires the extension + SMTP/SendGrid.
 
-**Staging (Issue #72):** live today on the Trigger Email extension with **Gmail SMTP** (sending as `admin@guardentra.com`). SendGrid is deferred until incorporation (see [`CURRENT_ARCHITECTURE.md`](./CURRENT_ARCHITECTURE.md) §4). For the original SendGrid procedure, follow the full no-code install, secret-name list, acceptance, and failure procedure in [`docs/STAGING_EMAIL_DELIVERY.md`](./STAGING_EMAIL_DELIVERY.md). Do **not** configure production until separately Owner-authorized.
+**Staging (Issue #72):** live today on the Trigger Email extension with **Gmail SMTP** (sending as `admin@guardentra.com`). SendGrid is deferred until incorporation (see [`CURRENT_ARCHITECTURE.md`](./CURRENT_ARCHITECTURE.md) §4). For the original SendGrid procedure, follow the full no-code install, secret-name list, acceptance, and failure procedure in [`docs/STAGING_EMAIL_DELIVERY.md`](./STAGING_EMAIL_DELIVERY.md). Production delivery was set up and authorized separately by the owner in December 2026 (#72); do not change its configuration without a new owner authorization.
 
 **Install (each Firebase project that sends mail; staging first):**
 
