@@ -10,9 +10,12 @@ import aiRoutes from "./server/routes/ai.ts";
 import stripeRoutes from "./server/routes/stripe.ts";
 import notifyRoutes from "./server/routes/notify.ts";
 import portalRoutes from "./server/routes/portal.ts";
+import brandingRoutes from "./server/routes/branding.ts";
 import orgEvidenceRoutes from "./server/routes/orgEvidence.ts";
+import { createPartnerRouter } from "./server/routes/partner.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
+import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
 import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/types.ts";
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
 import { requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
@@ -20,6 +23,7 @@ import { startAuditWorker } from "./server/lib/audit/worker.ts";
 import { assertAuditRuntimeConfig, closeAuditPool } from "./server/lib/audit/pool.ts";
 import { assertDeploymentRegionConfig, deploymentRegionHealth } from "./server/lib/deploymentRegion.ts";
 import { startAssessmentReminderWorker } from "./server/lib/reminders/worker.ts";
+import { startAssessmentStatusMailWorker } from "./server/lib/reminders/statusMail.ts";
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
 import { apiNotFound, applyEdgeSecurity } from "./server/middleware/edgeSecurity.ts";
@@ -55,6 +59,11 @@ export async function createApp() {
   // Stripe webhook requires raw body for signature verification
   app.use("/api/stripe/webhook", express.raw({ type: "application/json" }));
 
+  // Browser error reports. Open on purpose (sign-in page, public pages and the
+  // vendor portal report too). Mounted before the global JSON parser so its own
+  // rate limit runs before any body is read, with its own 8 KB body cap.
+  app.use("/api/client-errors", createClientErrorRouter());
+
   app.use(express.json());
 
   // API routes FIRST
@@ -76,6 +85,11 @@ export async function createApp() {
   // verifies the assessment is open itself. See server/routes/portal.ts.
   app.use("/api/portal", portalRoutes);
   app.use("/api/org", orgEvidenceRoutes);
+  // Partner (MSP) links and memberships. Verifies the ID token itself; answers 404
+  // while PARTNER_WORKSPACES_ENABLED is not "true" (the state in every environment).
+  app.use("/api/partner", createPartnerRouter());
+  // Public company-logo images shown to vendors (#359); serves only PNGs this server encoded.
+  app.use("/api/branding", brandingRoutes);
   // Internal malware scanner (shared secret). Not behind Firebase Auth —
   // Eventarc/PubSub and post-validate enqueue use EVIDENCE_SCANNER_SECRET.
   app.use("/api/internal", scannerRoutes);
@@ -111,6 +125,7 @@ export async function startServer(): Promise<Server> {
       console.log(`Server running on http://${host}:${PORT}`);
       startAuditWorker();
       startAssessmentReminderWorker();
+      startAssessmentStatusMailWorker();
       resolve(server);
     });
     server.on("error", reject);

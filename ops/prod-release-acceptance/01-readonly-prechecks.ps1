@@ -7,7 +7,15 @@
 # aggregation (a read-only POST). Nothing is created, changed or deleted. Secret VALUES are never
 # read, only names, version states and IAM bindings. No token is written to disk.
 # Windows PowerShell 5.1, gcloud signed in as the owner. Output: .\out\prechecks-<sha>.json
-param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha, [switch]$ScannerRollout)
+# -AutomaticEmailRollout: the release that switches the automatic vendor emails on in production
+#   (ASSESSMENT_REMINDER_WORKER_ENABLED + ASSESSMENT_STATUS_MAIL_ENABLED, owner approval required).
+#   With it, E7 requires both to be "true" in apphosting.prod.yaml and apphosting.production.yaml (never in
+#   apphosting.yaml); without it, E7 fails if either is set in any of the three files.
+param(
+  [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha,
+  [switch]$AutomaticEmailRollout,
+  [switch]$ScannerRollout
+)
 
 $ErrorActionPreference = 'Continue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -86,7 +94,8 @@ $sr = Get-RawFile 'storage.rules'; $srSha = if ($sr) { Get-Sha256Lf $sr }
 Add-Check 'E6' 'storage.rules == live prod Storage text' (PassFail ($srSha -eq $StorageLf)) $srSha
 $scannerRx = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_ENABLED\b'
 $scannerOnRx = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_ENABLED\s*\r?\n\s*value:\s*"?true"?\s*$'
-$switchRx = '(?m)^\s*-\s*variable:\s*(MAIL_WORKER_ENABLED|ASSESSMENT_REMINDER_WORKER_ENABLED)\b'
+$switchRx = '(?m)^\s*-\s*variable:\s*(MAIL_WORKER_ENABLED)\b'
+$emailNames = @('ASSESSMENT_REMINDER_WORKER_ENABLED', 'ASSESSMENT_STATUS_MAIL_ENABLED')
 $spineRx = '(?m)^\s*-\s*variable:\s*AUDIT_SPINE_ENABLED\s*\r?\n\s*value:\s*"?(true|1)"?'
 # What a scanner rollout must carry (values as in the owner-verified #73 build; see docs/EVIDENCE_SCANNER.md).
 $scannerNeeds = [ordered]@{
@@ -108,12 +117,28 @@ foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $
   } elseif ($pair[1] -match $scannerRx) {
     $e7bad += "$($pair[0]): EVIDENCE_SCANNER_ENABLED is active (this release would switch the scanner on; use -ScannerRollout only for the owner-approved A4 release)"
   }
+  foreach ($name in $emailNames) {
+    $setRx = '(?m)^\s*-\s*variable:\s*' + $name + '\b'
+    $onRx = '(?m)^\s*-\s*variable:\s*' + $name + '\s*\r?\n\s*value:\s*"true"\s*$'
+    $isSet = $pair[1] -match $setRx
+    $isOn = $pair[1] -match $onRx
+    # The automatic emails are switched on in the production file only, and only in the release
+    # the owner approved for it. The shared base file never carries them.
+    if ($AutomaticEmailRollout -and $pair[0] -ne 'apphosting.yaml') {
+      if (-not $isOn) { $e7bad += "$($pair[0]): $name is not ""true"" (expected with -AutomaticEmailRollout)" }
+    } elseif ($isSet) {
+      $e7bad += "$($pair[0]): $name is set"
+    }
+  }
 }
 if ($ScannerRollout -and $prodYaml -and $productionYaml -and (($prodYaml -replace '(?m)^\s*#.*\r?\n', '') -ne ($productionYaml -replace '(?m)^\s*#.*\r?\n', ''))) {
   $e7bad += 'apphosting.prod.yaml and apphosting.production.yaml differ outside comments'
 }
-$e7title = if ($ScannerRollout) { 'Scanner rollout (A4): complete scanner config in both prod files; email/reminder/spine switches stay off' } else { 'Scanner/email/reminder/spine switches stay off in prod config' }
-Add-Check 'E7' $e7title (PassFail ($e7bad.Count -eq 0)) $e7bad
+$e7parts = @()
+$e7parts += if ($ScannerRollout) { 'scanner rollout (A4): complete scanner config in both prod files' } else { 'scanner stays off' }
+$e7parts += if ($AutomaticEmailRollout) { 'both automatic email switches are on in the two production files only' } else { 'reminder/status-mail switches stay off' }
+$e7label = 'Prod config: ' + ($e7parts -join '; ') + '; mail-worker and spine switches stay off'
+Add-Check 'E7' $e7label (PassFail ($e7bad.Count -eq 0)) $e7bad
 
 # ---------- E8: staging serves the SHA ----------
 $sh = $null; try { $sh = Invoke-RestMethod -Uri "$StagingUrl/api/health" -TimeoutSec 30 } catch {}

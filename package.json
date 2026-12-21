@@ -13,7 +13,7 @@
     "build": "vite build && node scripts/precompress-dist.mjs && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && (git rev-parse HEAD > dist/.commit-sha 2>/dev/null || true)",
     "build:mail-worker": "esbuild server/mailWorkerFunctions.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/mail-worker/index.cjs",
     "build:mail-worker-gmail": "esbuild server/mailWorkerGmailFunctions.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/mail-worker/index.cjs",
-    "test:mail-worker-firestore": "firebase emulators:exec --only firestore --project demo-guardentra-firestore-rules \"vitest run src/tests/mailWorker.firestore.test.ts src/tests/mailReconcile.firestore.test.ts src/tests/aiEvidenceReview.firestore.test.ts\"",
+    "test:mail-worker-firestore": "firebase emulators:exec --only firestore --project demo-guardentra-firestore-rules \"vitest run src/tests/mailWorker.firestore.test.ts src/tests/mailReconcile.firestore.test.ts src/tests/aiEvidenceReview.firestore.test.ts src/tests/portalLinkReaddress.firestore.test.ts src/tests/mailQuota.firestore.test.ts src/tests/notifyRoute.firestore.test.ts src/tests/orgMembers.firestore.test.ts\"",
     "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand --config jest.config.js",
     "test:vitest": "vitest run",
     "test:audit-material-pg": "vitest run src/tests/auditMaterialEventIdentity.postgres.test.ts",
@@ -28,7 +28,7 @@
     "phase2:live-prove": "tsx scripts/phase2-live-prove.ts",
     "test:e2e-gate": "node scripts/e2e-fasttrack-gate.mjs",
     "test:browser-local": "firebase emulators:exec --only auth,firestore --project demo-guardentra-local \"node scripts/run-local-browser-tests.mjs\"",
-    "test:firestore-rules": "firebase emulators:exec --only firestore --project demo-guardentra-firestore-rules \"node src/tests/firestore.rules.test.mjs\"",
+    "test:firestore-rules": "firebase emulators:exec --only firestore --project demo-guardentra-firestore-rules \"node src/tests/firestore.rules.test.mjs && node src/tests/permission-matrix.test.mjs\"",
     "start": "node dist/server.cjs",
     "preview": "vite preview"
   },

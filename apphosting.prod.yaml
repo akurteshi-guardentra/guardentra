@@ -80,6 +80,22 @@ env:
     availability:
       - BUILD
 
+  # Automatic vendor reminders (#365) and assessment status emails (#372).
+  # Owner approval for production: 21 Dec 2026 ("switch them on"), recorded in the
+  # Release 4 packet. Both queue into the `mail` collection; the production mail
+  # consumer delivers them. Before the rollout, run the read-only first-pass count
+  # (ops/prod-release-acceptance/06-readonly-first-pass-email.ps1): these reach vendors.
+  # Rollback: set both to "false" and roll out (queued documents stay, nothing new is queued).
+  - variable: ASSESSMENT_REMINDER_WORKER_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: ASSESSMENT_STATUS_MAIL_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
   # Authoritative evidence scanner, production (#73; docs/EVIDENCE_SCANNER.md).
   # Infra built by ops 01-03 and 04-VERIFY passed on 2026-12-19: VM
   # guardentra-prod-clamav-01 at 10.128.0.2:3310, firewall allows tcp:3310 only from

@@ -2,11 +2,12 @@ import React, { useEffect } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
 import { FREE_PLAN, PLANS } from '../lib/plans';
 import { PRICING_PLANS } from '../lib/pricingPlans';
-import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks } from 'lucide-react';
+import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks, ChevronDown } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DEMO_MAILTO, PublicFooter, PublicHeader } from '../components/public/PublicChrome';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
+import { LANDING_FAQ } from '../lib/landingFaq';
 
 
 const WORKFLOW = [
@@ -109,13 +110,13 @@ export function Landing() {
               Free for up to {FREE_PLAN.vendorCap} vendors, then plans from ${STARTER_PRICE} a month. {SAFE_PACK_BASELINE}
             </p>
             <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
-              <a
-                href={DEMO_MAILTO}
+              <Link
+                to="/login?signup=1"
                 className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
               >
-                Request a demo
+                Start free
                 <ArrowRight className="h-5 w-5" aria-hidden="true" />
-              </a>
+              </Link>
               <Link
                 to="/pricing"
                 className="inline-flex h-14 items-center rounded-xl border border-white/20 px-8 text-lg font-semibold text-slate-100 hover:bg-white/5"
@@ -123,6 +124,12 @@ export function Landing() {
                 See pricing
               </Link>
             </div>
+            <p className="mt-5 text-sm text-slate-300">
+              No card needed. Prefer a walkthrough?{' '}
+              <a href={DEMO_MAILTO} className="text-primary-text underline underline-offset-2 hover:text-white">
+                Request a demo
+              </a>
+            </p>
           </div>
 
           <figure className="mt-20 relative max-w-6xl mx-auto animate-landing-fade-delay">
@@ -230,6 +237,26 @@ export function Landing() {
           </div>
         </section>
 
+        <section id="faq" className="container mx-auto max-w-3xl px-6 pt-28" aria-labelledby="faq-heading">
+          <h2 id="faq-heading" className="text-3xl md:text-5xl font-bold mb-10 tracking-tight text-center">
+            Questions and answers
+          </h2>
+          <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-card/70">
+            {LANDING_FAQ.map((item) => (
+              <details key={item.id} className="group px-6">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 -mx-3 rounded-lg px-3 py-5 text-left text-base font-semibold text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text [&::-webkit-details-marker]:hidden">
+                  {item.question}
+                  <ChevronDown
+                    className="h-5 w-5 shrink-0 text-slate-400 transition-transform group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                </summary>
+                <p className="pb-5 text-sm leading-relaxed text-slate-300">{item.answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+
         <section className="container mx-auto px-6 py-28 text-center">
           <div className="rounded-3xl border border-blue-500/20 bg-card/70 px-6 py-16">
             <h2 className="text-3xl md:text-5xl font-bold mb-6">
@@ -238,13 +265,21 @@ export function Landing() {
             <p className="text-slate-300 mb-10 max-w-xl mx-auto">
               Tell us about your vendor reviews and we will walk you through the workflow.
             </p>
-            <a
-              href={DEMO_MAILTO}
-              className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
-            >
-              Request a demo
-              <ArrowRight className="h-5 w-5" aria-hidden="true" />
-            </a>
+            <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
+              <Link
+                to="/login?signup=1"
+                className="inline-flex h-14 items-center gap-3 rounded-xl bg-primary px-8 text-lg font-semibold text-primary-foreground hover:bg-primary/90"
+              >
+                Start free
+                <ArrowRight className="h-5 w-5" aria-hidden="true" />
+              </Link>
+              <a
+                href={DEMO_MAILTO}
+                className="inline-flex h-14 items-center rounded-xl border border-white/20 px-8 text-lg font-semibold text-slate-100 hover:bg-white/5"
+              >
+                Request a demo
+              </a>
+            </div>
           </div>
         </section>
       </main>

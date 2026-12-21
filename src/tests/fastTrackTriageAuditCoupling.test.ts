@@ -31,7 +31,7 @@ describe('#168 FastTrack durable audit coupling contract', () => {
     const end = rules.indexOf('match /vendor_assessments/{assessmentId}', start);
     const block = rules.slice(start, end);
 
-    expect(block).toContain('allow read: if isDocOrgMember();');
+    expect(block).toContain('allow read: if isDocWorkspaceMember();');
     expect(block).toContain('allow create, update, delete: if false;');
   });
 

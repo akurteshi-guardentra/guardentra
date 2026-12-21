@@ -4,6 +4,7 @@ import { GoogleAuthProvider, signInWithPopup, signOut, createUserWithEmailAndPas
 import { bootstrapUserProfile, clearSignupProfile, rememberSignupProfile } from './orgBootstrap';
 
 import { OperationType, handleFirestoreError } from './firestoreError';
+import { clearStoredWorkspace } from './partner/workspaceStorage';
 
 export const signInWithGoogle = async () => {
   console.log("firebase-utils: signInWithGoogle started");
@@ -53,10 +54,10 @@ export const signInWithGoogle = async () => {
   }
 };
 
-export const signUpWithEmail = async (email: string, password: string, name: string) => {
+export const signUpWithEmail = async (email: string, password: string, name: string, companyName?: string) => {
   // Must be set before createUserWithEmailAndPassword: its onAuthStateChanged can start
   // AuthContext's bootstrap before updateProfile() below has stored the name.
-  rememberSignupProfile(email, name);
+  rememberSignupProfile(email, name, companyName);
   try {
     const result = await createUserWithEmailAndPassword(auth, email, password);
     const user = result.user;
@@ -69,6 +70,7 @@ export const signUpWithEmail = async (email: string, password: string, name: str
       await bootstrapUserProfile(user.uid, {
         email: user.email,
         displayName: name,
+        companyName,
         emailVerified: user.emailVerified,
       });
     } catch (e: any) {
@@ -114,6 +116,8 @@ export const signInWithEmail = async (email: string, password: string) => {
 };
 
 export const logOut = async (redirectTo: string = '/') => {
+  // The per-tab client workspace choice (lib/partner/activeWorkspace) must not outlive the session.
+  clearStoredWorkspace();
   try {
     await signOut(auth);
   } catch (error) {

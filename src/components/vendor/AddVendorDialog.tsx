@@ -1,5 +1,5 @@
-import { SELECT_CLASS } from '../ui/select';
-import React, { useRef } from 'react';
+import { SelectMenu } from '../ui/SelectMenu';
+import React, { useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
@@ -15,6 +15,8 @@ type AddVendorDialogProps = {
 };
 
 export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVendorDialogProps) {
+  const [category, setCategory] = useState<string>(VENDOR_CATEGORIES[0]);
+  const [criticality, setCriticality] = useState<string>('Medium');
   const dialogRef = useRef<HTMLDivElement>(null);
   // Focus starts in the dialog, Tab stays inside it, Escape closes it.
   useDialogFocus(dialogRef, () => {
@@ -36,28 +38,25 @@ export function AddVendorDialog({ formError, saving, onClose, onSubmit }: AddVen
         </div>
         <div>
           <label htmlFor="add-vendor-category" className="text-xs font-medium text-slate-400">Category</label>
-          <select id="add-vendor-category" name="category" className={cn(SELECT_CLASS, 'mt-1 w-full')} required>
-            {VENDOR_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          <SelectMenu
+            id="add-vendor-category"
+            name="category"
+            className="mt-1 block w-full"
+            value={category}
+            onChange={setCategory}
+            options={VENDOR_CATEGORIES.map((c) => ({ value: c, label: c }))}
+          />
         </div>
         <div>
           <label htmlFor="add-vendor-criticality" className="text-xs font-medium text-slate-400">Criticality</label>
-          <select
+          <SelectMenu
             id="add-vendor-criticality"
             name="criticality"
-            className={cn(SELECT_CLASS, 'mt-1 w-full')}
-            defaultValue="Medium"
-          >
-            {RISK_LEVELS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+            className="mt-1 block w-full"
+            value={criticality}
+            onChange={setCriticality}
+            options={RISK_LEVELS.map((r) => ({ value: r, label: r }))}
+          />
         </div>
         <div>
           <label htmlFor="add-vendor-contact" className="text-xs font-medium text-slate-400">Primary contact</label>

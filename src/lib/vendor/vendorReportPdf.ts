@@ -31,6 +31,12 @@ export type VendorReportAnswer = {
 export type VendorReportPdfInput = DecisionPacketInput & {
   /** The customer organization that requested the assessment. */
   requesterOrgName?: string;
+  /**
+   * The requesting company's logo as PNG bytes, printed beside the title. Left
+   * out when the company has none; a logo that cannot be read is skipped, never
+   * a reason for the report to fail.
+   */
+  requesterLogoPng?: Uint8Array;
   vendorCategory?: string;
   vendorCriticality?: string;
   assessmentStatus?: string;
@@ -158,6 +164,9 @@ export function buildVendorReportModel(input: VendorReportPdfInput): ReportBlock
   }
 
   blocks.push({ kind: 'heading', text: `Exceptions (${input.exceptions.length})` });
+  if (clean(input.exceptionsNote)) {
+    blocks.push({ kind: 'notice', tone: 'info', text: clean(input.exceptionsNote) });
+  }
   blocks.push({
     kind: 'table',
     columns: [
@@ -317,9 +326,12 @@ export function wrapText(
   return lines;
 }
 
+const LOGO_MAX_WIDTH = 120;
+const LOGO_MAX_HEIGHT = 40;
+
 export async function renderVendorReportPdf(
   blocks: ReportBlock[],
-  meta: { title: string; footer: string },
+  meta: { title: string; footer: string; logoPng?: Uint8Array },
   lib?: PdfLib,
 ): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = lib || (await import('pdf-lib'));
@@ -390,11 +402,25 @@ export async function renderVendorReportPdf(
 
   for (const block of blocks) {
     if (block.kind === 'title') {
-      drawLines(wrap('Guardentra', CONTENT_WIDTH, bold, 10), MARGIN, bold, 10, muted);
+      // The requesting company's logo sits top right; the title wraps clear of it.
+      let titleWidth = CONTENT_WIDTH;
+      if (meta.logoPng?.length) {
+        try {
+          const image = await pdf.embedPng(meta.logoPng);
+          const scale = Math.min(LOGO_MAX_WIDTH / image.width, LOGO_MAX_HEIGHT / image.height, 1);
+          const width = image.width * scale;
+          const height = image.height * scale;
+          page.drawImage(image, { x: PAGE_WIDTH - MARGIN - width, y: y - height, width, height });
+          titleWidth = CONTENT_WIDTH - width - 16;
+        } catch {
+          /* an unreadable logo is left out */
+        }
+      }
+      drawLines(wrap('Guardentra', titleWidth, bold, 10), MARGIN, bold, 10, muted);
       y -= 4;
-      drawLines(wrap(block.text, CONTENT_WIDTH, bold, 20), MARGIN, bold, 20, navy);
+      drawLines(wrap(block.text, titleWidth, bold, 20), MARGIN, bold, 20, navy);
       y -= 2;
-      drawLines(wrap(block.subtitle, CONTENT_WIDTH, regular, 10), MARGIN, regular, 10, muted);
+      drawLines(wrap(block.subtitle, titleWidth, regular, 10), MARGIN, regular, 10, muted);
       y -= 6;
       page.drawLine({
         start: { x: MARGIN, y },
@@ -555,6 +581,7 @@ export async function buildVendorReportPdf(input: VendorReportPdfInput): Promise
     footer: `Guardentra vendor assessment report${recorded ? '' : ' (DRAFT)'}  |  ${
       clean(input.vendorName) || 'Vendor'
     }  |  ${formatPacketTimestamp(generatedAt)}`,
+    logoPng: input.requesterLogoPng,
   });
 }
 

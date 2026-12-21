@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
-import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
+import { assertJourneyRun, journeyHoldMinutes } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
@@ -156,6 +156,63 @@ async function describeStep3(page, step3, answer) {
   return parts.join(' ');
 }
 
+// Structure of whatever is on top of the Add Vendor submit button, or '' when nothing is.
+// Public CI log: tag names, roles, ids of a fixed shape, CSS position/z-index and pixel
+// boxes only. Never text content or class names.
+async function describeCover(page) {
+  const facts = await page.evaluate(() => {
+    const form = Array.from(document.querySelectorAll('form')).find((f) => /Add Vendor/.test(f.textContent || ''));
+    const button = form ? Array.from(form.querySelectorAll('button')).find((b) => b.type === 'submit') : null;
+    if (!button) return null;
+    const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join(','); };
+    const r = button.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    // No element at that point means the button centre is outside the viewport: not a cover.
+    if (!top || top === button || button.contains(top)) return null;
+    const dialog = form.closest('[role="dialog"]');
+    const overlay = dialog ? dialog.parentElement : null;
+    const label = (el) => {
+      const cs = getComputedStyle(el);
+      // Ids from a fixed list only (an id could be built from data); any other id prints as #?.
+      const id = !el.id ? '' : /^(root|guardentra-boot-recovery|add-vendor-(title|name|category|criticality|contact|email))$/.test(el.id) ? `#${el.id}` : '#?';
+      const role = /^[a-z]{1,20}$/.test(el.getAttribute('role') || '') ? `[${el.getAttribute('role')}]` : '';
+      return `${el.tagName.toLowerCase()}${id}${role}(${cs.position},z=${cs.zIndex}${el.inert ? ',inert' : ''}${cs.pointerEvents === 'none' ? ',pe-none' : ''})`;
+    };
+    const chain = (el) => { const out = []; for (let a = el; a && a !== document.documentElement && out.length < 12; a = a.parentElement) out.push(label(a)); return out.join('<'); };
+    return {
+      top: top ? chain(top) : 'none',
+      topBox: top ? box(top) : '',
+      topTextLength: top ? (top.textContent || '').length : 0,
+      inOverlay: !!(top && overlay && overlay.contains(top)),
+      inDialog: !!(top && dialog && dialog.contains(top)),
+      inTable: !!(top && top.closest('table')),
+      inMain: !!(top && top.closest('main')),
+      button: chain(button),
+      buttonBox: box(button),
+      overlayBox: overlay ? box(overlay) : '',
+      dialogBox: dialog ? box(dialog) : '',
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      scrollY: Math.round(window.scrollY),
+      dialogs: document.querySelectorAll('[role="dialog"]').length,
+    };
+  }).catch(() => null);
+  if (!facts) return '';
+  const safe = (v) => (/^[a-z0-9#?\[\](),=<\-. x]{0,900}$/i.test(String(v)) ? String(v) : '<other>');
+  return Object.entries(facts).map(([k, v]) => `${k}=${typeof v === 'boolean' || typeof v === 'number' ? v : safe(v)}`).join(' ');
+}
+
+// A fresh browser gets the first-visit User Guide 2 seconds after the first signed-in page
+// loads (src/components/Layout.tsx). It opens on top of whatever the journey is doing at that
+// moment; on 20 Dec 2026 it covered the Add Vendor form and step 3 timed out. The guide is
+// not part of the #124 walkthrough, so mark it as seen before the app starts.
+function markUserGuideSeen() {
+  try {
+    localStorage.setItem('guardentra_guide_seen', 'true');
+  } catch {
+    /* storage unavailable: the guide may appear; step 3 still recovers by reloading */
+  }
+}
+
 async function signIn(page) {
   await page.goto('/login');
   await page.getByPlaceholder('Email Address').fill(email);
@@ -224,6 +281,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
   let phase = '16a';
   let observedSha = null;
   let expectedSha = null;
+  let holdMinutes = 0;
   let vendorContext;
   let reloginContext;
   let aborted = false;
@@ -237,6 +295,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       ref: process.env.GITHUB_REF,
       mailTo: process.env.E2E_MAIL_TO,
     }));
+    holdMinutes = journeyHoldMinutes(process.env.E2E_JOURNEY_HOLD_MINUTES);
     if (!email || !password) {
       mark('1', 'FAIL');
     }
@@ -250,6 +309,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     }
 
     phase = '1';
+    await page.addInitScript(markUserGuideSeen);
     await signIn(page);
     mark('1', 'PASS');
 
@@ -374,11 +434,26 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     if (!tidied || !(await vendorsHeading.isVisible().catch(() => false))) await page.goto('/vendors');
     await vendorsHeading.waitFor({ timeout: 45_000 });
     await expect(page.getByText('Total Vendors', { exact: true }).locator('xpath=following-sibling::p[1]')).toHaveText(/^\d+$/, { timeout: 30_000 });
-    await page.getByRole('button', { name: 'Add vendor' }).click();
     const form = page.locator('form').filter({ hasText: 'Add Vendor' });
-    await form.locator('input[name="name"]').fill(vendorName);
-    await form.locator('input[name="primaryContactName"]').fill('E2E Journey');
-    await form.locator('input[name="primaryContactEmail"]').fill(process.env.E2E_MAIL_TO);
+    const openAddVendor = async () => {
+      await page.getByRole('button', { name: 'Add vendor' }).click();
+      await form.locator('input[name="name"]').fill(vendorName);
+      await form.locator('input[name="primaryContactName"]').fill('E2E Journey');
+      await form.locator('input[name="primaryContactEmail"]').fill(process.env.E2E_MAIL_TO);
+    };
+    await openAddVendor();
+    // Seen on staging 20 Dec 2026 after three refused archives: another element is on top of
+    // the Create button, so the click never lands. Record what it is (structure only), then
+    // start once more from a freshly loaded register so housekeeping does not decide step 3.
+    const covering = await describeCover(page);
+    if (covering) {
+      console.log(`STEP 3 note: Create button covered; ${covering}`);
+      await page.goto('/vendors');
+      await vendorsHeading.waitFor({ timeout: 45_000 });
+      await expect(page.getByText('Total Vendors', { exact: true }).locator('xpath=following-sibling::p[1]')).toHaveText(/^\d+$/, { timeout: 30_000 });
+      await openAddVendor();
+      console.log(`STEP 3 note: after reload ${(await describeCover(page)) ? 'still covered' : 'not covered'}`);
+    }
     const step3 = { requests: 0, signals: step2Signals };
     const createUrl = new URL('/api/org/vendor-create', target.baseURL).href;
     const onCreateRequest = (r) => {
@@ -448,8 +523,28 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       const auth = request.headers().authorization || '';
       if (request.url().includes('/api/portal/') && /^Bearer \S+$/.test(auth)) portalAuth = auth;
     });
-    // Same path as the mail template. Actual inbox/link proof is kept outside public Actions.
-    await vendorPage.goto(`/portal/${encodeURIComponent(assessmentId)}`);
+    // The vendor's link is private: the assessment id alone no longer opens the
+    // portal. The id-only path must be refused, and the signed-in administrator
+    // fetches the same link the mail template carries through the recorded
+    // admin route. Actual inbox/link proof is kept outside public Actions.
+    const adminAuth = (await created.request().allHeaders()).authorization || '';
+    const idOnly = await vendorPage.request.post('/api/portal/session', { data: { assessmentId } });
+    if (idOnly.status() !== 404) {
+      console.log(`STEP 7 detail: id-only portal session returned ${idOnly.status()}, expected 404`);
+      mark('7', 'FAIL');
+    }
+    const issued = await page.request.post('/api/org/portal-link', {
+      data: { assessmentId },
+      headers: { Authorization: adminAuth },
+    });
+    const issuedBody = await issued.json().catch(() => ({}));
+    const vendorLink = String(issuedBody.url || '');
+    if (issued.status() !== 200 || issuedBody.privateLink !== true || !vendorLink.includes('#k=')) {
+      console.log(`STEP 7 detail: vendor link request returned ${issued.status()}, privateLink=${issuedBody.privateLink}`);
+      mark('7', 'FAIL');
+      throw new Error('STEP 7: the vendor link was not issued');
+    }
+    await vendorPage.goto(new URL(vendorLink).pathname + new URL(vendorLink).hash);
     await startQuestionnaire(vendorPage);
     mark('7', 'EXTERNAL');
 
@@ -471,6 +566,9 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     phase = '8';
     await vendorPage.reload();
     await startQuestionnaire(vendorPage);
+    // A returning vendor lands on the first question without an answer; the saved
+    // answer is one step back.
+    await vendorPage.getByRole('button', { name: 'Previous', exact: true }).click();
     const panel = questionPanel(vendorPage);
     await expect(panel.locator('.grid button.border-primary')).toHaveCount(1);
     mark('8', 'PASS');
@@ -482,6 +580,10 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await next.click();
       await answerCurrent(vendorPage);
     }
+    // The last question leads to the "Review and submit" step, which holds the
+    // attestations and Submit.
+    await vendorPage.getByRole('main').getByRole('button', { name: 'Review and submit', exact: true }).click();
+    await expect(vendorPage.getByTestId('portal-review-status')).toContainText('Every required question has an answer');
     await vendorPage.getByRole('checkbox', { name: /answers and evidence provided are accurate/i }).check();
     await vendorPage.getByRole('checkbox', { name: /authorized to respond/i }).check();
     await vendorPage.getByPlaceholder('Your name').fill('E2E Journey');
@@ -491,6 +593,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     ]);
     if (submitted.status() === 200) mark('11', 'PASS');
     else mark('11', 'FAIL');
+    const submittedAt = new Date().toISOString();
 
     phase = '10';
     // The server refuses evidence validation while uploads are off. The submit request
@@ -508,22 +611,36 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       mark('10', 'FAIL');
     }
 
+    // Optional pause (workflow input hold_minutes): leave the submission undecided long
+    // enough for the mail worker to see it waiting for review. The id is a synthetic
+    // record on staging and opens nothing by itself (the vendor link needs its key).
+    if (holdMinutes > 0) {
+      console.log(`HOLD start: assessment=${assessmentId} submittedAt=${submittedAt} minutes=${holdMinutes}`);
+      await page.waitForTimeout(holdMinutes * 60_000);
+      console.log(`HOLD end: undecided until ${new Date().toISOString()}`);
+    }
+
     phase = '12';
     await openReview(page, vendorName);
-    await expect(page.getByText('Decision Terminal')).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
     await probeAiReview(page, target.baseURL);
     await page.getByRole('button', { name: 'Conditional', exact: true }).click();
     await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
     await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
     const dueDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
     await page.getByLabel('Due date').fill(dueDate);
-    await page.getByLabel('Residual risk').selectOption('Medium');
+    const residual = page.getByRole('combobox', { name: 'Residual risk' });
+    if ((await residual.getAttribute('data-value')) !== 'Medium') {
+      await residual.click();
+      await page.getByRole('option', { name: 'Medium', exact: true }).click();
+    }
+    await expect(residual).toHaveAttribute('data-value', 'Medium');
     const [decided] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-decision'),
       page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
     ]);
     if (decided.status() !== 200) throw new Error('Decision request did not succeed.');
-    await expect(page.getByText('Decision Terminal')).toBeHidden({ timeout: 15_000 });
+    await expect(page.getByText('Your decision', { exact: true })).toBeHidden({ timeout: 15_000 });
     await openReview(page, vendorName);
     await expectRecordedDecision(page, dueDate);
     mark('12', 'PASS');
@@ -543,6 +660,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await page.getByTitle('Log out').click();
     await page.waitForURL((url) => !/^\/(dashboard|assessments)/.test(url.pathname), { timeout: 30_000 });
     reloginContext = await browser.newContext({ baseURL: target.baseURL });
+    await reloginContext.addInitScript(markUserGuideSeen);
     reloginPage = await reloginContext.newPage();
     await signIn(reloginPage);
     await openReview(reloginPage, vendorName);

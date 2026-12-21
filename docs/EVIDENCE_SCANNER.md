@@ -291,6 +291,8 @@ folder `ops/73-prod-scanner/2026-12-27/`, run sheet `RUN-A4.md`):
 3. The production release that carries this configuration. The release pre-check
    `ops/prod-release-acceptance/01-readonly-prechecks.ps1` must be run with `-ScannerRollout`
    for that release; without the flag, check E7 fails any release that would switch the scanner on.
+   Since Release 4 the production files also carry the automatic email switches, so that run needs
+   `-AutomaticEmailRollout` as well (E7 passes only with both flags).
 4. `A4-2-CONNECTIVITY-AND-RESUME.ps1`: connectivity test from the live revision to the VM on
    tcp:3310; resumes the queue only if the result is REACHABLE.
 5. `A4-3-UPLOADS-SWITCH.ps1 -On`: sets `system/uploads`; refused unless the VM, queue, live

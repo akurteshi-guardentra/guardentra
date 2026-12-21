@@ -29,6 +29,7 @@ test('F1 a new workspace is on the Free plan and is pointed at its first vendor'
   await page.goto('/login');
   await page.getByRole('button', { name: 'Create one' }).click();
   await page.getByPlaceholder('Full Name').fill('Synthetic Buyer');
+  await page.getByLabel('Company name').fill('Synthetic Company');
   await page.getByPlaceholder('Email Address').fill(email);
   await page.getByPlaceholder('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create Account' }).click();
@@ -114,7 +115,8 @@ test('F3 the PDF vendor report downloads as a real PDF, marked DRAFT before a de
   await page.getByRole('row').filter({ hasText: vendorName }).click();
 
   const button = page.getByTestId('download-vendor-report');
-  await expect(button).toHaveText('Download draft PDF report (no decision yet)');
+  await expect(button).toHaveText('Download draft PDF report');
+  await expect(page.getByTestId('draft-downloads-note')).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
   expect(download.suggestedFilename()).toMatch(
     /^guardentra-vendor-report-first-vendor-[a-z0-9]+-\d{4}-\d{2}-\d{2}\.pdf$/,

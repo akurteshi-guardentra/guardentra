@@ -46,6 +46,75 @@ service cloud.firestore {
         callerSeatSettled();
     }
 
+    // Partner (MSP) workspaces, slice 3 (docs/adr/partner-workspaces.md).
+    // Assigned partner staff may read and work on a client's vendors and
+    // assessments like a team member of that client. Nothing else opens:
+    // only the rules that name isDocWorkspaceMember() accept it, and none of the
+    // administrator, billing, team or settings rules do. isAdmin() is only
+    // ever combined with membership of the caller's HOME organization, so a
+    // partner administrator gains no administrator rights in a client.
+    //
+    // Fail closed. All of these must hold, on every request:
+    //   - system/partner_access.enabled is exactly true (server-written switch,
+    //     absent in every environment until the owner turns it on),
+    //   - the caller is a settled member of a home organization that is not
+    //     the client,
+    //   - org_memberships/{uid}_{client} is active, names this person, this
+    //     client and the caller's home organization, with role "member",
+    //   - partner_links/{home}_{client} is active and names the same pair.
+    // Cost: at most four document reads on top of the rule that calls it
+    // (profile, switch, membership, link); the switch is read first, so while
+    // it is off a non-member costs one extra read.
+    function partnerAccessEnabled() {
+      return exists(/databases/$(database)/documents/system/partner_access)
+        && get(/databases/$(database)/documents/system/partner_access).data.get('enabled', false) == true;
+    }
+
+    function partnerMembershipActive(data, orgId, home) {
+      return data.get('uid', null) == request.auth.uid
+        && data.get('organizationId', null) == orgId
+        && data.get('partnerOrgId', null) == home
+        && data.get('role', null) == 'member'
+        && data.get('status', null) == 'active';
+    }
+
+    function partnerLinkActive(data, orgId, home) {
+      return data.get('partnerOrgId', null) == home
+        && data.get('clientOrgId', null) == orgId
+        && data.get('status', null) == 'active';
+    }
+
+    function partnerRecordsActive(orgId, home) {
+      return home is string
+        && home != orgId
+        && exists(/databases/$(database)/documents/org_memberships/$(request.auth.uid + '_' + orgId))
+        && partnerMembershipActive(
+          get(/databases/$(database)/documents/org_memberships/$(request.auth.uid + '_' + orgId)).data, orgId, home)
+        && exists(/databases/$(database)/documents/partner_links/$(home + '_' + orgId))
+        && partnerLinkActive(
+          get(/databases/$(database)/documents/partner_links/$(home + '_' + orgId)).data, orgId, home);
+    }
+
+    function isPartnerStaffOf(orgId) {
+      return isOrganizationPrincipal()
+        && orgId is string
+        && partnerAccessEnabled()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && callerSeatSettled()
+        && partnerRecordsActive(orgId,
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('organizationId', null));
+    }
+
+    function isDocPartnerStaff() {
+      return isPartnerStaffOf(resource.data.organizationId);
+    }
+
+    // A member of the organization that owns the document, or partner staff
+    // assigned to it. Use ONLY on vendor and assessment working data.
+    function isDocWorkspaceMember() {
+      return isDocOrgMember() || isDocPartnerStaff();
+    }
+
     function isCreatingForOwnOrg() {
       return isOrganizationPrincipal() &&
         request.resource.data.organizationId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.organizationId &&
@@ -101,6 +170,9 @@ service cloud.firestore {
         && request.resource.data.inviteId is string
         && exists(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId))
         && pendingInviteData().status == 'pending'
+        // Joining uses the invitation up in the same write, in this person's name.
+        && getAfter(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/org_invites/$(request.resource.data.inviteId)).data.get('acceptedByUid', null) == request.auth.uid
         && hasVerifiedEmail(pendingInviteData().email)
         && pendingInviteData().organizationId == request.resource.data.organizationId
         && exists(/databases/$(database)/documents/organizations/$(request.resource.data.organizationId))
@@ -298,6 +370,8 @@ service cloud.firestore {
         || (request.resource.data.seatCount is int
             && resource.data.seatCount is int
             && request.resource.data.seatCount == resource.data.seatCount + 1
+            // The claim is where a seat is actually taken, so the cap is held here.
+            && request.resource.data.seatCount <= (resource.data.get('seatCap', 3) is int ? resource.data.get('seatCap', 3) : 3)
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('seatCountApplied', null) == false
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('seatCountApplied', null) == true);
     }
@@ -401,16 +475,24 @@ service cloud.firestore {
         && request.resource.data.email is string
         && request.resource.data.role is string
         && isAllowedBootstrapRole(request.resource.data.role)
+        && request.resource.data.status == 'pending'
         && orgField(request.resource.data.organizationId, 'seatCount', 1) <
         orgField(request.resource.data.organizationId, 'seatCap', 3);
-      allow update: if isOrganizationPrincipal() && (
+      // An invitation is used once: the invitee may only take a pending one to
+      // accepted, and an administrator may only revoke a pending one. Nobody can
+      // make a used or closed invitation pending again or point it at another
+      // address (that would be a second seat without a new invitation).
+      allow update: if isOrganizationPrincipal() && resource.data.status == 'pending' && (
         (hasVerifiedEmail(resource.data.email) &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt']) &&
+         request.resource.data.status == 'accepted' &&
+         request.resource.data.get('acceptedByUid', null) == request.auth.uid &&
          request.resource.data.organizationId == resource.data.organizationId &&
          request.resource.data.role == resource.data.role &&
          request.resource.data.email == resource.data.email) ||
         (isDocOrgMember() && isAdmin()
-          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'role'])
+          && request.resource.data.status in ['pending', 'revoked']
           && isAllowedBootstrapRole(request.resource.data.role))
       );
       allow delete: if isDocOrgMember() && isAdmin();
@@ -490,11 +572,11 @@ service cloud.firestore {
     }
 
     match /vendors/{vendorId} {
-      allow read: if isDocOrgMember();
+      allow read: if isDocWorkspaceMember();
       // Material vendor creation/archive is server-authoritative so its vendorCount
       // update and durable audit intent cannot be bypassed by an SDK/REST client.
       allow create: if false;
-      allow update: if isDocOrgMember()
+      allow update: if isDocWorkspaceMember()
         && orgIdUnchanged()
         && vendorFieldsValid()
         && vendorArchiveFieldsUnchanged()
@@ -515,7 +597,7 @@ service cloud.firestore {
     // FastTrack triage is a material transition. Hosted writes are server/Admin-only
     // so the triage record, vendor review date, and durable audit intent stay atomic.
     match /vendor_triage/{vendorId} {
-      allow read: if isDocOrgMember();
+      allow read: if isDocWorkspaceMember();
       allow create, update, delete: if false;
     }
 
@@ -554,6 +636,16 @@ service cloud.firestore {
     // and are authorised by isDocOrgMember() instead.
     function isPortalSessionFor(assessmentId) {
       return isAuthenticated() && request.auth.token.portalAssessmentId == assessmentId;
+    }
+
+    // When an administrator re-addresses the vendor's link, the server raises
+    // portalLinkVersion on the assessment. A session opened with the earlier
+    // link carries the earlier version and loses the assessment at once,
+    // without waiting for its token to expire. Only valid where `resource`
+    // is the assessment document.
+    function isPortalSessionForCurrentLink(assessmentId) {
+      return isPortalSessionFor(assessmentId)
+        && request.auth.token.get('portalLinkVersion', 0) == resource.data.get('portalLinkVersion', 0);
     }
 
     // Fields VendorPortal.tsx actually writes during autosave/submit (src/pages/VendorPortal.tsx).
@@ -616,9 +708,59 @@ service cloud.firestore {
 
     // Initial send and final submit are server-authoritative material transitions.
     // Browser clients may not mint the durable truth fields that prove those events.
+    // completedAt is one of them: the portal shows the "already submitted" receipt
+    // whenever it is set, so an org browser must not be able to stamp it.
     function orgDeniesClientMaterialTransitionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['sentAt', 'submittedSnapshot']);
+        .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion']);
+    }
+
+    // The vendor's statement belongs to the vendor. An org browser can never
+    // change the answers, comments, attestations, file references, AI answer
+    // suggestions or progress on an assessment, before or after submission:
+    // only the vendor's portal session and the server write them. Sign-off
+    // reads these fields, and progress decides whether sign-off is offered.
+    function vendorStatementKeys() {
+      return ['answers', 'comments', 'attestations', 'evidenceByQuestion',
+              'answerProposals', 'confirmedAnswerIds', 'progressPct', 'progress'];
+    }
+
+    // One narrow exception: rebuilding a questionnaire whose stored question
+    // snapshot is empty (Assessments.tsx, buildRecoverEmptyAssessmentPatch).
+    // Nothing can have been answered against an empty snapshot, so the rebuild
+    // may reset the maps to empty and progress to zero. It can never write a
+    // value, touch an attestation, or run once a submission exists.
+    function orgResetsEmptySnapshotOnly() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return (!('questions' in resource.data) || resource.data.questions.size() == 0)
+        && !('submittedSnapshot' in resource.data)
+        && resource.data.get('status', '') != 'Under Review'
+        && resource.data.get('status', '') != 'Completed'
+        && !affected.hasAny(['attestations', 'answerProposals', 'confirmedAnswerIds'])
+        && request.resource.data.get('answers', {}).size() == 0
+        && request.resource.data.get('comments', {}).size() == 0
+        && (!affected.hasAny(['evidenceByQuestion'])
+          || request.resource.data.get('evidenceByQuestion', {}).size() == 0)
+        && request.resource.data.get('progressPct', 0) == 0
+        && request.resource.data.get('progress', 0) == 0;
+    }
+
+    function orgPreservesVendorSubmission() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(vendorStatementKeys())
+        || orgResetsEmptySnapshotOnly();
+    }
+
+    // The questionnaire lock is server-set, and a stamped questionnaire is
+    // never emptied from an org browser. Otherwise a member could unlock and
+    // empty a questionnaire the vendor is answering, and then use the
+    // empty-snapshot rebuild to wipe the vendor's draft.
+    function orgKeepsQuestionnaireLock() {
+      // Any stored value with content counts, whatever its type.
+      let had = resource.data.get('questions', null) != null && resource.data.questions.size() > 0;
+      let has = request.resource.data.get('questions', null) is list
+        && request.resource.data.questions.size() > 0;
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['versionLocked'])
+        && (!had || has);
     }
 
     function orgCannotMintSentStatus() {
@@ -634,22 +776,20 @@ service cloud.firestore {
         || resource.data.get('decisionOutcome', '') == 'rejected';
     }
 
-    // Org browser clients may keep lifecycle state unchanged, or explicitly reopen
-    // a nonterminal submission for correction. A terminal outcome cannot be reopened
-    // from the client. Under Review / Completed / Sent stay server-authoritative.
+    // Lifecycle state (status, portalOpen) is server-authoritative. An org
+    // browser cannot change it: a client-side "reopen for correction" let a
+    // member reopen a submission and then alter it through the vendor's link.
+    // Remediate through POST /api/org/assessment-decision is the reopen path.
+    // One exception: rebuilding a questionnaire whose snapshot is empty (and
+    // was never submitted) stamps the questions and opens the portal for it.
     function orgLifecycleTransitionAllowed() {
-      let lifecycleChanged = request.resource.data.status != resource.data.status
-        || request.resource.data.portalOpen != resource.data.portalOpen;
-      return !lifecycleChanged || (
-        !orgDecisionIsTerminal()
-        && request.resource.data.status == 'In Progress'
-        && request.resource.data.portalOpen == true
-        && request.resource.data.keys().hasAll([
-          'correctionReopenedAt',
-          'correctionReopenedBy',
-          'correctionReason'
-        ])
-      );
+      return request.resource.data.get('status', null) == resource.data.get('status', null)
+        && (request.resource.data.get('portalOpen', null) == resource.data.get('portalOpen', null)
+          || (request.resource.data.portalOpen == true
+            && orgResetsEmptySnapshotOnly()
+            && request.resource.data.get('questions', []).size() > 0))
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['correctionReopenedAt', 'correctionReopenedBy', 'correctionReason']);
     }
 
     // After send, org members cannot silently rewrite the questionnaire snapshot
@@ -701,7 +841,7 @@ service cloud.firestore {
     // stays read-only until org remediate or a nonterminal correction reopen.
     // A terminal outcome is not writable even if the lifecycle fields were reopened.
     function portalMayWriteAssessment(assessmentId) {
-      return isPortalSessionFor(assessmentId)
+      return isPortalSessionForCurrentLink(assessmentId)
         && resource.data.portalOpen == true
         && !orgDecisionIsTerminal()
         && resource.data.status != 'Completed'
@@ -713,17 +853,19 @@ service cloud.firestore {
     }
 
     match /assessments/{assessmentId} {
-      allow read: if isDocOrgMember() || (isPortalSessionFor(assessmentId) && isPortalReadableAssessment());
+      allow read: if isDocWorkspaceMember() || (isPortalSessionForCurrentLink(assessmentId) && isPortalReadableAssessment());
       // Material assessment creation is server-authoritative so assessment.created
       // cannot be bypassed by a direct browser write.
       allow create: if false;
-      allow update: if (isDocOrgMember()
+      allow update: if (isDocWorkspaceMember()
           && orgIdUnchanged()
           && parentVendorUnchanged()
           && childVendorBoundIfPresent()
           && orgPreservesSentSnapshot()
+          && orgKeepsQuestionnaireLock()
           && orgPreservesFinalDecision()
           && orgPreservesTerminalSubmission()
+          && orgPreservesVendorSubmission()
           && orgPreservesEvidenceTrust()
           && orgPreservesRequesterBranding()
           && evidenceReferencesAllowed()
@@ -735,7 +877,18 @@ service cloud.firestore {
           && onlyPortalAssessmentFieldsChanged()
           && portalAutosaveStateValid()
           && evidenceReferencesAllowed());
-      allow delete: if isDocOrgMember() && isAdmin();
+      // Only a draft that never went to the vendor can be deleted from a
+      // browser. Once sent, an assessment is a record: it stays, and nothing
+      // can remove an approved review without a trace.
+      allow delete: if isDocOrgMember() && isAdmin()
+        && resource.data.get('status', '') == 'Not Started'
+        && !resource.data.keys().hasAny(['sentAt', 'submittedAt', 'completedAt', 'decidedAt', 'decision', 'decisionOutcome', 'submittedSnapshot']);
+    }
+
+    // The private key of a vendor's portal link. Server/Admin-only: an org
+    // member who could read it could open the vendor's portal as the vendor.
+    match /assessment_portal_links/{assessmentId} {
+      allow read, write: if false;
     }
 
     // Reviewer notes, identity, residual risk, and remediation owner are not
@@ -743,7 +896,7 @@ service cloud.firestore {
     // they live here. Admin SDK writes only. Portal edit/receipt stays on
     // assessments/{id}.
     match /assessment_reviews/{assessmentId} {
-      allow read: if isDocOrgMember();
+      allow read: if isDocWorkspaceMember();
       allow create, update, delete: if false;
     }
 
@@ -840,6 +993,32 @@ service cloud.firestore {
     // upload controls. Only the Admin SDK / console writes system/*.
     match /system/{docId} {
       allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // Partner (MSP) workspaces, slice 1 (docs/adr/partner-workspaces.md, proposed).
+    // These two collections only RECORD that a client organization accepted a
+    // partner and which partner staff may act there. The only rules that grant
+    // tenant data access from them are the ones that name isDocWorkspaceMember()
+    // (slice 3, behind system/partner_access); isOrgMember() and friends are unchanged.
+    // Every write is server-only (Admin SDK). A client that could write either
+    // record could grant itself a way into another tenant.
+    match /partner_links/{linkId} {
+      // Admins of the partner or of the client organization may see the link.
+      allow read: if isAdmin()
+        && (isOrgMember(resource.data.partnerOrgId) || isOrgMember(resource.data.clientOrgId));
+      allow write: if false;
+    }
+
+    match /org_memberships/{membershipId} {
+      // The named person may see their own record while still a settled member
+      // of the partner organization it names. Admins of the client
+      // organization may see who has access to it, and admins of the partner
+      // organization may see which of their staff are assigned.
+      allow read: if isOrganizationPrincipal() && (
+        (resource.data.uid == request.auth.uid && isOrgMember(resource.data.partnerOrgId))
+        || (isAdmin() && (isOrgMember(resource.data.organizationId) || isOrgMember(resource.data.partnerOrgId)))
+      );
       allow write: if false;
     }
 

@@ -1,0 +1,310 @@
+# ADR: partner (MSP) workspaces by explicit membership
+
+Status: **proposed** (20 Dec 2026). Design document for the owner:
+"Single sign-on and partner workspaces: design" (Claude Doc, linked from the
+governing issue #354). Nothing here is switched on in any environment, and this ADR is
+not approval to deploy rules, spend money or offer the feature to anyone.
+
+## Context
+
+- A person belongs to exactly one organization: `users/{uid}.organizationId`.
+  `firestore.rules` (`isOrgMember`, `isDocOrgMember`, `isCreatingForOwnOrg`,
+  `isAdmin`) and the server both decide tenant access from that one field.
+- A managed service provider that runs vendor risk for several client companies
+  therefore needs one account per client today.
+
+## Decision (proposed)
+
+1. **The home organization never changes.** Switching workspaces by rewriting
+   `users.organizationId` is rejected: two tabs can disagree, a half-finished
+   switch leaves the person in the wrong tenant, and audit cannot tell which
+   tenant they acted for.
+2. **Access to a second organization is two explicit, server-written records.**
+   - `partner_links/{partnerOrgId}_{clientOrgId}`: the client accepted the
+     partner (`status: active`).
+   - `org_memberships/{uid}_{clientOrgId}`: this named person may act in that
+     client (`role: member`, `status: active`, `partnerOrgId`).
+   Both must be present, active and consistent. Removing the link ends access for
+   every person at that partner even if a membership record is left behind.
+3. **Member role only.** A partner membership never carries `admin`. `isAdmin()`
+   reads the home role and has no organization argument, so before any rule
+   accepts a membership, every `isAdmin()` use must be bound to the home
+   organization. Until then no rule accepts memberships.
+4. **Every server call names its organization** and is checked by
+   `server/lib/partner/workspaceAccess.ts` (`resolveWorkspaceAccess`). Nothing
+   relies on a remembered current workspace.
+5. **Two switches, both off:** server `PARTNER_WORKSPACES_ENABLED` (`true`,
+   ignoring case and surrounding spaces) and web `VITE_FEATURE_PARTNER_WORKSPACES`.
+
+## Slices
+
+| Slice | Content | State |
+|---|---|---|
+| P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
+| P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
+| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
+| P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, switched off: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
+| P5 | Partner roll-up (server-built, counts only) | built, switched off (see "The roll-up" below) |
+
+## What the first P2b data routes do and do not do (21 Dec 2026)
+
+- One helper, `server/lib/partner/callerWorkspace.ts`, answers "which
+  organization does this signed-in request act in". A request may name another
+  organization in the `X-Guardentra-Workspace` header. Without the header the
+  answer is the caller's own organization and no extra record is read, so
+  every existing caller behaves as before. Body and query fields naming an
+  organization are still ignored.
+- When the header names another organization, the decision module from slice
+  P1 decides (server switch on, active membership for this person, active link
+  accepted by the client, caller a settled member of the partner). A refusal
+  is always the same 403 answer and never falls back to the caller's own
+  organization, because the write would then land in a different company than
+  the one on the person's screen.
+- Used by two routes only: `POST /api/org/vendor-create` and
+  `POST /api/org/assessment-create`. Partner staff act there as a plain
+  `member` of the client whatever their role at home, so restoring an archived
+  vendor (admin only) stays refused. The client's plan limit, name and logo
+  apply. Both routes check the access again inside their write transaction, so
+  access taken away in between stops the write.
+- The audit entry stays in the client's trail (`tenantId` = client) with the
+  partner person as actor, and its payload names `homeOrganizationId`,
+  `actingOrganizationId` and `partnerOrgId`. Entries for the home path keep
+  their exact shape.
+- Second part (21 Dec 2026): `POST /api/org/assessment-decision` and
+  `GET /api/org/evidence-download` use the same decision through
+  `requireWorkspaceAssessmentAccess`. The assessment must belong to exactly the
+  organization the header names; naming a client never opens the caller's own
+  or a third company's assessment. The decision check runs inside the
+  transaction callback on every attempt, with plain (not transactional) reads
+  of the profile, membership and link, the same strength as the member check
+  it sits beside, and once more with transactional reads before the writes,
+  so access taken away meanwhile stops the decision. The decision's audit
+  entry names home and acting organization. The name stored with a decision or as a vendor's owner is the
+  person's chosen name, never an email address or the sign-up placeholder
+  ("Partner staff" instead). The evidence download is the first way partner
+  staff can open a client's files: `storage.rules` stays closed to them, the
+  server signs the short-lived link after the same scan checks as for a member.
+- Third part (21 Dec 2026): `POST /api/org/vendor-triage` (the vendor's risk
+  rating) uses the same decision, with a transactional re-check, and names home
+  and acting organization in its audit entry. Every evidence file a partner
+  person opens is now journalled in the client's trail first
+  (`evidence.partner_download`, with a fingerprint of the file instead of its
+  name or path); if the entry cannot be written, no link is signed. A member's
+  own download is still not recorded.
+- Not opened: every other server route (vendor archive, private vendor link,
+  attachment downloads, emptying an assessment, AI review, mail, audit
+  verify/export/activity, team, logo, billing). They ignore the header and
+  stay bound to the caller's own organization. AI review stays closed on
+  purpose: its usage limit is counted per caller organization, so a partner's
+  reviews of a client's assessments would need a decision on whose limit they
+  use.
+- Open before the switch goes on anywhere: a signed file link stays usable
+  for up to 300 seconds after access was removed; the name stored with a
+  decision comes from the session and the vendor owner name from the profile,
+  and neither carries a marker that the person belongs to a partner; the
+  activity history shows names only for people of the same organization, so
+  the client sees a partner person's action without a name; the server switch
+  (`PARTNER_WORKSPACES_ENABLED`) and the rules switch (`system/partner_access`)
+  are separate and both must be on for a partner screen to work end to end;
+  no browser code sends the header yet (slice P4); the mails that follow an
+  assessment or a decision made by partner staff have not been walked through;
+  not seen on a hosted project.
+
+## What slice P1 does and does not do
+
+- Adds read rules for `partner_links` and `org_memberships`. All client writes
+  are denied. Before this change both collections were closed to every client by
+  default.
+- Grants **no** tenant data access. `isOrgMember()` and the other helpers are
+  unchanged; rules tests pin that an active membership still cannot read or
+  write the client's vendors or organization.
+- `resolveWorkspaceAccess` is not called by any route yet.
+- Nothing writes the records: there is no server endpoint and no screen.
+
+## Consequences and open points
+
+- Each rules publish stays a separate owner-run step, staging first.
+- Document ids join two ids with `_`, so ids containing `_` (or anything outside
+  letters, digits and `-`) are refused. Firebase-generated user and document ids
+  fit; a custom id that does not is denied, not mapped.
+- Seats, billing for partners and cross-client reuse of vendor answers are not
+  decided here. No client data may cross between two clients of one partner.
+
+## Rollback
+
+Revert the commit. For published rules, re-release the previous ruleset; the two
+collections then return to closed-by-default. No data migration is involved.
+
+## What slice P2a does and does not do
+
+- Adds the only writers of `partner_links` and `org_memberships`
+  (`server/lib/partner/partnerAdmin.ts`, `server/routes/partner.ts`). The caller's
+  organization and role always come from the server's read of `users/{uid}`.
+- A link can only be created by an admin of the **client** organization, who names
+  the partner by its partner code (the partner's organization id, shown to the
+  partner's admins). Removing the partner ends the link and all memberships
+  through it in one transaction; accepting the same partner again does not bring
+  old memberships back.
+- A partner admin can assign only people whose home organization is the partner,
+  at most 50 per client, always as `member`.
+- Who accepted, assigned or removed, and when, is stored on the records. Since
+  20 Dec 2026 (first part of P2b) each change is also journalled for the audit
+  trail in the same transaction (`partner.accepted`, `partner.removed`,
+  `partner.staff_assigned`, `partner.staff_removed`). The event goes into the
+  **client** organization's trail, whoever acted, and its payload names the
+  actor's home organization and the organization acted in. A repeat that changes
+  nothing and a refusal record nothing. A change whose journal entry cannot be
+  written is not made (the request fails and can be repeated). The payload
+  carries `occurredAt`, because the trail orders events by when they reach it.
+- The client's audit export (any member of the client organization) shows, for
+  these events, the acting admin's user id, the assigned person's user id and
+  the partner's organization id, which is also the partner code. Naming who got
+  access is the purpose; whether the partner code may reach non-admin members of
+  a client is to be accepted or changed before the switch goes on.
+- Still grants **no** tenant data access: no data route and no rule accepts a
+  membership. Every `/api/partner` route answers 404 while
+  `PARTNER_WORKSPACES_ENABLED` is not `true`, which is the state everywhere.
+- Ended links and memberships are kept. Lists, the 50-person count and the
+  removal read active records only, so ended ones cannot crowd active ones out.
+  A record that is made active again keeps when and by whom it was last ended.
+- A person who moves from one partner to another can be assigned by the new
+  partner; the old record granted nothing once their home organization changed.
+- Known limits: a client admin who types a valid organization id learns that
+  organization's name; lists are capped at 100 active links.
+- Open before the switch goes on anywhere: the partner has no step to confirm or
+  decline being named by a client (the client's chosen name then shows in the
+  partner admins' client list); the partner has no trail entry of its own for
+  these actions; the request limit is per address and per server process.
+
+## What slice P3 does and does not do
+
+Owner decision, 20 Dec 2026: assigned partner staff work like a normal team
+member on the client's vendors and assessments, and never see billing, team or
+settings.
+
+- `firestore.rules` gets one helper, `isDocWorkspaceMember()`: a member of the
+  organization that owns the document, **or** assigned partner staff. It is used
+  on exactly these rules and nowhere else: `vendors` read and update,
+  `vendor_triage` read, `assessments` read and update, `assessment_reviews`
+  read. Every limit a client member has on those rules (frozen fields, no
+  decision or completion writes, organization unchanged) binds partner staff
+  the same way.
+- Partner staff are accepted only while all of this holds on the request:
+  `system/partner_access.enabled` is exactly `true`; the caller is a settled
+  member of a home organization other than the client;
+  `org_memberships/{uid}_{client}` is active, names that person, that client and
+  the caller's home organization, with role `member`; and
+  `partner_links/{home}_{client}` is active for the same pair. Anything missing,
+  inactive or mismatched denies.
+- The switch is a document only the server can write (like `system/uploads`).
+  It does not exist in any environment, so publishing these rules changes
+  nothing for anyone until it is created. It is a second switch next to
+  `PARTNER_WORKSPACES_ENABLED`: the rules cannot read server settings.
+- Stays closed to partner staff, including an assigned partner administrator:
+  the client's organization record (plan, seats, billing), team members and
+  invites, vendor invites, every delete, creating vendors or assessments from
+  the browser, risks, policies, evidence records and all other collections,
+  reviewer notes and triage writes, and the audit journal. `isAdmin()` is only
+  ever combined with membership of the caller's home organization, so no
+  administrator right carries over.
+- Read cost: at most four document reads on top of the calling rule (profile,
+  switch, membership, link). The assessment update, the heaviest rule, passes
+  for partner staff in the emulator. While the switch is off, a request from a
+  non-member costs one extra read.
+- Not opened by this slice: evidence files in Storage (`storage.rules` is
+  unchanged, so partner staff cannot download a client's files), server routes
+  (slice P2b data routes), and any screen (slice P4). Changes partner staff
+  make directly in the browser carry no audit event naming the acting
+  organization, the same as a member's direct edits today.
+- Publishing rules is a separate owner step for staging and for production.
+  Rollback is the previously released ruleset, or removing
+  `system/partner_access`, which closes the access at once.
+- Open before the switch goes on anywhere: the switch is global, so creating
+  `system/partner_access` opens every active membership and link pair in that
+  project at once, leftover test records included; a staff member who leaves the
+  partner and is invited back regains access if the old membership was left
+  active (the server must end memberships when a person leaves); a browser
+  batch across several clients spends three extra reads per client; the
+  1000-expression limit of the assessment update has only been seen to hold in
+  the emulator; direct partner edits carry no audit event naming the acting
+  organization.
+
+## What the first screens do and do not do (P4 part 1, 21 Dec 2026)
+
+- Everything is behind the browser flag `VITE_FEATURE_PARTNER_WORKSPACES` (off). With it off no screen
+  changes, no request is added and no request carries the workspace header.
+- The chosen client workspace is kept per browser tab and per signed-in person. It is only a request:
+  the server and the security rules decide on every read and write. The choices offered come from the
+  server's own list, and a stored choice is dropped when the server answers without it or is switched
+  off, or says the person is not signed in or not allowed. A request that fails otherwise proves
+  nothing, so the last answer is kept; the server still refuses.
+- While a client workspace is open only the vendor list, "add vendor" (also in bulk) and the risk rating
+  are shown; every other page is replaced by a notice. Leaving the workspace from such a page, or the
+  server dropping it there, goes to the person's own vendor list; the hidden page stays unmounted until
+  that move has happened. Switching closes open dialogs and forms. Plan usage, archiving, vendor invites and "advanced frameworks" are not offered there. Links in
+  the client's vendor list that lead elsewhere (impact page, assessments, steps 3 to 6) are still shown
+  and end at the notice.
+- Seen in a real browser on the local emulators with the rules from slice 3 loaded (21 Dec 2026): with
+  `system/partner_access` absent the client's vendor list stays closed; with it present the assigned
+  person sees the client's vendors and adds one, the client sees it, and removing the partner ends the
+  access. Not seen on a hosted environment.
+- Open before any switch-on, in addition to the lists above:
+  - Pages that load a record by its id (for example the vendor impact page) do not compare the record's
+    organization with the organization on screen. Once the rules from slice 3 are published, an assigned
+    person who types such an address at home would see the client's record under their own
+    organization's name, and an upload there would be stored under the home organization. Each such page
+    needs `record.organizationId === organization on screen` on read before the switch goes on.
+  - The partner code is the organization id, and accepting takes one press and shows no company name
+    first; add a confirmation that names the partner.
+  - The workspace list is asked for again on each page change and remembered for up to one minute, so a
+    removed workspace can still be offered for that long (the server refuses it).
+  - Leaving from the risk rating page keeps the client's vendor id in the address; the page then finds
+    no such vendor in the home organization. Sign-out in another tab or an expired session does not
+    clear the stored choice (it stays bound to the person).
+  - The request limit of 30 a minute on `/api/partner` is per process and shared by everyone behind one
+    address.
+  - Keyboard focus is not moved when the bar changes between the chooser and the banner or when "Remove"
+    becomes "Yes, remove / Keep"; the banner may not be announced by screen readers.
+
+## Assessments inside a client workspace (P4 part 2, 21 Dec 2026)
+
+- The assessments page reads the client's assessments and vendors, and the review dialog works as for a
+  member: answers, findings, evidence download and the decision. The decision and the download carry the
+  workspace header, so the server checks the assignment each time and writes the download entry.
+- Not done there, by design for now: the vendor's private link, reminders and other mail, AI review
+  (both kinds; the allowance is counted per calling organization), rebuilding or archiving an empty
+  assessment, and the browser's own audit notes. Their buttons are still shown and answer with a short
+  notice; no request is sent. The client's organization record is not read.
+- Seen in a real browser on the local emulators (21 Dec 2026): an assigned partner person opened a
+  client's answered assessment and recorded "Approve"; the stored decision is on the client's
+  assessment. No AI request was made. Not seen on a hosted environment; evidence download not seen in
+  a browser (uploads are off and the emulator cannot pass file validation).
+- Open before any switch-on, in addition to the lists above: who the client sees as the decider (the
+  stored name comes from the partner person's sign-in name); the review dialog's export (PDF report,
+  decision packet) is available to partner staff and is not recorded for the client.
+
+## The roll-up (P5, 21 Dec 2026)
+
+What it is: a "Your clients" card on the overview page of a person who is assigned to client workspaces. One row per client: vendors, answers waiting for a review, late questionnaires, questionnaires still with the vendor, and an "Open" button that enters that client workspace.
+
+What it does:
+
+- `GET /api/partner/rollup` (`server/lib/partner/partnerRollup.ts`). Answers 404 while `PARTNER_WORKSPACES_ENABLED` is off, before any token or database work, like every other `/api/partner` route.
+- Per person. The server lists the caller's own assignments and puts each one through `resolveWorkspaceAccess` (membership, link, home organization), the same decision the data routes use. A partner admin who is not assigned to a client gets no numbers for it. Removal of the person or of the partner ends the numbers on the next request.
+- Counts only. The answer holds the client's name (already shown in the workspace switcher) and five numbers. No vendor name, answer, file, person or id other than the client organization's.
+- The counting rules are the client's own overview rules (`src/lib/dashboardAttention.ts`): archived vendors left out, a "remediate" row counts as with the vendor, late from the UTC day after the due day.
+- The reads use a field mask (`status` for vendors; `status`, `decisionOutcome`, `dueDate`, `dueAt` for assessments), so no other field of a client record reaches the server process for this route.
+- The browser card (`src/components/ClientRollupCard.tsx`) renders nothing while the browser flag is off, for a person with no client, on a failed load, and while the person is working inside a client workspace.
+
+What it does not do:
+
+- No write and no audit event. It reads what the assigned person can already open one client at a time.
+- No totals across clients and no per-vendor detail. A partner-wide risk view would need its own decision on what a partner may see side by side.
+- No view for a partner admin over clients they are not assigned to.
+
+Limits and open points before any switch-on:
+
+- At most 20 clients per answer and 500 vendor and 500 assessment records per client. A client at the limit is marked and the card shows its numbers with a "+". Worst case is about 20,000 document reads for one request; the route shares the `/api/partner` limiter (30 requests a minute per address, per process). If partners with many large clients appear, replace the scans with stored counters or count queries.
+- The two list queries filter on `organizationId` only, which needs no composite index, but they have not run against a hosted project.
+- The client cannot see that a partner looked at its numbers (the same is true of the partner opening the client's lists; see the audit points above).

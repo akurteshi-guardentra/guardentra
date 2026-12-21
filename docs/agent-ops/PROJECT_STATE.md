@@ -1,5 +1,46 @@
 # GuardEntra Project State
 
+## 2026-12-20 — Release 3 deployed to production (f65d189); Release 2 on 19 Dec (b19dc0e)
+
+**Production (`guardentra-prod`), Verified 20 Dec 2026 about 14:06Z:** guardentra.com
+serves `f65d189e66e772502b9034e48f9b20ce6a1b7dee` (build `build-2026-12-20-001`,
+rollout SUCCEEDED, 100% traffic). At release time `main` = RC = `deploy/staging` =
+the same commit (main fast-forwarded, no force); RC and `deploy/staging` have since
+moved on (#362 onward), which is not in production. Rules from the same commit are live and read back
+as matching: Firestore ruleset `d52701b2-792e-4db9-b9a6-945695b67348`, Storage
+ruleset `dbea0827-c14f-4c23-92ae-70cedc9b5e91`. Read-only production smoke run
+50635280910 pinned to the commit: 12/12 passed (finished 14:10Z). Owner approval: decision card
+13:50Z and typed approval 13:51Z in the project chat. Evidence: #124 comment
+7888187679.
+
+Release 3 contents (21 commits over Release 2): UI slices (#327, #357), pricing page and homepage copy (#339),
+page speed (#330), dependency audit fix (#332), AI evidence review (#338, #343),
+Free plan limit with start `2026-12-23T00:00:00Z` (#337), phone sign-in start-up
+(#340), upload screens with uploads still off (#342), activity history (#344),
+data region card (#346), flaky-test gate (#326), journey test changes, and the
+rules fix #358: an org browser can no longer change a vendor's submitted answers
+or stamp `completedAt` (two same-organization findings from a 20 Dec scan).
+
+Staging got the #358 rules first (ruleset `4216a7e9-3af5-44a5-915e-4222513cf46c`,
+previous `710441e2-84ae-4a6c-9208-a16e30e429af`); QA run 50633687446 and journey
+run 50633697320 passed on them.
+
+Rollback for Release 3 (not used): rules back to Firestore
+`edcbb999-f227-4e7e-9bda-931fbde47adf` and Storage
+`21e5f158-0729-48b5-aecb-6266a8436a80` first, then the kept build
+`build-2026-12-19-002` at `b19dc0e` (keep policy `keep-rollback-b19dc0e`).
+
+**Release 2, Verified 19 Dec 2026 21:54Z:** production served
+`b19dc0e1269f1d6a57d81c1b83ec76dec7f52443` (build `build-2026-12-19-002`) with the
+two rulesets named above as its rules; smoke run 50544625740 12/12. Evidence:
+#124 comment 7875410853. Release 1 (`a6035a9`) launched 19 Dec 16:47Z.
+
+Not changed by these releases: uploads stay off, the scan queue stays paused, the
+audit trail is not switched on in production, no payment provider is configured.
+Limits: hosted journey acceptance is on staging only; production has smoke
+evidence, not a full journey. Remaining owner items: a look at guardentra.com, one
+iPhone Google sign-in on staging for #340, optional `flaky-check` as a required check.
+
 ## 2026-11-28 — #124 refresh allowance source correction
 
 The existing #290 writer separated assessment-view refresh from the unchanged

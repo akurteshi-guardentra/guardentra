@@ -19,6 +19,7 @@ import {
   Download,
 } from 'lucide-react';
 import { getPortalAuth, getPortalAuthHeaders, getPortalDb } from '../lib/vendor/portalAuth';
+import { portalLinkKeyFromLocation } from '../lib/vendor/portalLinkKey';
 import { classifyPortalSessionFailure, type PortalSessionFailure } from '../lib/vendor/portalSessionError';
 import { Button } from '../components/ui/button';
 import { cn } from '../lib/utils';
@@ -56,8 +57,24 @@ import {
   type AnswerProposal,
   type PortalAttestations,
 } from '../lib/vendor/portalProposals';
+import {
+  firstUnansweredRequired,
+  missingRequiredCount,
+  orderPortalQuestions,
+  portalReviewSummary,
+} from '../lib/vendor/portalReview';
 import { createAuditBatcher } from '../lib/auditClient';
 import { startProjectedTrustRefresh } from '../lib/vendor/projectedTrustRefresh';
+import { safeOrgLogoPath } from '../lib/orgLogo';
+import { isFeatureEnabled } from '../lib/featureFlags';
+import {
+  NO_PREVIOUS_ANSWERS,
+  fetchPreviousAnswers,
+  previousAnswersDateLabel,
+  suggestionForQuestion,
+  type PreviousAnswers,
+} from '../lib/vendor/previousAnswers';
+import { PreviousAnswerHint } from '../components/portal/PreviousAnswerHint';
 
 type AnswersMap = Record<string, AnswerValue | string | string[] | undefined>;
 type CommentsMap = Record<string, string>;
@@ -69,14 +86,20 @@ type PortalBranding = {
 };
 
 function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; subtitle?: string }) {
+  // Only a logo served by this site is ever loaded in the vendor's browser (#359).
+  const logoUrl = safeOrgLogoPath(branding.requesterLogoUrl);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [logoUrl]);
   return (
     <div className="flex items-center gap-3">
       <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border border-primary/30 bg-primary/10">
-        {branding.requesterLogoUrl ? (
+        {logoUrl && !failed ? (
           <img
-            src={branding.requesterLogoUrl}
+            src={logoUrl}
             alt=""
+            data-testid="portal-requester-logo"
             className="h-full w-full object-contain"
+            onError={() => setFailed(true)}
           />
         ) : (
           <Shield className="h-5 w-5 text-primary-text" aria-hidden="true" />
@@ -104,6 +127,9 @@ export function VendorPortal() {
   const [portalAccess, setPortalAccess] = useState<PortalSessionFailure | 'ready'>('ready');
   const [activeCategory, setActiveCategory] = useState<string>(QUESTION_CATEGORIES[0]);
   const [questionIndex, setQuestionIndex] = useState(0);
+  // The "Review and submit" step: reachable from every question, and where a
+  // returning vendor lands once every required question has an answer.
+  const [reviewStep, setReviewStep] = useState(false);
   const [answers, setAnswers] = useState<AnswersMap>({});
   const [comments, setComments] = useState<CommentsMap>({});
   const [evidence, setEvidence] = useState<EvidenceMap>({});
@@ -196,6 +222,7 @@ export function VendorPortal() {
     setAttestations({ accuracy: false, authority: false });
     setAttestedByName('');
     setQuestionIndex(0);
+    setReviewStep(false);
     setUploadError('');
     /**
      * Establish a session scoped to THIS assessment before reading anything.
@@ -216,7 +243,7 @@ export function VendorPortal() {
         res = await fetch('/api/portal/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ assessmentId }),
+          body: JSON.stringify({ assessmentId, key: portalLinkKeyFromLocation(window.location) }),
         });
       } catch (err) {
         console.error('Portal session request did not reach the server', err);
@@ -309,10 +336,15 @@ export function VendorPortal() {
         if (data.answerProposals && typeof data.answerProposals === 'object') {
           setProposals(data.answerProposals as Record<string, AnswerProposal>);
         }
+        // Sent back to the vendor after a submit (correction or remediation): the
+        // earlier attestation covered the earlier answers, so it must be given again.
+        const reopened = Boolean(
+          data.correctionReopenedAt || data.completedAt || data.decisionOutcome === 'remediate',
+        );
         if (data.attestations && typeof data.attestations === 'object') {
           setAttestations({
-            accuracy: Boolean(data.attestations.accuracy),
-            authority: Boolean(data.attestations.authority),
+            accuracy: !reopened && Boolean(data.attestations.accuracy),
+            authority: !reopened && Boolean(data.attestations.authority),
             attestedAt: data.attestations.attestedAt,
             attestedByName: data.attestations.attestedByName,
           });
@@ -324,6 +356,23 @@ export function VendorPortal() {
           setStarted(true);
         }
         if (qs.length) setActiveCategory(qs[0].category);
+        // A returning vendor continues where work is left: the first required
+        // question without an answer, or the review step when none is left.
+        if (qs.length && !isReceiptMode(data) && (data.progressPct > 0 || data.progress > 0)) {
+          const effective = effectiveAnswersForProgress(
+            (data.answers || {}) as Parameters<typeof effectiveAnswersForProgress>[0],
+            (data.answerProposals || {}) as Record<string, AnswerProposal>,
+          );
+          const open = firstUnansweredRequired(orderPortalQuestions(qs), effective);
+          if (open) {
+            setActiveCategory(open.category);
+            setQuestionIndex(Math.max(0, qs.filter((q) => q.category === open.category).findIndex((q) => q.id === open.id)));
+          } else if (!reopened) {
+            setReviewStep(true);
+          }
+          // Reopened with every answer in place: start at question 1 so the vendor
+          // looks at the answers again instead of landing on Submit.
+        }
       } catch (err) {
         console.error('Failed to load assessment', err);
       } finally {
@@ -375,6 +424,23 @@ export function VendorPortal() {
     );
     return unsubscribe;
   }, [assessmentId, assessmentLoaded, awaitingScan, portalAccess, assessmentReadMode, isSuccess]);
+
+  // Answer reuse: the vendor's own earlier answers to this same customer, offered
+  // per question. One request per visit, and none at all while the feature is off.
+  const [previousAnswers, setPreviousAnswers] = useState<PreviousAnswers>(NO_PREVIOUS_ANSWERS);
+  useEffect(() => {
+    if (!isFeatureEnabled('vendorAnswerReuse')) return;
+    // A different questionnaire never keeps the last one's suggestions.
+    setPreviousAnswers(NO_PREVIOUS_ANSWERS);
+    if (!assessmentId || !assessmentLoaded || portalAccess !== 'ready' || isSuccess) return;
+    let disposed = false;
+    void fetchPreviousAnswers(assessmentId, getPortalAuthHeaders).then((result) => {
+      if (!disposed) setPreviousAnswers(result);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [assessmentId, assessmentLoaded, portalAccess, isSuccess]);
 
   const categoryQs = useMemo(
     () => questions.filter((q) => q.category === activeCategory),
@@ -475,6 +541,15 @@ export function VendorPortal() {
     commentsRef.current = next;
     setComments(next);
     scheduleSave(answersRef.current, next, evidenceRef.current);
+  };
+
+  // The vendor chose to reuse an earlier answer. The earlier note comes along only
+  // when the note box is still empty, so nothing typed today is replaced.
+  const applyPreviousAnswer = (questionId: string, suggestion: { answer: string | string[]; comment?: string }) => {
+    setAnswer(questionId, suggestion.answer);
+    if (suggestion.comment && !(commentsRef.current[questionId] || '').trim()) {
+      setComment(questionId, suggestion.comment);
+    }
   };
 
   // Several files (picked or dropped) go up one after another. The question is
@@ -812,11 +887,12 @@ export function VendorPortal() {
                     Close window
                   </Button>
                 </div>
+                {/* A vendor has no account, so this goes to the public homepage, not the app. */}
                 <a
-                  href="/assessments"
+                  href="/"
                   className="mt-4 inline-block text-sm text-primary-text underline-offset-4 hover:underline"
                 >
-                  Return to Guardentra
+                  About Guardentra
                 </a>
                 <p className="mt-4 text-xs text-slate-400">
                   If review needs more detail, {branding.requesterOrgName} will email you a new
@@ -974,9 +1050,28 @@ export function VendorPortal() {
   // are already built in this order, but ones created before that fix have the
   // rich-answer-type questions grouped at the end, which made this counter jump
   // (…14, then 49). Ordering here keeps those existing assessments correct too.
-  const orderedQuestions = QUESTION_CATEGORIES.flatMap((cat) =>
-    questions.filter((q) => q.category === cat)
-  ).concat(questions.filter((q) => !QUESTION_CATEGORIES.includes(q.category as any)));
+  const orderedQuestions = orderPortalQuestions(questions);
+  const reviewSummary = portalReviewSummary(orderedQuestions, progressAnswers);
+  const reviewMissing = missingRequiredCount(reviewSummary);
+  // The control that was pressed leaves the page with its view, so focus moves to
+  // the new view's heading for keyboard and screen-reader users.
+  const focusAfterRender = (id: string) => {
+    window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+  };
+  const goToQuestion = (q: PortalQuestion) => {
+    setActiveCategory(q.category);
+    setQuestionIndex(Math.max(0, questions.filter((x) => x.category === q.category).findIndex((x) => x.id === q.id)));
+    setReviewStep(false);
+    setUploadError('');
+    focusAfterRender('portal-question');
+  };
+  const openReviewStep = () => {
+    setReviewStep(true);
+    setUploadError('');
+    // No save here: answers are saved as they change, and a waiting save still goes out.
+    focusAfterRender('portal-review-heading');
+  };
+  const attestationReady = attestationsComplete(attestations) && Boolean(attestedByName.trim());
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
 
   return (
@@ -986,7 +1081,11 @@ export function VendorPortal() {
           <div className="min-w-0">
             <PortalBrandMark
               branding={branding}
-              subtitle={`${assessment.vendorName || 'Vendor'} · Q${Math.max(1, globalIndex + 1)} of ${questions.length}`}
+              subtitle={
+                reviewStep
+                  ? `${assessment.vendorName || 'Vendor'} · Review and submit`
+                  : `${assessment.vendorName || 'Vendor'} · Q${Math.max(1, globalIndex + 1)} of ${questions.length}`
+              }
             />
           </div>
           <div className="flex items-center gap-4">
@@ -1045,11 +1144,12 @@ export function VendorPortal() {
                 onClick={() => {
                   setActiveCategory(cat);
                   setQuestionIndex(0);
+                  setReviewStep(false);
                 }}
-                aria-current={activeCategory === cat ? 'true' : undefined}
+                aria-current={!reviewStep && activeCategory === cat ? 'true' : undefined}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap',
-                  activeCategory === cat
+                  !reviewStep && activeCategory === cat
                     ? 'border border-primary/30 bg-primary/15 text-white'
                     : 'text-slate-300 hover:bg-white/5'
                 )}
@@ -1059,24 +1159,160 @@ export function VendorPortal() {
                 ) : inProgress ? (
                   <Clock className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
                 ) : (
-                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
                 )}
-                <span className="min-w-0 flex-1 truncate max-lg:flex-none">{cat}</span>
-                <span
-                  className={cn(
-                    'shrink-0 text-xs font-medium max-lg:sr-only',
-                    done ? 'text-emerald-300' : inProgress ? 'text-sky-300' : 'text-slate-400'
-                  )}
-                >
-                  {done ? 'Complete' : inProgress ? 'In progress' : 'Not started'}
+                <span className="min-w-0 flex-1 leading-snug max-lg:flex-none">
+                  {cat}
+                  <span
+                    className={cn(
+                      'block text-xs font-medium max-lg:sr-only',
+                      done ? 'text-emerald-300' : inProgress ? 'text-sky-300' : 'text-slate-400'
+                    )}
+                  >
+                    {done ? 'Complete' : inProgress ? 'In progress' : 'Not started'}
+                    <span className="tabular-nums"> · {stats.answered} of {stats.total}</span>
+                  </span>
                 </span>
               </button>
             );
           })}
+          {questions.length > 0 && (
+          <button
+            type="button"
+            data-testid="portal-review-step-link"
+            onClick={openReviewStep}
+            aria-current={reviewStep ? 'true' : undefined}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap lg:mt-2 lg:border-t lg:border-white/5 lg:pt-3',
+              reviewStep ? 'border border-primary/30 bg-primary/15 text-white' : 'text-slate-200 hover:bg-white/5'
+            )}
+          >
+            <Send className="h-3.5 w-3.5 shrink-0 text-primary-text" aria-hidden="true" />
+            Review and submit
+          </button>
+          )}
         </aside>
 
         <main className="space-y-4">
-          {currentQuestion && (
+          {reviewStep && (
+            <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6" data-testid="portal-review-step">
+              <h2 id="portal-review-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none">
+                Review and submit
+              </h2>
+              <p className="mt-1 text-sm text-slate-300" data-testid="portal-review-status">
+                {reviewMissing === 0
+                  ? 'Every required question has an answer. Confirm the two statements below and submit.'
+                  : `${reviewMissing} required ${reviewMissing === 1 ? 'question still needs' : 'questions still need'} an answer before you can submit.`}
+              </p>
+              <ul className="mt-4 divide-y divide-white/5 rounded-lg border border-white/5">
+                {reviewSummary.map((row) => (
+                  <li key={row.category} className="p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-sm font-medium text-white">
+                        {row.missing.length === 0 ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                        ) : (
+                          <Circle className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                        )}
+                        {row.category}
+                      </span>
+                      <span className="text-xs tabular-nums text-slate-300">
+                        {row.answered} of {row.total} answered
+                      </span>
+                    </div>
+                    {row.missing.length > 0 && (
+                      <ul className="mt-2 space-y-1 pl-6">
+                        {row.missing.map((q) => (
+                          <li key={q.id}>
+                            <button
+                              type="button"
+                              className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                              onClick={() => goToQuestion(q as PortalQuestion)}
+                            >
+                              <span className="sr-only">Answer: </span>
+                              {q.question}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-6 space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+                <p className="text-sm font-medium text-amber-100">Attestations required to submit</p>
+                <label className="flex items-start gap-2 text-sm text-slate-300">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
+                    checked={attestations.accuracy}
+                    onChange={(e) => setAttestations((a) => ({ ...a, accuracy: e.target.checked }))}
+                  />
+                  I attest that the answers and evidence provided are accurate to the best of my knowledge.
+                </label>
+                <label className="flex items-start gap-2 text-sm text-slate-300">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
+                    checked={attestations.authority}
+                    onChange={(e) => setAttestations((a) => ({ ...a, authority: e.target.checked }))}
+                  />
+                  I attest that I am authorized to respond on behalf of this vendor.
+                </label>
+                <label className="block text-sm text-slate-300">
+                  Full name
+                  <input
+                    value={attestedByName}
+                    onChange={(e) => setAttestedByName(e.target.value)}
+                    autoComplete="name"
+                    className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
+                    placeholder="Your name"
+                  />
+                </label>
+              </div>
+
+              {uploadError && (
+                <p className="mt-6 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100" role="alert">
+                  {uploadError}
+                </p>
+              )}
+              {(!attestationReady || reviewMissing > 0) && (
+                <p className="mt-4 text-xs text-slate-400" id="portal-submit-hint">
+                  {reviewMissing > 0
+                    ? 'To submit, answer the open questions listed above, tick both attestations and enter your full name.'
+                    : 'To submit, tick both attestations and enter your full name.'}
+                </p>
+              )}
+              <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
+                <Button
+                  variant="outline"
+                  className="border-white/10 text-slate-300"
+                  onClick={() => {
+                    const open = firstUnansweredRequired(orderedQuestions, progressAnswers);
+                    const target = open || orderedQuestions[orderedQuestions.length - 1];
+                    if (target) goToQuestion(target);
+                  }}
+                >
+                  Back to questions
+                </Button>
+                <Button
+                  className="bg-emerald-600 text-white hover:bg-emerald-500"
+                  aria-describedby={!attestationReady || reviewMissing > 0 ? 'portal-submit-hint' : undefined}
+                  disabled={isSubmitting || !attestationReady || reviewMissing > 0 || questions.length === 0}
+                  onClick={() => void handleSubmit()}
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="mr-2 h-4 w-4" />
+                  )}
+                  Submit
+                </Button>
+              </div>
+            </div>
+          )}
+          {!reviewStep && currentQuestion && (
             <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
@@ -1086,7 +1322,7 @@ export function VendorPortal() {
                   Question {Math.max(1, globalIndex + 1)} of {questions.length}
                 </p>
               </div>
-              <h2 id="portal-question" className="text-lg font-semibold leading-snug text-white sm:text-xl">{currentQuestion.question}</h2>
+              <h2 id="portal-question" tabIndex={-1} className="outline-none text-lg font-semibold leading-snug text-white sm:text-xl">{currentQuestion.question}</h2>
 
               <div className="mt-6 grid gap-2 sm:grid-cols-2" role="group" aria-labelledby="portal-question">
                 {currentQuestion.options.map((option) => {
@@ -1127,13 +1363,26 @@ export function VendorPortal() {
                 })}
               </div>
 
+              {(() => {
+                const suggestion = suggestionForQuestion(currentQuestion, answers[currentQuestion.id], previousAnswers);
+                if (!suggestion) return null;
+                return (
+                  <PreviousAnswerHint
+                    suggestion={suggestion}
+                    dateLabel={previousAnswersDateLabel(previousAnswers.sourceSubmittedAt)}
+                    requesterName={branding.requesterOrgName === 'Requesting organization' ? undefined : branding.requesterOrgName}
+                    onUse={() => applyPreviousAnswer(currentQuestion.id, suggestion)}
+                  />
+                );
+              })()}
+
               <div className="mt-6">
                 <label htmlFor="portal-comment" className="text-sm font-medium text-slate-300">
                   Add context for your response (optional)
                 </label>
                 <textarea
                   id="portal-comment"
-                  className="mt-1 w-full rounded-xl border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+                  className="mt-1 w-full rounded-xl border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
                   rows={3}
                   value={comments[currentQuestion.id] || ''}
                   onChange={(e) => setComment(currentQuestion.id, e.target.value)}
@@ -1264,55 +1513,11 @@ export function VendorPortal() {
                 )}
               </div>
 
-              {globalIndex >= questions.length - 1 && (
-                <div className="mt-6 space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
-                  <p className="text-sm font-medium text-amber-100">Attestations required to submit</p>
-                  <label className="flex items-start gap-2 text-sm text-slate-300">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
-                      checked={attestations.accuracy}
-                      onChange={(e) =>
-                        setAttestations((a) => ({ ...a, accuracy: e.target.checked }))
-                      }
-                    />
-                    I attest that the answers and evidence provided are accurate to the best of my knowledge.
-                  </label>
-                  <label className="flex items-start gap-2 text-sm text-slate-300">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
-                      checked={attestations.authority}
-                      onChange={(e) =>
-                        setAttestations((a) => ({ ...a, authority: e.target.checked }))
-                      }
-                    />
-                    I attest that I am authorized to respond on behalf of this vendor.
-                  </label>
-                  <label className="block text-sm text-slate-300">
-                    Full name
-                    <input
-                      value={attestedByName}
-                      onChange={(e) => setAttestedByName(e.target.value)}
-                      autoComplete="name"
-                      className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
-                      placeholder="Your name"
-                    />
-                  </label>
-                </div>
-              )}
-
               {uploadError && (
                 <p className="mt-6 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100" role="alert">
                   {uploadError}
                 </p>
               )}
-              {globalIndex >= questions.length - 1 &&
-                (!attestationsComplete(attestations) || !attestedByName.trim()) && (
-                  <p className="mt-4 text-xs text-slate-400" id="portal-submit-hint">
-                    To submit, tick both attestations and enter your full name.
-                  </p>
-                )}
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
                 <Button
                   variant="outline"
@@ -1344,26 +1549,8 @@ export function VendorPortal() {
                     Save Draft
                   </Button>
                   {globalIndex >= questions.length - 1 ? (
-                    <Button
-                      className="bg-emerald-600 text-white hover:bg-emerald-500"
-                      aria-describedby={
-                        !attestationsComplete(attestations) || !attestedByName.trim()
-                          ? 'portal-submit-hint'
-                          : undefined
-                      }
-                      disabled={
-                        isSubmitting ||
-                        !attestationsComplete(attestations) ||
-                        !attestedByName.trim()
-                      }
-                      onClick={() => void handleSubmit()}
-                    >
-                      {isSubmitting ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="mr-2 h-4 w-4" />
-                      )}
-                      Submit
+                    <Button className="bg-primary text-white hover:bg-primary/90" onClick={openReviewStep}>
+                      Review and submit
                     </Button>
                   ) : (
                     <Button
@@ -1389,7 +1576,8 @@ export function VendorPortal() {
             </div>
           )}
           <p className="text-center text-xs text-slate-400">
-            Progress saves automatically · Unconfirmed AI suggestions do not count as complete
+            Progress saves automatically
+            {Object.keys(proposals).length > 0 && ' · Unconfirmed AI suggestions do not count as complete'}
           </p>
         </main>
       </div>

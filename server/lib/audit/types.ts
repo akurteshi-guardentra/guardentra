@@ -9,6 +9,9 @@ export type AuditEventType =
   | 'triage.completed'
   | 'assessment.created'
   | 'assessment.sent'
+  | 'assessment.link_recipient_changed'
+  | 'member.role_changed'
+  | 'member.removed'
   | 'answer.saved'
   | 'evidence.uploaded'
   | 'answer.proposed'
@@ -19,6 +22,11 @@ export type AuditEventType =
   | 'ai_review.generated'
   | 'ai_review.finding_decided'
   | 'report.exported'
+  | 'partner.accepted'
+  | 'partner.removed'
+  | 'partner.staff_assigned'
+  | 'partner.staff_removed'
+  | 'evidence.partner_download'
   | 'audit.chain_verified'
   | 'audit.chain_verification_failed';
 

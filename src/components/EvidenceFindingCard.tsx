@@ -65,7 +65,7 @@ export function EvidenceFindingCard({
         </div>
 
         {findings.length === 0 ? (
-          <div className="py-8 text-center text-slate-500 text-xs border border-dashed border-white/5 rounded-xl">
+          <div className="py-8 text-center text-slate-400 text-xs border border-dashed border-white/5 rounded-xl">
             No compliance exceptions or anomalies identified.
           </div>
         ) : (
@@ -127,7 +127,7 @@ export function EvidenceFindingCard({
         </div>
 
         {detectedRisks.length === 0 ? (
-          <div className="py-8 text-center text-slate-500 text-xs border border-dashed border-white/5 rounded-xl">
+          <div className="py-8 text-center text-slate-400 text-xs border border-dashed border-white/5 rounded-xl">
             Sovereign risk indexes are clear.
           </div>
         ) : (
@@ -140,18 +140,18 @@ export function EvidenceFindingCard({
                 <div className="flex justify-between items-center gap-4">
                   <div>
                     <h5 className="text-xs font-bold text-white leading-normal">{item.risk}</h5>
-                    <span className="text-[9px] text-slate-500 uppercase tracking-widest font-mono font-bold block mt-1">
+                    <span className="text-[9px] text-slate-400 uppercase tracking-widest font-mono font-bold block mt-1">
                       MAPPED SECTION: {item.coverage}
                     </span>
                   </div>
                   <div className="text-right font-mono shrink-0">
-                    <span className="text-xs text-slate-500 font-bold">POSTURE DEV:</span>
+                    <span className="text-xs text-slate-400 font-bold">POSTURE DEV:</span>
                     <div className="text-sm font-extrabold text-white">{item.impactScore}%</div>
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex justify-between text-[8px] font-mono text-slate-500">
+                  <div className="flex justify-between text-[8px] font-mono text-slate-400">
                     <span>SECTOR STRESS RANGE</span>
                     <span>{item.impactScore >= 70 ? 'CRITICAL EXPOSURE' : item.impactScore >= 40 ? 'EVALUATION REQ.' : 'ACCEPTABLE RANGE'}</span>
                   </div>

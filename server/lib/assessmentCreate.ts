@@ -17,12 +17,27 @@ import {
   resolvePackIdsForFrameworks,
 } from '../../src/lib/vendor/frameworkPacks.ts';
 import { FRAMEWORK_CATALOG } from '../../src/lib/vendor/constants.ts';
+import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
+import { vendorAnswerReuseEnabled } from './portalPreviousAnswers.ts';
 import type { FrameworkId } from '../../src/lib/vendor/types.ts';
+import { PORTAL_LINK_COLLECTION, buildPortalLinkRecord, newPortalLinkKey } from './portalLink.ts';
+import {
+  actingAuditFields,
+  assertWorkspaceStillAllowed,
+  firestoreWorkspaceLoaders,
+  requestedWorkspaceId,
+  resolveCallerWorkspace,
+  WorkspaceRefusedError,
+} from './partner/callerWorkspace.ts';
 
 export type AssessmentCreateDeps = {
   db?: Firestore;
   verifyIdToken?: (token: string) => Promise<DecodedIdToken>;
   now?: () => Date;
+  /** Server switch for vendor answer reuse; defaults to VENDOR_ANSWER_REUSE_ENABLED. */
+  answerReuseEnabled?: () => boolean;
+  /** Server switch for partner workspaces; defaults to PARTNER_WORKSPACES_ENABLED. */
+  partnerWorkspacesEnabled?: () => boolean;
 };
 
 class AssessmentCreateError extends Error {
@@ -70,6 +85,10 @@ function requestAssessmentId(
 function sendError(res: Response, err: unknown): void {
   if (err instanceof AssessmentCreateError) {
     res.status(err.status).json({ error: err.message });
+    return;
+  }
+  if (err instanceof WorkspaceRefusedError) {
+    res.status(err.status).json({ error: err.message, code: err.code });
     return;
   }
   console.error('[assessment-create] failed', err);
@@ -144,6 +163,7 @@ export async function handleAssessmentCreate(
       return getAdminDb();
     })();
     const now = deps.now || (() => new Date());
+    const answerReuseEnabled = deps.answerReuseEnabled || (() => vendorAnswerReuseEnabled());
 
     const userRef = db.collection('users').doc(decoded.uid);
     const userSnap = await userRef.get();
@@ -151,9 +171,25 @@ export async function handleAssessmentCreate(
       throw new AssessmentCreateError(403, 'Organization membership required.');
     }
     const userData = userSnap.data() || {};
-    const organizationId = String(userData.organizationId || '').trim();
-    const role = String(userData.role || 'member');
-    if (!organizationId || !['admin', 'owner', 'member'].includes(role)) {
+    const homeOrganizationId = String(userData.organizationId || '').trim();
+    if (!homeOrganizationId) {
+      throw new AssessmentCreateError(403, 'Organization membership required.');
+    }
+    // The request may name a client workspace (partner staff). With no name it
+    // is the caller's own organization and nothing else is read.
+    const partnerEnabled = deps.partnerWorkspacesEnabled
+      ? deps.partnerWorkspacesEnabled()
+      : undefined;
+    const workspace = await resolveCallerWorkspace({
+      uid: decoded.uid,
+      user: userData,
+      requestedOrganizationId: requestedWorkspaceId(req),
+      enabled: partnerEnabled,
+      ...firestoreWorkspaceLoaders(db),
+    });
+    const organizationId = workspace.organizationId;
+    const role = workspace.role;
+    if (!['admin', 'owner', 'member'].includes(role)) {
       throw new AssessmentCreateError(403, 'Organization membership required.');
     }
     if (inviteSeatUnclaimed(userData)) {
@@ -177,13 +213,15 @@ export async function handleAssessmentCreate(
       const currentUser = currentUserSnap.data();
       if (
         !currentUserSnap.exists ||
-        String(currentUser?.organizationId || '') !== organizationId
+        String(currentUser?.organizationId || '') !== homeOrganizationId
       ) {
         throw new AssessmentCreateError(403, 'Organization membership changed; retry.');
       }
       if (inviteSeatUnclaimed(currentUser)) {
         throw new AssessmentCreateError(403, INVITE_SEAT_UNCLAIMED_MESSAGE);
       }
+      // Partner staff: access taken away since the first check stops the write.
+      await assertWorkspaceStillAllowed(tx, db, decoded.uid, workspace, partnerEnabled);
 
       if (assessmentSnap.exists) {
         const existing = assessmentSnap.data() || {};
@@ -253,9 +291,13 @@ export async function handleAssessmentCreate(
         reviewCadence: optionalString(req.body?.reviewCadence) || null,
         reminderScheduleId: optionalString(req.body?.reminderScheduleId) || null,
         reminderSchedule: reminderSchedule || null,
+        // The sender's own choice for this one assessment; only exactly true counts,
+        // and only while the server switch is on, so nothing is marked ahead of time.
+        allowAnswerReuse: req.body?.allowAnswerReuse === true && answerReuseEnabled(),
         inviteEmail: optionalString(vendor.primaryContactEmail) || null,
         requesterOrgName: optionalString(org.name) || null,
-        requesterLogoUrl: optionalString(org.logoUrl) || null,
+        // Only a logo this server stored for this company; never an outside link (#359).
+        requesterLogoUrl: safeOrgLogoPath(org.logoUrl, organizationId),
       });
 
       const eventId = materialAuditEventId([
@@ -276,11 +318,31 @@ export async function handleAssessmentCreate(
           frameworks,
           triageTier: fields.triageTier || null,
           questionCount: fields.questionCount,
+          // Recorded only when the sender allowed answer reuse for this assessment.
+          ...(fields.allowAnswerReuse === true ? { allowAnswerReuse: true } : {}),
+          ...actingAuditFields(workspace),
         },
         createdAt: at,
       });
 
-      tx.create(assessmentRef, fields);
+      // The vendor's link needs this private key from the first moment the
+      // assessment exists. It is created in the same transaction, so there is
+      // never an assessment whose id alone opens the portal.
+      tx.create(assessmentRef, { ...fields, portalLinkProtected: true });
+      // `set`, not `create`: the id is derived from the request, so a record
+      // left behind by a deleted assessment is replaced with a fresh key
+      // instead of failing the retry. The assessment itself was just proven
+      // not to exist in this transaction.
+      tx.set(
+        db.collection(PORTAL_LINK_COLLECTION).doc(assessmentId),
+        buildPortalLinkRecord({
+          organizationId,
+          key: newPortalLinkKey(),
+          createdAt: at,
+          createdBy: decoded.uid,
+          recipientEmail: vendor.primaryContactEmail,
+        }),
+      );
       tx.update(vendorRef, {
         assessmentStatus: 'Not Started',
         lastAssessmentAt: at,

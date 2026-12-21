@@ -1,6 +1,6 @@
 import { cn } from '../lib/utils';
-import { SELECT_CLASS } from './ui/select';
-import React, { useEffect, useState } from 'react';
+import { SelectMenu } from './ui/SelectMenu';
+import React, { useEffect, useRef, useState } from 'react';
 import { Building2, Loader2 } from 'lucide-react';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
@@ -8,6 +8,13 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { useAuth } from '../lib/AuthContext';
 import { db } from '../firebase';
+import { safeOrgLogoPath } from '../lib/orgLogo';
+import {
+  announceOrgName,
+  orgLogoFileProblem,
+  removeOrgLogo,
+  uploadOrgLogo,
+} from '../lib/orgLogoClient';
 
 const INDUSTRY_OPTIONS = [
   ['FinTech', 'Financial services / FinTech'],
@@ -34,6 +41,9 @@ export function OrgBrandingCard() {
   const [logoUrl, setLogoUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoMessage, setLogoMessage] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
   const [loadError, setLoadError] = useState('');
   const [retryToken, setRetryToken] = useState(0);
@@ -58,7 +68,8 @@ export function OrgBrandingCard() {
         const data = snap.data() || {};
         setName(typeof data.name === 'string' ? data.name : '');
         setIndustry(typeof data.industry === 'string' ? data.industry : '');
-        setLogoUrl(typeof data.logoUrl === 'string' ? data.logoUrl : '');
+        // Only a logo uploaded here is shown; an older pasted link is ignored (#359).
+        setLogoUrl(safeOrgLogoPath(data.logoUrl, orgId) || '');
         setLoadError('');
         setLoading(false);
       })
@@ -86,20 +97,15 @@ export function OrgBrandingCard() {
       setMessage('Select an industry.');
       return;
     }
-    const trimmedLogo = logoUrl.trim();
-    if (trimmedLogo && !/^https:\/\//i.test(trimmedLogo)) {
-      setMessage('Logo URL must start with https://');
-      return;
-    }
     setSaving(true);
     setMessage('');
     try {
       await updateDoc(doc(db, 'organizations', orgId), {
         name: trimmedName,
         industry,
-        logoUrl: trimmedLogo || null,
         autoCreated: false,
       });
+      announceOrgName(trimmedName);
       setMessage('Organization profile saved.');
     } catch (err: any) {
       console.error('Save organization profile failed:', err);
@@ -113,6 +119,43 @@ export function OrgBrandingCard() {
     }
   };
 
+  const onLogoChosen = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    // Reset so choosing the same file again still fires a change.
+    event.target.value = '';
+    if (!file || !isAdmin || logoBusy) return;
+    const problem = orgLogoFileProblem(file);
+    if (problem) {
+      setLogoMessage(problem);
+      return;
+    }
+    setLogoBusy(true);
+    setLogoMessage('');
+    try {
+      setLogoUrl(await uploadOrgLogo(file));
+      setLogoMessage('Logo saved.');
+    } catch (err: any) {
+      setLogoMessage(err?.message || 'Could not save the logo. Please try again.');
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
+  const onLogoRemove = async () => {
+    if (!isAdmin || logoBusy) return;
+    setLogoBusy(true);
+    setLogoMessage('');
+    try {
+      await removeOrgLogo();
+      setLogoUrl('');
+      setLogoMessage('Logo removed. Questionnaires already sent keep the logo they were sent with.');
+    } catch (err: any) {
+      setLogoMessage(err?.message || 'Could not remove the logo. Please try again.');
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
   return (
     <Card className="border-white/10 bg-slate-900/50 backdrop-blur-xl">
       <CardHeader className="border-b border-white/5">
@@ -121,13 +164,13 @@ export function OrgBrandingCard() {
           Organization profile
         </CardTitle>
         <CardDescription>
-          Complete this progressively. Your company name and logo appear on vendor questionnaires;
-          industry keeps workspace defaults relevant.
+          Complete this progressively. Your company name and logo appear in the app, on vendor
+          questionnaires and on PDF reports; industry keeps workspace defaults relevant.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 p-6">
         {loading ? (
-          <p className="text-sm text-slate-500">Loading…</p>
+          <p className="text-sm text-slate-400">Loading…</p>
         ) : loadError ? (
           <div role="alert" data-testid="org-profile-load-error" className="space-y-3">
             <p className="text-sm text-rose-200">{loadError}</p>
@@ -144,10 +187,48 @@ export function OrgBrandingCard() {
                 {logoUrl ? (
                   <img src={logoUrl} alt="" className="h-full w-full object-contain" />
                 ) : (
-                  <Building2 className="h-6 w-6 text-slate-500" />
+                  <Building2 className="h-6 w-6 text-slate-400" />
                 )}
               </div>
-              <p className="text-xs text-slate-500">Vendor-portal preview</p>
+              <div className="space-y-2">
+                <p className="text-sm text-slate-400">Company logo</p>
+                {isAdmin ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      className="sr-only"
+                      aria-label="Logo file"
+                      data-testid="org-logo-file"
+                      onChange={(e) => void onLogoChosen(e)}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={logoBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {logoBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                      {logoUrl ? 'Replace logo' : 'Upload logo'}
+                    </Button>
+                    {logoUrl ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={logoBusy}
+                        onClick={() => void onLogoRemove()}
+                      >
+                        Remove logo
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+                <p className="text-xs text-slate-400">PNG or JPG, up to 5 MB.</p>
+                {logoMessage ? (
+                  <p role="status" className="text-xs text-slate-400">{logoMessage}</p>
+                ) : null}
+              </div>
             </div>
             <label className="block text-sm text-slate-400">
               Company name
@@ -159,35 +240,25 @@ export function OrgBrandingCard() {
                 placeholder="Acme Corp"
               />
             </label>
-            <label className="block text-sm text-slate-400">
-              Industry
-              <select
+            <div className="block text-sm text-slate-400">
+              <span id="org-industry-label">Industry</span>
+              <SelectMenu
+                aria-labelledby="org-industry-label"
+                className="mt-2 block w-full"
                 value={industry}
                 disabled={!isAdmin}
-                onChange={(e) => setIndustry(e.target.value)}
-                className={cn(SELECT_CLASS, 'mt-2 w-full')}
-              >
-                <option value="">Select industry…</option>
-                {INDUSTRY_OPTIONS.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm text-slate-400">
-              Logo URL (https)
-              <Input
-                value={logoUrl}
-                disabled={!isAdmin}
-                onChange={(e) => setLogoUrl(e.target.value)}
-                className="mt-2 border-white/10 bg-black/20 text-white"
-                placeholder="https://cdn.example.com/logo.png"
+                onChange={setIndustry}
+                options={[
+                  { value: '', label: 'Select industry…' },
+                  ...INDUSTRY_OPTIONS.map(([value, label]) => ({ value, label })),
+                ]}
               />
-            </label>
+            </div>
             <Button type="button" disabled={!isAdmin || saving} onClick={() => void save()}>
               {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Save organization profile
             </Button>
-            {!isAdmin ? <p className="text-xs text-slate-500">Only organization admins can change these shared settings.</p> : null}
+            {!isAdmin ? <p className="text-xs text-slate-400">Only organization admins can change these shared settings.</p> : null}
             {message ? <p className="text-xs text-slate-400">{message}</p> : null}
           </>
         )}

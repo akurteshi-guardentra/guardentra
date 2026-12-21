@@ -48,6 +48,16 @@ test('A1 public pages have no serious accessibility violations', async ({ page }
   await expect(page.getByText('$149')).toBeVisible();
   await expectAccessible(page, 'public pricing');
 
+  // An address with no page says so, instead of showing a sign-in form for it.
+  await page.goto('/security');
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  await expect(page).toHaveTitle('Page not found | Guardentra');
+  await expect(page).toHaveURL(/\/security$/);
+  await expectAccessible(page, 'public page not found');
+  // A real page still leads a signed-out visitor to sign in.
+  await page.goto('/vendors');
+  await expect(page).toHaveURL(/\/login$/);
+
   await page.goto('/login');
   await expect(page).toHaveTitle('Sign in | Guardentra');
   await expectAccessible(page, 'login');
@@ -61,6 +71,7 @@ test('A2 signed-in pages have no serious accessibility violations and distinct t
   await page.goto('/login');
   await page.getByRole('button', { name: 'Create one' }).click();
   await page.getByPlaceholder('Full Name').fill('Synthetic Accessibility');
+  await page.getByLabel('Company name').fill('Synthetic Company');
   await page.getByPlaceholder('Email Address').fill(email);
   await page.getByPlaceholder('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create Account' }).click();
@@ -176,4 +187,85 @@ test('A4 phone Assessments shows cards and does not scroll sideways', async ({ b
   await expect(page.locator('table')).toHaveCount(0);
   await expectAccessible(page, 'phone assessments');
   await context.close();
+});
+
+test('A5 the first-visit guide waits while another dialog is open', async ({ browser }) => {
+  // No guardentra_guide_seen flag: this is a first visit.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  // Stand-in for a form the person opened straight away (Add vendor, Invite, ...).
+  await page.evaluate(() => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Stand-in dialog');
+    el.id = 'stand-in-dialog';
+    document.body.appendChild(el);
+  });
+  const guide = page.getByRole('dialog', { name: 'Quick guide' });
+  await page.waitForTimeout(4_000);
+  await expect(guide).toHaveCount(0);
+
+  // Once that dialog closes, the guide opens, and only once.
+  await page.evaluate(() => document.getElementById('stand-in-dialog')?.remove());
+  await expect(guide).toBeVisible({ timeout: 5_000 });
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+  await page.waitForTimeout(2_500);
+  await expect(guide).toHaveCount(0);
+  await context.close();
+});
+
+test('A6 the vendor list sorts by column and keeps the view in the address', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  await page.goto('/vendors?sort=risk&dir=desc');
+  const riskHeader = page.getByRole('columnheader', { name: 'Risk' });
+  await expect(riskHeader).toHaveAttribute('aria-sort', 'descending');
+
+  // First press on another column sorts it ascending and the address follows.
+  await page.getByRole('button', { name: 'Vendor', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Vendor', exact: true })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(page).toHaveURL(/\/vendors\?sort=name$/);
+  await expect(riskHeader).not.toHaveAttribute('aria-sort', /.+/);
+
+  // The view survives a reload.
+  await page.reload();
+  await expect(page.getByRole('columnheader', { name: 'Vendor', exact: true })).toHaveAttribute('aria-sort', 'ascending');
+  await expectAccessible(page, 'sorted vendor list');
+
+  // A quick view is a pressed chip, sets its filter in the address, and a
+  // second press clears it again while the sort stays.
+  const highRisk = page.getByRole('button', { name: 'High risk' });
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'false');
+  await highRisk.click();
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/risk=High/);
+  await expect(page).toHaveURL(/sort=name/);
+  await highRisk.click();
+  await expect(highRisk).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).toHaveURL(/\/vendors\?sort=name$/);
+  await expectAccessible(page, 'vendor list quick views');
+
+  // The filter dropdown is a styled list that works from the keyboard.
+  const category = page.getByRole('combobox', { name: 'Category' });
+  await category.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('listbox', { name: 'Category' })).toBeVisible();
+  await expectAccessible(page, 'open filter dropdown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(category).toHaveAttribute('data-value', 'Cloud Services');
+  await expect(page).toHaveURL(/category=Cloud\+Services/);
 });

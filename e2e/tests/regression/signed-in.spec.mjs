@@ -83,7 +83,7 @@ test('R7 Audit Lab remediation tab and latest report load with no errors', async
   let text = await page.locator('body').innerText();
   expect(text).not.toMatch(/Missing or insufficient permissions|requires an index|Something went wrong/i);
 
-  await page.getByRole('button', { name: 'Assessments', exact: true }).click();
+  await page.getByRole('button', { name: 'Reports', exact: true }).click();
   await page.waitForTimeout(1_500);
   text = await page.locator('body').innerText();
   expect(text).toMatch(/Readiness Report|Start Readiness Scan/);

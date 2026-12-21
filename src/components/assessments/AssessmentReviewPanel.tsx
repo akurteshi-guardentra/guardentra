@@ -1,4 +1,4 @@
-import { SELECT_CLASS } from '../ui/select';
+import { SelectMenu } from '../ui/SelectMenu';
 import React from 'react';
 import { ANSWERS_ONLY_LABEL } from '../../lib/uploadsSwitch';
 import {
@@ -36,6 +36,15 @@ import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
+import { useWorkspace } from '../../lib/partner/activeWorkspace';
+import { useMediaQuery } from '../../lib/useMediaQuery';
+import { decisionReadiness } from '../../lib/vendor/decisionReadiness';
+import {
+  inQuestionnaireOrder,
+  questionNumbers,
+  questionnaireOrder,
+  summariseAnswersByCategory,
+} from '../../lib/vendor/reviewAnswerSummary';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -100,9 +109,11 @@ export type AssessmentReviewPanelProps = {
   reviewFilter: 'exceptions' | 'all';
   onReviewFilterChange: (filter: 'exceptions' | 'all') => void;
   reviewExceptions: AssessmentException[];
+  /** Says how many no-file rows were left out while uploads are off. Empty when none. */
+  exceptionsNote?: string;
   decisionNotes: string;
   onDecisionNotesChange: (notes: string) => void;
-  decisionOutcome: DecisionOutcome;
+  decisionOutcome: DecisionOutcome | null;
   onDecisionOutcomeChange: (outcome: DecisionOutcome) => void;
   remediationOwner: string;
   onRemediationOwnerChange: (owner: string) => void;
@@ -135,6 +146,8 @@ export type AssessmentReviewPanelProps = {
   approvalNotice?: string;
 };
 
+type ReviewTab = 'findings' | 'answers' | 'decision';
+
 export function AssessmentReviewPanel({
   assessment: reviewAssessment,
   approvalNotice,
@@ -145,6 +158,7 @@ export function AssessmentReviewPanel({
   reviewFilter,
   onReviewFilterChange,
   reviewExceptions,
+  exceptionsNote = '',
   decisionNotes,
   onDecisionNotesChange,
   decisionOutcome,
@@ -173,7 +187,66 @@ export function AssessmentReviewPanel({
   decidedByLabel,
   reviewerFields = 'ready',
 }: AssessmentReviewPanelProps) {
-  const groupedExceptions = groupExceptionsByQuestion(reviewExceptions);
+  const reviewQuestions = (reviewAssessment.questions || []) as { id?: string; question?: string; category?: string }[];
+  // Shown in the order and with the numbers the vendor saw, not by category name.
+  const { groupedExceptions, orderedQuestions, numberOf, answerSummary } = React.useMemo(
+    () => ({
+      groupedExceptions: inQuestionnaireOrder(groupExceptionsByQuestion(reviewExceptions), reviewQuestions),
+      orderedQuestions: questionnaireOrder(reviewQuestions),
+      numberOf: questionNumbers(reviewQuestions),
+      answerSummary: summariseAnswersByCategory(reviewQuestions, reviewAssessment.answers),
+    }),
+    // reviewQuestions is derived from reviewAssessment.questions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reviewExceptions, reviewAssessment.questions, reviewAssessment.answers],
+  );
+  // Same test as the answer list below: the "not started" message and the table never show together.
+  const hasAnswersToShow =
+    progressOf(reviewAssessment) > 0 || Object.keys(reviewAssessment.answers || {}).length > 0;
+  const vendorHasAnswered =
+    reviewAssessment.status === 'Under Review' ||
+    reviewAssessment.status === 'Completed' ||
+    progressOf(reviewAssessment) > 0;
+  // Tabs: "Findings" and "All answers" switch the answer list. On screens narrower
+  // than the two-column layout a third tab, "Decision", takes the place of the
+  // long scroll down to the decision form.
+  const narrow = useMediaQuery('(max-width: 1023px)');
+  // AI review runs on the caller's own organization's allowance, so it is not offered to partner staff.
+  const { acting: inClientWorkspace } = useWorkspace();
+  const [pane, setPane] = React.useState<'answers' | 'decision'>('answers');
+  const tabsOn = !hasEmptyQuestionSnapshot(reviewAssessment);
+  const showAnswersPane = !tabsOn || !narrow || pane === 'answers';
+  const showDecisionPane = !tabsOn || !narrow || pane === 'decision';
+  const activeTab: ReviewTab =
+    narrow && pane === 'decision' ? 'decision' : reviewFilter === 'exceptions' ? 'findings' : 'answers';
+  const reviewTabs: { id: ReviewTab; label: string; count?: number }[] = [
+    { id: 'findings', label: 'Findings', count: vendorHasAnswered ? groupedExceptions.length : undefined },
+    { id: 'answers', label: 'All answers', count: orderedQuestions.length },
+    ...(narrow ? [{ id: 'decision' as const, label: 'Decision' }] : []),
+  ];
+  const selectTab = (id: ReviewTab) => {
+    // On a very small phone the bar scrolls sideways: keep the chosen tab in view.
+    document.getElementById(`review-tab-${id}`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (id === 'decision') {
+      setPane('decision');
+      return;
+    }
+    setPane('answers');
+    onReviewFilterChange(id === 'findings' ? 'exceptions' : 'all');
+  };
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const i = reviewTabs.findIndex((t) => t.id === activeTab);
+    const next =
+      e.key === 'ArrowRight' ? reviewTabs[(i + 1) % reviewTabs.length]
+      : e.key === 'ArrowLeft' ? reviewTabs[(i - 1 + reviewTabs.length) % reviewTabs.length]
+      : e.key === 'Home' ? reviewTabs[0]
+      : e.key === 'End' ? reviewTabs[reviewTabs.length - 1]
+      : null;
+    if (!next) return;
+    e.preventDefault();
+    selectTab(next.id);
+    window.requestAnimationFrame(() => document.getElementById(`review-tab-${next.id}`)?.focus());
+  };
   const dialogRef = React.useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, onClose);
   const titleId = `review-title-${reviewAssessment.id}`;
@@ -195,7 +268,7 @@ export function AssessmentReviewPanel({
               {reviewAssessment.vendorName}
             </h2>
             <p className="text-xs font-medium text-slate-400">
-              {frameworkLabel(reviewAssessment)} · Exceptions-first review
+              {frameworkLabel(reviewAssessment)} · Answers that need a closer look come first
             </p>
             <p className="mt-1 text-xs text-slate-400">
               Due {dueLabel(reviewAssessment)}
@@ -207,7 +280,7 @@ export function AssessmentReviewPanel({
           </div>
           <Button
             variant="ghost"
-            size="sm"
+            size="icon"
             onClick={onClose}
             aria-label="Close review"
             className="shrink-0 text-slate-400 hover:text-white"
@@ -217,9 +290,59 @@ export function AssessmentReviewPanel({
         </div>
 
         <div className="custom-scrollbar flex-1 overflow-y-auto p-4 sm:p-8">
+          {tabsOn && (
+            <div
+              role="tablist"
+              aria-label="Review sections"
+              onKeyDown={onTabKeyDown}
+              className="sticky -top-4 z-10 -mx-4 -mt-4 mb-6 flex gap-0 overflow-x-auto overflow-y-hidden sm:gap-1 border-b border-white/10 bg-card px-4 sm:-top-8 sm:-mx-8 sm:-mt-8 sm:px-8"
+            >
+              {reviewTabs.map((tab) => {
+                const selected = tab.id === activeTab;
+                return (
+                  <button
+                    key={tab.id}
+                    id={`review-tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={tab.id === 'decision' ? 'review-pane-decision' : 'review-pane-answers'}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => selectTab(tab.id)}
+                    className={cn(
+                      'flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-2 py-3 text-sm font-semibold focus-visible:outline-offset-[-2px] sm:px-3',
+                      selected
+                        ? 'border-primary text-white'
+                        : 'border-transparent text-slate-400 hover:text-slate-200',
+                    )}
+                  >
+                    {tab.label}
+                    {tab.count !== undefined && (
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
+                          tab.id === 'findings' && tab.count > 0
+                            ? 'border border-amber-500/30 bg-amber-500/10 text-amber-200'
+                            : 'bg-white/10 text-slate-300',
+                        )}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
-            <div className="space-y-8 lg:col-span-2">
-              {!hasEmptyQuestionSnapshot(reviewAssessment) && (
+            <div
+              id="review-pane-answers"
+              role={tabsOn ? 'tabpanel' : undefined}
+              aria-labelledby={tabsOn && activeTab !== 'decision' ? `review-tab-${activeTab}` : undefined}
+              hidden={!showAnswersPane}
+              className="space-y-8 lg:col-span-2"
+            >
+              {!inClientWorkspace && !hasEmptyQuestionSnapshot(reviewAssessment) && (
                 <AiEvidenceReviewCard
                   assessment={reviewAssessment}
                   isLocal={isLocal}
@@ -239,45 +362,49 @@ export function AssessmentReviewPanel({
                 <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">
                   {hasEmptyQuestionSnapshot(reviewAssessment)
                     ? 'Empty Snapshot Recovery'
-                    : 'Response Intelligence'}
+                    : 'Vendor answers'}
                 </h3>
-                {!hasEmptyQuestionSnapshot(reviewAssessment) && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
-                      {groupedExceptions.length} exception
-                      {groupedExceptions.length === 1 ? '' : 's'}
-                    </span>
-                    <div className="inline-flex rounded-lg border border-white/10 p-0.5" role="group" aria-label="Show answers">
-                      <button
-                        type="button"
-                        className={cn(
-                          'rounded-md px-3 py-1.5 text-xs font-semibold',
-                          reviewFilter === 'exceptions'
-                            ? 'bg-primary/20 text-primary-text'
-                            : 'text-slate-400 hover:text-slate-200'
-                        )}
-                        aria-pressed={reviewFilter === 'exceptions'}
-                        onClick={() => onReviewFilterChange('exceptions')}
-                      >
-                        Exceptions
-                      </button>
-                      <button
-                        type="button"
-                        className={cn(
-                          'rounded-md px-3 py-1.5 text-xs font-semibold',
-                          reviewFilter === 'all'
-                            ? 'bg-primary/20 text-primary-text'
-                            : 'text-slate-400 hover:text-slate-200'
-                        )}
-                        aria-pressed={reviewFilter === 'all'}
-                        onClick={() => onReviewFilterChange('all')}
-                      >
-                        All answers
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
+              {!hasEmptyQuestionSnapshot(reviewAssessment) && hasAnswersToShow && answerSummary.length > 0 && (
+                <div
+                  className="mb-5 overflow-x-auto rounded-xl border border-white/5"
+                  data-testid="answer-summary"
+                  role="region"
+                  aria-label="Answers per category"
+                  tabIndex={0}
+                >
+                  <table className="w-full min-w-[30rem] text-left text-xs">
+                    <caption className="sr-only">Answers per category</caption>
+                    <thead className="text-slate-400">
+                      <tr className="border-b border-white/5">
+                        <th scope="col" className="px-3 py-2 font-medium">Category</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">Yes</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">Partially</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">No</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">N/A</th>
+                        <th scope="col" className="px-2 py-2 text-right font-medium">Other</th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">No answer</th>
+                      </tr>
+                    </thead>
+                    <tbody className="tabular-nums text-slate-200">
+                      {answerSummary.map((row) => (
+                        <tr key={row.category} className="border-b border-white/5 last:border-0">
+                          <th scope="row" className="px-3 py-2 font-medium text-slate-200">
+                            {row.category}
+                            <span className="ml-1.5 font-normal text-slate-400">({row.total})</span>
+                          </th>
+                          <td className={cn('px-2 py-2 text-right', row.yes ? 'text-emerald-300' : 'text-slate-400')}>{row.yes}</td>
+                          <td className={cn('px-2 py-2 text-right', row.partially ? 'font-semibold text-amber-300' : 'text-slate-400')}>{row.partially}</td>
+                          <td className={cn('px-2 py-2 text-right', row.no ? 'font-semibold text-rose-300' : 'text-slate-400')}>{row.no}</td>
+                          <td className={cn('px-2 py-2 text-right', row.notApplicable ? 'text-slate-200' : 'text-slate-400')}>{row.notApplicable}</td>
+                          <td className={cn('px-2 py-2 text-right', row.other ? 'text-slate-200' : 'text-slate-400')}>{row.other}</td>
+                          <td className={cn('px-3 py-2 text-right', row.unanswered ? 'font-semibold text-amber-300' : 'text-slate-400')}>{row.unanswered}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {hasEmptyQuestionSnapshot(reviewAssessment) ? (
                 <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-6 space-y-4">
                   <div className="flex items-start gap-3">
@@ -366,17 +493,31 @@ export function AssessmentReviewPanel({
                 </div>
               ) : reviewFilter === 'exceptions' ? (
                 <>
+                  {exceptionsNote && (
+                    <p
+                      className="mb-3 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-300"
+                      data-testid="no-file-evidence-note"
+                    >
+                      {exceptionsNote}
+                    </p>
+                  )}
                   {groupedExceptions.length === 0 ? (
                     <p className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 text-sm text-emerald-200">
-                      No exceptions flagged — answers look complete. Switch to All answers for a
-                      full walkthrough.
+                      {exceptionsNote
+                        ? 'No answers flagged. Switch to All answers for a full walkthrough.'
+                        : 'No exceptions flagged — answers look complete. Switch to All answers for a full walkthrough.'}
                     </p>
                   ) : (
-                    groupedExceptions.map((ex, idx) => (
+                    groupedExceptions.map((ex) => (
                       <div key={ex.id} className="space-y-3">
                         <div className="flex gap-4">
-                          <span className="mt-1 font-mono text-xs text-slate-500" aria-hidden="true">
-                            {String(idx + 1).padStart(2, '0')}
+                          <span className="mt-1 min-w-[1.25rem] font-mono text-xs text-slate-400" title="Question number in the questionnaire">
+                            {numberOf.has(ex.id) && (
+                              <>
+                                <span className="sr-only">Question </span>
+                                {String(numberOf.get(ex.id)).padStart(2, '0')}
+                              </>
+                            )}
                           </span>
                           <div className="flex-1">
                             <p className="mb-2 text-sm font-medium text-slate-200">{ex.question}</p>
@@ -413,14 +554,11 @@ export function AssessmentReviewPanel({
                 </>
               ) : (
                 <>
-                  {((reviewAssessment.questions || []) as {
-                    id?: string;
-                    question?: string;
-                    category?: string;
-                  }[]).map((q, idx) => (
+                  {orderedQuestions.map((q, idx) => (
                     <div key={q.id || idx} className="space-y-3">
                       <div className="flex gap-4">
-                        <span className="mt-1 font-mono text-xs text-slate-500" aria-hidden="true">
+                        <span className="mt-1 font-mono text-xs text-slate-400" title="Question number in the questionnaire">
+                          <span className="sr-only">Question </span>
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <div className="flex-1">
@@ -462,7 +600,13 @@ export function AssessmentReviewPanel({
               )}
             </div>
 
-            <div className="space-y-6">
+            <div
+              id="review-pane-decision"
+              role={tabsOn && narrow ? 'tabpanel' : undefined}
+              aria-labelledby={tabsOn && narrow ? 'review-tab-decision' : undefined}
+              hidden={!showDecisionPane}
+              className="space-y-6"
+            >
               <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">AI suggestion</h3>
               <Card className="overflow-hidden border-blue-500/20 bg-blue-500/5">
                 <CardHeader className="pb-2">
@@ -668,7 +812,7 @@ function AssessmentDecisionBar({
   reviewerFields,
   approvalNotice,
 }: {
-  decisionOutcome: DecisionOutcome;
+  decisionOutcome: DecisionOutcome | null;
   onDecisionOutcomeChange: (outcome: DecisionOutcome) => void;
   decisionNotes: string;
   onDecisionNotesChange: (notes: string) => void;
@@ -704,7 +848,7 @@ function AssessmentDecisionBar({
     return (
       <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
         <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
-          Decision Terminal
+          Your decision
         </h4>
         <p className="text-xs text-slate-300">
           {reviewerFields === 'error'
@@ -714,10 +858,20 @@ function AssessmentDecisionBar({
       </div>
     );
   }
+  const readiness = decisionReadiness({
+    vendorHasAnswered:
+      assessment.status === 'Under Review' ||
+      assessment.status === 'Completed' ||
+      progressOf(assessment) > 0,
+    outcome: decisionOutcome,
+    notes: decisionNotes,
+    remediationOwner,
+    remediationDueDate,
+  });
   return (
     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-6">
       <h4 className="mb-4 text-xs font-bold uppercase tracking-widest text-white">
-        Decision Terminal
+        Your decision
       </h4>
       <fieldset className="mb-3">
       <legend className="mb-2 text-xs font-semibold text-slate-300">Outcome</legend>
@@ -761,22 +915,25 @@ function AssessmentDecisionBar({
             ? 'Required: conditions / remediation notes…'
             : 'Optional notes for the audit trail…'
         }
-        className="mb-3 min-h-[88px] w-full rounded-xl border border-input bg-black/30 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+        className="mb-3 min-h-[88px] w-full rounded-xl border border-input bg-black/30 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
       />
-      <label className="mb-3 block text-xs font-semibold text-slate-300">
-        Residual risk
-        <select
+      <div className="mb-3">
+        <span id={`residual-risk-label-${assessment.id}`} className="block text-xs font-semibold text-slate-300">
+          Residual risk
+        </span>
+        <SelectMenu
+          aria-labelledby={`residual-risk-label-${assessment.id}`}
+          className="mt-1 block w-full"
           value={residualRiskLevel}
-          onChange={(e) => onResidualRiskLevelChange(e.target.value as RiskLevel)}
-          className={cn(SELECT_CLASS, 'mt-1 w-full')}
-        >
-          {(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => (
-            <option key={level} value={level}>{level}</option>
-          ))}
-        </select>
-      </label>
+          onChange={(level) => onResidualRiskLevelChange(level as RiskLevel)}
+          options={(['Critical', 'High', 'Medium', 'Low'] as RiskLevel[]).map((level) => ({
+            value: level,
+            label: level,
+          }))}
+        />
+      </div>
       {(decisionOutcome === 'conditional' || decisionOutcome === 'remediate') && (
-        <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="mb-3 grid grid-cols-1 gap-3">
           <label className="text-xs font-semibold text-slate-300">
             Remediation owner
             <input
@@ -784,7 +941,7 @@ function AssessmentDecisionBar({
               value={remediationOwner}
               onChange={(e) => onRemediationOwnerChange(e.target.value)}
               placeholder="Accountable owner"
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-3 text-sm text-white placeholder:text-slate-400"
             />
           </label>
           <label className="text-xs font-semibold text-slate-300">
@@ -793,36 +950,57 @@ function AssessmentDecisionBar({
               type="date"
               value={remediationDueDate}
               onChange={(e) => onRemediationDueDateChange(e.target.value)}
-              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-2 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 h-10 w-full rounded-lg border border-input bg-black/30 px-3 text-sm text-white [color-scheme:dark] placeholder:text-slate-400"
             />
           </label>
         </div>
       )}
       <div className="space-y-3">
+        {readiness.some((item) => !item.done) && (
+          <div data-testid="decision-readiness" id={`decision-readiness-${assessment.id}`}>
+            <p className="mb-1 text-xs font-semibold text-slate-300">Before you can record this</p>
+            <ul className="space-y-1">
+              {readiness.map((item) => (
+                <li key={item.id} className="flex items-center gap-2 text-xs text-slate-300">
+                  {item.done ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-slate-400" aria-hidden="true" />
+                  )}
+                  <span>
+                    {item.label}
+                    <span className="sr-only">{item.done ? ' (done)' : ' (still needed)'}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <Button
           className={cn(
             'w-full font-bold text-white disabled:opacity-40',
-            decisionOutcome === 'rejected'
-              ? 'bg-rose-600 hover:bg-rose-500'
-              : decisionOutcome === 'remediate'
-                ? 'bg-amber-600 hover:bg-amber-500'
-                : 'bg-emerald-600 hover:bg-emerald-500'
+            decisionOutcome === null
+              ? 'bg-slate-600'
+              : decisionOutcome === 'rejected'
+                ? 'bg-rose-600 hover:bg-rose-500'
+                : decisionOutcome === 'remediate'
+                  ? 'bg-amber-600 hover:bg-amber-500'
+                  : 'bg-emerald-600 hover:bg-emerald-500'
           )}
-          disabled={
-            approving ||
-            ((decisionOutcome === 'conditional' || decisionOutcome === 'remediate') &&
-              (!decisionNotes.trim() || !remediationOwner.trim() || !remediationDueDate)) ||
-            (assessment.status !== 'Under Review' &&
-              assessment.status !== 'Completed' &&
-              progressOf(assessment) <= 0)
+          disabled={approving || decisionOutcome === null || !readiness.every((item) => item.done)}
+          aria-describedby={
+            readiness.some((item) => !item.done) ? `decision-readiness-${assessment.id}` : undefined
           }
-          onClick={() => onDecide(decisionOutcome)}
+          onClick={() => {
+            if (decisionOutcome) onDecide(decisionOutcome);
+          }}
         >
           {approving ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           ) : (
             <CheckCircle2 className="mr-2 h-4 w-4" />
           )}
+          {decisionOutcome === null && 'Record decision'}
           {decisionOutcome === 'approved' && 'Approve & close'}
           {decisionOutcome === 'conditional' && 'Conditional approve'}
           {decisionOutcome === 'remediate' && 'Record remediation'}
@@ -842,7 +1020,7 @@ function AssessmentDecisionBar({
           >
             {recordedDecisionOutcome(assessment)
               ? 'Download decision PDF'
-              : 'Download draft summary (no decision yet)'}
+              : 'Download draft summary'}
           </Button>
         )}
         {onDownloadVendorReport && (
@@ -859,12 +1037,12 @@ function AssessmentDecisionBar({
               ? 'Preparing PDF…'
               : recordedDecisionOutcome(assessment)
                 ? 'Download PDF report'
-                : 'Download draft PDF report (no decision yet)'}
+                : 'Download draft PDF report'}
           </Button>
         )}
-        {assessment.status !== 'Under Review' && progressOf(assessment) <= 0 && (
-          <p className="text-xs text-slate-400">
-            Enabled after the vendor starts answering or submits for review.
+        {!recordedDecisionOutcome(assessment) && (onDownloadDecisionPacket || onDownloadVendorReport) && (
+          <p className="text-xs text-slate-400" data-testid="draft-downloads-note">
+            Downloads are drafts until a decision is recorded.
           </p>
         )}
       </div>

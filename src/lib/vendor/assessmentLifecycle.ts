@@ -52,6 +52,8 @@ export function buildCreateAssessmentFields(input: {
   inviteEmail?: string | null;
   requesterOrgName?: string | null;
   requesterLogoUrl?: string | null;
+  /** The requesting organization lets this vendor see its own earlier answers (answer reuse). */
+  allowAnswerReuse?: boolean;
 }): {
   vendorId: string;
   vendorName: string;
@@ -74,6 +76,7 @@ export function buildCreateAssessmentFields(input: {
   reviewCadence?: string;
   reminderScheduleId?: string;
   reminderSchedule?: Record<string, unknown>;
+  allowAnswerReuse?: true;
   inviteEmail?: string;
   versionLocked: true;
   requesterOrgName?: string;
@@ -103,6 +106,8 @@ export function buildCreateAssessmentFields(input: {
     ...(input.reviewCadence ? { reviewCadence: input.reviewCadence } : {}),
     ...(input.reminderScheduleId ? { reminderScheduleId: input.reminderScheduleId } : {}),
     ...(input.reminderSchedule ? { reminderSchedule: input.reminderSchedule } : {}),
+    // Written only as exactly true; absent means "not allowed".
+    ...(input.allowAnswerReuse === true ? { allowAnswerReuse: true as const } : {}),
     ...(input.inviteEmail ? { inviteEmail: input.inviteEmail } : {}),
     ...(input.requesterOrgName ? { requesterOrgName: input.requesterOrgName } : {}),
     ...(input.requesterLogoUrl ? { requesterLogoUrl: input.requesterLogoUrl } : {}),
@@ -192,6 +197,9 @@ export function buildPortalSubmitPatch(input: {
 /**
  * Org-controlled correction reopen (P0-1). Vendor cannot self-reopen; org records reason
  * and re-enables portal writes. Remediate via buildOrgDecisionPatch is the other path.
+ *
+ * Not written from the browser: firestore.rules keeps status and portalOpen
+ * server-only (#360). A reopen has to go through a server route.
  */
 export function buildOrgCorrectionReopenPatch(input: {
   reopenedBy: string;

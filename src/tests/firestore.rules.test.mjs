@@ -198,8 +198,9 @@ async function main() {
         });
       });
       const joinerDb = testEnv.authenticatedContext('joiner-2', { email: 'j2@example.com', email_verified: true }).firestore();
-      // Step 1 — the batch, profile only (invite update omitted; covered elsewhere).
+      // Step 1 — the batch: profile plus the invitation marked accepted, as the app does.
       const batch = writeBatch(joinerDb);
+      batch.update(doc(joinerDb, 'org_invites/inv-j2'), { status: 'accepted', acceptedByUid: 'joiner-2', acceptedAt: 'now' });
       batch.set(doc(joinerDb, 'users/joiner-2'), {
         organizationId: ORG,
         role: 'member',
@@ -536,6 +537,45 @@ async function main() {
     });
   });
 
+  // Cursor security scan 20 Dec 2026 (MEDIUM): completedAt alone switches the
+  // vendor portal to the "already submitted" receipt, so only the server stamps it.
+  await check('org member CAN edit an unrelated field on an open assessment (control)', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { reviewerViewedAt: '2026-08-02T00:00:00.000Z' })),
+  );
+  await check('org member CANNOT stamp completedAt on an open, unsubmitted assessment', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: '2026-08-02T00:00:00.000Z' })),
+  );
+  await check('second org member CANNOT stamp completedAt on an open assessment', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), { completedAt: '2026-08-02T00:00:00.000Z' })),
+  );
+  // Security review 20 Dec 2026: the vendor's statement is written only by the
+  // vendor's portal session and the server, before submission as well as after.
+  await check('org member CANNOT write answers or comments before any submission exists', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes' }, comments: { q1: 'note' } })),
+  );
+  await check('org member CANNOT write the vendor attestation before submission', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), {
+      attestations: { accuracy: true, authority: true, attestedByName: 'Forged Signer', attestedAt: '2026-08-02T00:00:00.000Z' },
+    })),
+  );
+  await check('second org member CANNOT write the vendor attestation before submission', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), {
+      attestations: { accuracy: true, authority: true, attestedByName: 'Forged Signer' },
+    })),
+  );
+  await check('org member CANNOT set progress on an unsubmitted assessment', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { progressPct: 100, progress: 100 })),
+  );
+  await check('org member CANNOT write answer suggestions or confirmed answers', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), {
+      answerProposals: { q1: { questionId: 'q1', proposedAnswer: 'Yes', status: 'confirmed' } },
+      confirmedAnswerIds: ['q1'],
+    })),
+  );
+  await check('org member CANNOT flip the private-link marker', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { portalLinkProtected: false })),
+  );
+
   await check('portal session CAN autosave draft answers while portalOpen=true', () =>
     assertSucceeds(
       updateDoc(doc(portalDb, 'assessments', ASSESS), {
@@ -553,6 +593,21 @@ async function main() {
       updateDoc(doc(portalDb, 'assessments', ASSESS), {
         questions: [{ id: 'forged', question: 'Replace server snapshot?' }],
         updatedAt: '2026-08-05T12:10:00.000Z',
+      }),
+    ),
+  );
+
+  // Answer reuse (#370): only the requesting organization decides; the vendor's
+  // portal session can never switch it on, alone or tucked into an autosave.
+  await check('portal session CANNOT switch answer reuse on for itself', () =>
+    assertFails(updateDoc(doc(portalDb, 'assessments', ASSESS), { allowAnswerReuse: true })),
+  );
+  await check('portal session CANNOT switch answer reuse on inside an otherwise valid autosave', () =>
+    assertFails(
+      updateDoc(doc(portalDb, 'assessments', ASSESS), {
+        answers: { q1: 'Yes', q2: 'No' },
+        allowAnswerReuse: true,
+        updatedAt: '2026-08-05T12:05:00.000Z',
       }),
     ),
   );
@@ -635,6 +690,73 @@ async function main() {
     ),
   );
 
+  // Cursor security scan 20 Dec 2026 (HIGH): after the vendor submits, an org
+  // member could rewrite the live answers that review and sign-off read.
+  await check('org member CANNOT rewrite vendor answers after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes', q2: 'Yes' } })),
+  );
+  await check('second org member CANNOT rewrite vendor answers after submit', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), { answers: { q1: 'Yes', q2: 'Yes' } })),
+  );
+  await check('org member CANNOT rewrite vendor comments after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { comments: { q2: 'forged' } })),
+  );
+  await check('org member CANNOT forge a vendor attestation after submit', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), { attestations: { name: 'Forged Signer' } }),
+    ),
+  );
+  await check('org member CANNOT change answer suggestions or confirmations after submit', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), {
+        answerProposals: { q2: { answer: 'Yes' } },
+        confirmedAnswerIds: ['q2'],
+      }),
+    ),
+  );
+  await check('org member CAN still edit an unrelated field after submit', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { reviewerViewedAt: '2026-08-05T13:30:00.000Z' })),
+  );
+  await check('org member CANNOT delete the vendor answers after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: deleteField() })),
+  );
+  await check('org member CANNOT drop the snapshot and rewrite answers in one write', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), {
+        submittedSnapshot: deleteField(),
+        answers: { q1: 'Yes', q2: 'Yes' },
+      }),
+    ),
+  );
+  await check('org member CANNOT delete completedAt after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: deleteField() })),
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'system/uploads'), { enabled: true });
+  });
+  await check('uploads on: org member CANNOT change vendor file references after submit', () =>
+    assertFails(
+      updateDoc(doc(db, 'assessments', ASSESS), { evidenceByQuestion: { q1: [{ name: 'swap.pdf' }] } }),
+    ),
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await deleteDoc(doc(ctx.firestore(), 'system/uploads'));
+    await setDoc(doc(ctx.firestore(), 'assessments/asm-legacy-review'), {
+      organizationId: ORG, vendorId: 'v1', vendorName: 'Portal Co',
+      status: 'Under Review', portalOpen: false, answers: { q1: 'No' }, comments: {},
+    });
+  });
+  await check('older record in review without a snapshot: org member CANNOT rewrite answers', () =>
+    assertFails(updateDoc(doc(db, 'assessments', 'asm-legacy-review'), { answers: { q1: 'Yes' } })),
+  );
+  await check('older record in review without a snapshot: unrelated field still editable', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', 'asm-legacy-review'), { reviewerViewedAt: 'x' })),
+  );
+  // Same scan (MEDIUM): completedAt alone switched the vendor portal to the receipt.
+  await check('org member CANNOT restamp completedAt after submit', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: '2026-08-05T15:00:00.000Z' })),
+  );
+
   await check('portal session CANNOT reopen portalOpen themselves', () =>
     assertFails(
       updateDoc(doc(portalDb, 'assessments', ASSESS), {
@@ -644,19 +766,34 @@ async function main() {
     ),
   );
 
-  await check('org member CAN org-controlled correction reopen', () =>
-    assertSucceeds(
-      updateDoc(doc(db, 'assessments', ASSESS), {
-        portalOpen: true,
-        status: 'In Progress',
-        correctionReopenedAt: '2026-08-06T09:00:00.000Z',
-        correctionReopenedBy: 'admin@example.com',
-        correctionReason: 'Missing evidence',
-      }),
-    ),
+  // Security review 20 Dec 2026: a browser reopen let a member reopen a
+  // submission and then change it through the vendor's link. Lifecycle state
+  // is server-only now.
+  const browserReopen = {
+    portalOpen: true,
+    status: 'In Progress',
+    correctionReopenedAt: '2026-08-06T09:00:00.000Z',
+    correctionReopenedBy: 'admin@example.com',
+    correctionReason: 'Missing evidence',
+  };
+  await check('org admin CANNOT reopen a submission from the browser', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), browserReopen)),
   );
+  await check('org member CANNOT reopen a submission from the browser', () =>
+    assertFails(updateDoc(doc(memberDb, 'assessments', ASSESS), browserReopen)),
+  );
+  await check('org member CANNOT stamp correction-reopen fields without a lifecycle change', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), {
+      correctionReopenedAt: '2026-08-06T09:00:00.000Z',
+      correctionReopenedBy: 'admin@example.com',
+      correctionReason: 'Missing evidence',
+    })),
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), `assessments/${ASSESS}`), browserReopen);
+  });
 
-  await check('portal session CAN edit again after org correction reopen', () =>
+  await check('portal session CAN edit again after a server-side reopen', () =>
     assertSucceeds(
       updateDoc(doc(portalDb, 'assessments', ASSESS), {
         answers: { q1: 'Yes', q2: 'Updated' },
@@ -666,6 +803,10 @@ async function main() {
         updatedAt: '2026-08-06T10:00:00.000Z',
       }),
     ),
+  );
+
+  await check('org member CANNOT rewrite answers during a correction reopen (portal only)', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: { q1: 'Yes', q2: 'Yes' } })),
   );
 
   await check('correction edit does not require rewriting submittedSnapshot (original remains)', async () => {
@@ -960,15 +1101,18 @@ async function main() {
     });
   });
 
-  await check('org member CAN correct answers after a nonterminal remediate decision', () =>
-    assertSucceeds(
+  // Changed 20 Dec 2026 (Cursor scan, HIGH): answers under review are the vendor's
+  // statement. After a remediate decision the vendor corrects them in the portal;
+  // an org browser does not.
+  await check('org member CANNOT rewrite answers after a nonterminal remediate decision', () =>
+    assertFails(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
         answers: { q1: 'Yes', q2: 'Updated' },
       }),
     ),
   );
-  await check('org member CAN correction-reopen a nonterminal remediate decision', () =>
-    assertSucceeds(
+  await check('org member CANNOT correction-reopen a nonterminal remediate decision from the browser', () =>
+    assertFails(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
         portalOpen: true,
         status: 'In Progress',
@@ -985,8 +1129,8 @@ async function main() {
       }),
     ),
   );
-  await check('decidedAt alone does not freeze answers', () =>
-    assertSucceeds(
+  await check('org member CANNOT write answers when only decidedAt is set', () =>
+    assertFails(
       updateDoc(doc(db, 'assessments', 'asm-dated-nonterminal'), {
         answers: { q1: 'Still editable' },
       }),
@@ -1312,8 +1456,8 @@ async function main() {
     );
   });
 
-  await check('valid invited bootstrap (member + inviteId + unclaimed marker) SUCCEEDS', () =>
-    assertSucceeds(
+  await check('invited bootstrap WITHOUT using up the invitation is DENIED', () =>
+    assertFails(
       setDoc(doc(invitedDb, 'users/invited-61'), {
         organizationId: ORG,
         role: 'member',
@@ -1322,6 +1466,25 @@ async function main() {
       }),
     ),
   );
+  await check('invited bootstrap that accepts the invitation in ANOTHER account\'s name is DENIED', () => {
+    const batch = writeBatch(invitedDb);
+    batch.update(doc(invitedDb, 'org_invites/inv-member-61'), { status: 'accepted', acceptedByUid: 'someone-else' });
+    batch.set(doc(invitedDb, 'users/invited-61'), { organizationId: ORG, role: 'member', inviteId: 'inv-member-61', seatCountApplied: false });
+    return assertFails(batch.commit());
+  });
+  await check('valid invited bootstrap (member + inviteId + unclaimed marker + invitation accepted) SUCCEEDS', () => {
+    const batch = writeBatch(invitedDb);
+    batch.update(doc(invitedDb, 'org_invites/inv-member-61'), { status: 'accepted', acceptedByUid: 'invited-61', acceptedAt: 'now' });
+    batch.set(doc(invitedDb, 'users/invited-61'), { organizationId: ORG, role: 'member', inviteId: 'inv-member-61', seatCountApplied: false });
+    return assertSucceeds(batch.commit());
+  });
+  await check('a second account with the same address CANNOT join on the used invitation', () => {
+    const twinDb = testEnv.authenticatedContext('invited-61-twin', { email: 'invited61@example.com', email_verified: true }).firestore();
+    const batch = writeBatch(twinDb);
+    batch.update(doc(twinDb, 'org_invites/inv-member-61'), { status: 'accepted', acceptedByUid: 'invited-61-twin' });
+    batch.set(doc(twinDb, 'users/invited-61-twin'), { organizationId: ORG, role: 'member', inviteId: 'inv-member-61', seatCountApplied: false });
+    return assertFails(batch.commit());
+  });
 
   await check('founder bootstrap of a brand-new org + admin profile SUCCEEDS', async () => {
     const batch = writeBatch(founderDb);
@@ -1819,8 +1982,8 @@ async function main() {
   await check('org member CANNOT reinsert remediationOwner on an assessment', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { remediationOwner: 'Forged Owner' })),
   );
-  await check('org member CAN still update a non-decision answer after reviewer fields are denied', () =>
-    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS_T), { answers: { q1: 'Yes' } })),
+  await check('org member CAN still update a non-decision field after reviewer fields are denied', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS_T), { reviewerViewedAt: '2026-08-02T00:00:00.000Z' })),
   );
 
   // #210: a custom client must not convert its scoped portal token into an
@@ -2205,14 +2368,76 @@ async function main() {
     await check(`uploads off: ${who} CANNOT clear an unreadable stored entry`, () =>
       assertFails(write({ evidenceByQuestion: {} })),
     );
-    await seedClear({ evidenceByQuestion: {} });
+    // Only the portal session writes answers. An org browser sends an empty
+    // map only when it rebuilds a questionnaire whose snapshot is empty.
+    const isPortal = who === 'portal session';
+    const emptyMapWrite = isPortal
+      ? { evidenceByQuestion: {}, answers: { q1: 'No' } }
+      : { evidenceByQuestion: {}, answers: {}, comments: {}, progressPct: 0, progress: 0 };
+    const snapshot = isPortal ? {} : { questions: [] };
+    await seedClear({ evidenceByQuestion: {}, ...snapshot });
     await check(`uploads off: ${who} CAN resend an already empty map`, () =>
-      assertSucceeds(write({ evidenceByQuestion: {}, answers: { q1: 'No' } })),
+      assertSucceeds(write(emptyMapWrite)),
     );
-    await seedClear({});
+    await seedClear({ ...snapshot });
     await check(`uploads off: ${who} CAN send an empty map when none is stored`, () =>
-      assertSucceeds(write({ evidenceByQuestion: {}, answers: { q1: 'No' } })),
+      assertSucceeds(write(emptyMapWrite)),
     );
+    if (!isPortal) {
+      await seedClear({ ...snapshot });
+      await check(`${who} CANNOT write an answer while rebuilding an empty questionnaire`, () =>
+        assertFails(write({ evidenceByQuestion: {}, answers: { q1: 'Yes' }, progressPct: 0, progress: 0 })),
+      );
+      await seedClear({ ...snapshot });
+      await check(`${who} CANNOT write an attestation while rebuilding an empty questionnaire`, () =>
+        assertFails(write({ answers: {}, attestations: { accuracy: true, authority: true, attestedByName: 'Forged' } })),
+      );
+      await seedClear({ questions: [{ id: 'q1', question: 'MFA?', required: true }] });
+      await check(`${who} CANNOT reset the answer maps when the questionnaire has questions`, () =>
+        assertFails(write({ answers: {}, comments: {}, progressPct: 0, progress: 0 })),
+      );
+      const stamped = [{ id: 'q1', question: 'MFA?', required: true }];
+      await seedClear({ questions: [], portalOpen: false });
+      await check(`${who} CAN rebuild an empty questionnaire and open its portal`, () =>
+        assertSucceeds(write({ questions: stamped, portalOpen: true, answers: {}, comments: {}, evidenceByQuestion: {}, progressPct: 0, progress: 0 })),
+      );
+      await seedClear({ questions: [], evidenceByQuestion: twoRows, answers: { q1: 'stray' } });
+      await check(`uploads off: ${who} CAN rebuild an empty questionnaire that has stored evidence, leaving the evidence`, () =>
+        assertSucceeds(write({ questions: stamped, answers: {}, comments: {}, progressPct: 0, progress: 0 })),
+      );
+      await seedClear({ questions: [], portalOpen: false });
+      await check(`${who} CANNOT open the portal of an empty questionnaire without rebuilding it`, () =>
+        assertFails(write({ portalOpen: true })),
+      );
+      await seedClear({ questions: stamped, portalOpen: false });
+      await check(`${who} CANNOT open the portal of a questionnaire that has questions`, () =>
+        assertFails(write({ portalOpen: true })),
+      );
+      await seedClear({ questions: stamped, versionLocked: true });
+      await check(`${who} CANNOT unlock a questionnaire`, () =>
+        assertFails(write({ versionLocked: false })),
+      );
+      await seedClear({ questions: stamped, versionLocked: false, answers: { q1: 'Yes' } });
+      await check(`${who} CANNOT empty a questionnaire that has questions, even when it is unlocked`, () =>
+        assertFails(write({ questions: [] })),
+      );
+      await check(`${who} CANNOT remove the questions field of a questionnaire that has questions`, () =>
+        assertFails(write({ questions: deleteField() })),
+      );
+      await check(`${who} CANNOT lock or unlock a questionnaire by adding the flag`, () =>
+        assertFails(write({ versionLocked: true })),
+      );
+      await check(`${who} CANNOT read a vendor's private link key`, () =>
+        assertFails(getDoc(doc(fs, 'assessment_portal_links', CLEAR))),
+      );
+      await check(`${who} CANNOT write a vendor's private link key`, () =>
+        assertFails(setDoc(doc(fs, 'assessment_portal_links', CLEAR), { organizationId: 'org1', key: 'x' })),
+      );
+    } else {
+      await check('portal session CANNOT read its own private link key', () =>
+        assertFails(getDoc(doc(fs, 'assessment_portal_links', CLEAR))),
+      );
+    }
   }
 
   // #304 finding: the impact page must save notes and remove a file for a vendor
@@ -2282,6 +2507,533 @@ async function main() {
   await check('portal session CANNOT stamp approvalBasis', () =>
     assertFails(updateDoc(doc(uplPortal, 'assessments', UPL), { approvalBasis: 'answers_only' })),
   );
+
+  // ---------------------------------------------------------------
+  // Partner (MSP) workspaces, slice 1: partner_links and org_memberships.
+  // The records are server-written only, readable by the people they concern,
+  // and grant NO tenant data access (isOrgMember is unchanged).
+  // ---------------------------------------------------------------
+  console.log('\nPartner workspaces: link and membership records');
+  const P_ORG = 'partnerOrg';
+  const X_ORG = 'outsiderOrg';
+  const LINK = `${P_ORG}_${ORG}`;
+  const MEMBERSHIP = `pstaff_${ORG}`;
+  const linkData = { partnerOrgId: P_ORG, clientOrgId: ORG, status: 'active' };
+  const membershipData = { uid: 'pstaff', organizationId: ORG, partnerOrgId: P_ORG, role: 'member', status: 'active' };
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const fs = ctx.firestore();
+    await setDoc(doc(fs, 'users/padmin'), { organizationId: P_ORG, role: 'admin' });
+    await setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member' });
+    await setDoc(doc(fs, 'users/pstaff2'), { organizationId: P_ORG, role: 'member' });
+    await setDoc(doc(fs, 'users/punclaimed'), { organizationId: P_ORG, role: 'admin', seatCountApplied: false });
+    await setDoc(doc(fs, 'users/xadmin'), { organizationId: X_ORG, role: 'admin' });
+    await setDoc(doc(fs, 'organizations/' + P_ORG), { name: 'Partner Co', seatCount: 3, vendorCount: 0 });
+    await setDoc(doc(fs, 'organizations/' + X_ORG), { name: 'Outsider Co', seatCount: 1, vendorCount: 0 });
+    await setDoc(doc(fs, 'partner_links', LINK), linkData);
+    await setDoc(doc(fs, 'org_memberships', MEMBERSHIP), membershipData);
+    await setDoc(doc(fs, 'vendors/pw-client-vendor'), { organizationId: ORG, name: 'Client vendor' });
+  });
+  const pAdmin = testEnv.authenticatedContext('padmin', { email: 'pa@example.com' }).firestore();
+  const pStaff = testEnv.authenticatedContext('pstaff', { email: 'ps@example.com' }).firestore();
+  const pStaff2 = testEnv.authenticatedContext('pstaff2', { email: 'ps2@example.com' }).firestore();
+  const pUnclaimed = testEnv.authenticatedContext('punclaimed', { email: 'pu@example.com' }).firestore();
+  const xAdmin = testEnv.authenticatedContext('xadmin', { email: 'x@example.com' }).firestore();
+  const noProfile = testEnv.authenticatedContext('nobody', { email: 'n@example.com' }).firestore();
+  const pwPortal = testEnv.authenticatedContext('pstaff', { portalAssessmentId: 'any-assessment' }).firestore();
+  const anon = testEnv.unauthenticatedContext().firestore();
+  const clientAdmin = db;
+  const clientMember = testEnv.authenticatedContext('member-2', { email: 'm2@example.com' }).firestore();
+
+  await check('client admin CAN read the partner link', () => assertSucceeds(getDoc(doc(clientAdmin, 'partner_links', LINK))));
+  await check('partner admin CAN read the partner link', () => assertSucceeds(getDoc(doc(pAdmin, 'partner_links', LINK))));
+  await check('client admin CAN list links for the own organization', () =>
+    assertSucceeds(getDocs(query(collection(clientAdmin, 'partner_links'), where('clientOrgId', '==', ORG)))));
+  await check('client member (not admin) CANNOT read the partner link', () => assertFails(getDoc(doc(clientMember, 'partner_links', LINK))));
+  await check('partner staff (not admin) CANNOT read the partner link', () => assertFails(getDoc(doc(pStaff, 'partner_links', LINK))));
+  await check('admin of an unrelated organization CANNOT read the partner link', () => assertFails(getDoc(doc(xAdmin, 'partner_links', LINK))));
+  await check('unrelated admin CANNOT list links of another organization', () =>
+    assertFails(getDocs(query(collection(xAdmin, 'partner_links'), where('clientOrgId', '==', ORG)))));
+  await check('partner admin with an unclaimed seat CANNOT read the partner link', () => assertFails(getDoc(doc(pUnclaimed, 'partner_links', LINK))));
+  await check('signed-in user without a profile CANNOT read the partner link', () => assertFails(getDoc(doc(noProfile, 'partner_links', LINK))));
+  await check('anonymous CANNOT read the partner link', () => assertFails(getDoc(doc(anon, 'partner_links', LINK))));
+
+  await check('the named person CAN read the own membership', () => assertSucceeds(getDoc(doc(pStaff, 'org_memberships', MEMBERSHIP))));
+  await check('client admin CAN read who has access', () => assertSucceeds(getDoc(doc(clientAdmin, 'org_memberships', MEMBERSHIP))));
+  await check('client admin CAN list memberships of the own organization', () =>
+    assertSucceeds(getDocs(query(collection(clientAdmin, 'org_memberships'), where('organizationId', '==', ORG)))));
+  await check('partner admin CAN read the staff assignment', () => assertSucceeds(getDoc(doc(pAdmin, 'org_memberships', MEMBERSHIP))));
+  await check('another partner staff member CANNOT read the membership', () => assertFails(getDoc(doc(pStaff2, 'org_memberships', MEMBERSHIP))));
+  await check('client member (not admin) CANNOT read the membership', () => assertFails(getDoc(doc(clientMember, 'org_memberships', MEMBERSHIP))));
+  await check('unrelated admin CANNOT read the membership', () => assertFails(getDoc(doc(xAdmin, 'org_memberships', MEMBERSHIP))));
+  await check('unrelated admin CANNOT list memberships of another organization', () =>
+    assertFails(getDocs(query(collection(xAdmin, 'org_memberships'), where('organizationId', '==', ORG)))));
+  await check('portal session with the same uid CANNOT read the membership', () => assertFails(getDoc(doc(pwPortal, 'org_memberships', MEMBERSHIP))));
+  await check('anonymous CANNOT read the membership', () => assertFails(getDoc(doc(anon, 'org_memberships', MEMBERSHIP))));
+
+  // Cases a fresh review asked to pin (PR 355).
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const fs = ctx.firestore();
+    await setDoc(doc(fs, 'users/pmoved'), { organizationId: X_ORG, role: 'member' });
+    await setDoc(doc(fs, 'org_memberships', `pmoved_${ORG}`), { ...membershipData, uid: 'pmoved' });
+    await setDoc(doc(fs, 'org_memberships', `punclaimed_${ORG}`), { ...membershipData, uid: 'punclaimed' });
+    await setDoc(doc(fs, 'org_memberships', `nobody_${ORG}`), { ...membershipData, uid: 'nobody' });
+    await setDoc(doc(fs, 'users/cunclaimed'), { organizationId: ORG, role: 'admin', seatCountApplied: false });
+  });
+  const pMoved = testEnv.authenticatedContext('pmoved', { email: 'pm@example.com' }).firestore();
+  const cUnclaimed = testEnv.authenticatedContext('cunclaimed', { email: 'cu@example.com' }).firestore();
+  const adminPortal = testEnv.authenticatedContext('member-1', { portalAssessmentId: 'any-assessment' }).firestore();
+  await check('a person who left the partner CANNOT read the leftover own membership', () =>
+    assertFails(getDoc(doc(pMoved, 'org_memberships', `pmoved_${ORG}`))));
+  await check('a person with an unclaimed seat CANNOT read the own membership', () =>
+    assertFails(getDoc(doc(pUnclaimed, 'org_memberships', `punclaimed_${ORG}`))));
+  await check('a signed-in user without a profile CANNOT read the own membership', () =>
+    assertFails(getDoc(doc(noProfile, 'org_memberships', `nobody_${ORG}`))));
+  await check('client admin with an unclaimed seat CANNOT read a membership', () =>
+    assertFails(getDoc(doc(cUnclaimed, 'org_memberships', MEMBERSHIP))));
+  await check('portal session on an admin uid CANNOT read the partner link', () =>
+    assertFails(getDoc(doc(adminPortal, 'partner_links', LINK))));
+  await check('portal session on an admin uid CANNOT list partner links', () =>
+    assertFails(getDocs(query(collection(adminPortal, 'partner_links'), where('clientOrgId', '==', ORG)))));
+  await check('portal session on an admin uid CANNOT list memberships', () =>
+    assertFails(getDocs(query(collection(adminPortal, 'org_memberships'), where('organizationId', '==', ORG)))));
+  for (const [who, fs] of [['client admin', clientAdmin], ['partner admin', pAdmin], ['partner staff', pStaff]]) {
+    await check(`${who} CANNOT list all partner links unfiltered`, () => assertFails(getDocs(collection(fs, 'partner_links'))));
+    await check(`${who} CANNOT list all memberships unfiltered`, () => assertFails(getDocs(collection(fs, 'org_memberships'))));
+  }
+  await check('client admin CANNOT list links by partner (would include other clients)', () =>
+    assertFails(getDocs(query(collection(clientAdmin, 'partner_links'), where('partnerOrgId', '==', P_ORG)))));
+  await check('the named person CAN list the own memberships by uid and partner', () =>
+    assertSucceeds(getDocs(query(collection(pStaff, 'org_memberships'), where('uid', '==', 'pstaff'), where('partnerOrgId', '==', P_ORG)))));
+
+  for (const [who, fs] of [
+    ['client admin', clientAdmin], ['partner admin', pAdmin], ['partner staff', pStaff],
+    ['unrelated admin', xAdmin], ['anonymous', anon],
+  ]) {
+    await check(`${who} CANNOT create a partner link`, () =>
+      assertFails(setDoc(doc(fs, 'partner_links', `${X_ORG}_${ORG}`), { partnerOrgId: X_ORG, clientOrgId: ORG, status: 'active' })));
+    await check(`${who} CANNOT change a partner link`, () =>
+      assertFails(updateDoc(doc(fs, 'partner_links', LINK), { status: 'revoked' })));
+    await check(`${who} CANNOT delete a partner link`, () => assertFails(deleteDoc(doc(fs, 'partner_links', LINK))));
+    await check(`${who} CANNOT create a membership`, () =>
+      assertFails(setDoc(doc(fs, 'org_memberships', `xadmin_${ORG}`), { ...membershipData, uid: 'xadmin', partnerOrgId: X_ORG })));
+    await check(`${who} CANNOT change a membership`, () =>
+      assertFails(updateDoc(doc(fs, 'org_memberships', MEMBERSHIP), { role: 'admin' })));
+    await check(`${who} CANNOT delete a membership`, () => assertFails(deleteDoc(doc(fs, 'org_memberships', MEMBERSHIP))));
+  }
+
+  // The records exist and are active, and still open nothing in the client tenant.
+  await check('partner staff with an active membership still CANNOT read a client vendor', () =>
+    assertFails(getDoc(doc(pStaff, 'vendors/pw-client-vendor'))));
+  await check('partner staff with an active membership still CANNOT list client vendors', () =>
+    assertFails(getDocs(query(collection(pStaff, 'vendors'), where('organizationId', '==', ORG)))));
+  await check('partner staff with an active membership still CANNOT read the client organization', () =>
+    assertFails(getDoc(doc(pStaff, 'organizations', ORG))));
+  await check('partner admin under an active link still CANNOT read a client vendor', () =>
+    assertFails(getDoc(doc(pAdmin, 'vendors/pw-client-vendor'))));
+  await check('partner staff still CANNOT write a client vendor', () =>
+    assertFails(updateDoc(doc(pStaff, 'vendors/pw-client-vendor'), { name: 'changed' })));
+
+  // ---------------------------------------------------------------
+  // Partner (MSP) workspaces, slice 3: assigned partner staff work like a
+  // team member on the client's vendors and assessments (owner decision
+  // 20 Dec 2026), only while system/partner_access says enabled, the
+  // membership AND the partner link are active, and the person is still a
+  // settled member of the partner organization. Never billing, team,
+  // settings or any other collection, and never an administrator's rights.
+  // ---------------------------------------------------------------
+  console.log('\nPartner workspaces: assigned staff in the client tenant (system/partner_access)');
+  {
+    const PV = 'vendors/pw-client-vendor';
+    const PA = 'pw-client-assessment';
+    const admin = (fn) => testEnv.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+    await admin(async (fs) => {
+      await setDoc(doc(fs, 'assessments', PA), {
+        organizationId: ORG, vendorId: 'pw-client-vendor', vendorName: 'Client vendor', status: 'In Progress',
+        portalOpen: true, answers: {}, comments: {}, versionLocked: true, sentAt: '2026-08-01T00:00:00.000Z',
+        questions: [{ id: 'q1', question: 'MFA?', required: true }],
+      });
+      await setDoc(doc(fs, 'assessment_reviews', PA), { organizationId: ORG, reviewerNotes: 'internal' });
+      await setDoc(doc(fs, 'vendor_triage/pw-client-vendor'), { organizationId: ORG, tier: 'High' });
+      await setDoc(doc(fs, 'vendor_invites/pw-client-invite'), { organizationId: ORG, vendorId: 'pw-client-vendor' });
+      await setDoc(doc(fs, 'risks/pw-client-risk'), { organizationId: ORG, title: 'Client risk' });
+      await setDoc(doc(fs, 'policies/pw-client-policy'), { organizationId: ORG, title: 'Client policy' });
+      await setDoc(doc(fs, 'evidence/pw-client-evidence'), { organizationId: ORG, name: 'file' });
+      await setDoc(doc(fs, 'org_invites/pw-client-invite'), { organizationId: ORG, email: 'new@example.com', role: 'member' });
+      await setDoc(doc(fs, 'vendors/pw-outsider-vendor'), { organizationId: X_ORG, name: 'Outsider vendor' });
+      await setDoc(doc(fs, 'vendors/pw-partner-vendor'), { organizationId: P_ORG, name: 'Partner own vendor' });
+      // A partner administrator who is also assigned to the client.
+      await setDoc(doc(fs, 'users/padmin2'), { organizationId: P_ORG, role: 'admin' });
+      await setDoc(doc(fs, 'org_memberships', `padmin2_${ORG}`), { ...membershipData, uid: 'padmin2' });
+    });
+    const pAdmin2 = testEnv.authenticatedContext('padmin2', { email: 'pa2@example.com' }).firestore();
+    const setSwitch = (value) => admin((fs) => (value === null
+      ? deleteDoc(doc(fs, 'system/partner_access'))
+      : setDoc(doc(fs, 'system/partner_access'), value)));
+    const readVendor = (fs) => getDoc(doc(fs, PV));
+    const listVendors = (fs) => getDocs(query(collection(fs, 'vendors'), where('organizationId', '==', ORG)));
+    const editVendor = (fs) => updateDoc(doc(fs, PV), { name: 'Client vendor' });
+    const readAssessment = (fs) => getDoc(doc(fs, 'assessments', PA));
+    const listAssessments = (fs) => getDocs(query(collection(fs, 'assessments'), where('organizationId', '==', ORG)));
+    const editAssessment = (fs) => updateDoc(doc(fs, 'assessments', PA), { reviewerViewedAt: '2026-12-20T00:00:00.000Z' });
+    const everyPartnerAction = [
+      ['read a client vendor', readVendor], ['list client vendors', listVendors], ['change a client vendor', editVendor],
+      ['read a client assessment', readAssessment], ['list client assessments', listAssessments],
+      ['change a client assessment', editAssessment],
+      ['read the reviewer notes', (fs) => getDoc(doc(fs, 'assessment_reviews', PA))],
+      ['read the vendor triage', (fs) => getDoc(doc(fs, 'vendor_triage/pw-client-vendor'))],
+    ];
+
+    // Switch states that must keep everything closed.
+    for (const [label, value] of [
+      ['missing', null], ['enabled false', { enabled: false }], ['enabled "true" (a string)', { enabled: 'true' }],
+      ['without the field', { on: true }],
+    ]) {
+      await setSwitch(value);
+      for (const [what, run] of everyPartnerAction) {
+        await check(`switch ${label}: assigned partner staff CANNOT ${what}`, () => assertFails(run(pStaff)));
+      }
+    }
+    await check('nobody but the server can write the partner access switch', async () => {
+      for (const fs of [pStaff, pAdmin, clientAdmin, xAdmin, anon]) {
+        await assertFails(setDoc(doc(fs, 'system/partner_access'), { enabled: true }));
+      }
+    });
+
+    await setSwitch({ enabled: true });
+    for (const [what, run] of everyPartnerAction) {
+      await check(`switch on: assigned partner staff CAN ${what}`, () => assertSucceeds(run(pStaff)));
+    }
+    await check('switch on: the client member and admin keep their own access', async () => {
+      await assertSucceeds(readVendor(clientMember));
+      await assertSucceeds(editVendor(clientAdmin));
+      await assertSucceeds(editAssessment(clientMember));
+    });
+    await check('switch on: partner staff keep access to their own organization', () =>
+      assertSucceeds(getDoc(doc(pStaff, 'vendors/pw-partner-vendor'))));
+    await check('switch on: the client member CANNOT read the partner organization\'s vendor (access is one way)', () =>
+      assertFails(getDoc(doc(clientMember, 'vendors/pw-partner-vendor'))));
+
+    // People without a valid assignment.
+    for (const [who, fs] of [
+      ['partner admin without an assignment', pAdmin], ['partner staff without an assignment', pStaff2],
+      ['admin of an unrelated organization', xAdmin], ['signed-in user without a profile', noProfile],
+      ['portal session on the assigned uid', pwPortal], ['anonymous', anon],
+    ]) {
+      for (const [what, run] of everyPartnerAction) {
+        await check(`switch on: ${who} CANNOT ${what}`, () => assertFails(run(fs)));
+      }
+    }
+    await check('switch on: assigned partner staff CANNOT read a vendor of an unrelated organization', () =>
+      assertFails(getDoc(doc(pStaff, 'vendors/pw-outsider-vendor'))));
+    await check('switch on: assigned partner staff CANNOT list vendors without naming the organization', () =>
+      assertFails(getDocs(collection(pStaff, 'vendors'))));
+    await check('switch on: assigned partner staff CANNOT list vendors of an unrelated organization', () =>
+      assertFails(getDocs(query(collection(pStaff, 'vendors'), where('organizationId', '==', X_ORG)))));
+
+    // Member-like, never more: the limits a client member has also bind partner staff.
+    await check('partner staff CANNOT move a client vendor to another organization', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { organizationId: P_ORG })));
+    await check('partner staff CANNOT move a client assessment to another organization', () =>
+      assertFails(updateDoc(doc(pStaff, 'assessments', PA), { organizationId: P_ORG })));
+    await check('partner staff CANNOT write a decision or completion onto a client assessment', async () => {
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { completedAt: '2026-12-20T00:00:00.000Z' }));
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { decisionOutcome: 'approve', decidedAt: '2026-12-20T00:00:00.000Z' }));
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { answers: { q1: 'Yes' } }));
+    });
+    await check('partner staff CANNOT create a client vendor or assessment from the browser', async () => {
+      await assertFails(setDoc(doc(pStaff, 'vendors/pw-new'), { organizationId: ORG, name: 'New' }));
+      await assertFails(setDoc(doc(pStaff, 'assessments/pw-new'), { organizationId: ORG, vendorId: 'pw-client-vendor', status: 'Draft' }));
+    });
+    for (const [who, fs] of [['partner staff', pStaff], ['an assigned partner ADMIN', pAdmin2]]) {
+      await check(`${who} CANNOT delete a client vendor`, () => assertFails(deleteDoc(doc(fs, PV))));
+      await check(`${who} CANNOT delete a client assessment`, () => assertFails(deleteDoc(doc(fs, 'assessments', PA))));
+      await check(`${who} CANNOT delete a client vendor invite`, () => assertFails(deleteDoc(doc(fs, 'vendor_invites/pw-client-invite'))));
+      await check(`${who} CANNOT write reviewer notes or triage`, async () => {
+        await assertFails(setDoc(doc(fs, 'assessment_reviews', PA), { organizationId: ORG, reviewerNotes: 'x' }));
+        await assertFails(setDoc(doc(fs, 'vendor_triage/pw-client-vendor'), { organizationId: ORG, tier: 'Low' }));
+      });
+      // Billing, team and settings stay closed, and so does every other collection.
+      await check(`${who} CANNOT read the client organization record (plan, seats, billing)`, () =>
+        assertFails(getDoc(doc(fs, 'organizations', ORG))));
+      await check(`${who} CANNOT change the client organization record`, () =>
+        assertFails(updateDoc(doc(fs, 'organizations', ORG), { name: 'changed' })));
+      await check(`${who} CANNOT read a client team member`, () => assertFails(getDoc(doc(fs, 'users/member-2'))));
+      await check(`${who} CANNOT list the client team`, () =>
+        assertFails(getDocs(query(collection(fs, 'users'), where('organizationId', '==', ORG)))));
+      await check(`${who} CANNOT read or create client team invites`, async () => {
+        await assertFails(getDoc(doc(fs, 'org_invites/pw-client-invite')));
+        await assertFails(setDoc(doc(fs, 'org_invites/pw-x'), { organizationId: ORG, email: 'x@example.com', role: 'admin' }));
+      });
+      for (const path of ['risks/pw-client-risk', 'policies/pw-client-policy', 'evidence/pw-client-evidence', 'vendor_invites/pw-client-invite']) {
+        await check(`${who} CANNOT read ${path.split('/')[0]} of the client`, () => assertFails(getDoc(doc(fs, path))));
+      }
+      await check(`${who} CANNOT create a risk in the client tenant`, () =>
+        assertFails(setDoc(doc(fs, 'risks/pw-new-risk'), { organizationId: ORG, title: 'x' })));
+      await check(`${who} CANNOT read the audit journal`, () => assertFails(getDoc(doc(fs, 'audit_material_intents/any'))));
+    }
+    await check('an assigned partner ADMIN CAN read and change like a member', async () => {
+      await assertSucceeds(readVendor(pAdmin2));
+      await assertSucceeds(editAssessment(pAdmin2));
+    });
+    await check('assigned partner staff (not admin) still CANNOT read the partner link', () =>
+      assertFails(getDoc(doc(pStaff, 'partner_links', LINK))));
+
+    // Every way an assignment stops being valid closes the door at once.
+    const membershipRef = (fs) => doc(fs, 'org_memberships', MEMBERSHIP);
+    const linkRef = (fs) => doc(fs, 'partner_links', LINK);
+    const closed = async (label, breakIt, restore) => {
+      await admin(breakIt);
+      for (const [what, run] of everyPartnerAction) {
+        await check(`${label}: partner staff CANNOT ${what}`, () => assertFails(run(pStaff)));
+      }
+      await admin(restore);
+    };
+    const restoreMembership = (fs) => setDoc(membershipRef(fs), membershipData);
+    const restoreLink = (fs) => setDoc(linkRef(fs), linkData);
+    await closed('membership removed', (fs) => setDoc(membershipRef(fs), { ...membershipData, status: 'removed' }), restoreMembership);
+    await closed('membership without a status', (fs) => setDoc(membershipRef(fs), { uid: 'pstaff', organizationId: ORG, partnerOrgId: P_ORG, role: 'member' }), restoreMembership);
+    await closed('membership deleted', (fs) => deleteDoc(membershipRef(fs)), restoreMembership);
+    await closed('membership names another person', (fs) => setDoc(membershipRef(fs), { ...membershipData, uid: 'pstaff2' }), restoreMembership);
+    await closed('membership names another client', (fs) => setDoc(membershipRef(fs), { ...membershipData, organizationId: X_ORG }), restoreMembership);
+    await closed('membership names another partner', (fs) => setDoc(membershipRef(fs), { ...membershipData, partnerOrgId: X_ORG }), restoreMembership);
+    await closed('membership with an unknown role', (fs) => setDoc(membershipRef(fs), { ...membershipData, role: 'admin' }), restoreMembership);
+    await closed('partner link removed', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'removed' }), restoreLink);
+    await closed('partner link deleted', (fs) => deleteDoc(linkRef(fs)), restoreLink);
+    await closed('partner link names another client', (fs) => setDoc(linkRef(fs), { ...linkData, clientOrgId: X_ORG }), restoreLink);
+    await closed('partner link names another partner', (fs) => setDoc(linkRef(fs), { ...linkData, partnerOrgId: X_ORG }), restoreLink);
+    await closed('person moved to another organization',
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: X_ORG, role: 'member' }),
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member' }));
+    await closed('person with an unclaimed seat',
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member', seatCountApplied: false }),
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member' }));
+    await closed('person without a profile', (fs) => deleteDoc(doc(fs, 'users/pstaff')),
+      (fs) => setDoc(doc(fs, 'users/pstaff'), { organizationId: P_ORG, role: 'member' }));
+    await check('after every record is restored, partner staff CAN read the client vendor again', () =>
+      assertSucceeds(readVendor(pStaff)));
+
+    // Organization ids may contain "_", so two different pairs can share a
+    // document id: (home "pw_a", client "b") and (home "pw", client "a_b")
+    // both give partner_links/pw_a_b. The fields inside the records decide.
+    await admin(async (fs) => {
+      await setDoc(doc(fs, 'users/pw-under'), { organizationId: 'pw', role: 'member' });
+      await setDoc(doc(fs, 'vendors/pw-under-vendor'), { organizationId: 'a_b', name: 'Underscore client vendor' });
+      await setDoc(doc(fs, 'partner_links/pw_a_b'), { partnerOrgId: 'pw_a', clientOrgId: 'b', status: 'active' });
+      await setDoc(doc(fs, 'org_memberships/pw-under_a_b'), { uid: 'pw-under', organizationId: 'a_b', partnerOrgId: 'pw', role: 'member', status: 'active' });
+    });
+    const pUnder = testEnv.authenticatedContext('pw-under', { email: 'under@example.com' }).firestore();
+    await check('a link stored under the same id for ANOTHER pair does not open the client', () =>
+      assertFails(getDoc(doc(pUnder, 'vendors/pw-under-vendor'))));
+    await admin((fs) => setDoc(doc(fs, 'partner_links/pw_a_b'), { partnerOrgId: 'pw', clientOrgId: 'a_b', status: 'active' }));
+    await check('the link for the right pair under that id does open the client', () =>
+      assertSucceeds(getDoc(doc(pUnder, 'vendors/pw-under-vendor'))));
+
+    // The longest path through the heaviest rule: rebuilding a questionnaire
+    // whose snapshot is empty stamps the questions and opens the portal.
+    await admin((fs) => setDoc(doc(fs, 'assessments/pw-empty-snapshot'), {
+      organizationId: ORG, vendorId: 'pw-client-vendor', vendorName: 'Client vendor', status: 'Draft',
+      portalOpen: false, answers: {}, comments: {}, questions: [],
+    }));
+    const rebuild = (fs) => updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), {
+      questions: [{ id: 'q1', question: 'MFA?', required: true }], portalOpen: true,
+    });
+    await check('partner staff CAN rebuild an empty questionnaire snapshot like a member', () => assertSucceeds(rebuild(pStaff)));
+    await admin((fs) => updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), { questions: [], portalOpen: false }));
+    await check('the client member CAN still rebuild an empty questionnaire snapshot', () => assertSucceeds(rebuild(clientMember)));
+
+    await setSwitch(null);
+    await check('switch removed again: partner staff CANNOT read the client vendor', () => assertFails(readVendor(pStaff)));
+  }
+
+  // Private link version (#360 follow-up): after an administrator re-addresses
+  // the vendor's link, a session opened with the earlier link loses the
+  // assessment at once.
+  {
+    const LV = 'asm-link-version';
+    const seedLv = (fields) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `assessments/${LV}`), {
+        organizationId: ORG, vendorId: 'v1', vendorName: 'Link Co', status: 'In Progress', portalOpen: true,
+        answers: {}, comments: {}, versionLocked: true, sentAt: '2026-08-01T00:00:00.000Z',
+        questions: [{ id: 'q1', question: 'MFA?', required: true }], ...fields,
+      });
+    });
+    const v0 = testEnv.authenticatedContext('portal_lv', { portalAssessmentId: LV }).firestore();
+    const v1 = testEnv.authenticatedContext('portal_lv', { portalAssessmentId: LV, portalLinkVersion: 1 }).firestore();
+    const v2 = testEnv.authenticatedContext('portal_lv', { portalAssessmentId: LV, portalLinkVersion: 2 }).firestore();
+    const answer = (fs) => updateDoc(doc(fs, 'assessments', LV), { answers: { q1: 'Yes' } });
+    const read = (fs) => getDoc(doc(fs, 'assessments', LV));
+
+    await seedLv({});
+    await check('link version: a session from the original link CAN read and answer before any re-address', async () => {
+      await assertSucceeds(read(v0));
+      await assertSucceeds(answer(v0));
+    });
+    await check('link version: a session claiming a newer version than the assessment CANNOT read or answer', async () => {
+      await assertFails(read(v1));
+      await assertFails(answer(v1));
+    });
+    await seedLv({ portalLinkVersion: 1 });
+    await check('link version: after a re-address the earlier session CANNOT read the assessment', () => assertFails(read(v0)));
+    await check('link version: after a re-address the earlier session CANNOT answer', () => assertFails(answer(v0)));
+    await check('link version: the session from the new link CAN read and answer', async () => {
+      await assertSucceeds(read(v1));
+      await assertSucceeds(answer(v1));
+    });
+    await seedLv({ portalLinkVersion: 2 });
+    await check('link version: after a second re-address the first new session CANNOT answer', () => assertFails(answer(v1)));
+    await check('link version: the newest session CAN answer', () => assertSucceeds(answer(v2)));
+    for (const [who, fs] of [['portal session', v2], ['org member', memberDb], ['org admin', db]]) {
+      await check(`link version: ${who} CANNOT change portalLinkVersion`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', LV), { portalLinkVersion: 0 })));
+    }
+    await seedLv({ questions: { a: 1 }, versionLocked: false, answers: { q1: 'Yes' } });
+    await check('org member CANNOT empty a questionnaire stored in an unexpected shape', () =>
+      assertFails(updateDoc(doc(memberDb, 'assessments', LV), { questions: [] })));
+  }
+
+  {
+    // A removed member's invitations are closed without an address (server/lib/orgMembers.ts),
+    // so the person cannot reopen one and rejoin.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'org_invites/removed-member-inv'), {
+        organizationId: ORG, email: '', removedEmail: 'gone@example.com', role: 'admin', status: 'removed', acceptedByUid: 'gone-1',
+      });
+    });
+    const goneDb = testEnv.authenticatedContext('gone-1', { email: 'gone@example.com', email_verified: true }).firestore();
+    await check('removed member CANNOT read their closed invitation', () =>
+      assertFails(getDoc(doc(goneDb, 'org_invites/removed-member-inv'))));
+    await check('removed member CANNOT reopen their closed invitation', () =>
+      assertFails(updateDoc(doc(goneDb, 'org_invites/removed-member-inv'), { status: 'pending' })));
+    await check('removed member CANNOT rejoin with their closed invitation', () =>
+      assertFails(setDoc(doc(goneDb, 'users/gone-1'), {
+        organizationId: ORG, role: 'admin', inviteId: 'removed-member-inv', seatCountApplied: false,
+      })));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      // An invitation the removal did not find: still carries the address.
+      for (const status of ['accepted', 'revoked']) {
+        await setDoc(doc(ctx.firestore(), `org_invites/missed-${status}`), {
+          organizationId: ORG, email: 'gone@example.com', role: 'admin', status, acceptedByUid: 'decoy',
+        });
+      }
+    });
+    for (const status of ['accepted', 'revoked']) {
+      await check(`removed member CANNOT reopen a ${status} invitation that the removal missed`, () =>
+        assertFails(updateDoc(doc(goneDb, `org_invites/missed-${status}`), { status: 'pending' })));
+      await check(`removed member CANNOT rejoin with a ${status} invitation that the removal missed`, () =>
+        assertFails(setDoc(doc(goneDb, 'users/gone-1'), {
+          organizationId: ORG, role: 'admin', inviteId: `missed-${status}`, seatCountApplied: false,
+        })));
+      await check(`removed member CANNOT reopen and rejoin in one batch (${status})`, () => {
+        const batch = writeBatch(goneDb);
+        batch.update(doc(goneDb, `org_invites/missed-${status}`), { status: 'pending' });
+        batch.set(doc(goneDb, 'users/gone-1'), { organizationId: ORG, role: 'admin', inviteId: `missed-${status}`, seatCountApplied: false });
+        return assertFails(batch.commit());
+      });
+    }
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'org_invites/admin-edit-inv'), { organizationId: ORG, email: 'p@example.com', role: 'member', status: 'pending' });
+    });
+    await check('org admin CANNOT write who accepted a pending invitation', () =>
+      assertFails(updateDoc(doc(db, 'org_invites/admin-edit-inv'), { acceptedByUid: 'gone-1' })));
+    await check('removed member CANNOT rejoin by reopening and joining in one batch', () => {
+      const batch = writeBatch(goneDb);
+      batch.update(doc(goneDb, 'org_invites/removed-member-inv'), { status: 'pending' });
+      batch.set(doc(goneDb, 'users/gone-1'), { organizationId: ORG, role: 'admin', inviteId: 'removed-member-inv', seatCountApplied: false });
+      return assertFails(batch.commit());
+    });
+  }
+
+  {
+    // Seat limit: the cap holds where the seat is taken, and an invitation is used once.
+    const S_ORG = 'seat-org';
+    const seed = async (seatCount, seatCap = 3) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const fs = ctx.firestore();
+      await setDoc(doc(fs, 'organizations', S_ORG), { name: 'Seats', planId: 'starter', seatCount, seatCap, vendorCount: 0, vendorCap: 25 });
+      await setDoc(doc(fs, 'users/seat-admin'), { organizationId: S_ORG, role: 'admin' });
+      await setDoc(doc(fs, 'users/seat-joiner'), { organizationId: S_ORG, role: 'member', inviteId: 'seat-inv', seatCountApplied: false });
+      for (const status of ['pending', 'accepted', 'revoked', 'removed']) {
+        await setDoc(doc(fs, `org_invites/seat-${status}`), { organizationId: S_ORG, email: 'joiner@seat.test', role: 'member', status });
+      }
+    });
+    const sAdmin = testEnv.authenticatedContext('seat-admin', { email: 'admin@seat.test', email_verified: true }).firestore();
+    const sJoiner = testEnv.authenticatedContext('seat-joiner', { email: 'joiner@seat.test', email_verified: true }).firestore();
+    const claim = (from) => {
+      const batch = writeBatch(sJoiner);
+      batch.update(doc(sJoiner, 'organizations', S_ORG), { seatCount: from + 1 });
+      batch.update(doc(sJoiner, 'users/seat-joiner'), { seatCountApplied: true });
+      return batch.commit();
+    };
+    await seed(3);
+    await check('seat limit: an invited person CANNOT claim a seat when the organization is full (3 of 3)', () => assertFails(claim(3)));
+    await seed(5, 3);
+    await check('seat limit: an invited person CANNOT claim a seat when the count is already over the cap', () => assertFails(claim(5)));
+    await seed(2);
+    await check('seat limit: an invited person CAN claim the last free seat (2 of 3)', () => assertSucceeds(claim(2)));
+    await seed(2);
+    for (const status of ['accepted', 'revoked', 'removed']) {
+      await check(`seat limit: admin CANNOT make a ${status} invitation pending again`, () =>
+        assertFails(updateDoc(doc(sAdmin, `org_invites/seat-${status}`), { status: 'pending' })));
+      await check(`seat limit: admin CANNOT point a ${status} invitation at another address`, () =>
+        assertFails(updateDoc(doc(sAdmin, `org_invites/seat-${status}`), { email: 'second@seat.test', status: 'pending' })));
+      await check(`seat limit: the invitee CANNOT accept a ${status} invitation`, () =>
+        assertFails(updateDoc(doc(sJoiner, `org_invites/seat-${status}`), { status: 'accepted', acceptedByUid: 'seat-joiner' })));
+    }
+    await check('seat limit: admin CANNOT point a pending invitation at another address', () =>
+      assertFails(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { email: 'second@seat.test' })));
+    await check('seat limit: admin CANNOT mark a pending invitation accepted', () =>
+      assertFails(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { status: 'accepted' })));
+    await check('seat limit: the invitee CANNOT set a pending invitation to anything but accepted', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'pending', acceptedByUid: 'x' })));
+    await check('seat limit: admin CANNOT create an invitation that is already accepted', () =>
+      assertFails(setDoc(doc(sAdmin, 'org_invites/seat-new-accepted'), { organizationId: S_ORG, email: 'x@seat.test', role: 'member', status: 'accepted' })));
+    await check('seat limit: admin CAN create a pending invitation below the cap', () =>
+      assertSucceeds(setDoc(doc(sAdmin, 'org_invites/seat-new'), { organizationId: S_ORG, email: 'x@seat.test', role: 'member', status: 'pending' })));
+    await check('seat limit: the invitee CANNOT accept in the name of another account', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted', acceptedByUid: 'decoy' })));
+    await check('seat limit: the invitee CANNOT accept without saying who accepted', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted' })));
+    await check('seat limit: the invitee CANNOT change who accepted a used invitation', () =>
+      assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-accepted'), { acceptedByUid: 'decoy' })));
+    await check('seat limit: the invitee CAN accept a pending invitation', () =>
+      assertSucceeds(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted', acceptedByUid: 'seat-joiner', acceptedAt: 'now' })));
+    await seed(2);
+    await check('seat limit: admin CAN revoke a pending invitation', () =>
+      assertSucceeds(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { status: 'revoked' })));
+  }
+
+  {
+    // An assessment that was sent is a record and cannot be deleted from a browser.
+    const seedDel = (id, data) => testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'assessments', id), { organizationId: ORG, vendorId: 'v-del', ...data }));
+    const kept = {
+      'del-sent': { status: 'Sent', sentAt: 't' },
+      'del-progress': { status: 'In Progress', sentAt: 't' },
+      'del-review': { status: 'Under Review', sentAt: 't', submittedAt: 't' },
+      'del-approved': { status: 'Completed', sentAt: 't', submittedAt: 't', completedAt: 't', decidedAt: 't', decisionOutcome: 'approved' },
+      'del-relabelled': { status: 'Not Started', sentAt: 't' },
+      'del-decided-draft': { status: 'Not Started', decisionOutcome: 'approved' },
+      'del-legacy-decision': { status: 'Not Started', decision: 'approved' },
+      'del-no-status': {},
+    };
+    for (const [id, data] of Object.entries(kept)) {
+      await seedDel(id, data);
+      await check(`org admin CANNOT delete an assessment that left draft (${id})`, () =>
+        assertFails(deleteDoc(doc(db, 'assessments', id))));
+    }
+    await seedDel('del-draft', { status: 'Not Started' });
+    await check('org member CANNOT delete a draft assessment', () =>
+      assertFails(deleteDoc(doc(memberDb, 'assessments', 'del-draft'))));
+    await testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'users', 'del-other-admin'), { organizationId: 'del-other-org', role: 'admin', email: 'del-other@example.test' }));
+    const delOtherAdmin = testEnv.authenticatedContext('del-other-admin', { email: 'del-other@example.test', email_verified: true }).firestore();
+    await check('admin of ANOTHER organization CANNOT delete a draft assessment', () =>
+      assertFails(deleteDoc(doc(delOtherAdmin, 'assessments', 'del-draft'))));
+    const delPortal = testEnv.authenticatedContext('del-portal', { portalAssessmentId: 'del-draft' }).firestore();
+    await check('vendor portal session CANNOT delete its own draft assessment', () =>
+      assertFails(deleteDoc(doc(delPortal, 'assessments', 'del-draft'))));
+    await check('org admin CAN delete a draft assessment that was never sent', () =>
+      assertSucceeds(deleteDoc(doc(db, 'assessments', 'del-draft'))));
+  }
 
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);

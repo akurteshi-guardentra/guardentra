@@ -55,7 +55,7 @@ function renderPanel(assessment: Partial<StoredAssessment>, extra: { decidedByLa
 describe('AssessmentReviewPanel decision area', () => {
   it('offers the decision terminal while no decision is recorded', () => {
     renderPanel({});
-    expect(screen.getByText('Decision Terminal')).toBeTruthy();
+    expect(screen.getByText('Your decision')).toBeTruthy();
     expect(screen.getByRole('button', { name: /reject & close/i })).toBeTruthy();
   });
 
@@ -68,7 +68,7 @@ describe('AssessmentReviewPanel decision area', () => {
       residualRiskLevel: 'High',
       decisionNotes: 'Missing SOC 2 Type II',
     } as Partial<StoredAssessment>);
-    expect(screen.queryByText('Decision Terminal')).toBeNull();
+    expect(screen.queryByText('Your decision')).toBeNull();
     expect(screen.queryByRole('button', { name: /reject & close|approve & close/i })).toBeNull();
     expect(screen.getByText('Decision recorded')).toBeTruthy();
     expect(screen.getByText('Rejected')).toBeTruthy();
@@ -93,7 +93,7 @@ describe('AssessmentReviewPanel decision area', () => {
 
   it('keeps the terminal open for remediate, which is not a final decision', () => {
     renderPanel({ decisionOutcome: 'remediate' } as Partial<StoredAssessment>);
-    expect(screen.getByText('Decision Terminal')).toBeTruthy();
+    expect(screen.getByText('Your decision')).toBeTruthy();
   });
 });
 

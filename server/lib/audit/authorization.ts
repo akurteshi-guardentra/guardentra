@@ -35,6 +35,7 @@ const EVENT_OBJECT_TYPE = new Map<string, 'vendor' | 'assessment' | 'organizatio
   ['triage.completed', 'vendor'],
   ['assessment.created', 'assessment'],
   ['assessment.sent', 'assessment'],
+  ['assessment.link_recipient_changed', 'assessment'],
   ['answer.saved', 'assessment'],
   ['evidence.uploaded', 'assessment'],
   ['answer.proposed', 'assessment'],
@@ -43,6 +44,8 @@ const EVENT_OBJECT_TYPE = new Map<string, 'vendor' | 'assessment' | 'organizatio
   ['exception.reviewed', 'assessment'],
   ['decision.finalized', 'assessment'],
   ['report.exported', 'assessment'],
+  ['member.role_changed', 'organization'],
+  ['member.removed', 'organization'],
   ['audit.chain_verified', 'organization'],
   ['audit.chain_verification_failed', 'organization'],
 ]);

@@ -6,6 +6,7 @@ import { AlertTriangle, Building2, CheckCircle2, ChevronRight, ClipboardCheck, L
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/src/components/ui/card';
 import { Button } from '@/src/components/ui/button';
 import { SetupChecklist } from '../components/SetupChecklist';
+import { ClientRollupCard } from '../components/ClientRollupCard';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import {
@@ -13,9 +14,19 @@ import {
   isSetupChecklistComplete,
   type OrgSetupSnapshot,
 } from '../lib/setupProgress';
-import { parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
+import { latestReadinessRow, parseReadinessScore, readinessMetricCaption } from '../lib/dashboardStats';
 import { dashboardGreeting } from '../lib/greeting';
-import { deriveDashboardOverview, overviewHeadline, type DashboardOverview } from '../lib/dashboardOverview';
+import {
+  MATRIX_COLUMNS,
+  deriveDashboardOverview,
+  deriveSinceLastVisit,
+  overviewHeadline,
+  type DashboardOverview,
+  type RiskMatrix,
+  type SinceLastVisit,
+} from '../lib/dashboardOverview';
+import { formatWaiting } from '../lib/dashboardAttention';
+import { readAndMarkOverviewVisit } from '../lib/overviewVisit';
 import { assessmentStatusClasses, riskBandClasses } from '../lib/vendor/risk';
 import { cn } from '../lib/utils';
 
@@ -34,6 +45,7 @@ type DashStats = {
   pendingTeammateInviteCount: number;
   org: OrgSetupSnapshot | null;
   overview: DashboardOverview;
+  sinceVisit: SinceLastVisit;
 };
 
 const EMPTY_OVERVIEW: DashboardOverview = {
@@ -44,6 +56,7 @@ const EMPTY_OVERVIEW: DashboardOverview = {
   pipelineTotal: 0,
   risk: [],
   activeVendorCount: 0,
+  matrix: { rows: [], importantNotReviewed: 0 },
 };
 
 function rowsOf(docs: { id: string; data?: () => unknown }[]) {
@@ -64,6 +77,7 @@ export function Dashboard() {
     pendingTeammateInviteCount: 0,
     org: null,
     overview: EMPTY_OVERVIEW,
+    sinceVisit: { submitted: 0, decided: 0 },
   });
   const [loadingStats, setLoadingStats] = useState(true);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -87,7 +101,9 @@ export function Dashboard() {
         const [vendorsSnap, assessSnap, auditSnap, invitesSnap, orgSnap] = await Promise.all([
           getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
-          getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(5))),
+          // Read enough reports to find the newest one: there is no index to order them on the server.
+          // Past READ_LIMIT reports the newest could be missed; an (organizationId, createdAt) index is the follow-up.
+          getDocs(query(collection(db, 'audit_readiness'), where('organizationId', '==', orgId), limit(READ_LIMIT))),
           getDocs(
             query(
               collection(db, 'org_invites'),
@@ -103,14 +119,23 @@ export function Dashboard() {
         const completed = assessSnap.docs.filter((d) => d.data().status === 'Completed').length;
         let readiness: number | null = null;
         let readinessSample = false;
-        if (!auditSnap.empty) {
-          const auditRow = auditSnap.docs[0].data() as {
-            readinessScore?: unknown;
-            score?: unknown;
-            syntheticLabel?: unknown;
-          };
+        const auditRow = latestReadinessRow(
+          auditSnap.docs.map(
+            (d) =>
+              d.data() as {
+                readinessScore?: unknown;
+                score?: unknown;
+                syntheticLabel?: unknown;
+                isSample?: unknown;
+                createdAt?: unknown;
+              },
+          ),
+        );
+        if (auditRow) {
           readiness = parseReadinessScore(auditRow);
-          readinessSample = readinessMetricCaption(auditRow.syntheticLabel).startsWith('Sample');
+          // Sample rows from the starter data carry isSample instead of a label.
+          readinessSample =
+            auditRow.isSample === true || readinessMetricCaption(auditRow.syntheticLabel).startsWith('Sample');
         }
 
         const orgData = orgSnap.exists() ? (orgSnap.data() as OrgSetupSnapshot) : null;
@@ -133,6 +158,7 @@ export function Dashboard() {
             pendingTeammateInviteCount: invitesSnap.size,
             org: orgData,
             overview: overviewNow,
+            sinceVisit: deriveSinceLastVisit(rowsOf(assessSnap.docs), user ? readAndMarkOverviewVisit(user.uid) : null),
           });
           setStatsError(null);
         }
@@ -244,6 +270,8 @@ export function Dashboard() {
         </div>
       )}
 
+      <ClientRollupCard />
+
       {showChecklistFirst && <SetupChecklist items={checklist} hidden={checklistComplete || countUnavailable} />}
 
       {hasWork && (
@@ -263,6 +291,21 @@ export function Dashboard() {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
           )}
           <span className="first-letter:uppercase">{headline.text}</span>
+        </p>
+      )}
+
+      {hasWork && (stats.sinceVisit.submitted > 0 || stats.sinceVisit.decided > 0) && (
+        <p data-testid="dashboard-since-visit" className="text-sm text-slate-300">
+          <span className="font-medium text-white">Since your last visit:</span>{' '}
+          {[
+            stats.sinceVisit.submitted > 0 &&
+              `${stats.sinceVisit.submitted} ${stats.sinceVisit.submitted === 1 ? 'questionnaire was' : 'questionnaires were'} submitted`,
+            stats.sinceVisit.decided > 0 &&
+              `${stats.sinceVisit.decided} ${stats.sinceVisit.decided === 1 ? 'decision was' : 'decisions were'} recorded`,
+          ]
+            .filter(Boolean)
+            .join(' and ')}
+          .
         </p>
       )}
 
@@ -311,7 +354,8 @@ export function Dashboard() {
 
       {hasWork && (
         <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="border-white/10 bg-slate-900/40 lg:col-span-2 lg:self-start" data-testid="dashboard-attention">
+          <div className="space-y-4 lg:col-span-2 lg:self-start">
+          <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-attention">
             <CardHeader>
               <CardTitle className="text-base text-white">Needs your attention</CardTitle>
               <CardDescription>Answers waiting for your review and questionnaires past their due date.</CardDescription>
@@ -340,7 +384,22 @@ export function Dashboard() {
                             <span className="block break-words text-sm font-medium text-white">{item.vendorName}</span>
                             <span className="block text-sm text-slate-400">{item.detail}</span>
                           </span>
-                          <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 group-hover:text-white" aria-hidden="true" />
+                          {formatWaiting(item) && (
+                            <span
+                              className={cn(
+                                'hidden shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:inline-flex',
+                                item.kind === 'overdue'
+                                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                                  : 'border-white/10 bg-white/5 text-slate-200',
+                              )}
+                            >
+                              {formatWaiting(item)}
+                            </span>
+                          )}
+                          <span className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary-text group-hover:text-white">
+                            <span className="hidden md:inline">{item.action}</span>
+                            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                          </span>
                         </Link>
                       </li>
                     ))}
@@ -354,6 +413,8 @@ export function Dashboard() {
               )}
             </CardContent>
           </Card>
+          {overview.matrix.rows.length > 0 && <RiskMatrixCard matrix={overview.matrix} />}
+          </div>
 
           <div className="space-y-4">
             <BreakdownCard
@@ -380,6 +441,95 @@ export function Dashboard() {
 
       {!showChecklistFirst && <SetupChecklist items={checklist} hidden={checklistComplete || countUnavailable} />}
     </div>
+  );
+}
+
+function RiskMatrixCard({ matrix }: { matrix: RiskMatrix }) {
+  return (
+    <Card
+      className="border-white/10 bg-slate-900/40"
+      data-testid="dashboard-matrix"
+    >
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base text-white">
+          Importance and latest review result
+        </CardTitle>
+        <CardDescription>
+          {matrix.importantNotReviewed > 0
+            ? `${matrix.importantNotReviewed} critical or high importance ${matrix.importantNotReviewed === 1 ? "vendor has" : "vendors have"} no recorded review result yet.`
+            : "Every critical and high importance vendor has a recorded review result."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="relative overflow-x-auto">
+          <table className="w-full min-w-[26rem] border-separate border-spacing-1 text-sm">
+            <caption className="sr-only">
+              Number of vendors by importance (rows) and by the risk recorded in
+              their latest review (columns)
+            </caption>
+            <thead>
+              <tr>
+                <th
+                  scope="col"
+                  className="px-2 py-1 text-left text-xs font-medium text-slate-400"
+                >
+                  Importance
+                </th>
+                {MATRIX_COLUMNS.map((column) => (
+                  <th
+                    key={column}
+                    scope="col"
+                    className="px-2 py-1 text-center text-xs font-medium text-slate-400"
+                  >
+                    {column}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {matrix.rows.map((row) => (
+                <tr key={row.criticality}>
+                  <th scope="row" className="px-2 py-1 text-left">
+                    <span
+                      className={cn(
+                        "inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium",
+                        riskBandClasses(row.criticality),
+                      )}
+                    >
+                      {row.criticality}
+                    </span>
+                  </th>
+                  {row.counts.map((count, i) => (
+                    <td
+                      key={MATRIX_COLUMNS[i]}
+                      className={cn(
+                        "rounded-md px-2 py-2 text-center font-mono tabular-nums",
+                        count === 0
+                          ? "bg-white/[0.02] text-slate-400"
+                          : "bg-white/[0.07] text-white",
+                        count > 0 &&
+                          MATRIX_COLUMNS[i] === "Not reviewed" &&
+                          (row.criticality === "Critical" ||
+                            row.criticality === "High") &&
+                          "bg-amber-500/15 text-amber-100",
+                      )}
+                    >
+                      {count}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Link
+          to="/vendors"
+          className="mt-3 inline-block text-sm text-primary-text hover:underline"
+        >
+          Open Vendors
+        </Link>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -462,7 +612,7 @@ function StatTile({
         <CardHeader className="pb-2">
           <CardDescription className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-400">
             {label}
-            <ChevronRight className="h-4 w-4 text-slate-500 transition-colors group-hover:text-white" aria-hidden="true" />
+            <ChevronRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-white" aria-hidden="true" />
           </CardDescription>
           <CardTitle
             as="p"

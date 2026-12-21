@@ -12,6 +12,8 @@
  * reload (reloadOnceForChunkError in src/lib/chunkReload.ts), which this flag does
  * not affect.
  */
+import { isKnownAppPath } from './appRoutes';
+
 export const loadAppAuthenticated = () => import('../AppAuthenticated');
 export const loadLogin = () => import('../pages/Login');
 export const loadLayout = () => import('../components/Layout');
@@ -41,6 +43,8 @@ export function routesToPreload(pathname: string, hasSession: boolean): PreloadT
   if (pathname.startsWith('/portal/')) return ['app', 'portal'];
   // Public pricing page: static for a signed-out visitor, so warm nothing (no Firebase).
   if (!hasSession && (pathname === '/pricing' || pathname === '/pricing/')) return [];
+  // Signed-out visitors to an address with no page get the static not-found page.
+  if (!hasSession && !isKnownAppPath(pathname)) return [];
   // Signed-out visitors to any app path end at the sign-in page.
   if (!hasSession) return ['app', 'login'];
   if (pathname === '/login' || pathname === '/dashboard') return ['app', 'layout', 'dashboard'];

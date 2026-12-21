@@ -1,5 +1,5 @@
 import { PAGE_TITLE_CLASS } from '../components/ui/typography';
-import { SELECT_CLASS } from '../components/ui/select';
+import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { Suspense, useState, useEffect, useMemo } from 'react';
 import {
   collection,
@@ -54,7 +54,7 @@ const RemediationBoard = React.lazy(() =>
 interface ControlCoverageItem {
   id: string;
   name: string;
-  status: 'Met' | 'Partial' | 'Gap';
+  status: 'Met' | 'Partial' | 'Gap' | 'Not asked';
   evidenceHint: string;
   category?: string;
 }
@@ -354,6 +354,7 @@ export function AuditReadiness() {
           const prompt = `Act as a readiness reviewer for a Guardentra-authored assessment pack labelled ${resolvedFramework}. You are not an auditor of record; do not claim an audit or a compliance determination, and do not invent publisher control IDs.
 The numbers below were computed from the organization's own vendor assessments and are final. Do not change or re-estimate them.
 Facts: ${readinessFactsForAi(report)}
+If controlsMeasured is false, say control coverage is not measured yet; never call it 0%.
 Write 3-6 short sentences of plain-language readiness notes: what the score means, the biggest third-party risk to fix first, and what to do next.`;
           const response = await fetch('/api/ai/generate', {
             method: 'POST',
@@ -389,7 +390,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
 
       // A partial report (some sources unreadable) must not move the compliance status,
       // or a missing remediation list could mark a framework Compliant.
-      if (matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0 && !skipped.length) {
+      // Neither may a report in which no control was measured: its score has no control part.
+      const controlsMeasured = report.metrics.totalControls > report.metrics.notAskedControls;
+      if (
+        matchingCompliance?.id &&
+        report.packId &&
+        report.metrics.activeVendors > 0 &&
+        !skipped.length &&
+        controlsMeasured
+      ) {
         try {
           await updateDoc(doc(db, 'compliance', matchingCompliance.id), {
             progress: report.readinessScore,
@@ -419,6 +428,10 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
       setMainView('audits');
       if (skipped.length) {
         setScanNotice(`Report saved without ${skipped.join(', ')} (could not be read). Compliance status was not updated.`);
+      } else if (!controlsMeasured && matchingCompliance?.id && report.packId && report.metrics.activeVendors > 0) {
+        setScanNotice(
+          'Report saved. Compliance status was not updated because no submitted questionnaire contains the controls of this pack yet.'
+        );
       } else if (!aiNotes && report.metrics.activeVendors > 0) {
         setScanNotice('Report saved. AI notes were unavailable, so the summary is shown instead.');
       }
@@ -447,42 +460,45 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
   return (
     <div className="flex flex-col gap-6 animate-in fade-in duration-700 lg:h-[calc(100vh-8rem)] lg:flex-row">
       <div className="flex w-full flex-col gap-4 lg:w-80">
-        <div className="flex items-center justify-between">
-          <h1 className={PAGE_TITLE_CLASS}>Audit Lab</h1>
-          <Button
-            size="sm"
-            onClick={() => runAuditScan(selectedFramework)}
-            disabled={isScanning}
-            aria-label="Run readiness scan"
-            title="Run readiness scan"
-            className="rounded-full border border-primary/30 bg-primary/20 text-primary-text hover:bg-primary/30"
-          >
-            {isScanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-          </Button>
-        </div>
+        <h1 className={PAGE_TITLE_CLASS}>Audit Lab</h1>
 
         <div className="space-y-2">
           <label htmlFor="audit-lab-framework" className="text-xs font-bold uppercase tracking-widest text-slate-400">
             Framework
           </label>
-          <select
+          <SelectMenu
             id="audit-lab-framework"
+            className="block w-full"
             value={selectedFramework}
-            onChange={(e) => setSelectedFramework(e.target.value)}
-            className={cn(SELECT_CLASS, 'w-full')}
-          >
-            {frameworkOptions.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <p className="text-xs text-slate-500">
+            onChange={setSelectedFramework}
+            options={frameworkOptions.map((name) => ({ value: name, label: name }))}
+          />
+          <p className="text-xs text-slate-400">
             {complianceFrameworks.length > 0
               ? 'Pulled from Compliance; scan syncs progress back.'
               : 'No Compliance frameworks yet — using common defaults.'}
           </p>
         </div>
+
+        {/* A labelled button: the old icon-only button gave no hint that it starts a scan. */}
+        <Button
+          onClick={() => runAuditScan(selectedFramework)}
+          disabled={isScanning}
+          data-testid="run-readiness-scan"
+          className="w-full bg-primary text-white hover:bg-primary/90"
+        >
+          {isScanning ? (
+            <>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Scanning…
+            </>
+          ) : (
+            <>
+              <RefreshCw className="mr-2 h-4 w-4" />
+              {assessments.length ? 'Run a new readiness scan' : 'Run readiness scan'}
+            </>
+          )}
+        </Button>
 
         {scanError && (
           <p role="alert" className="text-xs text-rose-400">
@@ -495,7 +511,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
             report used to have no view anywhere in the active app (KNOWN_ISSUES #15). */}
         <div className="flex gap-1 rounded-lg border border-white/10 bg-black/20 p-1">
           {([
-            { id: 'audits' as const, label: 'Assessments' },
+            { id: 'audits' as const, label: 'Reports' },
             { id: 'remediation' as const, label: 'Remediation' },
           ]).map((tab) => (
             <button
@@ -506,7 +522,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                 'flex-1 rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-widest transition-colors',
                 mainView === tab.id
                   ? 'bg-white/10 text-white'
-                  : 'text-slate-500 hover:text-slate-300'
+                  : 'text-slate-400 hover:text-slate-300'
               )}
             >
               {tab.label}
@@ -522,8 +538,8 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
           ) : assessments.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/5 bg-white/5 py-12 text-center">
               <Scale className="mx-auto mb-2 h-8 w-8 text-slate-700" />
-              <p className="mx-auto max-w-[180px] text-xs text-slate-500">
-                No assessments yet. Pick a framework and run a readiness scan.
+              <p className="mx-auto max-w-[180px] text-xs text-slate-400">
+                No reports yet. Pick a framework and run a readiness scan.
               </p>
             </div>
           ) : (
@@ -545,29 +561,31 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                 )}
               >
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-widest text-slate-500">
-                    {audit.framework}
+                  <span className="text-xs font-bold uppercase tracking-widest text-slate-400">
+                    {audit.framework || 'Older estimate'}
                   </span>
                   <span
                     className={cn(
                       'font-mono text-xs',
-                      audit.readinessScore > 80
+                      nothingMeasured(audit)
+                        ? 'text-amber-400'
+                        : audit.readinessScore > 80
                         ? 'text-emerald-400'
                         : audit.readinessScore > 50
                           ? 'text-amber-400'
                           : 'text-rose-400'
                     )}
                   >
-                    {audit.readinessScore}%
+                    {typeof audit.readinessScore === 'number' ? `${audit.readinessScore}%` : '—'}
                   </span>
                 </div>
                 <h3 className="mb-1 text-sm font-bold text-white">
-                  {formatReportDate(audit.createdAt, false)} Assessment
+                  {reportTime(audit.createdAt) ? `Report of ${formatReportDate(audit.createdAt, false)}` : 'Undated report'}
                 </h3>
-                <p className="font-mono text-xs text-slate-500">
+                <p className="font-mono text-xs text-slate-400">
                   Status:{' '}
                   <span className={audit.status === 'Ready' ? 'text-emerald-400' : 'text-amber-400'}>
-                    {audit.status || 'Unknown'}
+                    {audit.status || 'Older estimate'}
                   </span>
                 </p>
                 {selectedAudit?.id === audit.id && (
@@ -618,49 +636,66 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                 <div>
                   <div className="mb-1 flex items-center gap-3">
                     <h2 className="text-2xl font-bold text-white">
-                      {selectedAudit.framework} Readiness Report
+                      {[selectedAudit.framework, 'Readiness Report'].filter(Boolean).join(' ')}
                     </h2>
-                    <div
-                      className={cn(
-                        'rounded-full border bg-white/5 px-3 py-1 text-xs font-bold uppercase tracking-widest',
-                        selectedAudit.status === 'Ready'
-                          ? 'border-emerald-500/30 text-emerald-400'
-                          : 'border-amber-500/30 text-amber-400'
-                      )}
-                    >
-                      {selectedAudit.status}
-                    </div>
+                    {selectedAudit.status && (
+                      <div
+                        className={cn(
+                          'rounded-full border bg-white/5 px-3 py-1 text-xs font-bold uppercase tracking-widest',
+                          selectedAudit.status === 'Ready'
+                            ? 'border-emerald-500/30 text-emerald-400'
+                            : 'border-amber-500/30 text-amber-400'
+                        )}
+                      >
+                        {selectedAudit.status}
+                      </div>
+                    )}
                   </div>
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-slate-400">
                     Generated {formatReportDate(selectedAudit.createdAt, true)} ·{' '}
                     {selectedAudit.source === 'assessments'
                       ? `computed from your vendor assessments${selectedAudit.aiNotes ? ', notes by AI' : ''}`
-                      : 'older AI estimate (re-run the scan for an assessment-based report)'}
+                      : 'older AI estimate'}
                   </p>
                 </div>
                 <div className="flex items-center gap-8">
                   {typeof selectedAudit.coveragePercent === 'number' && (
                     <div className="text-right">
-                      <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
+                      <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
                         Estimated coverage
                       </p>
-                      <p className="font-mono text-2xl font-bold text-sky-300">
-                        {selectedAudit.coveragePercent}%
-                      </p>
+                      {nothingMeasured(selectedAudit) ? (
+                        <p className="text-sm font-semibold text-slate-300">
+                          Not measured yet
+                        </p>
+                      ) : (
+                        <p className="font-mono text-2xl font-bold text-sky-300">
+                          {selectedAudit.coveragePercent}%
+                        </p>
+                      )}
                     </div>
                   )}
                   <div className="text-right">
-                    <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
+                    <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
                       Readiness Score
                     </p>
                     <p
                       className={cn(
                         'font-mono text-4xl font-bold',
-                        selectedAudit.readinessScore > 80 ? 'text-emerald-400' : 'text-rose-400'
+                        nothingMeasured(selectedAudit)
+                          ? 'text-amber-400'
+                          : selectedAudit.readinessScore > 80
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
                       )}
                     >
                       {selectedAudit.readinessScore}%
                     </p>
+                    {nothingMeasured(selectedAudit) && (
+                      <p className="text-xs text-amber-300" data-testid="score-controls-not-measured">
+                        Controls not measured yet
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -670,8 +705,28 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                   {selectedAudit.metrics && (
                     <MetricsStrip metrics={selectedAudit.metrics} />
                   )}
+                  {selectedAudit.source !== 'assessments' && (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-6 lg:col-span-2"
+                      data-testid="older-report-notice"
+                    >
+                      <p className="max-w-xl text-sm text-slate-300">
+                        This is an older estimate that was not calculated from your vendor assessments, so it has
+                        no control coverage or vendor details. Run a new scan to get a report based on your
+                        vendors' submitted answers.
+                      </p>
+                      <Button
+                        onClick={() => runAuditScan(selectedFramework)}
+                        disabled={isScanning}
+                        className="bg-primary text-white hover:bg-primary/90"
+                      >
+                        {isScanning ? 'Scanning…' : `Run a new ${selectedFramework} scan now`}
+                      </Button>
+                    </div>
+                  )}
+                  {selectedAudit.auditorOpinion && (
                   <div className="rounded-2xl border border-white/5 bg-white/5 p-6 lg:col-span-2">
-                    <h3 className="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-500">
+                    <h3 className="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-400">
                       <Scale className="h-4 w-4 text-primary-text" />
                       Readiness notes
                     </h3>
@@ -679,6 +734,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       <ReactMarkdown>{selectedAudit.auditorOpinion}</ReactMarkdown>
                     </div>
                   </div>
+                  )}
 
                   {(selectedAudit.controlCoverage?.length || 0) > 0 && (
                     <div className="space-y-4 lg:col-span-2">
@@ -686,8 +742,15 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                         <ListChecks className="h-4 w-4" />
                         Estimated coverage
                       </h3>
+                      {nothingMeasured(selectedAudit) && (
+                        <p className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-slate-300">
+                          No submitted vendor questionnaire contains the controls of this pack yet, so
+                          coverage cannot be measured. Send a {selectedAudit.framework} assessment to a
+                          vendor; coverage appears here once they submit it.
+                        </p>
+                      )}
                       <div className="grid gap-3 md:grid-cols-2">
-                        {selectedAudit.controlCoverage!.map((c) => (
+                        {selectedAudit.controlCoverage!.filter((c) => c.status !== 'Not asked').map((c) => (
                           <div
                             key={c.id}
                             className={cn('rounded-xl border p-4', coverageStatusClass(c.status))}
@@ -698,13 +761,14 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                                 {c.status}
                               </span>
                             </div>
-                            <p className="text-xs uppercase tracking-wide text-slate-500">
+                            <p className="text-xs uppercase tracking-wide text-slate-400">
                               {c.category || c.id}
                             </p>
                             <p className="mt-2 text-xs text-slate-400">{c.evidenceHint}</p>
                           </div>
                         ))}
                       </div>
+                      <NotAskedControls items={selectedAudit.controlCoverage!.filter((c) => c.status === 'Not asked')} />
                     </div>
                   )}
 
@@ -772,6 +836,9 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       Audit Red Flags
                     </h3>
                     <div className="space-y-4">
+                      {(selectedAudit.redFlags || []).length === 0 && (
+                        <p className="text-sm text-slate-400">No red flags in this report.</p>
+                      )}
                       {(selectedAudit.redFlags || []).map((flag, i) => (
                         <div
                           key={i}
@@ -790,6 +857,9 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       Remediation Checklist
                     </h3>
                     <div className="space-y-4">
+                      {(selectedAudit.recommendations || []).length === 0 && (
+                        <p className="text-sm text-slate-400">No recommended actions in this report.</p>
+                      )}
                       {(selectedAudit.recommendations || []).map((rec, i) => {
                         const key = `rec-${i}`;
                         const state = ticketState[key];
@@ -832,7 +902,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
               </div>
             </motion.div>
           ) : (
-            <div className="flex flex-1 flex-col items-center justify-center p-12 text-center text-slate-500">
+            <div className="flex flex-1 flex-col items-center justify-center p-12 text-center text-slate-400">
               <ShieldCheck className="mb-6 h-16 w-16 text-slate-700 opacity-20" />
               <h2 className="mb-2 text-xl font-bold text-white">Audit Readiness Lab</h2>
               <p className="mx-auto mb-8 max-w-xs text-sm">
@@ -865,7 +935,37 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
   );
 }
 
+/** True when a scan ran but no submitted questionnaire contained any control of the pack. */
+function nothingMeasured(audit: AuditAssessment): boolean {
+  const m = audit.metrics;
+  return Boolean(m && m.totalControls > 0 && (m.notAskedControls ?? 0) >= m.totalControls);
+}
+
+/** Controls no vendor was asked: one collapsed list instead of a wall of identical cards. */
+function NotAskedControls({ items }: { items: ControlCoverageItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="rounded-xl border border-white/10 bg-white/5 p-4">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-200">
+        {items.length} {items.length === 1 ? 'control was' : 'controls were'} not in any submitted
+        questionnaire (left out of coverage)
+      </summary>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-400">
+        {items.map((c) => (
+          <li key={c.id}>
+            {c.name}
+            {c.category ? ` (${c.category})` : ''}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
+  const measured = metrics.totalControls - (metrics.notAskedControls ?? 0);
+  // Reports saved before the score change (no scoreWeights) keep the weights they were scored with.
+  const weights = metrics.scoreWeights ?? READINESS_WEIGHTS;
   const tiles: { label: string; value: string; tone?: 'bad' | 'warn' | 'good' }[] = [
     {
       label: 'Vendors assessed',
@@ -874,8 +974,9 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
     },
     {
       label: 'Controls met',
-      value: `${metrics.metControls}/${metrics.totalControls}`,
-      tone: metrics.gapControls === 0 && metrics.totalControls > 0 ? 'good' : 'warn',
+      // Out of the controls that could be measured; never-asked controls are listed separately.
+      value: measured > 0 ? `${metrics.metControls}/${measured}` : '—',
+      tone: measured > 0 && metrics.gapControls === 0 ? 'good' : 'warn',
     },
     { label: 'Open controls', value: String(metrics.gapControls), tone: metrics.gapControls ? 'bad' : 'good' },
     {
@@ -906,15 +1007,18 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {tiles.map((t) => (
           <div key={t.label} className="rounded-xl border border-white/5 bg-white/5 p-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-500">{t.label}</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">{t.label}</p>
             <p className={cn('mt-1 font-mono text-lg font-bold', toneClass(t.tone))}>{t.value}</p>
           </div>
         ))}
       </div>
-      <p className="text-xs text-slate-500">
-        How the score is calculated: {Math.round(READINESS_WEIGHTS.controls * 100)}% control coverage +{' '}
-        {Math.round(READINESS_WEIGHTS.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
-        count double) + {Math.round(READINESS_WEIGHTS.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
+      <p className="text-xs text-slate-400">
+        How the score is calculated:{' '}
+        {weights.controls > 0
+          ? `${Math.round(weights.controls * 100)}% control coverage + `
+          : 'control coverage is not measured yet and is left out, so it is '}
+        {Math.round(weights.vendors * 100)}% vendors assessed ({metrics.vendorCoveragePercent}%, Critical/High
+        count double) + {Math.round(weights.hygiene * 100)}% follow-up hygiene ({metrics.hygienePercent}%).
         A readiness estimate from your own data, not an audit opinion.
       </p>
     </div>
@@ -936,7 +1040,7 @@ function VendorCoverageTable({ rows }: { rows: VendorCoverageResult[] }) {
       </h3>
       <div className="overflow-x-auto rounded-xl border border-white/5">
         <table className="w-full text-left text-xs">
-          <thead className="bg-white/5 text-xs uppercase tracking-widest text-slate-500">
+          <thead className="bg-white/5 text-xs uppercase tracking-widest text-slate-400">
             <tr>
               <th className="px-4 py-2">Vendor</th>
               <th className="px-4 py-2">Criticality</th>
@@ -954,7 +1058,7 @@ function VendorCoverageTable({ rows }: { rows: VendorCoverageResult[] }) {
                 <td className={cn('px-4 py-2 font-semibold', stateClass(r.state))}>{r.state}</td>
                 <td className="px-4 py-2 capitalize text-slate-400">{r.decisionOutcome || '—'}</td>
                 <td className="px-4 py-2 text-right font-mono text-slate-300">{r.answeredControls}</td>
-                <td className={cn('px-4 py-2 text-right font-mono', r.gapControls ? 'text-rose-300' : 'text-slate-500')}>
+                <td className={cn('px-4 py-2 text-right font-mono', r.gapControls ? 'text-rose-300' : 'text-slate-400')}>
                   {r.gapControls}
                 </td>
               </tr>

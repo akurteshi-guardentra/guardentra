@@ -1,5 +1,20 @@
+import { deriveVendorsHeaderMode } from '../lib/vendor/vendorsHeaderMode';
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  DEFAULT_VENDOR_LIST_VIEW,
+  VENDOR_QUICK_VIEWS,
+  isQuickViewActive,
+  toggleQuickView,
+  nextSort,
+  parseVendorListView,
+  sortVendorRows,
+  vendorListViewToParams,
+  type VendorListView,
+  type VendorSortKey,
+} from '../lib/vendor/vendorListView';
+import { pruneSelection, setPageSelected, toggleSelected } from '../lib/vendor/vendorSelection';
+import { Button } from '../components/ui/button';
 import {
   collection,
   onSnapshot,
@@ -16,6 +31,7 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
+import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { PageBand } from '../components/spine/PageShell';
 import { VendorsPageHeader, VendorsStatsGrid } from '../components/vendor/VendorsPageHeader';
 import { VendorsFiltersBar } from '../components/vendor/VendorsFiltersBar';
@@ -60,7 +76,9 @@ import { vendorEntitlementFromOrgData } from '../lib/plans';
 export function VendorsDirectory() {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
-  const orgId = profile?.organizationId;
+  // A partner staff member may be working in a client workspace (switched off by default).
+  const workspace = useWorkspace();
+  const orgId = workspace.organizationId;
   const { assessments: orgAssessments } = useOrgAssessments(orgId);
 
   const assessmentsByVendor = useMemo(() => {
@@ -81,11 +99,23 @@ export function VendorsDirectory() {
   const [dataMode, setDataMode] = useState<'firestore' | 'local' | 'unavailable'>('firestore');
   const dataModeRef = useRef<'firestore' | 'local' | 'unavailable'>('firestore');
   const [dataError, setDataError] = useState('');
-  const [search, setSearch] = useState('');
-  const [riskFilter, setRiskFilter] = useState<string>('all');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [ownerFilter, setOwnerFilter] = useState('all');
+  // Search, filters and sort order live in the page address, so a view survives a
+  // reload and can be shared as a link.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [view, setView] = useState<VendorListView>(() => parseVendorListView(searchParams));
+  const { search, risk: riskFilter, category: categoryFilter, status: statusFilter, owner: ownerFilter } = view;
+  const setSearch = (value: string) => setView((v) => ({ ...v, search: value }));
+  const setRiskFilter = (value: string) => setView((v) => ({ ...v, risk: value }));
+  const setCategoryFilter = (value: string) => setView((v) => ({ ...v, category: value }));
+  const setStatusFilter = (value: string) => setView((v) => ({ ...v, status: value }));
+  const setOwnerFilter = (value: string) => setView((v) => ({ ...v, owner: value }));
+  const onSort = (key: VendorSortKey) => setView((v) => ({ ...v, ...nextSort(v, key) }));
+  useEffect(() => {
+    const next = vendorListViewToParams(view).toString();
+    if (next !== searchParams.toString()) setSearchParams(next, { replace: true });
+    // Only the view drives the address; reading searchParams here must not re-run this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -111,7 +141,8 @@ export function VendorsDirectory() {
     null,
   );
   const [page, setPage] = useState(1);
-  const canArchiveVendor = profile?.role === 'admin' || profile?.role === 'owner';
+  // Archiving is an administrator action of the organization itself, never of partner staff.
+  const canArchiveVendor = !workspace.acting && (profile?.role === 'admin' || profile?.role === 'owner');
   const pageSize = 10;
   const [planMeter, setPlanMeter] = useState<{
     planName: string;
@@ -141,13 +172,15 @@ export function VendorsDirectory() {
   };
 
   useEffect(() => {
-    if (!orgId) {
+    // Plan and billing belong to the client; partner staff never read them.
+    if (!orgId || workspace.acting) {
       setPlanMeter(null);
       setPlanMeterError(null);
       return;
     }
     let cancelled = false;
-    setPlanMeter(null);
+    // Keep the last reading while the count is re-read after an add or archive, so the
+    // plan line does not blink. A change of workspace clears it above.
     setPlanMeterError(null);
     void getDoc(doc(db, 'organizations', orgId))
       .then((snap) => {
@@ -172,7 +205,7 @@ export function VendorsDirectory() {
     return () => {
       cancelled = true;
     };
-  }, [orgId, activeVendors.length]);
+  }, [orgId, workspace.acting, activeVendors.length]);
 
   useEffect(() => {
     if (!orgId) {
@@ -286,12 +319,32 @@ export function VendorsDirectory() {
     });
   }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, assessmentsByVendor]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const sorted = useMemo(
+    () =>
+      sortVendorRows(filtered, view.sort, view.dir, {
+        risk: (v) => effectiveRiskLevel(v),
+        status: (v) => deriveAssessmentStatus(v, assessmentsByVendor.get(v.id)),
+      }),
+    [filtered, view.sort, view.dir, assessmentsByVendor],
+  );
+
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const pageRows = sorted.slice((page - 1) * pageSize, page * pageSize);
+
+  // Row selection for actions on several vendors. Rows that leave the list
+  // (filtered out or archived) drop out of the selection.
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    setSelectedIds((current) => pruneSelection(current, sorted.map((v) => v.id)));
+  }, [sorted]);
+  const selectedVendors = useMemo(
+    () => sorted.filter((v) => selectedIds.has(v.id)),
+    [sorted, selectedIds],
+  );
 
   useEffect(() => {
     setPage(1);
-  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter]);
+  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter, view.sort, view.dir]);
 
   const kpis = useMemo(() => {
     const criticalHigh = activeVendors.filter((v) => {
@@ -309,13 +362,8 @@ export function VendorsDirectory() {
     return { total: activeVendors.length, criticalHigh, due, needsAttention };
   }, [activeVendors, assessmentsByVendor]);
 
-  const clearFilters = () => {
-    setSearch('');
-    setRiskFilter('all');
-    setCategoryFilter('all');
-    setStatusFilter('all');
-    setOwnerFilter('all');
-  };
+  // Clears search and filters; the chosen sort order stays.
+  const clearFilters = () => setView((v) => ({ ...DEFAULT_VENDOR_LIST_VIEW, sort: v.sort, dir: v.dir }));
 
   const handleArchiveVendor = async (vendor: Vendor) => {
     if (!orgId || !canArchiveVendor) return;
@@ -408,7 +456,7 @@ export function VendorsDirectory() {
     try {
       const response = await fetch('/api/org/vendor-create', {
         method: 'POST',
-        headers: await authHeaders({ 'Content-Type': 'application/json' }),
+        headers: await authHeaders({ 'Content-Type': 'application/json', ...workspace.headers }),
         body: JSON.stringify({
           name: input.name,
           category: input.category,
@@ -485,6 +533,7 @@ export function VendorsDirectory() {
    * transaction (#167); the browser writes none of them. */
   const handleInviteVendor = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (workspace.acting) return;
     const fd = new FormData(e.currentTarget);
     const input = {
       name: String(fd.get('name') || ''),
@@ -665,18 +714,44 @@ export function VendorsDirectory() {
     { label: 'Needs Attention', value: loading ? '—' : kpis.needsAttention, icon: AlertTriangle, tone: 'h-5 w-5 text-amber-400' },
   ];
 
+  // With vendors on the list the page header is compact and the plan meter is one
+  // line under the title. At the limit the full banner stays: that is the moment
+  // to offer the upgrade.
+  const headerMode = deriveVendorsHeaderMode({ loading, activeVendorCount: activeVendors.length, planMeter });
+  const planLine =
+    planMeter && headerMode.showPlanLine ? (
+      <span className="text-sm" data-testid="plan-meter-line">
+        <span className="font-medium text-slate-200">{planMeter.planName}</span>
+        {' · '}
+        {planMeter.vendorCount} / {planMeter.vendorCap} vendors on your plan
+        <Link
+          to="/pricing"
+          className="ml-3 inline-flex min-h-6 items-center text-xs font-semibold uppercase tracking-wide text-primary-text hover:underline"
+        >
+          View plans
+        </Link>
+      </span>
+    ) : undefined;
+
   return (
     <VendorsPageHeader
+      compact={headerMode.compact}
+      planLine={planLine}
       dataMode={dataMode === 'local' ? 'local' : 'firestore'}
       onOpenBulk={openBulkModal}
       onOpenAdd={() => {
         setFormError('');
         setShowAdd(true);
       }}
-      onOpenInvite={() => {
-        setInviteError('');
-        setShowInvite(true);
-      }}
+      // Vendor mail is not open to partner staff, so the invite button is not offered in a client workspace.
+      onOpenInvite={
+        workspace.acting
+          ? undefined
+          : () => {
+              setInviteError('');
+              setShowInvite(true);
+            }
+      }
     >
       {dataError && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
@@ -724,7 +799,7 @@ export function VendorsDirectory() {
             {planMeterError}
           </div>
         )}
-        {planMeter ? (
+        {planMeter && headerMode.showPlanBanner ? (
           <div
             className={
               planMeter.vendorCount >= planMeter.vendorCap
@@ -742,7 +817,11 @@ export function VendorsDirectory() {
             </p>
             <Link
               to="/pricing"
-              className="text-xs font-semibold uppercase tracking-wide text-primary-text hover:underline"
+              className={
+                planMeter.vendorCount >= planMeter.vendorCap
+                  ? 'inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-white hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
+                  : 'text-xs font-semibold uppercase tracking-wide text-primary-text hover:underline'
+              }
             >
               {planMeter.vendorCount >= planMeter.vendorCap ? 'Upgrade plan' : 'View plans'}
             </Link>
@@ -751,6 +830,27 @@ export function VendorsDirectory() {
         <VendorsStatsGrid cards={vendorStatCards} />
 
         <PageBand>
+          <div className="flex flex-wrap items-center gap-2 px-4 pt-4 sm:px-6" role="group" aria-label="Quick views">
+            <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Quick views</span>
+            {VENDOR_QUICK_VIEWS.map((quick) => {
+              const active = isQuickViewActive(view, quick.filters);
+              return (
+                <button
+                  key={quick.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setView((v) => toggleQuickView(v, quick.filters))}
+                  className={
+                    active
+                      ? 'min-h-8 rounded-full border border-blue-400/60 bg-blue-500/20 px-3 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
+                      : 'min-h-8 rounded-full border border-white/10 bg-white/5 px-3 text-sm text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
+                  }
+                >
+                  {quick.label}
+                </button>
+              );
+            })}
+          </div>
           <VendorsFiltersBar
             search={search}
             setSearch={setSearch}
@@ -768,7 +868,7 @@ export function VendorsDirectory() {
             filteredCount={filtered.length}
             totalCount={activeVendors.length}
             clearFilters={clearFilters}
-            onExport={() => downloadVendorRegisterReport(filtered)}
+            onExport={() => downloadVendorRegisterReport(sorted)}
           />
 
           {archiveBanner && (
@@ -784,7 +884,45 @@ export function VendorsDirectory() {
             </div>
           )}
 
+          {selectedVendors.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-3 border-b border-white/5 bg-primary/10 px-4 py-2 text-sm text-slate-100"
+              role="region"
+              aria-label="Selected vendors"
+              data-testid="vendor-selection-bar"
+            >
+              <span role="status" className="font-medium">
+                {selectedVendors.length} selected
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="border-white/15 text-slate-100"
+                onClick={() => downloadVendorRegisterReport(selectedVendors)}
+              >
+                Export selected
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="text-slate-300"
+                onClick={() => setSelectedIds(new Set())}
+              >
+                Clear selection
+              </Button>
+            </div>
+          )}
           <VendorTable
+            selectedIds={selectedIds}
+            onToggleSelect={(id) => setSelectedIds((current) => toggleSelected(current, id))}
+            onTogglePage={(ids, checked) =>
+              setSelectedIds((current) => setPageSelected(current, ids, checked))
+            }
+            sort={view.sort}
+            sortDir={view.dir}
+            onSort={onSort}
             loading={loading}
             pageRows={pageRows}
             vendorsTotal={activeVendors.length}

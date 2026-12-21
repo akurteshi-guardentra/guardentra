@@ -99,7 +99,7 @@ describe('CORS on /api (GE-07)', () => {
     const res = await preflight('/api/ai/chat', APP_ORIGIN);
     expect(res.status).toBe(204);
     expect(res.headers.get('access-control-allow-origin')).toBe(APP_ORIGIN);
-    expect(res.headers.get('access-control-allow-headers')).toBe('Authorization,Content-Type,X-Org-Id');
+    expect(res.headers.get('access-control-allow-headers')).toBe('Authorization,Content-Type,X-Org-Id,X-Guardentra-Workspace');
     expect(res.headers.get('access-control-allow-credentials')).toBeNull();
     expect(res.headers.get('vary')).toMatch(/Origin/);
   });

@@ -4,15 +4,19 @@ import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { getAdminDb } from '../lib/adminDb.ts';
 import { readUploadsEnabled } from '../lib/uploadsSwitch.ts';
+import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
 import {
   handleEvidenceDownload,
   handlePortalSubmit,
   handlePortalValidate,
   liveEvidenceDeps,
   authorizePortalAi,
+  livePortalLinkVersion,
   HttpError,
 } from '../lib/evidenceAccess.ts';
+import { PORTAL_LINK_COLLECTION, portalLinkAllowsSession, storedPortalLinkVersion } from '../lib/portalLink.ts';
 import { buildPortalAssessmentView, hasPrivateReviewerFields, portalAssessmentReadable } from '../lib/portalAssessmentView';
+import { handlePreviousAnswers, vendorAnswerReuseEnabled } from '../lib/portalPreviousAnswers';
 
 const router = Router();
 const evidenceDeps = liveEvidenceDeps();
@@ -62,6 +66,21 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
       return;
     }
 
+    // An assessment with a private link opens only with its key. The answer
+    // is the same as for an id that does not exist, so a member who knows the
+    // id learns nothing by probing. Assessments created before private links
+    // have no record and keep the id-only link already in the vendor's inbox.
+    const linkSnap = await getAdminDb().collection(PORTAL_LINK_COLLECTION).doc(assessmentId).get();
+    const linkGate = {
+      exists: linkSnap.exists,
+      record: linkSnap.data(),
+      assessmentProtected: (snap.data() || {}).portalLinkProtected === true,
+    };
+    if (!portalLinkAllowsSession(linkGate, req.body?.key)) {
+      res.status(404).json({ error: 'This assessment link is not available.' });
+      return;
+    }
+
     const data = snap.data() || {};
     const status = String(data.status || '');
     const open = data.portalOpen === true;
@@ -77,20 +96,27 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
 
     // Deterministic uid so a vendor returning to the same link keeps one identity
     // (autosave, evidence ownership) instead of accumulating orphaned anonymous users.
+    // The link version rides on the token: after an administrator re-addresses
+    // the link, firestore.rules refuses sessions that carry an earlier version.
+    const linkVersion = storedPortalLinkVersion(linkSnap.data());
     const token = await getAuth().createCustomToken(`portal_${assessmentId}`, {
       portalAssessmentId: assessmentId,
+      ...(linkVersion > 0 ? { portalLinkVersion: linkVersion } : {}),
     });
 
     // Branding for SaaS multi-tenant portal chrome (stamped on assessment; org fallback).
     let requesterOrgName = typeof data.requesterOrgName === 'string' ? data.requesterOrgName : '';
-    let requesterLogoUrl = typeof data.requesterLogoUrl === 'string' ? data.requesterLogoUrl : '';
+    // Only a logo this server stored for the requesting company is sent to the
+    // vendor's browser; an outside link on an older record is dropped (#359).
+    const requesterOrgId = data.organizationId ? String(data.organizationId) : null;
+    let requesterLogoUrl = safeOrgLogoPath(data.requesterLogoUrl, requesterOrgId) || '';
     if ((!requesterOrgName || !requesterLogoUrl) && data.organizationId) {
       try {
         const orgSnap = await getAdminDb().collection('organizations').doc(String(data.organizationId)).get();
         if (orgSnap.exists) {
           const org = orgSnap.data() || {};
           if (!requesterOrgName && typeof org.name === 'string') requesterOrgName = org.name;
-          if (!requesterLogoUrl && typeof org.logoUrl === 'string') requesterLogoUrl = org.logoUrl;
+          if (!requesterLogoUrl) requesterLogoUrl = safeOrgLogoPath(org.logoUrl, requesterOrgId) || '';
         }
       } catch {
         /* branding is best-effort */
@@ -149,7 +175,7 @@ router.post('/assessment-view', assessmentViewLimiter, async (req, res) => {
     return res.status(400).json({ error: 'A valid assessmentId is required.' });
   }
   try {
-    await authorizePortalAi(decoded, assessmentId);
+    await authorizePortalAi(decoded, assessmentId, livePortalLinkVersion);
   } catch (err) {
     return res.status(err instanceof HttpError ? err.status : 403).json({ error: 'Portal assessment access denied.' });
   }
@@ -165,6 +191,25 @@ router.post('/assessment-view', assessmentViewLimiter, async (req, res) => {
     return res.status(503).json({ error: 'Assessment temporarily unavailable.' });
   }
 });
+
+// Vendor answer reuse (slice 1): the vendor's own earlier answers to the same
+// questions for the SAME requesting organization, as suggestions only. Same
+// scoped identity as assessment-view. Off unless the server switch is on and
+// the requesting organization opted in for this assessment; when off the
+// answer is an empty result, so the portal needs no special case.
+const previousAnswersLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
+router.post('/previous-answers', previousAnswersLimiter, (req, res) =>
+  handlePreviousAnswers(req, res, {
+    verifyIdToken: async (token) => {
+      ensureAdmin();
+      return getAuth().verifyIdToken(token);
+    },
+    authorize: (decoded, assessmentId) =>
+      authorizePortalAi(decoded as Parameters<typeof authorizePortalAi>[0], assessmentId, livePortalLinkVersion),
+    db: () => getAdminDb() as never,
+    enabled: () => vendorAnswerReuseEnabled(),
+  })
+);
 
 router.post('/submit', evidenceLimiter, (req, res) =>
   handlePortalSubmit(req, res, evidenceDeps)

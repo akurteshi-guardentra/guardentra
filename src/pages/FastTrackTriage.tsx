@@ -1,8 +1,9 @@
-import { SELECT_CLASS } from '../components/ui/select';
+import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
+import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { authHeaders } from '../lib/authHeaders';
 import { Button } from '../components/ui/button';
 import { PageShell } from '../components/spine/PageShell';
@@ -22,7 +23,8 @@ import { emitAuditBestEffort } from '../lib/auditClient';
 
 export function FastTrackTriage() {
   const { user, profile } = useAuth();
-  const orgId = profile?.organizationId;
+  const workspace = useWorkspace();
+  const orgId = workspace.organizationId;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const presetVendorId = params.get('vendorId') || '';
@@ -129,7 +131,7 @@ export function FastTrackTriage() {
         }
         const response = await fetch('/api/org/vendor-triage', {
           method: 'POST',
-          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          headers: await authHeaders({ 'Content-Type': 'application/json', ...workspace.headers }),
           body: JSON.stringify({ vendorId, answers }),
         });
         const body = (await response.json().catch(() => ({}))) as {
@@ -147,6 +149,11 @@ export function FastTrackTriage() {
         frameworks: frameworksToParam(acceptedRecommendation.frameworks),
         tier: acceptedRecommendation.tier,
       });
+      // Sending an assessment is not open to partner staff yet: the rating is saved, back to the list.
+      if (workspace.acting) {
+        navigate('/vendors');
+        return;
+      }
       navigate(`/assessments/new?${qs.toString()}`);
     } catch (ex: unknown) {
       setAcceptError(ex instanceof Error ? ex.message : 'Failed to save triage.');
@@ -156,7 +163,7 @@ export function FastTrackTriage() {
   };
 
   const openAdvanced = () => {
-    if (!vendorId) return;
+    if (!vendorId || workspace.acting) return;
     navigate(`/assessments/new?vendorId=${encodeURIComponent(vendorId)}`);
   };
 
@@ -172,7 +179,7 @@ export function FastTrackTriage() {
     >
       <div className="flex items-center gap-3">
         <Link
-          to={vendorId ? `/vendors/${vendorId}/impact` : '/vendors'}
+          to={vendorId && !workspace.acting ? `/vendors/${vendorId}/impact` : '/vendors'}
           className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" /> Back
@@ -181,29 +188,26 @@ export function FastTrackTriage() {
 
       {(!presetVendorId || !vendorId) && (
         <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <label htmlFor="triage-vendor" className="text-xs font-bold uppercase tracking-widest text-slate-500">Vendor</label>
+          <label htmlFor="triage-vendor" className="text-xs font-bold uppercase tracking-widest text-slate-400">Vendor</label>
           {loading ? (
-            <p className="mt-2 text-sm text-slate-500">Loading vendors…</p>
+            <p className="mt-2 text-sm text-slate-400">Loading vendors…</p>
           ) : (
-            <select
+            <SelectMenu
               id="triage-vendor"
+              className="mt-2 block w-full"
               value={vendorId}
-              onChange={(e) => setVendorId(e.target.value)}
-              className={cn(SELECT_CLASS, 'mt-2 w-full')}
-            >
-              <option value="">Select a vendor…</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
+              onChange={setVendorId}
+              options={[
+                { value: '', label: 'Select a vendor…' },
+                ...vendors.map((v) => ({ value: v.id, label: v.name })),
+              ]}
+            />
           )}
         </div>
       )}
 
       {presetVendorId && loading && (
-        <p className="text-sm text-slate-500">Loading vendor…</p>
+        <p className="text-sm text-slate-400">Loading vendor…</p>
       )}
 
       {presetVendorId && !loading && !selected && (
@@ -232,7 +236,7 @@ export function FastTrackTriage() {
       )}
 
       {!vendorId ? (
-        <p className="text-sm text-slate-500">Select a vendor to start triage.</p>
+        <p className="text-sm text-slate-400">Select a vendor to start triage.</p>
       ) : presetVendorId && !loading && !selected ? null : showingResult && recommendation ? (
         <div className="space-y-5 rounded-2xl border border-white/10 bg-slate-900/50 p-6">
           <div className="flex items-start gap-3">
@@ -259,7 +263,7 @@ export function FastTrackTriage() {
                       'rounded-lg border px-3 py-2 text-center text-xs',
                       recommendation.tier === row.tier
                         ? 'border-primary/50 bg-primary/15 text-white'
-                        : 'border-white/10 bg-black/20 text-slate-500'
+                        : 'border-white/10 bg-black/20 text-slate-400'
                     )}
                   >
                     <p className="font-semibold">{row.tier}</p>
@@ -280,7 +284,7 @@ export function FastTrackTriage() {
           </ul>
 
           <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-500">Frameworks</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Frameworks</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {recommendation.frameworks.map((id) => {
                 const name = FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id;
@@ -298,11 +302,13 @@ export function FastTrackTriage() {
 
           <div className="flex flex-wrap gap-3 pt-2">
             <Button type="button" disabled={accepting} onClick={() => void acceptRecommendation()}>
-              {accepting ? 'Saving…' : 'Use this assessment'}
+              {accepting ? 'Saving…' : workspace.acting ? 'Save this rating' : 'Use this assessment'}
             </Button>
-            <Button type="button" variant="outline" className="border-white/10" onClick={openAdvanced}>
-              Advanced frameworks
-            </Button>
+            {!workspace.acting && (
+              <Button type="button" variant="outline" className="border-white/10" onClick={openAdvanced}>
+                Advanced frameworks
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -325,7 +331,7 @@ export function FastTrackTriage() {
         </div>
       ) : question ? (
           <div className="space-y-5 rounded-2xl border border-white/10 bg-slate-900/50 p-6">
-            <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
+            <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
               <span>
                 Question {step + 1} of {TRIAGE_QUESTIONS.length}
               </span>
@@ -401,11 +407,11 @@ export function FastTrackTriage() {
             </div>
 
             {!isTriageComplete(answers) && step === TRIAGE_QUESTIONS.length - 1 && (
-              <p className="text-xs text-slate-500">Answer every question to generate a recommendation.</p>
+              <p className="text-xs text-slate-400">Answer every question to generate a recommendation.</p>
             )}
           </div>
       ) : (
-        <p className="text-sm text-slate-500">Preparing triage…</p>
+        <p className="text-sm text-slate-400">Preparing triage…</p>
       )}
     </PageShell>
   );

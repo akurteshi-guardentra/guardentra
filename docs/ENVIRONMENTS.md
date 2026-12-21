@@ -62,6 +62,75 @@ Replace placeholder IDs in `.firebaserc` once projects exist (`guardentra-dev`, 
 - Per-env secrets: `GEMINI_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`.
 - Staging Stripe = test mode; prod Stripe = live mode.
 
+## Automatic assessment reminders (#365)
+
+`server/lib/reminders/worker.ts` runs inside the app server and queues reminder
+emails into the same `mail` collection as invitations. It is **off unless**
+`ASSESSMENT_REMINDER_WORKER_ENABLED=true` (optional `ASSESSMENT_REMINDER_POLL_MS`,
+default 5 minutes, minimum 1 minute). It also needs `PUBLIC_APP_URL`: without the
+public address there is no questionnaire link, and nothing is queued.
+
+- Per assessment schedule (chosen in the send step): 3 days before, on the due
+  date, then 3, 7 and 14 days overdue. Each is queued once (deterministic queue id).
+  The recipient is the vendor's current primary contact; a removed contact or a
+  deleted vendor means no email.
+  The email carries the vendor's private link (#360), read from the server-only
+  link record at send time. If the contact address was changed after the link was
+  issued, nothing is sent until an administrator re-addresses the link; an
+  assessment with no vendor record gets no automatic email. A held-back email is
+  noted once: one log line (`vendor email held (<reason>)`, no address) and the
+  reason in `vendorMailHeld` on the assessment, cleared when the next email goes out.
+  Before and due-day reminders have a one-day window; an overdue step stays due
+  until the next one starts, and nothing is sent from 21 days after the due date.
+- Reminders stop when the vendor submits, the portal closes or the schedule is "none".
+- The timer only runs while the server instance has CPU, so on App Hosting a tick
+  can be late on a quiet day. The catch-up window above covers that; the worker is
+  not a precise scheduler.
+- Queued is not delivered: delivery depends on the mail consumer of that environment.
+- Switching it on is an `apphosting.<env>.yaml` change (release lane), staging first.
+  Production needs the owner's approval because it starts sending email to vendors.
+
+## Assessment status emails (#372)
+
+`server/lib/reminders/statusMail.ts` runs inside the app server next to the
+reminder worker and queues two kinds of email into the same `mail` collection.
+It is **off unless** `ASSESSMENT_STATUS_MAIL_ENABLED=true` (optional
+`ASSESSMENT_STATUS_MAIL_POLL_MS`). It also needs `PUBLIC_APP_URL`.
+
+- **Answers are in** (to the customer): when a vendor submits, up to 5 admins of
+  the organization get one email each with a link to the assessments list. The
+  address comes from the sign-in account and must be verified; an organization
+  with no verified admin gets no email.
+- **Review outcome** (to the vendor): after a decision is recorded, the vendor's
+  current primary contact gets one email. "More detail needed" carries the
+  questionnaire link and is sent only while the questionnaire is open. It follows
+  the same private-link rule as reminders. Every other
+  outcome gets a neutral "review complete" email that does not state the outcome,
+  the notes or the risk rating; the customer tells the vendor those themselves.
+- Each event is queued once (deterministic queue id per submission / decision).
+  Only events from the last 2 days are picked up, so switching it on does not
+  email about old assessments, and a server that was down for longer skips them.
+  Each pass checks at most 1,000 events per kind in that window (a warning is logged
+  at the cap).
+- Same limits as reminders: the timer runs only while the instance has CPU, and
+  queued is not delivered.
+- Switching it on is an `apphosting.<env>.yaml` change (release lane), staging
+  first. Production needs the owner's approval because it starts sending email.
+
+**Production (Release 4):** the owner approved switching both on in production on
+21 Dec 2026. `apphosting.prod.yaml` and `apphosting.production.yaml` carry both
+switches from that release. Before the rollout, run the read-only count
+`ops/prod-release-acceptance/06-readonly-first-pass-email.ps1` and show the result in the
+release approval: it lists how many reminders, "answers are in" and decision emails the
+first pass would queue, and the delivery state of the newest `mail` queue documents (the
+automatic emails use the same queue and consumer as invitations, which production has
+delivered since 19 Dec 2026). The status emails only look back 2 days, so repeat the count
+right before the rollout. Rollback: set both to `"false"` and roll out again.
+
+**Staging:** while the staging switches are on, repeat the recipient check before a
+promotion that changes who is mailed (new test organizations or vendor contacts): every
+staging vendor contact and administrator address must be synthetic or the owner's.
+
 ## Phase 2 audit spine (optional Postgres)
 
 Default **off** so App Hosting boots without Cloud SQL. Local:
@@ -205,7 +274,7 @@ App code path (already implemented):
 
 What code cannot do: deliver the message. That requires the extension + SMTP/SendGrid.
 
-**Staging (Issue #72):** live today on the Trigger Email extension with **Gmail SMTP** (sending as `admin@guardentra.com`). SendGrid is deferred until incorporation (see [`CURRENT_ARCHITECTURE.md`](./CURRENT_ARCHITECTURE.md) §4). For the original SendGrid procedure, follow the full no-code install, secret-name list, acceptance, and failure procedure in [`docs/STAGING_EMAIL_DELIVERY.md`](./STAGING_EMAIL_DELIVERY.md). Do **not** configure production until separately Owner-authorized.
+**Staging (Issue #72):** live today on the Trigger Email extension with **Gmail SMTP** (sending as `admin@guardentra.com`). SendGrid is deferred until incorporation (see [`CURRENT_ARCHITECTURE.md`](./CURRENT_ARCHITECTURE.md) §4). For the original SendGrid procedure, follow the full no-code install, secret-name list, acceptance, and failure procedure in [`docs/STAGING_EMAIL_DELIVERY.md`](./STAGING_EMAIL_DELIVERY.md). Production delivery was set up and authorized separately by the owner in December 2026 (#72); do not change its configuration without a new owner authorization.
 
 **Install (each Firebase project that sends mail; staging first):**
 

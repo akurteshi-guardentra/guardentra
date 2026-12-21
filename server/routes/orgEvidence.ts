@@ -14,6 +14,9 @@ import {
   liveVendorMutationDeps,
 } from '../lib/vendorMutation.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
+import { handleOrgPortalLink, handleOrgPortalLinkRecipient } from '../lib/portalLinkIssue.ts';
+import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts';
+import { createOrgLogoRouter } from './orgLogo.ts';
 
 const router = Router();
 const deps = liveEvidenceDeps();
@@ -41,8 +44,17 @@ router.post('/vendor-triage', limiter, (req, res) => handleOrgVendorTriage(req, 
 router.post('/assessment-create', limiter, (req, res) => handleAssessmentCreate(req, res));
 router.post('/assessment-decision', limiter, (req, res) => handleOrgDecision(req, res, deps));
 
+router.post('/portal-link', limiter, (req, res) => handleOrgPortalLink(req, res, deps));
+router.post('/portal-link-recipient', limiter, (req, res) => handleOrgPortalLinkRecipient(req, res, deps));
+
+router.post('/member-role', limiter, (req, res) => handleOrgMemberRole(req, res, deps));
+router.post('/member-remove', limiter, (req, res) => handleOrgMemberRemove(req, res, deps));
+
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)
 );
+
+// Company logo upload and removal (#359).
+router.use('/logo', createOrgLogoRouter());
 
 export default router;

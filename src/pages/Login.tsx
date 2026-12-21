@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
 import { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } from '../lib/firebase-utils';
@@ -7,20 +7,38 @@ import { BootstrapRecoveryPanel } from '../components/BootstrapRecoveryPanel';
 import { ProfileLoadErrorPanel } from '../components/ProfileLoadErrorPanel';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { Shield, Loader2, Mail, Lock, User, AlertCircle } from 'lucide-react';
+import { Shield, Loader2, Mail, Lock, User, AlertCircle, Building2 } from 'lucide-react';
 import { usePageTitle } from '../lib/pageTitle';
+import { MIN_NEW_PASSWORD_LENGTH } from '../lib/passwordPolicy';
+import type { MultiFactorResolver } from 'firebase/auth';
+import { auth } from '../firebase';
+import {
+  finishTwoStepSignIn,
+  normalizeTwoStepCode,
+  resolverHasAuthenticator,
+  twoStepErrorMessage,
+  twoStepResolverFor,
+  twoStepSignInExpired,
+} from '../lib/twoStep';
 import { isGoogleSignInReady, warmGoogleSignIn, whenGoogleSignInReady } from '../lib/googleSignInWarmup';
 
 export function Login() {
   usePageTitle('Sign in');
   const { user, profile, loading: authLoading, profileError } = useAuth();
-  const [isSignUp, setIsSignUp] = useState(false);
+  // "Start free" on the public pages links to /login?signup=1 so a new visitor
+  // lands on the create-account form, not the sign-in form.
+  const [searchParams] = useSearchParams();
+  const [isSignUp, setIsSignUp] = useState(() => searchParams.get('signup') === '1');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [company, setCompany] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
+  // Set while a sign-in waits for the code from the person's authenticator app.
+  const [twoStep, setTwoStep] = useState<MultiFactorResolver | null>(null);
+  const [twoStepCode, setTwoStepCode] = useState('');
   const isInIframe = window.self !== window.top;
 
   // Phones and Safari only allow the Google popup when it opens straight from
@@ -84,8 +102,10 @@ export function Login() {
       return;
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+    // The minimum applies to new passwords only: people who already have a
+    // shorter password must still be able to sign in.
+    if (isSignUp && password.length < MIN_NEW_PASSWORD_LENGTH) {
+      setError(`Choose a password with at least ${MIN_NEW_PASSWORD_LENGTH} characters.`);
       return;
     }
 
@@ -94,15 +114,21 @@ export function Login() {
       return;
     }
 
+    if (isSignUp && !company.trim()) {
+      setError('Company name is required for registration');
+      return;
+    }
+
     setIsLoading(true);
 
     try {
       if (isSignUp) {
-        await signUpWithEmail(email.trim(), password, name.trim());
+        await signUpWithEmail(email.trim(), password, name.trim(), company.trim());
       } else {
         await signInWithEmail(email.trim(), password);
       }
     } catch (err: any) {
+      if (askForTwoStepCode(err)) return;
       console.error('Auth Error:', err);
       const code = err?.code || '';
       if (
@@ -115,7 +141,7 @@ export function Login() {
       } else if (code === 'auth/email-already-in-use') {
         setError('An account with this email already exists. Sign in instead, or use Forgot password.');
       } else if (code === 'auth/weak-password') {
-        setError('Password should be at least 6 characters.');
+        setError(`Choose a password with at least ${MIN_NEW_PASSWORD_LENGTH} characters.`);
       } else if (code === 'auth/operation-not-allowed') {
         setError(
           'Email/password sign-in is not enabled for this project. Enable it in Firebase Console → Authentication → Sign-in method.'
@@ -132,6 +158,44 @@ export function Login() {
     }
   };
 
+  /** True when the account has a second step; the form then asks for the code. */
+  const askForTwoStepCode = (err: unknown): boolean => {
+    const resolver = twoStepResolverFor(auth, err);
+    if (!resolver) return false;
+    if (!resolverHasAuthenticator(resolver)) {
+      setError('This account needs a second sign-in step that this page does not support. Contact support.');
+      return true;
+    }
+    setTwoStepCode('');
+    setTwoStep(resolver);
+    return true;
+  };
+
+  const handleTwoStepSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoStep) return;
+    setError('');
+    const digits = normalizeTwoStepCode(twoStepCode);
+    if (!digits) {
+      setError('Type the six-digit code from your authenticator app.');
+      return;
+    }
+    setIsLoading(true);
+    try {
+      await finishTwoStepSignIn(twoStep, digits);
+      setTwoStep(null);
+    } catch (err) {
+      setError(twoStepErrorMessage(err));
+      if (twoStepSignInExpired(err)) {
+        // The pending sign-in is gone; go back to the sign-in form.
+        setTwoStep(null);
+        setTwoStepCode('');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setError('');
     setIsLoading(true);
@@ -140,6 +204,7 @@ export function Login() {
     try {
       await signInWithGoogle();
     } catch (err: any) {
+      if (askForTwoStepCode(err)) return;
       console.error('Google Auth Error:', err);
       if (err?.code === 'auth/popup-blocked' && !wasReady) {
         // The browser refused the popup because Google sign-in had not finished
@@ -216,7 +281,44 @@ export function Login() {
           </div>
         )}
 
-        <form method="post" action="/login" onSubmit={handleSubmit} className="space-y-4 mb-6 text-left" autoComplete="on">
+        {twoStep && (
+          <form onSubmit={handleTwoStepSubmit} className="space-y-4 mb-6 text-left" data-testid="two-step-form">
+            <div>
+              <label htmlFor="login-two-step-code" className="mb-1.5 block text-sm font-medium text-slate-200">
+                Code from your authenticator app
+              </label>
+              <Input
+                id="login-two-step-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                placeholder="123 456"
+                value={twoStepCode}
+                onChange={(e) => setTwoStepCode(e.target.value)}
+                className="h-10 bg-black/20 border-input text-white"
+              />
+              <p className="mt-1.5 text-xs text-slate-400">
+                Your account has two-step sign-in. Open the app and type the six-digit code for Guardentra.
+              </p>
+            </div>
+            <Button type="submit" disabled={isLoading} className="w-full h-10 bg-primary text-white">
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Continue'}
+            </Button>
+            <button
+              type="button"
+              className="text-sm text-slate-300 underline"
+              onClick={() => {
+                setTwoStep(null);
+                setTwoStepCode('');
+                setError('');
+              }}
+            >
+              Back to sign in
+            </button>
+          </form>
+        )}
+
+        <form method="post" action="/login" onSubmit={handleSubmit} className={twoStep ? 'hidden' : 'space-y-4 mb-6 text-left'} autoComplete="on">
           {isSignUp && (
             <div>
               <label htmlFor="login-name" className="mb-1.5 block text-sm font-medium text-slate-200">
@@ -236,6 +338,33 @@ export function Login() {
                   required={isSignUp}
                 />
               </div>
+            </div>
+          )}
+          {isSignUp && (
+            <div>
+              <label htmlFor="login-company" className="mb-1.5 block text-sm font-medium text-slate-200">
+                Company name
+              </label>
+              <div className="relative">
+                <Building2 className="absolute left-3 top-2.5 h-5 w-5 text-slate-400" aria-hidden="true" />
+                <Input
+                  id="login-company"
+                  type="text"
+                  name="organization"
+                  autoComplete="organization"
+                  placeholder="Company name"
+                  value={company}
+                  maxLength={120}
+                  onChange={(e) => setCompany(e.target.value)}
+                  aria-describedby="login-company-hint"
+                  className="pl-10 h-10 bg-black/20 border-input text-white"
+                  required={isSignUp}
+                />
+              </div>
+              <p id="login-company-hint" className="mt-1.5 text-xs text-slate-400">
+                Vendors see this name on questionnaires, emails and reports. If a teammate invited you, you join
+                their workspace and this is not used.
+              </p>
             </div>
           )}
           <div>
@@ -274,9 +403,15 @@ export function Login() {
                 onChange={(e) => setPassword(e.target.value)}
                 className="pl-10 h-10 bg-black/20 border-input text-white"
                 required
-                minLength={6}
+                minLength={isSignUp ? MIN_NEW_PASSWORD_LENGTH : undefined}
+                aria-describedby={isSignUp ? 'login-password-hint' : undefined}
               />
             </div>
+            {isSignUp && (
+              <p id="login-password-hint" className="mt-1.5 text-xs text-slate-400">
+                At least {MIN_NEW_PASSWORD_LENGTH} characters. A short sentence works well.
+              </p>
+            )}
           </div>
           {!isSignUp && (
             <div className="text-right">
@@ -294,6 +429,7 @@ export function Login() {
           </Button>
         </form>
 
+        <div className={twoStep ? 'hidden' : undefined} data-testid="other-sign-in-options">
         <div className="relative mb-6">
           <div className="absolute inset-0 flex items-center">
             <div className="w-full border-t border-white/10"></div>
@@ -347,6 +483,7 @@ export function Login() {
             {isSignUp ? 'Sign In' : 'Create one'}
           </button>
         </p>
+        </div>
       </div>
       <Link to="/" className="relative z-10 mt-6 text-sm text-slate-400 hover:text-white">
         ← Back to home

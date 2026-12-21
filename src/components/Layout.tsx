@@ -19,9 +19,12 @@ import {
 import { cn } from '@/src/lib/utils';
 import { Button } from './ui/button';
 import { useAuth } from '../lib/AuthContext';
+import { WorkspaceBar, WorkspaceGate } from './WorkspaceBar';
 import { logOut } from '../lib/firebase-utils';
+import { useOrgBranding } from '../lib/orgLogoClient';
 import { VerificationBanner } from './VerificationBanner';
 import { UserGuide } from './UserGuide';
+import { useFirstVisitGuide } from '../lib/firstVisitGuide';
 import { titleForPath, usePageTitle } from '../lib/pageTitle';
 import { BackButton } from './BackButton';
 import { AICopilotPanel } from './AICopilotPanel';
@@ -59,15 +62,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [isUserGuideOpen, setIsUserGuideOpen] = React.useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = React.useState(false);
   const { user, profile } = useAuth();
+  const orgBranding = useOrgBranding(profile?.organizationId);
+  const [orgLogoFailed, setOrgLogoFailed] = React.useState(false);
+  React.useEffect(() => setOrgLogoFailed(false), [orgBranding?.logoUrl]);
 
-  React.useEffect(() => {
-    const hasSeenGuide = localStorage.getItem('guardentra_guide_seen');
-    if (!hasSeenGuide) {
-      const timer = setTimeout(() => setIsUserGuideOpen(true), 2000);
-      localStorage.setItem('guardentra_guide_seen', 'true');
-      return () => clearTimeout(timer);
-    }
-  }, []);
+  useFirstVisitGuide(isUserGuideOpen, () => setIsUserGuideOpen(true));
 
   // Escape closes the mobile navigation drawer (WCAG 2.2: dismissible overlay).
   React.useEffect(() => {
@@ -250,7 +249,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span className="sr-only">Open navigation</span>
             <Menu className="h-6 w-6" aria-hidden="true" />
           </Button>
-          <div className="flex flex-1 items-center justify-end gap-x-4 self-stretch lg:gap-x-6">
+          <div className="flex flex-1 items-center justify-between gap-x-4 self-stretch lg:gap-x-6">
+            {/* The signed-in company's own name and logo (#359). */}
+            <div className="flex min-w-0 items-center gap-x-3" data-testid="org-brand">
+              {orgBranding?.logoUrl && !orgLogoFailed ? (
+                <img
+                  src={orgBranding.logoUrl}
+                  alt=""
+                  data-testid="org-brand-logo"
+                  className="h-8 max-w-[8rem] shrink-0 rounded object-contain"
+                  onError={() => setOrgLogoFailed(true)}
+                />
+              ) : null}
+              {orgBranding?.name ? (
+                <span className="hidden truncate text-sm font-medium text-slate-200 sm:block">
+                  {orgBranding.name}
+                </span>
+              ) : null}
+            </div>
             <div className="flex items-center gap-x-4 lg:gap-x-6">
               <Button
                 variant="ghost"
@@ -304,7 +320,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8">
           <VerificationBanner />
           {showBackButton && <BackButton className="mb-2 sm:mb-4" />}
-          <div className="mx-auto max-w-7xl">{children}</div>
+          <div className="mx-auto max-w-7xl">
+            <WorkspaceBar />
+            <WorkspaceGate>{children}</WorkspaceGate>
+          </div>
         </main>
       </div>
 

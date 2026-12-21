@@ -4,6 +4,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
+import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { PageBand } from '../components/spine/PageShell';
 import { AssessmentsPageHeader, AssessmentsStatsGrid } from '../components/assessments/AssessmentsTop';
 import { AssessmentTrackerTable } from '../components/assessments/AssessmentTrackerTable';
@@ -17,7 +18,11 @@ import { authHeaders } from '../lib/authHeaders';
 import { cn } from '../lib/utils';
 import { useOrgAssessments } from '../lib/vendor/useOrgAssessments';
 import { useOrgVendors } from '../lib/vendor/useOrgVendors';
-import { sendNotificationIntent } from '../lib/notifications';
+import {
+  confirmVendorLinkRecipient,
+  NotificationRequestError,
+  sendNotificationIntent,
+} from '../lib/notifications';
 import {
   deriveStatusFromAssessments,
   upsertLocalAssessment,
@@ -45,6 +50,8 @@ import {
   APPROVAL_UNVERIFIED_EVIDENCE,
   checkApproval,
   exceptionReasonsLabel,
+  exceptionsForReviewDisplay,
+  noFileEvidenceNote,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
   type DecisionOutcome,
@@ -69,6 +76,8 @@ import {
 import { emitAuditBestEffort } from '../lib/auditClient';
 import { openDecisionPacketForPrint, type DecisionPacketInput } from '../lib/vendor/reportExport';
 import { downloadVendorReportPdf } from '../lib/vendor/vendorReportPdf';
+import { fetchOrgLogoPng } from '../lib/orgLogoClient';
+import { safeOrgLogoPath } from '../lib/orgLogo';
 
 function frameworkLabel(a: StoredAssessment): string {
   if (a.frameworkName) {
@@ -137,7 +146,18 @@ export function Assessments() {
   // 'unknown' (loading/error) keeps the strict rule; the server decides either way.
   const uploadsState = useUploadsSwitchState(profile?.organizationId ? db : null);
   const uploadsOffForApproval = uploadsState === 'off';
-  const orgId = profile?.organizationId;
+  // Partner staff may be working in a client workspace (switched off by default). There they review
+  // answers, open files and record the decision; mail, the vendor's private link, AI review and
+  // rebuilding or archiving an empty assessment stay with the client's own team.
+  const workspace = useWorkspace();
+  const partner = workspace.acting;
+  const orgId = workspace.organizationId;
+  const notForPartner = () => {
+    setToast({
+      tone: 'warn',
+      text: 'This step is done by the client’s own team. As partner staff you can review the answers, open files and record the decision.',
+    });
+  };
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const presetVendorId = params.get('vendorId') || '';
@@ -158,6 +178,14 @@ export function Assessments() {
   >([]);
   const [orgPackDefaults, setOrgPackDefaults] = useState<FrameworkPackDefaults>({});
   const [toast, setToast] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  // An administrator is asked before the vendor's private link goes to a
+  // contact address that changed after the assessment was created.
+  const [recipientConfirm, setRecipientConfirm] = useState<{
+    assessment: StoredAssessment;
+    from: string | null;
+    to: string;
+    busy: boolean;
+  } | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
   const reportBusyRef = useRef(false);
   const [reviewAnalysis, setReviewAnalysis] = useState<{
@@ -172,7 +200,7 @@ export function Assessments() {
   const [reviewFilter, setReviewFilter] = useState<'exceptions' | 'all'>('exceptions');
   const [openConditionsOnly, setOpenConditionsOnly] = useState(monitorFocus);
   const [decisionNotes, setDecisionNotes] = useState('');
-  const [decisionOutcome, setDecisionOutcome] = useState<DecisionOutcome>('approved');
+  const [decisionOutcome, setDecisionOutcome] = useState<DecisionOutcome | null>(null);
   const [remediationOwner, setRemediationOwner] = useState('');
   const [remediationDueDate, setRemediationDueDate] = useState('');
   const [residualRiskLevel, setResidualRiskLevel] = useState<RiskLevel>('Medium');
@@ -193,12 +221,17 @@ export function Assessments() {
   }, [toast, isReviewing]);
 
   useEffect(() => {
-    if (!orgId) return;
+    // The client's organization record is not open to partner staff.
+    if (!orgId || partner) {
+      setOrgPackDefaults({});
+      setPackNotices([]);
+      return;
+    }
     void loadOrgFrameworkPackDefaults(orgId).then((defaults) => {
       setOrgPackDefaults(defaults);
       setPackNotices(packsNeedingUpgradeNotice(defaults));
     });
-  }, [orgId]);
+  }, [orgId, partner]);
 
   const listedReview = sameOrgReviewRecord(assessments, reviewId, orgId);
   const reviewAssessment = listedReview
@@ -229,6 +262,10 @@ export function Assessments() {
     a.id.startsWith('local_asm_') || mode === 'local';
 
   const openPortalLink = (a: StoredAssessment) => {
+    if (partner) {
+      notForPartner();
+      return;
+    }
     if (isLocalAssessment(a)) {
       setToast({
         tone: 'warn',
@@ -236,11 +273,45 @@ export function Assessments() {
       });
       return;
     }
-    const url = `${window.location.origin}/portal/${encodeURIComponent(a.id)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    // The vendor's link is private: whoever holds it can answer as the vendor.
+    // The server hands it to an administrator only and records each time.
+    // The tab opens now, inside the click, so the browser does not block it.
+    const tab = window.open('about:blank', '_blank');
+    if (tab) tab.opener = null;
+    void (async () => {
+      try {
+        const res = await fetch('/api/org/portal-link', {
+          method: 'POST',
+          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ assessmentId: a.id }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { url?: string };
+        if (res.ok && typeof body.url === 'string' && body.url) {
+          if (tab) tab.location.replace(body.url);
+          else setToast({ tone: 'warn', text: 'Allow pop-ups for this site, then open the vendor link again.' });
+          return;
+        }
+        tab?.close();
+        setToast({
+          tone: res.status === 403 ? 'warn' : 'err',
+          text:
+            res.status === 403
+              ? 'Only an administrator can open the vendor’s private link. Send a reminder to email it to the vendor again.'
+              : 'The vendor link could not be opened. Try again.',
+        });
+      } catch (e) {
+        console.warn('Vendor link request failed', e);
+        tab?.close();
+        setToast({ tone: 'err', text: 'The vendor link could not be opened. Try again.' });
+      }
+    })();
   };
 
   const handleSendReminder = async (assessment: StoredAssessment) => {
+    if (partner) {
+      notForPartner();
+      return;
+    }
     if (isLocalAssessment(assessment)) {
       setToast({
         tone: 'warn',
@@ -267,6 +338,19 @@ export function Assessments() {
         text: `Reminder queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
       });
     } catch (e) {
+      if (e instanceof NotificationRequestError && e.code === 'recipient_confirmation_required' && e.recipientChange) {
+        setReminderState((prev) => {
+          const { [assessment.id]: _cleared, ...rest } = prev;
+          return rest;
+        });
+        setRecipientConfirm({ assessment, from: e.recipientChange.from, to: e.recipientChange.to, busy: false });
+        return;
+      }
+      if (e instanceof NotificationRequestError && e.code === 'recipient_changed') {
+        setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
+        setToast({ tone: 'warn', text: e.message });
+        return;
+      }
       console.warn('Send reminder failed', e);
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
       setToast({
@@ -276,14 +360,40 @@ export function Assessments() {
     }
   };
 
+  const confirmRecipientAndSend = async () => {
+    if (!recipientConfirm || recipientConfirm.busy || partner) return;
+    const { assessment, to } = recipientConfirm;
+    setRecipientConfirm({ ...recipientConfirm, busy: true });
+    try {
+      await confirmVendorLinkRecipient(assessment.id, to);
+      await sendNotificationIntent({ intentType: 'assessment_reminder', objectId: assessment.id });
+      setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
+      setToast({
+        tone: 'ok',
+        text: `New vendor link queued to ${to}. The earlier link no longer works. (Queue success is not delivery proof.)`,
+      });
+    } catch (e) {
+      console.warn('Vendor link re-address failed', e);
+      setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
+      setToast({
+        tone: 'err',
+        text: e instanceof Error && e.message ? e.message : 'The vendor link could not be changed. Try again.',
+      });
+    } finally {
+      setRecipientConfirm(null);
+    }
+  };
+
   useEffect(() => {
     if (presetVendorId) setVendorFilter(presetVendorId);
   }, [presetVendorId]);
 
   useEffect(() => {
     if (!createdId || createdId.startsWith('local_')) return;
-    const url = `${window.location.origin}/portal/${createdId}`;
-    setToast({ tone: 'ok', text: `Assessment created. Portal link ready — open it from the row actions: ${url}` });
+    setToast({
+      tone: 'ok',
+      text: 'Assessment created. The vendor receives a private link by email. Use Send reminder to email it again.',
+    });
     // Drop ?created= so refresh doesn't re-toast
     const next = new URLSearchParams(params);
     next.delete('created');
@@ -343,7 +453,8 @@ export function Assessments() {
     setReviewManual(false);
     setReviewFilter('exceptions');
     setDecisionNotes('');
-    setDecisionOutcome('approved');
+    // No outcome is selected in advance: the reviewer picks one each time.
+    setDecisionOutcome(null);
     setRemediationOwner('');
     setRemediationDueDate('');
     setResidualRiskLevel('Medium');
@@ -363,6 +474,12 @@ export function Assessments() {
     const hasAnswers = answerEntries.length > 0 || progressOf(assessment) > 0;
     if (!hasAnswers) {
       setReviewAiError('Waiting for vendor responses before AI analysis is available.');
+      return;
+    }
+
+    // AI review is counted against the caller's own organization, so it is not run for a client.
+    if (partner) {
+      setReviewManual(true);
       return;
     }
 
@@ -485,7 +602,8 @@ export function Assessments() {
               }),
             }
           : { outcome: null }),
-        exceptions: groupExceptionsByQuestion(reviewExceptions).map((e) => ({
+        exceptionsNote: noFileEvidenceNote(reviewExceptions.length - shownExceptions.length) || undefined,
+        exceptions: groupExceptionsByQuestion(shownExceptions).map((e) => ({
           question: e.question,
           reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
           answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
@@ -494,7 +612,8 @@ export function Assessments() {
         reviewCadence: (current as { reviewCadence?: string }).reviewCadence,
       };
       const recordExport = (exportKind: string) => {
-        if (!orgId) return;
+        // The browser's audit note is for the person's own organization only.
+        if (!orgId || partner) return;
         void emitAuditBestEffort({
           tenantId: orgId,
           eventType: 'report.exported',
@@ -520,8 +639,9 @@ export function Assessments() {
           reportBusyRef.current = false;
           setReportBusy(false);
         };
-        downloadVendorReportPdf({
+        const buildReport = (requesterLogoPng?: Uint8Array) => downloadVendorReportPdf({
           ...packet,
+          requesterLogoPng,
           requesterOrgName: current.requesterOrgName || undefined,
           vendorCategory: vendor?.category || undefined,
           vendorCriticality: vendor?.criticality || undefined,
@@ -539,7 +659,11 @@ export function Assessments() {
               evidenceCount: Array.isArray(files) ? files.length : 0,
             };
           }),
-        }).then(
+        });
+        // The logo is the one this assessment was created with. With none, the
+        // report starts at once; a failed read just leaves the logo off.
+        const logoPath = safeOrgLogoPath(current.requesterLogoUrl, current.organizationId);
+        (logoPath ? fetchOrgLogoPng(logoPath).then(buildReport) : buildReport()).then(
           () => {
             done();
             // Recorded only once the file exists: a failed export is not an export.
@@ -572,6 +696,21 @@ export function Assessments() {
       });
     }
   };
+
+  // What the reviewer sees and exports. The approval guard below and the audit
+  // record keep the full list.
+  // Once a decision is recorded the list follows what the decision rested on,
+  // not today's switch: only an answers-only approval leaves no-file rows out.
+  const recordedForDisplay = reviewAssessment ? recordedDecisionOutcome(reviewAssessment) : null;
+  const displayUploads = recordedForDisplay
+    ? reviewAssessment?.approvalBasis === 'answers_only'
+      ? 'off'
+      : 'on'
+    : uploadsState;
+  const shownExceptions = useMemo(
+    () => exceptionsForReviewDisplay(reviewExceptions, displayUploads),
+    [reviewExceptions, displayUploads],
+  );
 
   const approval = checkApproval({
     exceptions: reviewExceptions,
@@ -657,7 +796,7 @@ export function Assessments() {
       } else {
         const res = await fetch('/api/org/assessment-decision', {
           method: 'POST',
-          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          headers: await authHeaders({ 'Content-Type': 'application/json', ...workspace.headers }),
           body: JSON.stringify({
             assessmentId: reviewAssessment.id,
             outcome,
@@ -687,7 +826,7 @@ export function Assessments() {
       }
 
       const exceptions = reviewExceptions;
-      if (exceptions.length) {
+      if (exceptions.length && !partner) {
         void emitAuditBestEffort({
           tenantId: orgId,
           eventType: 'exception.reviewed',
@@ -740,6 +879,10 @@ export function Assessments() {
 
   const handleRecoverEmptyAssessment = async () => {
     if (!reviewAssessment || !orgId) return;
+    if (partner) {
+      notForPartner();
+      return;
+    }
     setRecoveringEmpty(true);
     try {
       const patch = buildRecoverEmptyAssessmentPatch(reviewAssessment, orgPackDefaults);
@@ -770,6 +913,10 @@ export function Assessments() {
 
   const handleArchiveEmptyAssessment = async () => {
     if (!reviewAssessment || !orgId) return;
+    if (partner) {
+      notForPartner();
+      return;
+    }
     setArchivingEmpty(true);
     try {
       const preferLocal = mode === 'local' || reviewAssessment.id.startsWith('local_');
@@ -934,6 +1081,57 @@ export function Assessments() {
         </div>
       )}
 
+      {recipientConfirm && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="recipient-confirm-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-6 text-sm text-slate-200">
+            <h2 id="recipient-confirm-title" className="text-base font-semibold text-white">
+              Send the vendor link to a new address?
+            </h2>
+            <p className="mt-3">
+              The contact email for {recipientConfirm.assessment.vendorName || 'this vendor'} changed after this
+              assessment was created.
+            </p>
+            <dl className="mt-3 space-y-1">
+              <div className="flex gap-2">
+                <dt className="w-16 shrink-0 text-slate-400">Before</dt>
+                <dd className="min-w-0 break-all">{recipientConfirm.from || 'No address recorded'}</dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-16 shrink-0 text-slate-400">Now</dt>
+                <dd className="min-w-0 break-all font-medium text-white">{recipientConfirm.to}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-slate-300">
+              Whoever receives this link can answer and sign as the vendor. If you continue, the vendor gets a new
+              link at the new address, the earlier link stops working, and the change is recorded with your name.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded-lg border border-white/15 px-3 py-2 text-slate-200 hover:bg-white/5"
+                onClick={() => setRecipientConfirm(null)}
+                disabled={recipientConfirm.busy}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-primary px-3 py-2 font-medium text-white hover:opacity-90 disabled:opacity-60"
+                onClick={() => void confirmRecipientAndSend()}
+                disabled={recipientConfirm.busy}
+              >
+                {recipientConfirm.busy ? 'Sending…' : 'Use new address and send'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isReviewing && reviewAssessment && (
         <Suspense
           fallback={
@@ -972,7 +1170,8 @@ export function Assessments() {
             reviewAiLoading={reviewAiLoading}
             reviewFilter={reviewFilter}
             onReviewFilterChange={setReviewFilter}
-            reviewExceptions={reviewExceptions}
+            reviewExceptions={shownExceptions}
+            exceptionsNote={noFileEvidenceNote(reviewExceptions.length - shownExceptions.length)}
             approvalNotice={
               !approval.block && approval.basis ? ANSWERS_ONLY_APPROVAL_NOTICE : undefined
             }

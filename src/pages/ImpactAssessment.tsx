@@ -350,12 +350,12 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
       </Link>
 
       <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-        <h2 className="text-sm font-medium uppercase tracking-wide text-slate-500">Guidance</h2>
+        <h2 className="text-sm font-medium uppercase tracking-wide text-slate-400">Guidance</h2>
         <ul className="mt-3 space-y-3">
           {IMPACT_PROMPTS.map((p) => (
             <li key={p.id} className="text-sm">
               <div className="font-medium text-slate-200">{p.label}</div>
-              <div className="text-slate-500">{p.hint}</div>
+              <div className="text-slate-400">{p.hint}</div>
             </li>
           ))}
         </ul>
@@ -446,7 +446,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
           <p className="mt-3 text-sm leading-relaxed text-slate-300">{narrative}</p>
         )}
         {!narrative && !narrativeLoading && !narrativeError && (
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs text-slate-400">
             Generate a 3-sentence executive summary of this vendor's risk posture.
           </p>
         )}
@@ -459,7 +459,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
               <Paperclip className="h-4 w-4 text-slate-400" />
               General attachments
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-400">
               {uploadsOn
                 ? 'Vendor-level files (SOC reports, contracts). Max 20MB each.'
                 : UPLOADS_OFF_STAFF_NOTICE}
@@ -488,7 +488,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
           )}
         </div>
         {attachments.length === 0 ? (
-          <p className="text-sm text-slate-500">No attachments yet.</p>
+          <p className="text-sm text-slate-400">No attachments yet.</p>
         ) : (
           <ul className="space-y-2">
             {attachments.map((f) => (
@@ -514,7 +514,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
                 </button>
                 <button
                   type="button"
-                  className="text-slate-500 hover:text-rose-400"
+                  className="text-slate-400 hover:text-rose-400"
                   aria-label={`Remove ${f.fileName}`}
                   onClick={() => void removeAttachment(f.storagePath)}
                 >

@@ -1,9 +1,9 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { cn } from '../../lib/utils';
 import { VENDOR_CATEGORIES } from '../../lib/vendor/constants';
-import { SELECT_CLASS } from '../ui/select';
+import { SelectMenu } from '../ui/SelectMenu';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 
 type InviteVendorDialogProps = {
@@ -19,6 +19,7 @@ export function InviteVendorDialog({
   onClose,
   onSubmit,
 }: InviteVendorDialogProps) {
+  const [category, setCategory] = useState<string>(VENDOR_CATEGORIES[0]);
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, () => {
     // Escape must not look like a cancel while the save is already on its way.
@@ -33,7 +34,7 @@ export function InviteVendorDialog({
       >
         <div>
           <h2 id="invite-vendor-title" className="text-lg font-semibold text-white">Invite Vendor</h2>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-400">
             Adds the vendor to your register and queues a welcome email to their primary
             contact.
           </p>
@@ -45,13 +46,14 @@ export function InviteVendorDialog({
         </div>
         <div>
           <label htmlFor="invite-vendor-category" className="text-xs font-medium text-slate-400">Category</label>
-          <select id="invite-vendor-category" name="category" className={cn(SELECT_CLASS, 'mt-1 w-full')} required>
-            {VENDOR_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          <SelectMenu
+            id="invite-vendor-category"
+            name="category"
+            className="mt-1 block w-full"
+            value={category}
+            onChange={setCategory}
+            options={VENDOR_CATEGORIES.map((c) => ({ value: c, label: c }))}
+          />
         </div>
         <div>
           <label htmlFor="invite-vendor-contact" className="text-xs font-medium text-slate-400">Contact name</label>

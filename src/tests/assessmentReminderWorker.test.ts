@@ -6,6 +6,13 @@ const h = vi.hoisted(() => ({
   mailCreate: vi.fn(),
   mailDoc: vi.fn(),
   collection: vi.fn(),
+  vendorGet: vi.fn(),
+  orgGet: vi.fn(),
+  linkGet: vi.fn(),
+  where: vi.fn(),
+  orderBy: vi.fn(),
+  limit: vi.fn(),
+  startAfter: vi.fn(),
 }));
 
 vi.mock('../../server/lib/adminDb.ts', () => ({
@@ -16,68 +23,111 @@ vi.mock('../../server/lib/adminDb.ts', () => ({
 
 import {
   assessmentReminderQueueId,
+  buildReminderMail,
   processAssessmentReminders,
 } from '../../server/lib/reminders/worker';
+import { buildPortalUrl } from '../../server/lib/portalLink';
+import { FieldValue } from 'firebase-admin/firestore';
 import { createMailWorker, type MailRecord } from '../../server/lib/mailWorker/worker';
+import { validateMailInput } from '../../server/lib/mailQueue';
+
+const DAY = 86_400_000;
+const NOW = Date.parse('2026-12-20T12:00:00.000Z');
 
 function buildDbFixture() {
-  const assessmentQuery: {
-    where: ReturnType<typeof vi.fn>;
-    limit: ReturnType<typeof vi.fn>;
-    get: ReturnType<typeof vi.fn>;
-  } = {
-    where: vi.fn(),
-    limit: vi.fn(),
+  const assessmentQuery = {
+    where: h.where,
+    orderBy: h.orderBy,
+    limit: h.limit,
+    startAfter: h.startAfter,
     get: h.assessmentGet,
   };
-  assessmentQuery.where.mockReturnValue(assessmentQuery);
-  assessmentQuery.limit.mockReturnValue(assessmentQuery);
+  h.where.mockReturnValue(assessmentQuery);
+  h.orderBy.mockReturnValue(assessmentQuery);
+  h.limit.mockReturnValue(assessmentQuery);
+  h.startAfter.mockReturnValue(assessmentQuery);
 
-  const mailCollection = {
-    doc: h.mailDoc,
-  };
-
-  h.mailDoc.mockImplementation(() => ({
-    create: h.mailCreate,
-  }));
+  h.mailDoc.mockImplementation(() => ({ create: h.mailCreate }));
 
   h.collection.mockImplementation((name: string) => {
     if (name === 'assessments') return assessmentQuery;
-    if (name === 'mail') return mailCollection;
+    if (name === 'mail') return { doc: h.mailDoc };
+    if (name === 'vendors') return { doc: (id: string) => ({ get: () => h.vendorGet(id) }) };
+    if (name === 'organizations') return { doc: (id: string) => ({ get: () => h.orgGet(id) }) };
+    if (name === 'assessment_portal_links') return { doc: (id: string) => ({ get: () => h.linkGet(id) }) };
     throw new Error(`unexpected collection ${name}`);
   });
 }
 
-function dueAssessment() {
+type Fields = Record<string, unknown>;
+
+function assessment(overrides: Fields = {}, id = 'asm_123') {
   return {
-    id: 'asm_123',
+    id,
     data: () => ({
-      dueAt: new Date(Date.now() - 1_000).toISOString(),
+      dueAt: new Date(NOW - 1_000).toISOString(),
+      dueDate: '2026-12-20',
+      status: 'Sent',
+      portalOpen: true,
       inviteEmail: 'vendor@example.com',
+      vendorId: 'ven_1',
       vendorName: 'Example Vendor',
+      frameworkName: 'SOC 2 readiness',
       organizationId: 'org_123',
-      reminderSchedule: { onDue: true },
+      requesterOrgName: 'Northwind Health',
+      reminderScheduleId: 'before_due_after',
+      reminderSchedule: { daysBeforeDue: 3, onDue: true, daysAfterDue: 3 },
+      ...overrides,
     }),
-    ref: {
-      set: h.markerSet,
-    },
+    ref: { update: h.markerSet },
   };
 }
 
-describe('#152 assessment reminder idempotency', () => {
-  beforeEach(() => {
-    process.env.ASSESSMENT_REMINDER_WORKER_ENABLED = 'true';
-    h.assessmentGet.mockReset();
-    h.markerSet.mockReset();
-    h.mailCreate.mockReset();
-    h.mailDoc.mockReset();
-    h.collection.mockReset();
-    buildDbFixture();
-    h.assessmentGet.mockResolvedValue({ docs: [dueAssessment()] });
-    h.markerSet.mockResolvedValue(undefined);
-    h.mailCreate.mockResolvedValue(undefined);
-  });
+function overdue(daysLate: number, overrides: Fields = {}, id = 'asm_123') {
+  const dueMs = NOW - daysLate * DAY - 3_600_000;
+  return assessment(
+    {
+      dueAt: new Date(dueMs).toISOString(),
+      dueDate: new Date(dueMs).toISOString().slice(0, 10),
+      ...overrides,
+    },
+    id,
+  );
+}
 
+function queuedMail(call = 0) {
+  return h.mailCreate.mock.calls[call]?.[0] as {
+    to: string[];
+    message: { subject: string; text: string; html?: string };
+    source: string;
+    notification: Record<string, unknown>;
+  };
+}
+
+beforeEach(() => {
+  process.env.ASSESSMENT_REMINDER_WORKER_ENABLED = 'true';
+  process.env.APP_ENV = 'staging';
+  process.env.PUBLIC_APP_URL = 'https://app.example.test';
+  for (const fn of Object.values(h)) fn.mockReset();
+  buildDbFixture();
+  h.assessmentGet.mockResolvedValue({ docs: [assessment()] });
+  h.markerSet.mockResolvedValue(undefined);
+  h.mailCreate.mockResolvedValue(undefined);
+  h.vendorGet.mockResolvedValue({
+    exists: true,
+    data: () => ({
+      organizationId: 'org_123',
+      name: 'Example Vendor Inc',
+      primaryContactEmail: 'Security@Example.com',
+      primaryContactName: 'Dana',
+    }),
+  });
+  h.orgGet.mockResolvedValue({ exists: true, data: () => ({ name: 'Northwind Health' }) });
+  // Default: an assessment from before private links (no record).
+  h.linkGet.mockResolvedValue({ exists: false, data: () => undefined });
+});
+
+describe('#152 assessment reminder idempotency', () => {
   it('builds one deterministic queue id per assessment and reminder kind', () => {
     expect(assessmentReminderQueueId('asm_123', 'on_due')).toBe(
       'assessment-reminder_asm_123_on_due',
@@ -88,12 +138,12 @@ describe('#152 assessment reminder idempotency', () => {
   });
 
   it('creates one durable mail intent before marking the reminder complete', async () => {
-    await expect(processAssessmentReminders()).resolves.toBe(1);
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
 
     expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due');
     expect(h.mailCreate).toHaveBeenCalledTimes(1);
-    expect(h.mailCreate.mock.calls[0]?.[0]).toMatchObject({
-      to: ['vendor@example.com'],
+    expect(queuedMail()).toMatchObject({
+      to: ['security@example.com'],
       source: 'guardentra.notify',
       notification: {
         intentType: 'assessment_reminder',
@@ -103,6 +153,14 @@ describe('#152 assessment reminder idempotency', () => {
       },
     });
     expect(h.markerSet).toHaveBeenCalledTimes(1);
+    expect(h.markerSet).toHaveBeenCalledWith({
+      lastReminderKind: 'on_due',
+      lastReminderAt: new Date(NOW).toISOString(),
+      vendorMailHeld: FieldValue.delete(),
+    });
+    expect(h.mailCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      h.markerSet.mock.invocationCallOrder[0],
+    );
   });
 
   it('treats an existing deterministic mail intent as deduplicated and repairs the marker', async () => {
@@ -110,7 +168,7 @@ describe('#152 assessment reminder idempotency', () => {
       Object.assign(new Error('exists'), { code: 'already-exists' }),
     );
 
-    await expect(processAssessmentReminders()).resolves.toBe(0);
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
 
     expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due');
     expect(h.mailCreate).toHaveBeenCalledTimes(1);
@@ -122,30 +180,24 @@ describe('#152 assessment reminder idempotency', () => {
       .mockRejectedValueOnce(new Error('marker unavailable'))
       .mockResolvedValueOnce(undefined);
 
-    await expect(processAssessmentReminders()).resolves.toBe(0);
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.mailCreate).toHaveBeenCalledTimes(1);
 
     h.mailCreate.mockRejectedValueOnce(
       Object.assign(new Error('exists'), { code: 6 }),
     );
 
-    await expect(processAssessmentReminders()).resolves.toBe(0);
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
 
-    expect(h.mailDoc).toHaveBeenNthCalledWith(
-      1,
-      'assessment-reminder_asm_123_on_due',
-    );
-    expect(h.mailDoc).toHaveBeenNthCalledWith(
-      2,
-      'assessment-reminder_asm_123_on_due',
-    );
+    expect(h.mailDoc).toHaveBeenNthCalledWith(1, 'assessment-reminder_asm_123_on_due');
+    expect(h.mailDoc).toHaveBeenNthCalledWith(2, 'assessment-reminder_asm_123_on_due');
     expect(h.mailCreate).toHaveBeenCalledTimes(2);
     expect(h.markerSet).toHaveBeenCalledTimes(2);
   });
 
   it('queues a reminder the self-managed mail worker will deliver (#191)', async () => {
-    await expect(processAssessmentReminders()).resolves.toBe(1);
-    const data = structuredClone(h.mailCreate.mock.calls[0]?.[0]) as Record<string, unknown>;
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    const data = structuredClone(queuedMail()) as unknown as Record<string, unknown>;
     const record: MailRecord = { data, createdAtMs: 2_000 };
     const send = vi.fn().mockResolvedValue({ outcome: 'accepted' });
     const worker = createMailWorker({
@@ -166,8 +218,385 @@ describe('#152 assessment reminder idempotency', () => {
     expect(send).toHaveBeenCalledTimes(1);
     // Only recipient and content reach the provider; reminder metadata stays on the queue doc.
     expect(send.mock.calls[0]?.[0]).toEqual({
-      to: ['vendor@example.com'],
+      to: ['security@example.com'],
       message: { subject: expect.any(String), text: expect.any(String) },
     });
+  });
+});
+
+describe('#365 overdue reminders', () => {
+  it('stays off unless the switch is set', async () => {
+    delete process.env.ASSESSMENT_REMINDER_WORKER_ENABLED;
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.collection).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [3, 'after_3'],
+    [5, 'after_3'],
+    [7, 'after_7'],
+    [12, 'after_7'],
+    [14, 'after_14'],
+    [20, 'after_14'],
+  ])('queues the %i-days-late reminder as %s', async (daysLate, kind) => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(daysLate)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith(`assessment-reminder_asm_123_${kind}`);
+    expect(queuedMail().notification.reminderKind).toBe(kind);
+  });
+
+  it('writes an email the vendor can act on: who asked, what, how late, and the link', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(7)] });
+    await processAssessmentReminders(NOW);
+    const { message } = queuedMail();
+    expect(message.subject).toBe('Overdue: security assessment for Northwind Health');
+    expect(message.text).toBe(
+      'Hi Dana,\n\nNorthwind Health asked Example Vendor Inc to complete SOC 2 readiness. ' +
+        'It was due on 2026-12-13 and is now 7 days overdue.\n\n' +
+        'Complete it here: https://app.example.test/portal/asm_123\n\n' +
+        'Your progress saves automatically, so you can continue where you stopped.\n\n' +
+        'If you need more time, please contact Northwind Health directly.',
+    );
+    expect(message.html).toBeUndefined();
+    expect(validateMailInput({ to: 'a@b.co', ...message })).toBeNull();
+  });
+
+  it('says so on the last reminder', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(14)] });
+    await processAssessmentReminders(NOW);
+    expect(queuedMail().message.text).toContain('is now 14 days overdue');
+    expect(queuedMail().message.text).toContain('This is the last automatic reminder.');
+  });
+
+  it('sends each step once: the marker stops a second queue attempt', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(4, { lastReminderKind: 'after_3' })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.vendorGet).not.toHaveBeenCalled();
+  });
+
+  it('moves on to the next step after an earlier one was sent', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(8, { lastReminderKind: 'after_3' })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_after_7');
+  });
+
+  it.each([
+    ['the schedule is "none"', { reminderScheduleId: 'none' }],
+    ['the schedule has no overdue step', { reminderSchedule: { daysBeforeDue: 3, onDue: true, daysAfterDue: 0 } }],
+    ['there is no schedule', { reminderSchedule: null }],
+    ['the vendor already submitted', { status: 'Under Review', portalOpen: false }],
+    ['a submission time is recorded', { submittedAt: '2026-12-15T00:00:00.000Z' }],
+    ['a receipt is recorded', { completedAt: '2026-12-15T00:00:00.000Z' }],
+    ['it was reopened for a correction', { status: 'In Progress', correctionReopenedAt: '2026-12-18T00:00:00.000Z' }],
+    ['the assessment is completed', { status: 'Completed' }],
+    ['the invite was never sent', { status: 'Not Started' }],
+    ['the portal is closed', { portalOpen: false }],
+    ['the portal flag is not a boolean', { portalOpen: 'true' }],
+    ['the organization is missing', { organizationId: '' }],
+    ['the due date is not a string', { dueAt: 1_766_000_000_000 }],
+    ['the due date is unreadable', { dueAt: 'soon' }],
+  ])('queues nothing when %s', async (_label, overrides) => {
+    const base = overdue(5).data();
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ ...base, ...overrides })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing once the last step window has passed', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(21)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+  });
+
+  it('still reminds an assessment whose stored status is "Overdue"', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { status: 'Overdue' })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+  });
+
+  it('queues nothing when the vendor record belongs to another organization', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
+    h.vendorGet.mockResolvedValue({
+      exists: true,
+      data: () => ({
+        organizationId: 'org_other',
+        name: 'Other Org Vendor',
+        primaryContactEmail: 'someone@other.example',
+        primaryContactName: 'Mallory',
+      }),
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing when the vendor record was deleted', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
+    h.vendorGet.mockResolvedValue({ exists: false, data: () => undefined });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([[''], [null], ['not an address']])(
+    'does not fall back to the old address when the customer removed the contact (%j)',
+    async (primaryContactEmail) => {
+      h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
+      h.vendorGet.mockResolvedValue({
+        exists: true,
+        data: () => ({ organizationId: 'org_123', name: 'Example Vendor Inc', primaryContactEmail }),
+      });
+      await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+      expect(h.mailCreate).not.toHaveBeenCalled();
+      expect(h.markerSet).not.toHaveBeenCalled();
+    },
+  );
+
+  it('never mails the address copied onto the assessment: no vendor record means no reminder', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { vendorId: '' })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.vendorGet).not.toHaveBeenCalled();
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).not.toHaveBeenCalled();
+  });
+
+  it('does not send "due in 3 days" right after the invitation', async () => {
+    const dueMs = NOW + 3 * DAY - 60_000;
+    const fresh = assessment({
+      dueAt: new Date(dueMs).toISOString(),
+      dueDate: new Date(dueMs).toISOString().slice(0, 10),
+      sentAt: new Date(NOW - 5 * 60_000).toISOString(),
+    });
+    h.assessmentGet.mockResolvedValue({ docs: [fresh] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+
+    const older = assessment({ ...fresh.data(), sentAt: new Date(NOW - 11 * DAY).toISOString() });
+    h.assessmentGet.mockResolvedValue({ docs: [older] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_before_3');
+  });
+
+  it('does not say "due today" once the due day is over', async () => {
+    // Due late on 19 Dec UTC; the tick comes at noon on 20 Dec, still inside the 24 hour window.
+    const late = assessment({ dueAt: '2026-12-19T22:00:00.000Z', dueDate: '2026-12-19' });
+    h.assessmentGet.mockResolvedValue({ docs: [late] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due');
+    const { message } = queuedMail();
+    expect(message.subject).toBe('Due 2026-12-19: security assessment for Northwind Health');
+    expect(message.text).toContain('It was due on 2026-12-19.');
+    expect(message.text).not.toContain('today');
+  });
+
+  it('queues nothing without any usable address', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [overdue(3, { vendorId: '', inviteEmail: 'not an address' })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).not.toHaveBeenCalled();
+  });
+
+  it('reads the organization name when the assessment does not carry it', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { requesterOrgName: null })] });
+    h.orgGet.mockResolvedValue({ exists: true, data: () => ({ name: '  Contoso\r\nLabs ' }) });
+    await processAssessmentReminders(NOW);
+    expect(h.orgGet).toHaveBeenCalledWith('org_123');
+    expect(queuedMail().message.subject).toBe('Overdue: security assessment for Contoso Labs');
+  });
+
+  it('keeps a line break in a stored name out of the subject', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [overdue(3, { requesterOrgName: 'Northwind\r\nBcc: x@evil.example' })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(queuedMail().message.subject).not.toMatch(/[\r\n]/);
+  });
+
+  it('queues nothing when the public address of the app is not configured', async () => {
+    delete process.env.PUBLIC_APP_URL;
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.collection).not.toHaveBeenCalled();
+  });
+
+  it('one unreadable record does not stop the reminders behind it', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [overdue(3, {}, 'asm_bad'), overdue(3, {}, 'asm_good')],
+    });
+    h.vendorGet.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledTimes(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_good_after_3');
+  });
+
+  it('scans by due date in order, inside the window a schedule can act on', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [] });
+    await processAssessmentReminders(NOW);
+    expect(h.where).toHaveBeenCalledWith('dueAt', '>=', new Date(NOW - 22 * DAY).toISOString());
+    expect(h.where).toHaveBeenCalledWith('dueAt', '<=', new Date(NOW + 31 * DAY).toISOString());
+    expect(h.orderBy).toHaveBeenCalledWith('dueAt');
+    expect(h.limit).toHaveBeenCalledWith(200);
+    expect(h.startAfter).not.toHaveBeenCalled();
+  });
+
+  it('pages through a full page and stops at the scan limit', async () => {
+    const fullPage = Array.from({ length: 200 }, (_, i) =>
+      overdue(3, { lastReminderKind: 'after_3' }, `asm_${i}`),
+    );
+    h.assessmentGet
+      .mockResolvedValueOnce({ docs: fullPage })
+      .mockResolvedValueOnce({ docs: [overdue(3, {}, 'asm_next')] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.assessmentGet).toHaveBeenCalledTimes(2);
+    expect(h.startAfter).toHaveBeenCalledWith(fullPage[199]);
+
+    h.assessmentGet.mockReset();
+    h.assessmentGet.mockResolvedValue({ docs: fullPage });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.assessmentGet).toHaveBeenCalledTimes(10);
+  });
+});
+
+describe('#365 reminder wording', () => {
+  const base = {
+    organizationName: 'Northwind Health',
+    vendorName: 'Example Vendor',
+    contactName: '',
+    frameworkName: 'SOC 2 readiness',
+    dueDay: '2026-12-23',
+    portalUrl: buildPortalUrl('https://app.example.test', 'asm 1/x', null),
+  };
+
+  it('encodes the assessment id in the link', () => {
+    expect(base.portalUrl).toBe('https://app.example.test/portal/asm%201%2Fx');
+  });
+
+  it('words the before and due-day reminders with the due day and the link', () => {
+    const before = buildReminderMail({
+      ...base,
+      planned: { kind: 'before_3', phase: 'before', daysUntilDue: 3 },
+    });
+    expect(before.subject).toBe('Due in 3 days: security assessment for Northwind Health');
+    expect(before.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete SOC 2 readiness. It is due on 2026-12-23, in 3 days.');
+    expect(before.text).toContain(`Complete it here: ${base.portalUrl}`);
+
+    const due = buildReminderMail({
+      ...base,
+      planned: { kind: 'on_due', phase: 'due', dueIsToday: true },
+    });
+    expect(due.subject).toBe('Due today: security assessment for Northwind Health');
+    expect(due.text).toContain('It is due today.');
+    expect(due.text).toContain(`Complete it here: ${base.portalUrl}`);
+  });
+
+  it('uses the singular for one day', () => {
+    const one = buildReminderMail({
+      ...base,
+      planned: { kind: 'before_1', phase: 'before', daysUntilDue: 1 },
+    });
+    expect(one.subject).toBe('Due in 1 day: security assessment for Northwind Health');
+    const late = buildReminderMail({
+      ...base,
+      dueDay: '',
+      planned: { kind: 'after_1', phase: 'overdue', daysLate: 1, step: 1, isLast: false },
+    });
+    expect(late.text).toContain('It was due and is now 1 day overdue.');
+  });
+});
+
+describe('#360 private vendor link in reminders', () => {
+  const KEY = 'k3yK3yk3yK3yk3yK3yk3yK3yk3yK3yk3yK3yk3yK3y0';
+  const record = (overrides: Fields = {}) => ({
+    exists: true,
+    data: () => ({
+      organizationId: 'org_123',
+      key: KEY,
+      recipientEmail: 'security@example.com',
+      version: 0,
+      ...overrides,
+    }),
+  });
+
+  it('reads the link record of the assessment and sends the private link to the fixed recipient', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue(record());
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.linkGet).toHaveBeenCalledWith('asm_123');
+    expect(queuedMail().to).toEqual(['security@example.com']);
+    expect(queuedMail().message.text).toContain(`https://app.example.test/portal/asm_123#k=${KEY}\n`);
+  });
+
+  it('uses the key that is current at send time after a re-address', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue(record({ key: 'newKeyAfterReaddress', version: 1 }));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(queuedMail().message.text).toContain('/portal/asm_123#k=newKeyAfterReaddress\n');
+    expect(queuedMail().message.text).not.toContain(KEY);
+  });
+
+  it.each([
+    ['the vendor contact was changed after the link was issued', record({ recipientEmail: 'first-contact@example.com' }), 'contact_changed'],
+    ['the record names no recipient', record({ recipientEmail: null }), 'contact_changed'],
+    ['the record belongs to another organization', record({ organizationId: 'org_other' }), 'link_other_organization'],
+    ['the record holds no key', record({ key: '' }), 'link_no_key'],
+    ['the record of a protected assessment is missing', { exists: false, data: () => undefined }, 'link_record_missing'],
+  ])('queues nothing and notes the hold once when %s', async (_label, link, reason) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue(link);
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    // The hold is recorded, the reminder step is not marked as sent.
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+    expect(h.markerSet).toHaveBeenCalledWith({ vendorMailHeld: reason });
+    expect(warn).toHaveBeenCalledWith(`[reminder-worker] assessment asm_123: vendor email held (${reason})`);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('@');
+
+    // Later passes with the hold already noted: no write, no log line.
+    h.markerSet.mockClear();
+    warn.mockClear();
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { portalLinkProtected: true, vendorMailHeld: reason })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.markerSet).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('after a re-address: new queue id, new link, and the hold is cleared', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [overdue(3, { portalLinkProtected: true, vendorMailHeld: 'contact_changed' })],
+    });
+    h.linkGet.mockResolvedValue(record({ key: 'newKeyAfterReaddress', version: 2 }));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_after_3_v2');
+    expect(h.markerSet).toHaveBeenCalledWith(
+      expect.objectContaining({ lastReminderKind: 'after_3', vendorMailHeld: FieldValue.delete() }),
+    );
+  });
+
+  it.each([
+    ['the vendor has submitted', { status: 'Under Review', portalOpen: false }],
+    ['reminders were switched off', { reminderScheduleId: 'none' }],
+  ])('clears a stale hold once nothing is due to the vendor because %s', async (_label, overrides) => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, { vendorMailHeld: 'contact_changed', ...overrides })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+    expect(h.markerSet).toHaveBeenCalledWith({ vendorMailHeld: FieldValue.delete() });
+  });
+
+  it('keeps the plain queue id while the link was never re-addressed', () => {
+    expect(assessmentReminderQueueId('asm_123', 'after_3')).toBe('assessment-reminder_asm_123_after_3');
+    expect(assessmentReminderQueueId('asm_123', 'after_3', 0)).toBe('assessment-reminder_asm_123_after_3');
+    expect(assessmentReminderQueueId('asm_123', 'after_3', 3)).toBe('assessment-reminder_asm_123_after_3_v3');
+  });
+
+  it('keeps the id-only link for an assessment from before private links', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(queuedMail().message.text).toContain('https://app.example.test/portal/asm_123\n');
+    expect(queuedMail().message.text).not.toContain('#k=');
   });
 });

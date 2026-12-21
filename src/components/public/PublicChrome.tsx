@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, Shield } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
+import { STATUS_PAGE_URL, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
 import { warmLogin } from '../../lib/routePreload';
 
 /** Request a demo goes to the support inbox; sign-in is a separate link. */
@@ -17,7 +17,7 @@ export function PublicHeader() {
           </span>
           <span className="text-2xl font-bold font-display tracking-tight">Guardentra</span>
         </Link>
-        <nav aria-label="Main" className="hidden lg:flex items-center gap-10 text-sm font-medium text-slate-300">
+        <nav aria-label="Main" className="hidden lg:flex items-center gap-6 xl:gap-10 text-sm font-medium text-slate-300">
           <Link to={{ pathname: '/', hash: '#workflow' }} className="hover:text-white">
             How it works
           </Link>
@@ -26,6 +26,9 @@ export function PublicHeader() {
           </Link>
           <Link to="/pricing" className="hover:text-white">
             Pricing
+          </Link>
+          <Link to={{ pathname: '/', hash: '#faq' }} className="hover:text-white">
+            Questions
           </Link>
           <a href={SUPPORT_MAILTO} className="hover:text-white">
             Contact
@@ -61,6 +64,15 @@ export function PublicFooter() {
             Support:{' '}
             <a href={SUPPORT_MAILTO} className="text-slate-300 underline-offset-2 hover:text-white hover:underline">
               {SUPPORT_EMAIL}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a
+              href={STATUS_PAGE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+            >
+              Status<span className="sr-only"> (opens in a new tab)</span>
             </a>
           </p>
         </div>

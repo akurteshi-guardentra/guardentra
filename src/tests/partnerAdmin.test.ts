@@ -1,0 +1,559 @@
+// @vitest-environment node
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  acceptPartner,
+  assignPartnerStaff,
+  MAX_PARTNER_STAFF_PER_CLIENT,
+  partnerOverview,
+  removePartner,
+  unassignPartnerStaff,
+  type PartnerAuditEvent,
+  type PartnerDeps,
+  type PartnerStore,
+  type PartnerTx,
+} from '../../server/lib/partner/partnerAdmin';
+import { resolveWorkspaceAccess } from '../../server/lib/partner/workspaceAccess';
+import { createPartnerRouter, firestorePartnerStore, PartnerAuditCollisionError } from '../../server/routes/partner';
+
+type Data = Record<string, unknown>;
+
+function memoryStore(seed: { users?: Record<string, Data>; orgs?: Record<string, Data> } = {}) {
+  const users = new Map(Object.entries(seed.users || {}));
+  const orgs = new Map(Object.entries(seed.orgs || {}));
+  const links = new Map<string, Data>();
+  const memberships = new Map<string, Data>();
+  const byPair = (p: string, c: string, limit: number) =>
+    [...memberships.entries()]
+      .filter(([, d]) => d.partnerOrgId === p && d.organizationId === c && d.status === 'active')
+      .slice(0, limit)
+      .map(([id, data]) => ({ id, data }));
+  const audits: PartnerAuditEvent[] = [];
+  let wrote = false;
+  const tx: PartnerTx = {
+    audit: async (event) => {
+      // The real store reads here; a read after a write fails a Firestore transaction.
+      if (wrote) throw new Error('audit() called after a write');
+      audits.push(event);
+    },
+    getLink: async (id) => links.get(id) || null,
+    getMembership: async (id) => memberships.get(id) || null,
+    listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
+    setLink: (id, data) => { wrote = true; links.set(id, data); },
+    setMembership: (id, data) => { wrote = true; memberships.set(id, data); },
+  };
+  const store: PartnerStore = {
+    getUser: async (uid) => users.get(uid) || null,
+    getOrganization: async (id) => orgs.get(id) || null,
+    getLink: tx.getLink,
+    getMembership: tx.getMembership,
+    listLinksByClient: async (c, limit) => [...links.values()].filter((l) => l.clientOrgId === c && l.status === 'active').slice(0, limit),
+    listLinksByPartner: async (p, limit) => [...links.values()].filter((l) => l.partnerOrgId === p && l.status === 'active').slice(0, limit),
+    listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
+    listMembershipsByUid: async (uid, limit) => [...memberships.values()].filter((m) => m.uid === uid).slice(0, limit),
+    transaction: (run) => { wrote = false; return run(tx); },
+  };
+  return { store, users, orgs, links, memberships, audits };
+}
+
+const SEED = {
+  users: {
+    clientAdmin: { organizationId: 'client1', role: 'admin' },
+    clientMember: { organizationId: 'client1', role: 'member' },
+    client2Admin: { organizationId: 'client2', role: 'admin' },
+    partnerAdmin: { organizationId: 'partner1', role: 'admin' },
+    partnerStaff: { organizationId: 'partner1', role: 'member' },
+    partnerStaff2: { organizationId: 'partner1', role: 'member' },
+    partnerUnclaimed: { organizationId: 'partner1', role: 'member', seatCountApplied: false },
+    otherPartnerAdmin: { organizationId: 'partner2', role: 'admin' },
+    otherPartnerStaff: { organizationId: 'partner2', role: 'member' },
+    stranger: { organizationId: 'elsewhere', role: 'admin' },
+  },
+  orgs: {
+    client1: { name: 'Client One' },
+    client2: { name: 'Client Two' },
+    partner1: { name: 'Partner One' },
+    partner2: { name: 'Partner Two' },
+    elsewhere: { name: 'Elsewhere' },
+  },
+};
+
+function setup(enabled = true) {
+  const mem = memoryStore(SEED);
+  const deps: PartnerDeps = { store: mem.store, enabled, now: () => new Date('2026-12-20T16:00:00.000Z') };
+  return { ...mem, deps };
+}
+const as = (uid: string) => ({ uid });
+const canAct = (mem: ReturnType<typeof setup>, uid: string, home: string, org: string) =>
+  resolveWorkspaceAccess({
+    uid, homeOrganizationId: home, requestedOrganizationId: org, enabled: true,
+    loadMembership: (id) => mem.store.getMembership(id), loadPartnerLink: (id) => mem.store.getLink(id),
+  }).then((a) => a.allowed);
+
+describe('partner links: the client decides', () => {
+  it('a client admin accepts a partner; the link is the pair, active, and idempotent', async () => {
+    const t = setup();
+    const r = await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(r).toEqual({ status: 200, body: { ok: true, partnerOrgId: 'partner1', partnerName: 'Partner One', status: 'active' } });
+    expect(t.links.get('partner1_client1')).toMatchObject({
+      partnerOrgId: 'partner1', clientOrgId: 'client1', status: 'active', acceptedBy: 'clientAdmin',
+    });
+    const first = t.links.get('partner1_client1');
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(t.links.get('partner1_client1')).toBe(first);
+    expect(t.links.size).toBe(1);
+  });
+
+  it('the client organization always comes from the caller, never from the request', async () => {
+    const t = setup();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1', clientOrgId: 'client2', organizationId: 'client2' } as never, t.deps);
+    expect([...t.links.keys()]).toEqual(['partner1_client1']);
+  });
+
+  it('refuses members, portal sessions, unknown people, unclaimed seats, self and unknown partners', async () => {
+    const t = setup();
+    expect((await acceptPartner(as('clientMember'), { partnerOrgId: 'partner1' }, t.deps)).status).toBe(403);
+    expect((await acceptPartner({ uid: 'clientAdmin', portalAssessmentId: 'a1' }, { partnerOrgId: 'partner1' }, t.deps)).status).toBe(403);
+    expect((await acceptPartner(as('nobody'), { partnerOrgId: 'partner1' }, t.deps)).status).toBe(403);
+    expect((await acceptPartner({}, { partnerOrgId: 'partner1' }, t.deps)).status).toBe(401);
+    t.users.set('clientAdmin2', { organizationId: 'client1', role: 'admin', seatCountApplied: false });
+    expect((await acceptPartner(as('clientAdmin2'), { partnerOrgId: 'partner1' }, t.deps)).status).toBe(403);
+    expect((await acceptPartner(as('clientAdmin'), { partnerOrgId: 'client1' }, t.deps)).body.code).toBe('self_partner');
+    for (const bad of ['', 'no-such-org', 'a/b', 'a_b', 5, null]) {
+      const r = await acceptPartner(as('clientAdmin'), { partnerOrgId: bad }, t.deps);
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('invalid_partner');
+    }
+    expect(t.links.size).toBe(0);
+  });
+
+  it('a partner cannot connect itself to a client', async () => {
+    const t = setup();
+    // The only way to create a link is as the client. A partner admin calling accept
+    // makes ITS organization the client of the named one, never the reverse.
+    await acceptPartner(as('partnerAdmin'), { partnerOrgId: 'client1' }, t.deps);
+    expect([...t.links.keys()]).toEqual(['client1_partner1']);
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(404);
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(false);
+  });
+});
+
+async function linked() {
+  const t = setup();
+  await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+  return t;
+}
+
+describe('memberships: per person, per client, member only', () => {
+
+  it('a partner admin assigns own staff to a client that accepted the partner', async () => {
+    const t = await linked();
+    const r = await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff', role: 'admin' } as never, t.deps);
+    expect(r.status).toBe(200);
+    expect(t.memberships.get('partnerStaff_client1')).toMatchObject({
+      uid: 'partnerStaff', organizationId: 'client1', partnerOrgId: 'partner1', role: 'member', status: 'active', assignedBy: 'partnerAdmin',
+    });
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(true);
+    // Nobody else at the partner gets access by default, and no other client opens.
+    expect(await canAct(t, 'partnerStaff2', 'partner1', 'client1')).toBe(false);
+    expect(await canAct(t, 'partnerAdmin', 'partner1', 'client1')).toBe(false);
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client2')).toBe(false);
+  });
+
+  it('refuses without an accepted link, for other organizations\' people, and for non-admins', async () => {
+    const t = await linked();
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client2', uid: 'partnerStaff' }, t.deps)).status).toBe(404);
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'no-such', uid: 'partnerStaff' }, t.deps)).status).toBe(404);
+    for (const uid of ['clientMember', 'otherPartnerStaff', 'stranger', 'nobody', 'partnerUnclaimed', '', 'a_b']) {
+      const r = await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid }, t.deps);
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('invalid_staff');
+    }
+    expect((await assignPartnerStaff(as('partnerStaff'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(403);
+    // Another partner, not accepted by client1, cannot assign anyone there.
+    expect((await assignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'otherPartnerStaff' }, t.deps)).status).toBe(404);
+    // A client admin cannot assign people into its own or another organization this way.
+    expect((await assignPartnerStaff(as('clientAdmin'), { clientOrgId: 'client1', uid: 'clientMember' }, t.deps)).status).toBe(400);
+    expect(t.memberships.size).toBe(0);
+  });
+
+  it('caps the people assigned to one client', async () => {
+    const t = await linked();
+    for (let i = 0; i < MAX_PARTNER_STAFF_PER_CLIENT; i += 1) {
+      t.users.set(`s${i}`, { organizationId: 'partner1', role: 'member' });
+      expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: `s${i}` }, t.deps)).status).toBe(200);
+    }
+    const over = await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    expect(over.status).toBe(409);
+    expect(over.body.code).toBe('staff_limit');
+    // Assigning someone who is already assigned still answers ok.
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 's0' }, t.deps)).status).toBe(200);
+  });
+
+  it('a partner admin takes a person off; only memberships through that partner', async () => {
+    const t = await linked();
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    expect((await unassignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(404);
+    expect((await unassignPartnerStaff(as('partnerStaff'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(403);
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(true);
+    expect((await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(200);
+    expect(t.memberships.get('partnerStaff_client1')).toMatchObject({ status: 'removed', removedBy: 'partnerAdmin' });
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(false);
+  });
+
+  it('removing the partner ends every membership through it, and only those', async () => {
+    const t = await linked();
+    await acceptPartner(as('client2Admin'), { partnerOrgId: 'partner1' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff2' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client2', uid: 'partnerStaff' }, t.deps);
+    // Not the client's admin: refused, nothing changes.
+    expect((await removePartner(as('partnerAdmin'), { partnerOrgId: 'partner1' }, t.deps)).status).toBe(400);
+    expect((await removePartner(as('client2Admin'), { partnerOrgId: 'partner2' }, t.deps)).status).toBe(404);
+    expect((await removePartner(as('clientMember'), { partnerOrgId: 'partner1' }, t.deps)).status).toBe(403);
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(true);
+
+    const r = await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(r.body).toMatchObject({ ok: true, status: 'removed', membershipsEnded: 2 });
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(false);
+    expect(await canAct(t, 'partnerStaff2', 'partner1', 'client1')).toBe(false);
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client2')).toBe(true);
+    // The partner cannot assign again until the client accepts again, and a new
+    // acceptance does not bring the old memberships back.
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(404);
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(false);
+  });
+});
+
+describe('ended records are kept and never get in the way', () => {
+  it('many ended memberships do not hide active ones from the cap, the removal or a new acceptance', async () => {
+    const t = await linked();
+    // 300 people assigned and taken off again, ahead of the active ones in store order.
+    for (let i = 0; i < 300; i += 1) {
+      t.memberships.set(`old${i}_client1`, {
+        uid: `old${i}`, organizationId: 'client1', partnerOrgId: 'partner1', role: 'member', status: 'removed',
+      });
+    }
+    for (let i = 0; i < MAX_PARTNER_STAFF_PER_CLIENT; i += 1) {
+      t.users.set(`s${i}`, { organizationId: 'partner1', role: 'member' });
+      expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: `s${i}` }, t.deps)).status).toBe(200);
+    }
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).body.code).toBe('staff_limit');
+    const overview = await partnerOverview(as('clientAdmin'), t.deps);
+    expect((overview.body.partners as Data[])[0].staffCount).toBe(MAX_PARTNER_STAFF_PER_CLIENT);
+
+    const removed = await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(removed.body.membershipsEnded).toBe(MAX_PARTNER_STAFF_PER_CLIENT);
+    expect([...t.memberships.values()].filter((m) => m.status === 'active')).toHaveLength(0);
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(await canAct(t, 's0', 'partner1', 'client1')).toBe(false);
+    expect(await canAct(t, 's49', 'partner1', 'client1')).toBe(false);
+  });
+
+  it('many removed links do not hide an active one in the overview', async () => {
+    const t = setup();
+    for (let i = 0; i < 150; i += 1) {
+      t.links.set(`gone${i}_client1`, { partnerOrgId: `gone${i}`, clientOrgId: 'client1', status: 'removed' });
+      t.links.set(`partner1_gone${i}`, { partnerOrgId: 'partner1', clientOrgId: `gone${i}`, status: 'removed' });
+    }
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(((await partnerOverview(as('clientAdmin'), t.deps)).body.partners as Data[]).map((p) => p.partnerOrgId)).toEqual(['partner1']);
+    expect(((await partnerOverview(as('partnerAdmin'), t.deps)).body.clients as Data[]).map((c) => c.clientOrgId)).toEqual(['client1']);
+  });
+
+  it('accepting or assigning again keeps when and by whom the earlier one was ended', async () => {
+    const t = await linked();
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    expect(t.memberships.get('partnerStaff_client1')).toMatchObject({
+      status: 'active', lastRemovedBy: 'partnerAdmin', lastRemovedAt: '2026-12-20T16:00:00.000Z',
+    });
+    expect(t.memberships.get('partnerStaff_client1')).not.toHaveProperty('removedAt');
+    expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(true);
+
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(t.links.get('partner1_client1')).toMatchObject({ status: 'active', lastRemovedBy: 'clientAdmin' });
+    expect(t.links.get('partner1_client1')).not.toHaveProperty('removedAt');
+  });
+
+  it('a person who moved to another partner can be assigned by the new one; the old record granted nothing', async () => {
+    const t = await linked();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner2' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    // The person leaves partner1 and joins partner2.
+    t.users.set('partnerStaff', { organizationId: 'partner2', role: 'member' });
+    expect(await canAct(t, 'partnerStaff', 'partner2', 'client1')).toBe(false);
+    // The old partner can no longer assign them; the new one can.
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(400);
+    expect((await assignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps)).status).toBe(200);
+    expect(t.memberships.get('partnerStaff_client1')).toMatchObject({
+      partnerOrgId: 'partner2', previousPartnerOrgId: 'partner1', status: 'active',
+    });
+    expect(await canAct(t, 'partnerStaff', 'partner2', 'client1')).toBe(true);
+    // Removing the old partner does not touch the new partner's membership.
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(await canAct(t, 'partnerStaff', 'partner2', 'client1')).toBe(true);
+  });
+});
+
+describe('audit trail: every change is journalled with the change', () => {
+  it('records accept, assign, take off and remove in the client trail with both organizations', async () => {
+    const t = await linked();
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff2' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff2' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(t.audits.map((a) => a.eventType)).toEqual([
+      'partner.accepted', 'partner.staff_assigned', 'partner.staff_assigned', 'partner.staff_removed', 'partner.removed',
+    ]);
+    // Always the client's trail, whoever acted.
+    expect(new Set(t.audits.map((a) => a.tenantId))).toEqual(new Set(['client1']));
+    expect(t.audits[0]).toMatchObject({
+      actorId: 'clientAdmin', objectType: 'partner_link', objectId: 'partner1_client1',
+      payload: { homeOrganizationId: 'client1', actingOrganizationId: 'client1', partnerOrgId: 'partner1' },
+    });
+    expect(t.audits[1]).toMatchObject({
+      actorId: 'partnerAdmin', objectType: 'org_membership', objectId: 'partnerStaff_client1',
+      payload: { homeOrganizationId: 'partner1', actingOrganizationId: 'client1', partnerOrgId: 'partner1', staffUid: 'partnerStaff', role: 'member' },
+    });
+    expect(t.audits[4].payload).toMatchObject({ membershipsEnded: 1 });
+    // The time of the action travels in the payload: the trail orders by arrival.
+    expect(t.audits.every((a) => a.payload.occurredAt === '2026-12-20T16:00:00.000Z' && a.at === a.payload.occurredAt)).toBe(true);
+  });
+
+  it('a repeat removal leaves the record exactly as it was', async () => {
+    const t = await linked();
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    const before = t.links.get('partner1_client1');
+    const later: PartnerDeps = { ...t.deps, now: () => new Date('2026-12-21T09:00:00.000Z') };
+    const again = await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, later);
+    expect(again.body).toMatchObject({ ok: true, membershipsEnded: 0 });
+    expect(t.links.get('partner1_client1')).toBe(before);
+    expect(t.audits.filter((a) => a.eventType === 'partner.removed')).toHaveLength(1);
+  });
+
+  it('an assignment that replaces another partner\'s record names the earlier partner in the event', async () => {
+    const t = await linked();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner2' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    t.users.set('partnerStaff', { organizationId: 'partner2', role: 'member' });
+    await assignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    expect(t.audits.at(-1)).toMatchObject({
+      eventType: 'partner.staff_assigned', actorId: 'otherPartnerAdmin',
+      payload: { homeOrganizationId: 'partner2', partnerOrgId: 'partner2', previousPartnerOrgId: 'partner1' },
+    });
+  });
+
+  it('records nothing for a refusal or for a repeat that changes nothing', async () => {
+    const t = await linked();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await acceptPartner(as('clientMember'), { partnerOrgId: 'partner1' }, t.deps);
+    await assignPartnerStaff(as('otherPartnerAdmin'), { clientOrgId: 'client1', uid: 'otherPartnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(t.audits.map((a) => a.eventType)).toEqual([
+      'partner.accepted', 'partner.staff_assigned', 'partner.staff_removed', 'partner.removed',
+    ]);
+  });
+});
+
+/** A small stand-in for Firestore: writes of a transaction land only when it resolves. */
+function fakeDb(seed: Record<string, Data> = {}) {
+  const rows = new Map<string, Data>(Object.entries(seed));
+  const ref = (collection: string, id: string) => ({
+    id,
+    path: `${collection}/${id}`,
+    get: async () => ({ exists: rows.has(`${collection}/${id}`), data: () => rows.get(`${collection}/${id}`) }),
+  });
+  const query = (collection: string, filters: Array<[string, unknown]> = [], max = Infinity) => ({
+    where: (field: string, _op: string, value: unknown) => query(collection, [...filters, [field, value]], max),
+    limit: (n: number) => query(collection, filters, n),
+    run: () => ({
+      docs: [...rows.entries()]
+        .filter(([path, data]) => path.startsWith(`${collection}/`) && filters.every(([f, v]) => data[f] === v))
+        .slice(0, max)
+        .map(([path, data]) => ({ id: path.slice(collection.length + 1), data: () => data })),
+    }),
+    get: async function get() { return this.run(); },
+  });
+  const db = {
+    collection: (name: string) => ({ doc: (id: string) => ref(name, id), ...query(name) }),
+    runTransaction: async <T,>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+      const writes: Array<() => void> = [];
+      let wrote = false;
+      const result = await fn({
+        get: async (target: { path?: string; get?: () => Promise<unknown>; run?: () => unknown }) => {
+          if (wrote) throw new Error('read after write');
+          return target.path ? target.get!() : target.run!();
+        },
+        set: (r: { path: string }, data: Data) => { wrote = true; writes.push(() => rows.set(r.path, data)); },
+        create: (r: { path: string }, data: Data) => {
+          wrote = true;
+          writes.push(() => {
+            if (rows.has(r.path)) throw new Error('already exists');
+            rows.set(r.path, data);
+          });
+        },
+      });
+      writes.forEach((w) => w());
+      return result;
+    },
+  };
+  return { db: db as never, rows };
+}
+
+describe('the Firestore store: the journal entry and the change are one write', () => {
+  const seed = {
+    'users/clientAdmin': { organizationId: 'client1', role: 'admin' },
+    'users/partnerAdmin': { organizationId: 'partner1', role: 'admin' },
+    'users/partnerStaff': { organizationId: 'partner1', role: 'member' },
+    'organizations/client1': { name: 'Client One' },
+    'organizations/partner1': { name: 'Partner One' },
+  };
+  const journalOf = (rows: Map<string, Data>) =>
+    [...rows.entries()].filter(([path]) => path.startsWith('audit_material_intents/')).map(([, d]) => d);
+
+  it('writes one pending journal entry per change, in the client trail', async () => {
+    const f = fakeDb(seed);
+    let clock = Date.parse('2026-12-20T16:00:00.000Z');
+    const deps: PartnerDeps = { store: firestorePartnerStore(() => f.db), enabled: true, now: () => new Date((clock += 1000)) };
+    expect((await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, deps)).status).toBe(200);
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps)).status).toBe(200);
+    expect((await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, deps)).body).toMatchObject({ membershipsEnded: 1 });
+    const journal = journalOf(f.rows) as Array<{ state: string; eventId: string; envelope: Data }>;
+    expect(journal.map((j) => j.envelope.eventType).sort()).toEqual(['partner.accepted', 'partner.removed', 'partner.staff_assigned']);
+    expect(journal.every((j) => j.state === 'pending' && j.envelope.tenantId === 'client1' && /^mat_[0-9a-f]{64}$/.test(j.eventId))).toBe(true);
+    expect(f.rows.get('org_memberships/partnerStaff_client1')).toMatchObject({ status: 'removed' });
+  });
+
+  it('refuses a change whose journal entry already exists, and writes nothing', async () => {
+    const f = fakeDb(seed);
+    // A fixed clock: assign, take off, assign again all carry the same time.
+    const deps: PartnerDeps = { store: firestorePartnerStore(() => f.db), enabled: true, now: () => new Date('2026-12-20T16:00:00.000Z') };
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps);
+    await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps);
+    const before = f.rows.get('org_memberships/partnerStaff_client1');
+    await expect(assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps))
+      .rejects.toBeInstanceOf(PartnerAuditCollisionError);
+    // The membership stays ended and the trail still matches it.
+    expect(f.rows.get('org_memberships/partnerStaff_client1')).toBe(before);
+    expect(before).toMatchObject({ status: 'removed' });
+    expect(journalOf(f.rows)).toHaveLength(3);
+    // A later moment gives a new id, and the change goes through with its event.
+    const later: PartnerDeps = { ...deps, now: () => new Date('2026-12-20T16:00:00.001Z') };
+    expect((await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, later)).status).toBe(200);
+    expect(journalOf(f.rows)).toHaveLength(4);
+  });
+});
+
+describe('overview: each caller sees only its own side', () => {
+  it('lists partners for the client admin, clients and staff for the partner admin, workspaces for the person', async () => {
+    const t = setup();
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await acceptPartner(as('client2Admin'), { partnerOrgId: 'partner2' }, t.deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+
+    const client = (await partnerOverview(as('clientAdmin'), t.deps)).body as any;
+    expect(client.partners).toEqual([{ partnerOrgId: 'partner1', partnerName: 'Partner One', acceptedAt: '2026-12-20T16:00:00.000Z', staffCount: 1 }]);
+    expect(client.clients).toEqual([]);
+    expect(client.workspaces).toEqual([]);
+    expect(client.partnerCode).toBe('client1');
+    expect(JSON.stringify(client)).not.toContain('partner2');
+    expect(JSON.stringify(client)).not.toContain('partnerStaff');
+
+    const partner = (await partnerOverview(as('partnerAdmin'), t.deps)).body as any;
+    expect(partner.clients).toEqual([{ clientOrgId: 'client1', clientName: 'Client One', staff: [{ uid: 'partnerStaff', assignedAt: '2026-12-20T16:00:00.000Z' }] }]);
+    expect(JSON.stringify(partner)).not.toContain('client2');
+
+    const staff = (await partnerOverview(as('partnerStaff'), t.deps)).body as any;
+    expect(staff.workspaces).toEqual([{ organizationId: 'client1', name: 'Client One', role: 'member' }]);
+    expect(staff.partners).toEqual([]);
+    expect(staff.clients).toEqual([]);
+    expect(staff.partnerCode).toBeNull();
+
+    const member = (await partnerOverview(as('clientMember'), t.deps)).body as any;
+    expect(member).toMatchObject({ partners: [], clients: [], workspaces: [] });
+
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(((await partnerOverview(as('partnerStaff'), t.deps)).body as any).workspaces).toEqual([]);
+    expect(((await partnerOverview(as('partnerAdmin'), t.deps)).body as any).clients).toEqual([]);
+  });
+});
+
+describe('switch off: nothing exists', () => {
+  it('every operation answers 404 and writes nothing', async () => {
+    const t = setup(false);
+    for (const r of [
+      await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps),
+      await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps),
+      await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps),
+      await unassignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps),
+      await partnerOverview(as('clientAdmin'), t.deps),
+    ]) expect(r.status).toBe(404);
+    expect(t.links.size + t.memberships.size).toBe(0);
+  });
+});
+
+describe('/api/partner over HTTP', () => {
+  let close: (() => void) | undefined;
+  afterEach(() => close?.());
+
+  async function serve(enabled: boolean) {
+    const t = setup(enabled);
+    let verified = 0;
+    const app = express();
+    app.use(express.json());
+    app.use('/api/partner', createPartnerRouter({
+      deps: () => t.deps,
+      verifyIdToken: async (token) => {
+        verified += 1;
+        if (!token.startsWith('uid:')) throw new Error('bad token');
+        return { uid: token.slice(4) };
+      },
+      perMinute: 1000,
+    }));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    close = () => server.close();
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/partner`;
+    const call = (path: string, uid?: string, body?: unknown) =>
+      fetch(base + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { 'Content-Type': 'application/json', ...(uid ? { Authorization: `Bearer ${uid}` } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    return { t, call, verified: () => verified };
+  }
+
+  it('answers 404 for every route while off, before looking at the token', async () => {
+    const s = await serve(false);
+    expect((await s.call('/overview', 'uid:clientAdmin')).status).toBe(404);
+    expect((await s.call('/links/accept', 'uid:clientAdmin', { partnerOrgId: 'partner1' })).status).toBe(404);
+    expect((await s.call('/links/accept', undefined, { partnerOrgId: 'partner1' })).status).toBe(404);
+    expect(s.verified()).toBe(0);
+  });
+
+  it('needs a valid token, then runs the whole flow', async () => {
+    const s = await serve(true);
+    expect((await s.call('/overview')).status).toBe(401);
+    expect((await s.call('/overview', 'nonsense')).status).toBe(401);
+    const accept = await s.call('/links/accept', 'uid:clientAdmin', { partnerOrgId: 'partner1' });
+    expect(accept.status).toBe(200);
+    expect(accept.headers.get('cache-control')).toBe('no-store');
+    expect((await s.call('/memberships/assign', 'uid:partnerAdmin', { clientOrgId: 'client1', uid: 'partnerStaff' })).status).toBe(200);
+    const overview = await (await s.call('/overview', 'uid:partnerStaff')).json();
+    expect(overview.workspaces).toEqual([{ organizationId: 'client1', name: 'Client One', role: 'member' }]);
+    expect((await s.call('/memberships/remove', 'uid:partnerAdmin', { clientOrgId: 'client1', uid: 'partnerStaff' })).status).toBe(200);
+    expect((await s.call('/links/remove', 'uid:clientAdmin', { partnerOrgId: 'partner1' })).status).toBe(200);
+    expect((await s.call('/links/accept', 'uid:clientAdmin', [1, 2])).status).toBe(400);
+  });
+});
