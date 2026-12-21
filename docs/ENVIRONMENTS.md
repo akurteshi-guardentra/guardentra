@@ -117,6 +117,17 @@ It is **off unless** `ASSESSMENT_STATUS_MAIL_ENABLED=true` (optional
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging
   first. Production needs the owner's approval because it starts sending email.
 
+**Production (Release 4):** the owner approved switching both on in production on
+21 Dec 2026. `apphosting.prod.yaml` and `apphosting.production.yaml` carry both
+switches from that release. Before the rollout, run the read-only count
+`ops/prod-release-acceptance/06-readonly-first-pass-email.ps1` and show the result in the
+release approval: it lists how many reminders, "answers are in" and decision emails the
+first pass would queue. Rollback: set both to `"false"` and roll out again.
+
+**Staging:** while the staging switches are on, repeat the recipient check before a
+promotion that changes who is mailed (new test organizations or vendor contacts): every
+staging vendor contact and administrator address must be synthetic or the owner's.
+
 ## Phase 2 audit spine (optional Postgres)
 
 Default **off** so App Hosting boots without Cloud SQL. Local:

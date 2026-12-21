@@ -28,6 +28,7 @@ export function buildLocalDemoEnv(base = {}) {
     AUDIT_SPINE_ENABLED: 'false',
     AUDIT_WORKER_ENABLED: 'false',
     ASSESSMENT_REMINDER_WORKER_ENABLED: 'false',
+    ASSESSMENT_STATUS_MAIL_ENABLED: 'false',
     MAIL_WORKER_ENABLED: 'false',
     VITE_USE_LOCAL_EMULATORS: '1',
     VITE_FIREBASE_API_KEY: 'AIzaSyDummyVitestFirebaseKey000',

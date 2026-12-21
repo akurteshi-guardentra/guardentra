@@ -4,7 +4,13 @@
 # aggregation (a read-only POST). Nothing is created, changed or deleted. Secret VALUES are never
 # read, only names, version states and IAM bindings. No token is written to disk.
 # Windows PowerShell 5.1, gcloud signed in as the owner. Output: .\out\prechecks-<sha>.json
-param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha)
+# -AutomaticEmailRollout: the release that switches the automatic vendor emails on in production
+#   (ASSESSMENT_REMINDER_WORKER_ENABLED + ASSESSMENT_STATUS_MAIL_ENABLED, owner approval required).
+#   With it, E7 requires both to be "true" in apphosting.prod.yaml; without it, E7 fails if either is set.
+param(
+  [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha,
+  [switch]$AutomaticEmailRollout
+)
 
 $ErrorActionPreference = 'Continue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -81,15 +87,30 @@ $fi = Get-RawFile 'firestore.indexes.json'; $fiSha = if ($fi) { Get-Sha256Lf $fi
 Add-Check 'E5' 'firestore.indexes.json == #239 -Set rc file' (PassFail ($fiSha -eq $RcIndexesLf)) $fiSha
 $sr = Get-RawFile 'storage.rules'; $srSha = if ($sr) { Get-Sha256Lf $sr }
 Add-Check 'E6' 'storage.rules == live prod Storage text' (PassFail ($srSha -eq $StorageLf)) $srSha
-$switchRx = '(?m)^\s*-\s*variable:\s*(EVIDENCE_SCANNER_ENABLED|MAIL_WORKER_ENABLED|ASSESSMENT_REMINDER_WORKER_ENABLED)\b'
+$switchRx = '(?m)^\s*-\s*variable:\s*(EVIDENCE_SCANNER_ENABLED|MAIL_WORKER_ENABLED)\b'
+$emailNames = @('ASSESSMENT_REMINDER_WORKER_ENABLED', 'ASSESSMENT_STATUS_MAIL_ENABLED')
 $spineRx = '(?m)^\s*-\s*variable:\s*AUDIT_SPINE_ENABLED\s*\r?\n\s*value:\s*"?(true|1)"?'
 $e7bad = @()
 foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $prodYaml))) {
   if (-not $pair[1]) { $e7bad += "$($pair[0]) unreadable"; continue }
   if ($pair[1] -match $switchRx) { $e7bad += "$($pair[0]): $($Matches[1]) is active" }
   if ($pair[1] -match $spineRx) { $e7bad += "$($pair[0]): AUDIT_SPINE_ENABLED=true" }
+  foreach ($name in $emailNames) {
+    $setRx = '(?m)^\s*-\s*variable:\s*' + $name + '\b'
+    $onRx = '(?m)^\s*-\s*variable:\s*' + $name + '\s*\r?\n\s*value:\s*"true"\s*$'
+    $isSet = $pair[1] -match $setRx
+    $isOn = $pair[1] -match $onRx
+    # The automatic emails are switched on in the production file only, and only in the release
+    # the owner approved for it. The shared base file never carries them.
+    if ($AutomaticEmailRollout -and $pair[0] -eq 'apphosting.prod.yaml') {
+      if (-not $isOn) { $e7bad += "$($pair[0]): $name is not ""true"" (expected with -AutomaticEmailRollout)" }
+    } elseif ($isSet) {
+      $e7bad += "$($pair[0]): $name is set"
+    }
+  }
 }
-Add-Check 'E7' 'Scanner/email/reminder/spine switches stay off in prod config' (PassFail ($e7bad.Count -eq 0)) $e7bad
+$e7label = if ($AutomaticEmailRollout) { 'Scanner/mail-worker/spine switches stay off; both automatic email switches are on in apphosting.prod.yaml only' } else { 'Scanner/email/reminder/status-mail/spine switches stay off in prod config' }
+Add-Check 'E7' $e7label (PassFail ($e7bad.Count -eq 0)) $e7bad
 
 # ---------- E8: staging serves the SHA ----------
 $sh = $null; try { $sh = Invoke-RestMethod -Uri "$StagingUrl/api/health" -TimeoutSec 30 } catch {}
