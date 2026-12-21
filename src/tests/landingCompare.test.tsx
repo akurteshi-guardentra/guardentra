@@ -39,12 +39,16 @@ describe('homepage comparison: spreadsheets and email next to Guardentra', () =>
     const rendered = LANDING_COMPARE.map((r) => `${r.step} ${r.manual} ${r.guardentra}`).join(' ');
     for (const text of [source, rendered]) {
       expect(text).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
-      expect(text).not.toMatch(/Most Popular|trusted by|\+ evidence|upload|certif|guarantee|\bAI\b|automat(?!ically\.)/i);
+      expect(text).not.toMatch(/Most Popular|trusted by|\+ evidence|upload|certif|guarantee|\bAI\b/i);
+      expect(text).not.toMatch(/instant|real-time|continuous|audit-ready|compliant|encrypt|reminder|\bscor|detect/i);
+      // "Automatic" appears once, in the promise that a person decides.
+      expect(text.replaceAll('Nothing is approved automatically.', '')).not.toMatch(/automat/i);
+      // No figures: a saving or a speed claim would need evidence we do not have.
+      expect(text.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/faster|hours|minutes|%|save time/i);
     }
-    // No figures: a saving or a speed claim would need evidence we do not have.
-    expect(rendered).not.toMatch(/\d|faster|hours|minutes|%|save time/i);
+    expect(rendered).not.toMatch(/\d/);
     // The manual column describes a way of working, never a named product.
-    for (const row of LANDING_COMPARE) expect(row.manual).not.toMatch(/Excel|Google|Sheets|Outlook|Gmail|Vanta|OneTrust/i);
+    for (const row of LANDING_COMPARE) expect(row.manual).not.toMatch(/\bExcel\b|Google|\bSheets\b|Outlook|Gmail|Vanta|OneTrust/i);
     // The one automation sentence is the promise that a person decides.
     expect(LANDING_COMPARE.find((r) => r.id === 'decide')!.guardentra).toContain('Nothing is approved automatically.');
   });
