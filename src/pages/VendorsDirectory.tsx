@@ -706,8 +706,30 @@ export function VendorsDirectory() {
     { label: 'Needs Attention', value: loading ? '—' : kpis.needsAttention, icon: AlertTriangle, tone: 'h-5 w-5 text-amber-400' },
   ];
 
+  // With vendors on the list the page header is compact and the plan meter is one
+  // line under the title. At the limit the full banner stays: that is the moment
+  // to offer the upgrade.
+  const compactHeader = !loading && activeVendors.length > 0;
+  const planBelowLimit = Boolean(planMeter && planMeter.vendorCount < planMeter.vendorCap);
+  const planLine =
+    compactHeader && planMeter && planBelowLimit ? (
+      <span className="text-sm" data-testid="plan-meter-line">
+        <span className="font-medium text-slate-200">{planMeter.planName}</span>
+        {' · '}
+        {planMeter.vendorCount} / {planMeter.vendorCap} vendors on your plan
+        <Link
+          to="/pricing"
+          className="ml-3 inline-flex min-h-6 items-center text-xs font-semibold uppercase tracking-wide text-primary-text hover:underline"
+        >
+          View plans
+        </Link>
+      </span>
+    ) : undefined;
+
   return (
     <VendorsPageHeader
+      compact={compactHeader}
+      planLine={planLine}
       dataMode={dataMode === 'local' ? 'local' : 'firestore'}
       onOpenBulk={openBulkModal}
       onOpenAdd={() => {
@@ -765,7 +787,7 @@ export function VendorsDirectory() {
             {planMeterError}
           </div>
         )}
-        {planMeter ? (
+        {planMeter && !planLine ? (
           <div
             className={
               planMeter.vendorCount >= planMeter.vendorCap
