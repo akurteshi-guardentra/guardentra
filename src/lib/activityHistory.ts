@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail', string>
   >;
   sealed: boolean;
 }
@@ -70,6 +70,8 @@ export function activityAction(item: ActivityItem): string {
       return `queued the invite email for ${vendor(item, 'a vendor contact')}`;
     case 'vendor.archived':
       return `archived ${vendor(item)}`;
+    case 'vendor.contact_changed':
+      return `changed the contact for ${vendor(item)}${d.contactEmail ? ` to ${d.contactEmail}` : ''}`;
     case 'vendor.restored':
       return `restored ${vendor(item)} from the archive`;
     case 'triage.completed': {

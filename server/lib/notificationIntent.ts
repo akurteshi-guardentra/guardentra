@@ -326,9 +326,10 @@ export async function resolveNotificationIntent(input: {
   }
   const portalUrl = buildPortalUrl(baseUrl, intent.objectId, portalLink ? portalLink.key : null);
 
-  // The email carries the private link. The contact address on the vendor
-  // document can be edited from an organization browser, so a member must not
-  // be able to point the email at an address of their choice.
+  // The email carries the private link. The vendor's contact can change after
+  // the link was issued (an administrator's recorded change; before 2026-12 a
+  // browser could edit it too), so the link is only mailed to the address it
+  // was issued to unless an administrator confirms the new recipient.
   if (portalLink) {
     const decision = portalLinkMailDecision({
       storedRecipient: portalLink.recipientEmail,

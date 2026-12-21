@@ -66,7 +66,7 @@ export function clampActivityLimit(raw: unknown): number {
 }
 
 /** Payload fields that may be shown as plain text. Everything else stays in the export. */
-const DETAIL_KEYS = ['outcome', 'decision', 'tier', 'triageTier', 'fileName', 'memberEmail', 'toRole'] as const;
+const DETAIL_KEYS = ['outcome', 'decision', 'tier', 'triageTier', 'fileName', 'memberEmail', 'toRole', 'contactEmail'] as const;
 export type ActivityDetail = Partial<Record<(typeof DETAIL_KEYS)[number], string>>;
 
 export function activityDetail(payload: unknown): ActivityDetail {

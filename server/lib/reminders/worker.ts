@@ -226,8 +226,8 @@ export type VendorMailTarget = { recipient: string; vendor: Record<string, unkno
  * current primary contact, and only when the vendor still exists in the same
  * organization. A contact the customer removed, a deleted vendor or a vendor
  * of another organization means no email. An assessment with no vendor record
- * gets no automatic email: the address copied onto the assessment can be
- * edited from an organization browser, so nothing automatic may mail it.
+ * gets no automatic email: the address copied onto the assessment is only a
+ * copy made at creation, so nothing automatic may mail it.
  */
 export async function resolveVendorMailTarget(
   db: Db,
