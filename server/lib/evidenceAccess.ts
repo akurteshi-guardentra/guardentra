@@ -98,6 +98,18 @@ export type EvidenceDeps = {
     user: Record<string, unknown>;
     requestedOrganizationId: string;
   }) => Promise<CallerWorkspace>;
+  /**
+   * Partner workspaces: writes the "file opened by partner staff" entry into
+   * the client's audit journal. Must throw when it cannot write; the download
+   * is then refused. Absent means a partner caller gets no file.
+   */
+  recordPartnerDownload?: (args: {
+    workspace: CallerWorkspace;
+    actorId: string;
+    assessmentId: string;
+    storagePath: string;
+    generation: string;
+  }) => Promise<void>;
   /** Current private-link version; portal sessions from an earlier link are refused. */
   getPortalLinkVersion?: PortalLinkVersionReader;
   getStorageMetadata: (storagePath: string) => Promise<StorageObjectMeta | null>;
@@ -403,6 +415,59 @@ export async function requireWorkspaceAssessmentAccess(
   return workspace;
 }
 
+/**
+ * Journals "partner staff opened an evidence file" in the client's audit
+ * trail. The file is named by a short fingerprint of its path, not by the
+ * path or file name, so the entry carries no vendor document title. Access is
+ * read again in the same transaction, so a removed assignment writes nothing
+ * and the caller gets no link.
+ */
+export async function recordPartnerEvidenceDownload(
+  db: Firestore,
+  args: {
+    workspace: CallerWorkspace;
+    actorId: string;
+    assessmentId: string;
+    storagePath: string;
+    generation: string;
+  },
+  options: { now?: Date; enabled?: boolean } = {},
+): Promise<void> {
+  const { workspace, actorId, assessmentId, storagePath, generation } = args;
+  if (workspace.via !== 'partner') return;
+  const at = (options.now || new Date()).toISOString();
+  const fileRef = materialAuditEventId([assessmentId, storagePath]).slice(4, 20);
+  const eventId = materialAuditEventId([
+    workspace.organizationId,
+    'evidence.partner_download',
+    assessmentId,
+    storagePath,
+    generation,
+    actorId,
+    at,
+  ]);
+  await db.runTransaction(async (tx) => {
+    try {
+      await assertWorkspaceStillAllowed(tx, db, actorId, workspace, options.enabled);
+    } catch (err) {
+      if (err instanceof WorkspaceRefusedError) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+      throw err;
+    }
+    const prepared = await prepareMaterialAuditIntent(tx, db, {
+      eventId,
+      tenantId: workspace.organizationId,
+      eventType: 'evidence.partner_download',
+      actorId,
+      actorType: 'user',
+      objectType: 'assessment',
+      objectId: assessmentId,
+      createdAt: at,
+      payload: { fileRef, generation, ...actingAuditFields(workspace) },
+    });
+    commitPreparedMaterialAuditIntent(tx, prepared);
+  });
+}
+
 type RunAssessmentTransaction = EvidenceDeps['runAssessmentTransaction'];
 
 export async function executeAssessmentTransaction(
@@ -481,6 +546,10 @@ export function liveEvidenceDeps(): EvidenceDeps {
     async resolveWorkspace(args) {
       ensureAdmin();
       return resolveCallerWorkspace({ ...args, ...firestoreWorkspaceLoaders(getAdminDb()) });
+    },
+    async recordPartnerDownload(args) {
+      ensureAdmin();
+      await recordPartnerEvidenceDownload(getAdminDb(), args);
     },
     async getStorageMetadata(storagePath) {
       const { getStorage } = await import('firebase-admin/storage');
@@ -919,6 +988,7 @@ export async function handleEvidenceDownload(
       return;
     }
 
+    let acting: CallerWorkspace | null = null;
     if (kind === 'portal') {
       await requirePortalAssessment(decoded, assessmentId, deps.getPortalLinkVersion);
       if (assessment.portalOpen !== true) {
@@ -926,7 +996,7 @@ export async function handleEvidenceDownload(
         return;
       }
     } else {
-      await requireWorkspaceAssessmentAccess(req, decoded, assessment, deps);
+      acting = await requireWorkspaceAssessmentAccess(req, decoded, assessment, deps);
     }
 
     const meta = await deps.getStorageMetadata(storagePath);
@@ -976,6 +1046,19 @@ export async function handleEvidenceDownload(
         });
         return;
       }
+    }
+
+    if (acting) {
+      // A person from another company is about to open this client's file:
+      // the client's trail gets the entry first, or there is no link.
+      if (!deps.recordPartnerDownload) throw new HttpError(403, WORKSPACE_REFUSED_MESSAGE);
+      await deps.recordPartnerDownload({
+        workspace: acting,
+        actorId: decoded.uid,
+        assessmentId,
+        storagePath,
+        generation,
+      });
     }
 
     const url = await deps.signReadUrl(storagePath, generation);

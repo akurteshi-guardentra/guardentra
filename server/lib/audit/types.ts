@@ -26,6 +26,7 @@ export type AuditEventType =
   | 'partner.removed'
   | 'partner.staff_assigned'
   | 'partner.staff_removed'
+  | 'evidence.partner_download'
   | 'audit.chain_verified'
   | 'audit.chain_verification_failed';
 
