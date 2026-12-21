@@ -308,3 +308,27 @@ Limits and open points before any switch-on:
 - At most 20 clients per answer and 500 vendor and 500 assessment records per client. A client at the limit is marked and the card shows its numbers with a "+". Worst case is about 20,000 document reads for one request; the route shares the `/api/partner` limiter (30 requests a minute per address, per process). If partners with many large clients appear, replace the scans with stored counters or count queries.
 - The two list queries filter on `organizationId` only, which needs no composite index, but they have not run against a hosted project.
 - The client cannot see that a partner looked at its numbers (the same is true of the partner opening the client's lists; see the audit points above).
+
+## Switching on: the order, and what each switch does alone (21 Dec 2026)
+
+There are three switches and they are separate on purpose (the rules cannot read server settings, and the browser flag is fixed at build time). None of them is on anywhere.
+
+| Switch | Where | Alone it gives |
+|---|---|---|
+| `PARTNER_WORKSPACES_ENABLED=true` | server environment (`apphosting.<env>.yaml`) | `/api/partner` exists and the `/api/org` routes accept the workspace header. Partner staff can add a vendor, rate it, decide and download through the server, but their lists stay empty because the rules still refuse the reads. |
+| `system/partner_access {enabled: true}` | Firestore, server-written document | Nothing: no membership can be created while the server switch is off. |
+| `VITE_FEATURE_PARTNER_WORKSPACES=true` | browser build | The Partners settings section, the workspace bar and the "Your clients" card render; with the server off they hide again on the 404. |
+
+Order to switch on (staging first, each step its own owner-approved change):
+
+1. Publish the rules that contain the partner helper (owner step; released ruleset id recorded).
+2. Server switch and browser flag together in one `apphosting.<env>.yaml` change.
+3. Write `system/partner_access {enabled: true}` last, after a hosted check that steps 1 and 2 behave as the table says.
+
+Order to switch off in a hurry: delete `system/partner_access` first (closes every partner read at once, no deploy), then the server switch.
+
+## Partner staff are marked in the client's records (21 Dec 2026)
+
+A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server and cannot be dropped by the person, so a partner person never reads like one of the client's own employees. Records written before this change (none on a hosted environment, the feature has never been on) keep the unmarked name.
+
+Still open from the 21 Dec security review: a partner organization has no confirm or decline step when a client connects it (issue #409, point 16).
