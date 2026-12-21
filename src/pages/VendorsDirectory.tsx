@@ -530,6 +530,7 @@ export function VendorsDirectory() {
    * vendor_invites record and the vendor.invite_queued audit intent in one
    * transaction (#167); the browser writes none of them. */
   const handleInviteVendor = async (e: React.FormEvent<HTMLFormElement>) => {
+    if (workspace.acting) return;
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const input = {
@@ -719,10 +720,15 @@ export function VendorsDirectory() {
         setFormError('');
         setShowAdd(true);
       }}
-      onOpenInvite={() => {
-        setInviteError('');
-        setShowInvite(true);
-      }}
+      // Vendor mail is not open to partner staff, so the invite button is not offered in a client workspace.
+      onOpenInvite={
+        workspace.acting
+          ? undefined
+          : () => {
+              setInviteError('');
+              setShowInvite(true);
+            }
+      }
     >
       {dataError && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
