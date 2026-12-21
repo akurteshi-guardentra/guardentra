@@ -63,3 +63,24 @@ test('public report discards private strings even when included in input', () =>
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test('scanner rehearsal relabels only steps 9 and 10, and the summary keeps the labels', () => {
+  const steps = makeJourneyEvidence({}).steps.map((s) => ({ id: s.id, status: ['6', '7', '14'].includes(s.id) ? 'EXTERNAL' : 'PASS' }));
+  const sha = 'a'.repeat(40);
+  const normal = makeJourneyEvidence({ steps, observedSha: sha, expectedSha: sha });
+  const rehearsal = makeJourneyEvidence({ steps, observedSha: sha, expectedSha: sha, uploads: true });
+  assert.equal(rehearsal.uploadsRehearsal, true);
+  assert.equal(normal.uploadsRehearsal, false);
+  assert.equal(rehearsal.automatedChecks, 'COMPLETE');
+  for (const step of rehearsal.steps) {
+    const before = normal.steps.find((s) => s.id === step.id).name;
+    if (step.id === '9' || step.id === '10') {
+      assert.match(step.name, /^Uploads on: /);
+      assert.match(before, /^Uploads off: /);
+    } else {
+      assert.equal(step.name, before);
+    }
+  }
+  // journey-summary.mjs feeds the written evidence back in.
+  assert.deepEqual(makeJourneyEvidence(rehearsal).steps.map((s) => s.name), rehearsal.steps.map((s) => s.name));
+});

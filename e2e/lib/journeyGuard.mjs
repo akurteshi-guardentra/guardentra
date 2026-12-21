@@ -41,3 +41,16 @@ export function journeyHoldMinutes(raw) {
   }
   return Number(text);
 }
+
+/**
+ * Scanner rehearsal switch (workflow input uploads_rehearsal). Only for a run while the
+ * staging uploads switch and the staging scanner are on (#73): the journey then uploads
+ * synthetic files and checks the reviewer side, where it normally checks that uploads
+ * are off. Blank or "false" means the normal journey.
+ */
+export function journeyUploadsRehearsal(raw) {
+  const text = String(raw ?? '').trim().toLowerCase();
+  if (text === '' || text === 'false') return false;
+  if (text === 'true') return true;
+  throw new Error('uploads_rehearsal must be true or false.');
+}

@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 
 // The app opens a Print / Save as PDF window, not a Playwright download.
 // Verify the printed document and render its PDF bytes in memory only.
-export async function expectFinalDecisionPacket(page, { vendorName, notes, owner, dueDate }) {
+export async function expectFinalDecisionPacket(page, { vendorName, notes, owner, dueDate, outcome = 'conditional' }) {
   // Intercept only the native dialog for this click. The app must still request
   // printing normally; the test renders PDF bytes without opening browser UI.
   const printProbe = await page.evaluateHandle(() => {
@@ -32,9 +32,12 @@ export async function expectFinalDecisionPacket(page, { vendorName, notes, owner
       name: 'Guardentra FastTrack decision packet', exact: true,
     })).toBeVisible();
     await expect(packet.getByText(vendorName, { exact: true })).toBeVisible();
-    await expect(packet.getByText('conditional', { exact: true })).toBeVisible();
+    await expect(packet.getByText(outcome, { exact: true })).toBeVisible();
     await expect(packet.locator('p').filter({ hasText: /^Residual risk: Medium$/ })).toBeVisible();
-    await expect(packet.getByText(`Remediation owner: ${owner} · Due: ${packetDay}`, { exact: true })).toBeVisible();
+    // Only a conditional decision carries a remediation owner and due date.
+    if (outcome === 'conditional') {
+      await expect(packet.getByText(`Remediation owner: ${owner} · Due: ${packetDay}`, { exact: true })).toBeVisible();
+    }
     await expect(packet.getByText(notes, { exact: true })).toBeVisible();
     const pdf = await Promise.race([
       packet.pdf({ printBackground: true }),
