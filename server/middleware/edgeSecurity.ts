@@ -58,7 +58,7 @@ export function buildCorsMiddleware(env: NodeJS.ProcessEnv = process.env) {
     // false = no CORS headers at all; the browser then blocks the cross-origin read.
     origin: (origin, callback) => callback(null, Boolean(origin && allowed.has(origin))),
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Authorization', 'Content-Type', 'X-Org-Id'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'X-Org-Id', 'X-Guardentra-Workspace'],
     credentials: false,
     maxAge: 600,
   });

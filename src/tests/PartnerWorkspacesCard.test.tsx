@@ -1,0 +1,212 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PartnerWorkspacesCard } from '../components/PartnerWorkspacesCard';
+import {
+  fetchPartnerOverview,
+  normalizePartnerCode,
+  parsePartnerOverview,
+  staffCountLine,
+} from '../lib/partner/partnerClient';
+
+const auth = vi.hoisted(() => ({ role: 'admin' }));
+vi.mock('../lib/AuthContext', () => ({
+  useAuth: () => ({ user: null, profile: { organizationId: 'org-home', role: auth.role }, loading: false }),
+}));
+vi.mock('../lib/authHeaders', () => ({
+  authHeaders: async (extra: Record<string, string> = {}) => ({ Authorization: 'Bearer test', ...extra }),
+}));
+vi.mock('../lib/orgInvites', () => ({
+  listenOrgMembers: (_org: string, onChange: (rows: unknown[]) => void) => {
+    onChange([
+      { uid: 'u-ada', email: 'ada@example.test', displayName: 'Ada', role: 'member' },
+      { uid: 'u-bo', email: 'bo@example.test', displayName: 'Bo', role: 'member' },
+    ]);
+    return () => {};
+  },
+}));
+
+function json(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+const overview = {
+  homeOrganizationId: 'org-home',
+  partnerCode: 'org-home',
+  partners: [{ partnerOrgId: 'org-msp', partnerName: 'Northwind MSP', acceptedAt: '2026-12-20T10:00:00Z', staffCount: 2 }],
+  clients: [{ clientOrgId: 'org-client', clientName: 'Acme Ltd', staff: [{ uid: 'u-ada', assignedAt: null }] }],
+  workspaces: [],
+};
+
+type Call = { url: string; method: string; body: unknown; headers: Record<string, string> };
+
+function stubFetch(first: Response = json(200, overview)) {
+  const calls: Call[] = [];
+  let overviewAnswer: Response | null = first;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      calls.push({
+        url,
+        method: init.method || 'GET',
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+        headers: (init.headers || {}) as Record<string, string>,
+      });
+      if (url === '/api/partner/overview') {
+        const answer = overviewAnswer ?? json(200, overview);
+        overviewAnswer = null;
+        return answer;
+      }
+      return json(200, { ok: true });
+    }),
+  );
+  return calls;
+}
+
+const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST');
+
+beforeEach(() => {
+  auth.role = 'admin';
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('partner client helpers', () => {
+  it('accepts a pasted code with spaces around it and refuses anything else', () => {
+    expect(normalizePartnerCode('  org-msp \n')).toBe('org-msp');
+    expect(normalizePartnerCode('')).toBeNull();
+    expect(normalizePartnerCode('org/msp')).toBeNull();
+    expect(normalizePartnerCode('org msp')).toBeNull();
+    expect(normalizePartnerCode('a'.repeat(129))).toBeNull();
+  });
+
+  it('reads an odd server answer without breaking', () => {
+    expect(parsePartnerOverview(null)).toEqual({ partnerCode: null, partners: [], clients: [], workspaces: [] });
+    const parsed = parsePartnerOverview({
+      partnerCode: 7,
+      partners: [{ partnerOrgId: 'p1', staffCount: -3 }, { partnerName: 'no id' }, 'x'],
+      clients: [{ clientOrgId: 'c1', staff: [{ uid: 'u1' }, {}] }],
+      workspaces: [{ organizationId: 'c1' }],
+    });
+    expect(parsed.partnerCode).toBeNull();
+    expect(parsed.partners).toEqual([
+      { partnerOrgId: 'p1', partnerName: 'Partner organization', acceptedAt: null, staffCount: 0 },
+    ]);
+    expect(parsed.clients).toEqual([
+      { clientOrgId: 'c1', clientName: 'Client organization', staff: [{ uid: 'u1', assignedAt: null }] },
+    ]);
+    expect(parsed.workspaces).toEqual([{ organizationId: 'c1', name: 'Client organization' }]);
+  });
+
+  it('reports a switched-off server as not available, and other failures as errors', async () => {
+    await expect(fetchPartnerOverview(async () => json(404, {}))).resolves.toEqual({ available: false });
+    await expect(fetchPartnerOverview(async () => json(403, { error: 'No access.' }))).rejects.toThrow('No access.');
+    await expect(fetchPartnerOverview(async () => new Response('x', { status: 500 }))).rejects.toThrow(
+      'Partner settings could not be loaded.',
+    );
+  });
+
+  it('words the staff count', () => {
+    expect(staffCountLine(0)).toBe('No one from this partner has access yet.');
+    expect(staffCountLine(1)).toBe('1 person from this partner has access.');
+    expect(staffCountLine(4)).toBe('4 people from this partner have access.');
+  });
+});
+
+describe('PartnerWorkspacesCard', () => {
+  it('renders nothing while the server switch is off', async () => {
+    const calls = stubFetch(json(404, { error: 'Not found' }));
+    const { container } = render(<PartnerWorkspacesCard />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls).toHaveLength(1);
+  });
+
+  it('shows partners, the own code and clients to an admin', async () => {
+    stubFetch();
+    render(<PartnerWorkspacesCard />);
+    expect(await screen.findByText('Northwind MSP')).toBeInTheDocument();
+    expect(screen.getByText('2 people from this partner have access.')).toBeInTheDocument();
+    expect(screen.getByTestId('own-partner-code')).toHaveTextContent('org-home');
+    expect(screen.getByText('Acme Ltd')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'End access for Ada' })).toBeInTheDocument();
+    // Ada is already assigned, so only Bo is offered.
+    const select = screen.getByLabelText('Team member for Acme Ltd') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Choose a team member', 'Bo']);
+  });
+
+  it('refuses a bad code before any request', async () => {
+    const calls = stubFetch();
+    render(<PartnerWorkspacesCard />);
+    await screen.findByText('Northwind MSP');
+    fireEvent.change(screen.getByLabelText('Partner code'), { target: { value: 'not a code!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Give this partner access' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter the partner code exactly');
+    expect(posts(calls)).toHaveLength(0);
+  });
+
+  it('accepts a partner by code and reloads', async () => {
+    const calls = stubFetch();
+    render(<PartnerWorkspacesCard />);
+    await screen.findByText('Northwind MSP');
+    fireEvent.change(screen.getByLabelText('Partner code'), { target: { value: ' org-other ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Give this partner access' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/accept', body: { partnerOrgId: 'org-other' } });
+    expect(posts(calls)[0].headers.Authorization).toBe('Bearer test');
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/partner/overview')).toHaveLength(2));
+  });
+
+  it('removes a partner only after a second, explicit press', async () => {
+    const calls = stubFetch();
+    render(<PartnerWorkspacesCard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Northwind MSP' }));
+    expect(posts(calls)).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/remove', body: { partnerOrgId: 'org-msp' } });
+  });
+
+  it('assigns and ends access for own team members', async () => {
+    const calls = stubFetch();
+    render(<PartnerWorkspacesCard />);
+    const select = await screen.findByLabelText('Team member for Acme Ltd');
+    expect(screen.getByRole('button', { name: 'Give access' })).toBeDisabled();
+    fireEvent.change(select, { target: { value: 'u-bo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Give access' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]).toMatchObject({
+      url: '/api/partner/memberships/assign',
+      body: { clientOrgId: 'org-client', uid: 'u-bo' },
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'End access for Ada' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'End access for Ada' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(2));
+    expect(posts(calls)[1]).toMatchObject({
+      url: '/api/partner/memberships/remove',
+      body: { clientOrgId: 'org-client', uid: 'u-ada' },
+    });
+  });
+
+  it('shows the server message when a change is refused', async () => {
+    const calls = stubFetch();
+    (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method || 'GET', body: undefined, headers: {} });
+      return init.method === 'POST' ? json(409, { error: 'That partner already has access.' }) : json(200, overview);
+    });
+    render(<PartnerWorkspacesCard />);
+    await screen.findByText('Northwind MSP');
+    fireEvent.change(screen.getByLabelText('Partner code'), { target: { value: 'org-msp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Give this partner access' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That partner already has access.');
+  });
+
+  it('gives a member no controls', async () => {
+    auth.role = 'member';
+    const calls = stubFetch(json(200, { ...overview, partnerCode: null, partners: [], clients: [] }));
+    render(<PartnerWorkspacesCard />);
+    expect(await screen.findByText(/Only organization admins can manage partners/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Partner code')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(posts(calls)).toHaveLength(0);
+  });
+});
