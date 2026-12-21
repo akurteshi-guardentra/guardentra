@@ -1,0 +1,123 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const flags = vi.hoisted(() => ({ partnerWorkspaces: true }));
+vi.mock('../lib/featureFlags', () => ({ FEATURES: flags }));
+vi.mock('../lib/AuthContext', () => ({
+  useAuth: () => ({ user: { uid: 'u-1' }, profile: { organizationId: 'org-home', role: 'member' } }),
+}));
+vi.mock('../lib/authHeaders', () => ({ authHeaders: async () => ({ Authorization: 'Bearer test' }) }));
+
+import { WorkspaceBar, WorkspaceGate, pageWorksInClientWorkspace } from '../components/WorkspaceBar';
+import {
+  activeWorkspaceFor,
+  enterWorkspace,
+  resetActiveWorkspaceForTests,
+} from '../lib/partner/activeWorkspace';
+
+function json(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+const overview = (workspaces: unknown[]) => ({ partnerCode: null, partners: [], clients: [], workspaces });
+const acme = { organizationId: 'org-client', name: 'Acme Ltd', role: 'member' };
+
+function screenAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <WorkspaceBar />
+      <WorkspaceGate>
+        <p>page content</p>
+      </WorkspaceGate>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  flags.partnerWorkspaces = true;
+  window.sessionStorage.clear();
+  resetActiveWorkspaceForTests();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('WorkspaceBar', () => {
+  it('asks nothing and shows nothing while the flag is off', () => {
+    flags.partnerWorkspaces = false;
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    screenAt('/dashboard');
+    expect(screen.queryByTestId('workspace-bar')).toBeNull();
+    expect(screen.getByText('page content')).toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('shows nothing to a person with no client workspace, or while the server switch is off', async () => {
+    const fetcher = vi.fn(async () => json(200, overview([])));
+    vi.stubGlobal('fetch', fetcher);
+    const first = screenAt('/vendors');
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('workspace-bar')).toBeNull();
+    first.unmount();
+    vi.stubGlobal('fetch', vi.fn(async () => json(404, {})));
+    screenAt('/vendors');
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('workspace-bar')).toBeNull();
+  });
+
+  it('offers only the workspaces the server listed, and switches there and back', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/vendors');
+    const select = (await screen.findByLabelText('Work in')) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['My organization', 'Acme Ltd']);
+    fireEvent.change(select, { target: { value: 'org-client' } });
+    expect(await screen.findByRole('status')).toHaveTextContent('You are working in Acme Ltd as partner staff.');
+    expect(activeWorkspaceFor('u-1')?.organizationId).toBe('org-client');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to my organization' }));
+    await screen.findByLabelText('Work in');
+    expect(activeWorkspaceFor('u-1')).toBeNull();
+  });
+
+  it('drops a stored choice the server no longer lists', async () => {
+    enterWorkspace('u-1', 'org-gone', 'Old client');
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/vendors');
+    await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
+    expect(await screen.findByLabelText('Work in')).toBeInTheDocument();
+  });
+
+  it('drops a stored choice when the server cannot confirm it', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    vi.stubGlobal('fetch', vi.fn(async () => json(500, {})));
+    screenAt('/vendors');
+    await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
+  });
+});
+
+describe('WorkspaceGate', () => {
+  it('knows which pages work in a client workspace', () => {
+    expect(pageWorksInClientWorkspace('/vendors')).toBe(true);
+    expect(pageWorksInClientWorkspace('/vendors/')).toBe(true);
+    expect(pageWorksInClientWorkspace('/assessments/triage')).toBe(true);
+    for (const path of ['/', '/dashboard', '/assessments', '/assessments/new', '/settings', '/pricing', '/vendorsx']) {
+      expect(pageWorksInClientWorkspace(path)).toBe(false);
+    }
+  });
+
+  it('replaces home-only pages with a notice while a client workspace is open', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/settings');
+    expect(screen.getByTestId('workspace-gate')).toHaveTextContent('Not available in a client workspace yet');
+    expect(screen.queryByText('page content')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Back to my organization' })[0]);
+    expect(await screen.findByText('page content')).toBeInTheDocument();
+  });
+
+  it('shows the vendor pages while a client workspace is open', () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/vendors');
+    expect(screen.getByText('page content')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-gate')).toBeNull();
+  });
+});

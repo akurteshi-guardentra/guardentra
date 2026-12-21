@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
+import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { authHeaders } from '../lib/authHeaders';
 import { Button } from '../components/ui/button';
 import { PageShell } from '../components/spine/PageShell';
@@ -22,7 +23,8 @@ import { emitAuditBestEffort } from '../lib/auditClient';
 
 export function FastTrackTriage() {
   const { user, profile } = useAuth();
-  const orgId = profile?.organizationId;
+  const workspace = useWorkspace();
+  const orgId = workspace.organizationId;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const presetVendorId = params.get('vendorId') || '';
@@ -129,7 +131,7 @@ export function FastTrackTriage() {
         }
         const response = await fetch('/api/org/vendor-triage', {
           method: 'POST',
-          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          headers: await authHeaders({ 'Content-Type': 'application/json', ...workspace.headers }),
           body: JSON.stringify({ vendorId, answers }),
         });
         const body = (await response.json().catch(() => ({}))) as {
@@ -147,6 +149,11 @@ export function FastTrackTriage() {
         frameworks: frameworksToParam(acceptedRecommendation.frameworks),
         tier: acceptedRecommendation.tier,
       });
+      // Sending an assessment is not open to partner staff yet: the rating is saved, back to the list.
+      if (workspace.acting) {
+        navigate('/vendors');
+        return;
+      }
       navigate(`/assessments/new?${qs.toString()}`);
     } catch (ex: unknown) {
       setAcceptError(ex instanceof Error ? ex.message : 'Failed to save triage.');
@@ -156,7 +163,7 @@ export function FastTrackTriage() {
   };
 
   const openAdvanced = () => {
-    if (!vendorId) return;
+    if (!vendorId || workspace.acting) return;
     navigate(`/assessments/new?vendorId=${encodeURIComponent(vendorId)}`);
   };
 
