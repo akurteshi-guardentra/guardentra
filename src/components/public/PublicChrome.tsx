@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, Shield } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
+import { STATUS_PAGE_URL, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
 import { warmLogin } from '../../lib/routePreload';
 
 /** Request a demo goes to the support inbox; sign-in is a separate link. */
@@ -64,6 +64,15 @@ export function PublicFooter() {
             Support:{' '}
             <a href={SUPPORT_MAILTO} className="text-slate-300 underline-offset-2 hover:text-white hover:underline">
               {SUPPORT_EMAIL}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a
+              href={STATUS_PAGE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+            >
+              Status<span className="sr-only"> (opens in a new tab)</span>
             </a>
           </p>
         </div>
