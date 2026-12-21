@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Building2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { SELECT_CLASS } from './ui/select';
@@ -22,6 +22,22 @@ export function pageWorksInClientWorkspace(pathname: string): boolean {
 }
 
 /**
+ * Leaves the client workspace. A page that is not one of the two above may be
+ * showing, or about to show, a record opened by its id, so leaving from there
+ * also goes to the person's own vendor list: a client's record is never left
+ * on screen without the banner.
+ */
+function useLeaveWorkspace(): () => void {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return () => {
+    const elsewhere = !pageWorksInClientWorkspace(location.pathname);
+    leaveWorkspace();
+    if (elsewhere) navigate('/vendors', { replace: true });
+  };
+}
+
+/**
  * Lets assigned partner staff choose which client they work for, and always
  * shows which organization is open. Renders nothing, and asks the server
  * nothing, while the browser flag is off; renders nothing for people with no
@@ -31,10 +47,16 @@ export function WorkspaceBar() {
   const { user } = useAuth();
   const workspace = useWorkspace();
   const [rows, setRows] = useState<WorkspaceRow[] | null>(null);
+  const [choice, setChoice] = useState('');
   const uid = user?.uid || '';
+  const location = useLocation();
+  const leave = useLeaveWorkspace();
 
   useEffect(() => {
-    if (!FEATURES.partnerWorkspaces || !uid) return;
+    if (!FEATURES.partnerWorkspaces || !uid) {
+      setRows(null);
+      return;
+    }
     let cancelled = false;
     loadWorkspaceList(uid)
       .then((list) => {
@@ -47,12 +69,13 @@ export function WorkspaceBar() {
     return () => {
       cancelled = true;
     };
-  }, [uid]);
+  // Asked again on each page change; the list itself is remembered for a minute, so this is cheap.
+  }, [uid, location.pathname]);
 
   // The server's list is the only source of choices; a stored choice it no longer lists is dropped.
   const stillListed = rows?.some((row) => row.organizationId === workspace.organizationId) ?? null;
   useEffect(() => {
-    if (workspace.acting && stillListed === false) leaveWorkspace();
+    if (workspace.acting && stillListed === false) leave();
   }, [workspace.acting, stillListed]);
 
   if (!FEATURES.partnerWorkspaces || !uid) return null;
@@ -72,7 +95,7 @@ export function WorkspaceBar() {
             as partner staff. What you add or change here belongs to this client.
           </span>
         </p>
-        <Button size="sm" variant="outline" onClick={() => leaveWorkspace()}>
+        <Button size="sm" variant="outline" onClick={leave}>
           Back to my organization
         </Button>
       </div>
@@ -91,11 +114,8 @@ export function WorkspaceBar() {
       <select
         id="workspace-choice"
         className={SELECT_CLASS}
-        value=""
-        onChange={(e) => {
-          const row = rows?.find((r) => r.organizationId === e.target.value);
-          if (row) enterWorkspace(uid, row.organizationId, row.name);
-        }}
+        value={choice}
+        onChange={(e) => setChoice(e.target.value)}
       >
         <option value="">My organization</option>
         {rows?.map((row) => (
@@ -104,6 +124,18 @@ export function WorkspaceBar() {
           </option>
         ))}
       </select>
+      {/* A separate button: choosing in the list alone never changes the page (keyboard users). */}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!choice}
+        onClick={() => {
+          const row = rows?.find((r) => r.organizationId === choice);
+          if (row && enterWorkspace(uid, row.organizationId, row.name)) setChoice('');
+        }}
+      >
+        Switch
+      </Button>
     </div>
   );
 }
@@ -116,21 +148,28 @@ export function WorkspaceBar() {
 export function WorkspaceGate({ children }: { children: React.ReactNode }) {
   const workspace = useWorkspace();
   const location = useLocation();
-  if (!workspace.acting || pageWorksInClientWorkspace(location.pathname)) return <>{children}</>;
+  const leave = useLeaveWorkspace();
+  if (!workspace.acting || pageWorksInClientWorkspace(location.pathname)) {
+    // Keyed by organization: switching closes open dialogs and half-filled forms, so nothing typed
+    // for one organization can be saved into another. The key never changes while the flag is off.
+    return (
+      <React.Fragment key={workspace.acting ? workspace.organizationId : 'home'}>{children}</React.Fragment>
+    );
+  }
   return (
     <div data-testid="workspace-gate" className="mx-auto max-w-xl rounded-md border border-white/10 bg-slate-900/50 p-6">
       <h1 className="text-lg font-semibold text-white">Not available in a client workspace yet</h1>
       <p className="mt-2 text-sm text-slate-300">
         While you work in {workspace.name || 'a client workspace'} you can open the vendor list, add vendors and
-        rate their risk. This page shows your own organization, so go back to it first.
+        rate their risk. This page is not open to partner staff yet.
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => leaveWorkspace()}>
+        <Button size="sm" onClick={leave}>
           Back to my organization
         </Button>
         <Link
           to="/vendors"
-          className="inline-flex min-h-9 items-center rounded-md border border-white/15 px-3 text-sm text-slate-200 hover:bg-white/5"
+          className="inline-flex min-h-9 items-center rounded-md border border-white/15 px-3 text-sm text-slate-200 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
         >
           Vendor list of {workspace.name || 'the client'}
         </Link>

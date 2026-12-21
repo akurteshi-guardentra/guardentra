@@ -179,7 +179,7 @@ export function FastTrackTriage() {
     >
       <div className="flex items-center gap-3">
         <Link
-          to={vendorId ? `/vendors/${vendorId}/impact` : '/vendors'}
+          to={vendorId && !workspace.acting ? `/vendors/${vendorId}/impact` : '/vendors'}
           className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" /> Back
@@ -302,11 +302,13 @@ export function FastTrackTriage() {
 
           <div className="flex flex-wrap gap-3 pt-2">
             <Button type="button" disabled={accepting} onClick={() => void acceptRecommendation()}>
-              {accepting ? 'Saving…' : 'Use this assessment'}
+              {accepting ? 'Saving…' : workspace.acting ? 'Save this rating' : 'Use this assessment'}
             </Button>
-            <Button type="button" variant="outline" className="border-white/10" onClick={openAdvanced}>
-              Advanced frameworks
-            </Button>
+            {!workspace.acting && (
+              <Button type="button" variant="outline" className="border-white/10" onClick={openAdvanced}>
+                Advanced frameworks
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"

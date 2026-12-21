@@ -530,8 +530,8 @@ export function VendorsDirectory() {
    * vendor_invites record and the vendor.invite_queued audit intent in one
    * transaction (#167); the browser writes none of them. */
   const handleInviteVendor = async (e: React.FormEvent<HTMLFormElement>) => {
-    if (workspace.acting) return;
     e.preventDefault();
+    if (workspace.acting) return;
     const fd = new FormData(e.currentTarget);
     const input = {
       name: String(fd.get('name') || ''),

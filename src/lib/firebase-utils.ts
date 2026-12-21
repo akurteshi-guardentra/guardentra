@@ -115,6 +115,12 @@ export const signInWithEmail = async (email: string, password: string) => {
 };
 
 export const logOut = async (redirectTo: string = '/') => {
+  // The per-tab client workspace choice (lib/partner/activeWorkspace) must not outlive the session.
+  try {
+    window.sessionStorage.removeItem('guardentra_active_workspace');
+  } catch {
+    /* storage unavailable */
+  }
   try {
     await signOut(auth);
   } catch (error) {

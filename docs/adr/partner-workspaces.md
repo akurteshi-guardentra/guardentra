@@ -238,13 +238,26 @@ settings.
   the server and the security rules decide on every read and write. The choices offered come from the
   server's own list, and a stored choice the server no longer lists, or cannot confirm, is dropped.
 - While a client workspace is open only the vendor list, "add vendor" (also in bulk) and the risk rating
-  are shown. Every other page is replaced by a notice, so data of two organizations is never mixed on
-  one screen. Plan usage, archiving, vendor invites and sending an assessment are not offered there.
+  are shown; every other page is replaced by a notice. Leaving the workspace from such a page, or the
+  server dropping it there, goes to the person's own vendor list, and switching closes open dialogs and
+  forms. Plan usage, archiving, vendor invites and "advanced frameworks" are not offered there. Links in
+  the client's vendor list that lead elsewhere (impact page, assessments, steps 3 to 6) are still shown
+  and end at the notice.
 - Seen in a real browser on the local emulators with the rules from slice 3 loaded (21 Dec 2026): with
   `system/partner_access` absent the client's vendor list stays closed; with it present the assigned
   person sees the client's vendors and adds one, the client sees it, and removing the partner ends the
   access. Not seen on a hosted environment.
-- Open before any switch-on, in addition to the lists above: the partner code is the organization id;
-  the workspace bar's list is remembered for up to one minute, so a removed workspace can still be
-  offered for that long (the server refuses it); the per-process request limit of 30 a minute on
-  `/api/partner` is shared by everyone behind one address.
+- Open before any switch-on, in addition to the lists above:
+  - Pages that load a record by its id (for example the vendor impact page) do not compare the record's
+    organization with the organization on screen. Once the rules from slice 3 are published, an assigned
+    person who types such an address at home would see the client's record under their own
+    organization's name, and an upload there would be stored under the home organization. Each such page
+    needs `record.organizationId === organization on screen` on read before the switch goes on.
+  - The partner code is the organization id, and accepting takes one press and shows no company name
+    first; add a confirmation that names the partner.
+  - The workspace list is asked for again on each page change and remembered for up to one minute, so a
+    removed workspace can still be offered for that long (the server refuses it).
+  - The request limit of 30 a minute on `/api/partner` is per process and shared by everyone behind one
+    address.
+  - Keyboard focus is not moved when the bar changes between the chooser and the banner or when "Remove"
+    becomes "Yes, remove / Keep"; the banner may not be announced by screen readers.

@@ -166,7 +166,13 @@ export function PartnerWorkspacesCard() {
                   ))}
                 </ul>
               )}
-              <div className="flex flex-wrap items-end gap-2">
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  accept();
+                }}
+              >
                 <div className="grow">
                   <label htmlFor="partner-code" className="mb-1 block text-xs text-slate-300">
                     Partner code
@@ -179,10 +185,10 @@ export function PartnerWorkspacesCard() {
                     spellCheck={false}
                   />
                 </div>
-                <Button disabled={busy !== ''} onClick={accept}>
+                <Button type="submit" disabled={busy !== ''}>
                   Give this partner access
                 </Button>
-              </div>
+              </form>
               <p className="text-xs text-slate-400">
                 Your partner finds its code on this same page. Accepting lets the partner choose which of its people
                 work here; you can remove the partner at any time.

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const flags = vi.hoisted(() => ({ partnerWorkspaces: true }));
@@ -23,13 +23,22 @@ function json(status: number, body: unknown) {
 const overview = (workspaces: unknown[]) => ({ partnerCode: null, partners: [], clients: [], workspaces });
 const acme = { organizationId: 'org-client', name: 'Acme Ltd', role: 'member' };
 
+function WhereAmI() {
+  return null;
+}
+function WhereAmIOutside() {
+  return <span data-testid="path">{useLocation().pathname}</span>;
+}
+
 function screenAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <WorkspaceBar />
       <WorkspaceGate>
         <p>page content</p>
+        <WhereAmI />
       </WorkspaceGate>
+      <WhereAmIOutside />
     </MemoryRouter>,
   );
 }
@@ -73,6 +82,9 @@ describe('WorkspaceBar', () => {
     const select = (await screen.findByLabelText('Work in')) as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual(['My organization', 'Acme Ltd']);
     fireEvent.change(select, { target: { value: 'org-client' } });
+    // Choosing alone changes nothing; the button switches.
+    expect(activeWorkspaceFor('u-1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
     expect(await screen.findByRole('status')).toHaveTextContent('You are working in Acme Ltd as partner staff.');
     expect(activeWorkspaceFor('u-1')?.organizationId).toBe('org-client');
     fireEvent.click(screen.getByRole('button', { name: 'Back to my organization' }));
@@ -133,6 +145,35 @@ describe('WorkspaceGate', () => {
     expect(screen.queryByText('page content')).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Back to my organization' })[0]);
     expect(await screen.findByText('page content')).toBeInTheDocument();
+    // Leaving from a page outside the client workspace goes to the own vendor list.
+    expect(screen.getByTestId('path')).toHaveTextContent('/vendors');
+  });
+
+  it('never leaves a page opened by id on screen after leaving the workspace', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/vendors/vendor_1/impact');
+    expect(screen.getByTestId('workspace-gate')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Back to my organization' })[1]);
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent(/^\/vendors$/));
+    expect(activeWorkspaceFor('u-1')).toBeNull();
+  });
+
+  it('goes to the own vendor list when the server drops the workspace on such a page', async () => {
+    enterWorkspace('u-1', 'org-gone', 'Old client');
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/vendors/vendor_1/impact');
+    await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/vendors$/);
+  });
+
+  it('stays on the vendor list when leaving from it', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/assessments/triage');
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to my organization' }));
+    await screen.findByLabelText('Work in');
+    expect(screen.getByTestId('path')).toHaveTextContent('/assessments/triage');
   });
 
   it('shows the vendor pages while a client workspace is open', () => {
