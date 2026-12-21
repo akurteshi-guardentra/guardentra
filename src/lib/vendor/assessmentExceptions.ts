@@ -177,7 +177,8 @@ export const APPROVAL_UNLINKED_EVIDENCE =
  * A missing or empty question snapshot (or one without a usable question id) is
  * never approvable, whatever the upload switch says.
  *
- * Unless uploads are confirmed on, Approve may rest on written answers, so:
+ * With uploads confirmed on, every required, answered question needs a trusted
+ * file. Otherwise Approve may rest on written answers. In every upload state:
  * - every required question must be answered. Blanking an answer also turns its
  *   evidence gap into `unanswered`, which would otherwise hide a bad file;
  * - every stored file must be trusted, on a required or optional question, or
@@ -195,17 +196,18 @@ export function checkApproval(input: {
   const options = { uploadsEnabled: input.uploads !== 'off' };
   if (!input.questions.some((q) => q?.id)) return { block: 'no_questions' };
   if (approvalBlockedByUntrustedEvidence(exceptions, options)) return { block: 'untrusted_evidence' };
-  if (input.uploads !== 'on') {
-    if (exceptions.some((e) => e.reason === 'unanswered')) return { block: 'unanswered' };
-    const current = new Set(input.questions.map((q) => q.id));
-    const unresolved = Object.entries(input.evidenceByQuestion ?? {}).filter(
-      ([, items]) =>
-        evidenceGapStatus(items, trust) !== 'none' &&
-        !(Array.isArray(items) && items.every((item) => isTrustedEvidence(item, trust)))
-    );
-    if (unresolved.some(([id]) => current.has(id))) return { block: 'unverified_evidence' };
-    if (unresolved.length) return { block: 'unlinked_evidence' };
-  }
+  // These two hold in every upload state. With uploads on they used to be skipped,
+  // so a blocked file next to a clean one, or a required question left blank, did
+  // not stop Approve (found by the 21 Dec 2026 staging scanner test, #73).
+  if (exceptions.some((e) => e.reason === 'unanswered')) return { block: 'unanswered' };
+  const current = new Set(input.questions.map((q) => q.id));
+  const unresolved = Object.entries(input.evidenceByQuestion ?? {}).filter(
+    ([, items]) =>
+      evidenceGapStatus(items, trust) !== 'none' &&
+      !(Array.isArray(items) && items.every((item) => isTrustedEvidence(item, trust)))
+  );
+  if (unresolved.some(([id]) => current.has(id))) return { block: 'unverified_evidence' };
+  if (unresolved.length) return { block: 'unlinked_evidence' };
   return approvalReliesOnAnswersOnly(exceptions, options)
     ? { block: null, basis: 'answers_only' }
     : { block: null };
