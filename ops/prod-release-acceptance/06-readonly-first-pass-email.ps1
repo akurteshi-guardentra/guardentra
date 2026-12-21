@@ -188,10 +188,11 @@ foreach ($d in (Read-Range 'decidedAt' $winFrom $winTo)) {
 
 # ---------- 4. Is something delivering the `mail` queue? (read-only, newest 20 queue documents) ----------
 # Queued is not delivered: without a working consumer the automatic emails would pile up and go out
-# late. This shows the delivery state of the newest queue documents; no addresses or text are read out.
+# late. This shows the delivery state of the newest queue documents. Only createdAt and delivery.state
+# are requested (field mask), so no address or message text leaves Firestore.
 $mailStates = @{}; $mailNewest = $null; $mailRead = 0
 try {
-  $mq = @{ structuredQuery = @{ from = @(@{ collectionId = 'mail' }); orderBy = @(@{ field = @{ fieldPath = 'createdAt' }; direction = 'DESCENDING' }); limit = 20 } } | ConvertTo-Json -Depth 8
+  $mq = @{ structuredQuery = @{ select = @{ fields = @(@{ fieldPath = 'createdAt' }, @{ fieldPath = 'delivery.state' }) }; from = @(@{ collectionId = 'mail' }); orderBy = @(@{ field = @{ fieldPath = 'createdAt' }; direction = 'DESCENDING' }); limit = 20 } } | ConvertTo-Json -Depth 8
   $mres = Invoke-RestMethod -Method Post -Uri "${docs}:runQuery" -Headers $hdr -Body ([Text.Encoding]::UTF8.GetBytes($mq))
   foreach ($m in @($mres | Where-Object { $_.document } | ForEach-Object { $_.document })) {
     $mailRead++
