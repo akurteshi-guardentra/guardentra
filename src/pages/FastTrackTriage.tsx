@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
+import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { authHeaders } from '../lib/authHeaders';
 import { Button } from '../components/ui/button';
 import { PageShell } from '../components/spine/PageShell';
@@ -22,7 +23,8 @@ import { emitAuditBestEffort } from '../lib/auditClient';
 
 export function FastTrackTriage() {
   const { user, profile } = useAuth();
-  const orgId = profile?.organizationId;
+  const workspace = useWorkspace();
+  const orgId = workspace.organizationId;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const presetVendorId = params.get('vendorId') || '';
@@ -129,7 +131,7 @@ export function FastTrackTriage() {
         }
         const response = await fetch('/api/org/vendor-triage', {
           method: 'POST',
-          headers: await authHeaders({ 'Content-Type': 'application/json' }),
+          headers: await authHeaders({ 'Content-Type': 'application/json', ...workspace.headers }),
           body: JSON.stringify({ vendorId, answers }),
         });
         const body = (await response.json().catch(() => ({}))) as {
@@ -147,6 +149,11 @@ export function FastTrackTriage() {
         frameworks: frameworksToParam(acceptedRecommendation.frameworks),
         tier: acceptedRecommendation.tier,
       });
+      // Sending an assessment is not open to partner staff yet: the rating is saved, back to the list.
+      if (workspace.acting) {
+        navigate('/vendors');
+        return;
+      }
       navigate(`/assessments/new?${qs.toString()}`);
     } catch (ex: unknown) {
       setAcceptError(ex instanceof Error ? ex.message : 'Failed to save triage.');
@@ -156,7 +163,7 @@ export function FastTrackTriage() {
   };
 
   const openAdvanced = () => {
-    if (!vendorId) return;
+    if (!vendorId || workspace.acting) return;
     navigate(`/assessments/new?vendorId=${encodeURIComponent(vendorId)}`);
   };
 
@@ -172,7 +179,7 @@ export function FastTrackTriage() {
     >
       <div className="flex items-center gap-3">
         <Link
-          to={vendorId ? `/vendors/${vendorId}/impact` : '/vendors'}
+          to={vendorId && !workspace.acting ? `/vendors/${vendorId}/impact` : '/vendors'}
           className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" /> Back
@@ -295,11 +302,13 @@ export function FastTrackTriage() {
 
           <div className="flex flex-wrap gap-3 pt-2">
             <Button type="button" disabled={accepting} onClick={() => void acceptRecommendation()}>
-              {accepting ? 'Saving…' : 'Use this assessment'}
+              {accepting ? 'Saving…' : workspace.acting ? 'Save this rating' : 'Use this assessment'}
             </Button>
-            <Button type="button" variant="outline" className="border-white/10" onClick={openAdvanced}>
-              Advanced frameworks
-            </Button>
+            {!workspace.acting && (
+              <Button type="button" variant="outline" className="border-white/10" onClick={openAdvanced}>
+                Advanced frameworks
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"

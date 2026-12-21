@@ -44,7 +44,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
 | P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
-| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | part 1 built 21 Dec 2026, switched off: Settings "Partners" card (client accepts and removes a partner by code; partner admin assigns own team members), workspace bar for assigned partner staff, and the vendor list, "add vendor" and risk rating inside a client workspace. Assessments, review, sending and the dashboard inside a client workspace are not built |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
 
 ## What the first P2b data routes do and do not do (21 Dec 2026)
@@ -229,3 +229,40 @@ settings.
   1000-expression limit of the assessment update has only been seen to hold in
   the emulator; direct partner edits carry no audit event naming the acting
   organization.
+
+## What the first screens do and do not do (P4 part 1, 21 Dec 2026)
+
+- Everything is behind the browser flag `VITE_FEATURE_PARTNER_WORKSPACES` (off). With it off no screen
+  changes, no request is added and no request carries the workspace header.
+- The chosen client workspace is kept per browser tab and per signed-in person. It is only a request:
+  the server and the security rules decide on every read and write. The choices offered come from the
+  server's own list, and a stored choice is dropped when the server answers without it or is switched
+  off, or says the person is not signed in or not allowed. A request that fails otherwise proves
+  nothing, so the last answer is kept; the server still refuses.
+- While a client workspace is open only the vendor list, "add vendor" (also in bulk) and the risk rating
+  are shown; every other page is replaced by a notice. Leaving the workspace from such a page, or the
+  server dropping it there, goes to the person's own vendor list; the hidden page stays unmounted until
+  that move has happened. Switching closes open dialogs and forms. Plan usage, archiving, vendor invites and "advanced frameworks" are not offered there. Links in
+  the client's vendor list that lead elsewhere (impact page, assessments, steps 3 to 6) are still shown
+  and end at the notice.
+- Seen in a real browser on the local emulators with the rules from slice 3 loaded (21 Dec 2026): with
+  `system/partner_access` absent the client's vendor list stays closed; with it present the assigned
+  person sees the client's vendors and adds one, the client sees it, and removing the partner ends the
+  access. Not seen on a hosted environment.
+- Open before any switch-on, in addition to the lists above:
+  - Pages that load a record by its id (for example the vendor impact page) do not compare the record's
+    organization with the organization on screen. Once the rules from slice 3 are published, an assigned
+    person who types such an address at home would see the client's record under their own
+    organization's name, and an upload there would be stored under the home organization. Each such page
+    needs `record.organizationId === organization on screen` on read before the switch goes on.
+  - The partner code is the organization id, and accepting takes one press and shows no company name
+    first; add a confirmation that names the partner.
+  - The workspace list is asked for again on each page change and remembered for up to one minute, so a
+    removed workspace can still be offered for that long (the server refuses it).
+  - Leaving from the risk rating page keeps the client's vendor id in the address; the page then finds
+    no such vendor in the home organization. Sign-out in another tab or an expired session does not
+    clear the stored choice (it stays bound to the person).
+  - The request limit of 30 a minute on `/api/partner` is per process and shared by everyone behind one
+    address.
+  - Keyboard focus is not moved when the bar changes between the chooser and the banner or when "Remove"
+    becomes "Yes, remove / Keep"; the banner may not be announced by screen readers.

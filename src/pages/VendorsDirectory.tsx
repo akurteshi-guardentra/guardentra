@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
+import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { PageBand } from '../components/spine/PageShell';
 import { VendorsPageHeader, VendorsStatsGrid } from '../components/vendor/VendorsPageHeader';
 import { VendorsFiltersBar } from '../components/vendor/VendorsFiltersBar';
@@ -75,7 +76,9 @@ import { vendorEntitlementFromOrgData } from '../lib/plans';
 export function VendorsDirectory() {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
-  const orgId = profile?.organizationId;
+  // A partner staff member may be working in a client workspace (switched off by default).
+  const workspace = useWorkspace();
+  const orgId = workspace.organizationId;
   const { assessments: orgAssessments } = useOrgAssessments(orgId);
 
   const assessmentsByVendor = useMemo(() => {
@@ -138,7 +141,8 @@ export function VendorsDirectory() {
     null,
   );
   const [page, setPage] = useState(1);
-  const canArchiveVendor = profile?.role === 'admin' || profile?.role === 'owner';
+  // Archiving is an administrator action of the organization itself, never of partner staff.
+  const canArchiveVendor = !workspace.acting && (profile?.role === 'admin' || profile?.role === 'owner');
   const pageSize = 10;
   const [planMeter, setPlanMeter] = useState<{
     planName: string;
@@ -168,7 +172,8 @@ export function VendorsDirectory() {
   };
 
   useEffect(() => {
-    if (!orgId) {
+    // Plan and billing belong to the client; partner staff never read them.
+    if (!orgId || workspace.acting) {
       setPlanMeter(null);
       setPlanMeterError(null);
       return;
@@ -200,7 +205,7 @@ export function VendorsDirectory() {
     return () => {
       cancelled = true;
     };
-  }, [orgId, activeVendors.length]);
+  }, [orgId, workspace.acting, activeVendors.length]);
 
   useEffect(() => {
     if (!orgId) {
@@ -451,7 +456,7 @@ export function VendorsDirectory() {
     try {
       const response = await fetch('/api/org/vendor-create', {
         method: 'POST',
-        headers: await authHeaders({ 'Content-Type': 'application/json' }),
+        headers: await authHeaders({ 'Content-Type': 'application/json', ...workspace.headers }),
         body: JSON.stringify({
           name: input.name,
           category: input.category,
@@ -528,6 +533,7 @@ export function VendorsDirectory() {
    * transaction (#167); the browser writes none of them. */
   const handleInviteVendor = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (workspace.acting) return;
     const fd = new FormData(e.currentTarget);
     const input = {
       name: String(fd.get('name') || ''),
@@ -737,10 +743,15 @@ export function VendorsDirectory() {
         setFormError('');
         setShowAdd(true);
       }}
-      onOpenInvite={() => {
-        setInviteError('');
-        setShowInvite(true);
-      }}
+      // Vendor mail is not open to partner staff, so the invite button is not offered in a client workspace.
+      onOpenInvite={
+        workspace.acting
+          ? undefined
+          : () => {
+              setInviteError('');
+              setShowInvite(true);
+            }
+      }
     >
       {dataError && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
