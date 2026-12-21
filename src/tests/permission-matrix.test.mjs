@@ -104,7 +104,7 @@ await row('I28', 'DENY', 'member removes sentAt / submittedSnapshot', () => upda
 
 // --- Cross-tenant
 await row('X1', 'DENY', 'other-org admin reads org1 assessment', () => getDoc(doc(other(), 'assessments/sub')));
-await row('X2', 'DENY', 'other-org admin updates org1 vendor', () => updateDoc(doc(other(), 'vendors/v1'), { name: 'x' }));
+await row('X2', 'DENY', 'other-org admin updates org1 vendor', () => updateDoc(doc(other(), 'vendors/v1'), { riskScore: 1 }));
 await row('X3', 'DENY', 'other-org admin reads org1 user profile', () => getDoc(doc(other(), 'users/a1')));
 await row('X4', 'DENY', 'other-org admin reads org1 organization', () => getDoc(doc(other(), 'organizations/org1')));
 await row('X5', 'DENY', 'other-org admin moves own assessment into org1', () => updateDoc(doc(other(), 'assessments/other'), { organizationId: 'org1' }));

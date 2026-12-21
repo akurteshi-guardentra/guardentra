@@ -2307,7 +2307,7 @@ async function main() {
     assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { attachments: [attachA] })),
   );
   await check('uploads off: org member CAN still edit other vendor fields', () =>
-    assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { name: 'Uploads Co Renamed' })),
+    assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { riskScore: 61 })),
   );
 
   // Dot's Dec 13 check: an open legacy assessment whose stored evidence row has a
@@ -3061,6 +3061,14 @@ async function main() {
       await check(`org ${who} CANNOT change the invited address on a sent assessment`, () =>
         assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { inviteEmail: 'me@elsewhere.test' })));
     }
+    await testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'vendors', 'v-no-contact'), { organizationId: ORG, name: 'No Contact Vendor', riskScore: 50 }));
+    await check('org member CANNOT add a contact email to a vendor that has none', () =>
+      assertFails(updateDoc(doc(memberDb, 'vendors', 'v-no-contact'), { primaryContactEmail: 'me@elsewhere.test' })));
+    await check('org member CANNOT rename a vendor from a browser', () =>
+      assertFails(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
+    await check('org admin CANNOT rename a vendor from a browser', () =>
+      assertFails(updateDoc(doc(db, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
     await check('org member CAN still change other vendor fields (risk score)', () =>
       assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { riskScore: 60 })));
     await check('org member CAN still extend the due date of a sent assessment', () =>

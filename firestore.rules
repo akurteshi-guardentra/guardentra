@@ -548,17 +548,19 @@ service cloud.firestore {
         isNumberIfPresent(request.resource.data, 'trustScore');
     }
 
-    // Soft-archive fields are server-only (#226). Client updates may still edit
-    // contacts/risk/impact, but cannot flip lifecycle status or forge archive metadata.
-    //
-    // The vendor's contact is also server-only after creation: it decides who
-    // receives the vendor's assessment link, and a change from a browser would
-    // leave no record. No screen edits it today; a future edit goes through a
-    // recorded server route.
+    // Server-only vendor fields. (The helper keeps its older name; it now covers
+    // more than the archive fields.)
+    // Soft-archive fields (#226): client updates may still edit risk/impact, but
+    // cannot flip lifecycle status or forge archive metadata.
+    // Identity and contact (#360): the vendor's name and contact are set by the
+    // server at creation. The contact decides who receives the vendor's
+    // assessment link and the name is shown in the vendor's emails, so a change
+    // from a browser would leave no record. No screen edits them today; a
+    // future edit goes through a recorded server route.
     function vendorArchiveFieldsUnchanged() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return !affected.hasAny(['status', 'archivedAt', 'archivedBy', 'archiveReason',
-                               'primaryContactEmail', 'primaryContactName']);
+                               'name', 'primaryContactEmail', 'primaryContactName']);
     }
 
     // Seat-cap helper. Hosted vendor create/delete are not client writes: the vendors
