@@ -1,3 +1,4 @@
+import { LANDING_COMPARE, LANDING_COMPARE_MANUAL_LABEL, LANDING_COMPARE_PRODUCT_LABEL } from '../lib/landingCompare';
 import React, { useEffect } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
 import { FREE_PLAN, PLANS } from '../lib/plans';
@@ -171,6 +172,50 @@ export function Landing() {
               </li>
             ))}
           </ol>
+        </section>
+
+        <section id="compare" className="container mx-auto max-w-5xl px-6 pb-28" aria-labelledby="compare-heading">
+          <h2 id="compare-heading" className="text-3xl md:text-5xl font-bold mb-4 tracking-tight text-center">
+            The same review, <span className="text-emerald-300">without the spreadsheet.</span>
+          </h2>
+          <p className="text-slate-400 max-w-2xl mx-auto text-center text-lg mb-12">
+            What changes at each step when vendor reviews move out of spreadsheets and email.
+          </p>
+          {/* A real table from md up. On a phone each row becomes a card and each cell carries its
+              column name, so nothing has to scroll sideways. */}
+          <table className="block w-full text-left md:table md:overflow-hidden md:rounded-2xl md:border md:border-white/10 md:bg-card/70">
+            <thead className="sr-only md:not-sr-only md:table-header-group">
+              <tr className="md:border-b md:border-white/10">
+                <th scope="col" className="px-6 py-4 text-sm font-semibold text-slate-400">Step</th>
+                <th scope="col" className="px-6 py-4 text-sm font-semibold text-slate-400">{LANDING_COMPARE_MANUAL_LABEL}</th>
+                <th scope="col" className="px-6 py-4 text-sm font-semibold text-emerald-300">{LANDING_COMPARE_PRODUCT_LABEL}</th>
+              </tr>
+            </thead>
+            <tbody className="block space-y-4 md:table-row-group md:space-y-0">
+              {LANDING_COMPARE.map((row) => (
+                <tr
+                  key={row.id}
+                  className="block rounded-2xl border border-white/10 bg-card/70 p-5 md:table-row md:rounded-none md:border-0 md:border-b md:border-white/5 md:bg-transparent md:p-0 md:last:border-b-0"
+                >
+                  <th scope="row" className="block pb-3 text-lg font-bold text-white md:table-cell md:w-1/4 md:px-6 md:py-5 md:align-top md:text-base">
+                    {row.step}
+                  </th>
+                  <td className="block pb-3 text-sm leading-relaxed text-slate-400 md:table-cell md:w-[37.5%] md:px-6 md:py-5 md:align-top">
+                    <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400 md:hidden" aria-hidden="true">
+                      {LANDING_COMPARE_MANUAL_LABEL}
+                    </span>
+                    {row.manual}
+                  </td>
+                  <td className="block text-sm leading-relaxed text-slate-100 md:table-cell md:px-6 md:py-5 md:align-top">
+                    <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-emerald-300 md:hidden" aria-hidden="true">
+                      {LANDING_COMPARE_PRODUCT_LABEL}
+                    </span>
+                    {row.guardentra}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
 
         <section className="container mx-auto px-6 pb-28">
