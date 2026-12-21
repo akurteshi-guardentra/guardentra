@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Building2 } from 'lucide-react';
 import { Button } from './ui/button';
@@ -23,9 +23,9 @@ export function pageWorksInClientWorkspace(pathname: string): boolean {
 
 /**
  * Leaves the client workspace. A page that is not one of the two above may be
- * showing, or about to show, a record opened by its id, so leaving from there
- * also goes to the person's own vendor list: a client's record is never left
- * on screen without the banner.
+ * a record opened by its id, so leaving from there also goes to the person's
+ * own vendor list. The move is not instant (the router changes pages in a
+ * transition), so `WorkspaceGate` keeps that page unmounted until it happens.
  */
 function useLeaveWorkspace(): () => void {
   const navigate = useNavigate();
@@ -46,25 +46,29 @@ function useLeaveWorkspace(): () => void {
 export function WorkspaceBar() {
   const { user } = useAuth();
   const workspace = useWorkspace();
-  const [rows, setRows] = useState<WorkspaceRow[] | null>(null);
-  const [choice, setChoice] = useState('');
+  const [loaded, setLoaded] = useState<{ uid: string; rows: WorkspaceRow[] } | null>(null);
+  const [picked, setPicked] = useState('');
   const uid = user?.uid || '';
+  // A list loaded for another person is never used.
+  const rows = loaded && loaded.uid === uid ? loaded.rows : null;
+  const choice = rows?.some((r) => r.organizationId === picked) ? picked : '';
+  const setChoice = setPicked;
   const location = useLocation();
   const leave = useLeaveWorkspace();
 
   useEffect(() => {
     if (!FEATURES.partnerWorkspaces || !uid) {
-      setRows(null);
+      setLoaded(null);
       return;
     }
     let cancelled = false;
     loadWorkspaceList(uid)
       .then((list) => {
-        if (!cancelled) setRows(list);
+        if (!cancelled) setLoaded({ uid, rows: list });
       })
       .catch(() => {
-        // Unknown is treated as "none": a person is never left inside a workspace the server did not confirm.
-        if (!cancelled) setRows([]);
+        // A failed request (network, busy server) proves nothing: keep the last answer. The server and the
+        // rules still decide every read and write; only an answer that omits the workspace drops it here.
       });
     return () => {
       cancelled = true;
@@ -149,7 +153,23 @@ export function WorkspaceGate({ children }: { children: React.ReactNode }) {
   const workspace = useWorkspace();
   const location = useLocation();
   const leave = useLeaveWorkspace();
-  if (!workspace.acting || pageWorksInClientWorkspace(location.pathname)) {
+  // The visit (router location key) on which this gate last hid a page for a client workspace.
+  const gatedVisit = useRef<string | null>(null);
+  const allowedHere = pageWorksInClientWorkspace(location.pathname);
+  if (workspace.acting && !allowedHere) gatedVisit.current = location.key;
+  if (!workspace.acting && gatedVisit.current === location.key) {
+    // The workspace was just left on a page it had hidden. The move to the own vendor list is under
+    // way; until it lands, the hidden page (possibly a client's record opened by id) stays unmounted.
+    return (
+      <p data-testid="workspace-leaving" className="text-sm text-slate-400">
+        Going back to your organization…{' '}
+        <Link to="/vendors" replace className="underline">
+          Open your vendor list
+        </Link>
+      </p>
+    );
+  }
+  if (!workspace.acting || allowedHere) {
     // Keyed by organization: switching closes open dialogs and half-filled forms, so nothing typed
     // for one organization can be saved into another. The key never changes while the flag is off.
     return (

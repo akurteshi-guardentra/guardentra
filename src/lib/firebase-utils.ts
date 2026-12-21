@@ -4,6 +4,7 @@ import { GoogleAuthProvider, signInWithPopup, signOut, createUserWithEmailAndPas
 import { bootstrapUserProfile, clearSignupProfile, rememberSignupProfile } from './orgBootstrap';
 
 import { OperationType, handleFirestoreError } from './firestoreError';
+import { clearStoredWorkspace } from './partner/workspaceStorage';
 
 export const signInWithGoogle = async () => {
   console.log("firebase-utils: signInWithGoogle started");
@@ -116,11 +117,7 @@ export const signInWithEmail = async (email: string, password: string) => {
 
 export const logOut = async (redirectTo: string = '/') => {
   // The per-tab client workspace choice (lib/partner/activeWorkspace) must not outlive the session.
-  try {
-    window.sessionStorage.removeItem('guardentra_active_workspace');
-  } catch {
-    /* storage unavailable */
-  }
+  clearStoredWorkspace();
   try {
     await signOut(auth);
   } catch (error) {

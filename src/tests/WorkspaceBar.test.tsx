@@ -1,3 +1,4 @@
+import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +24,13 @@ function json(status: number, body: unknown) {
 const overview = (workspaces: unknown[]) => ({ partnerCode: null, partners: [], clients: [], workspaces });
 const acme = { organizationId: 'org-client', name: 'Acme Ltd', role: 'member' };
 
-function WhereAmI() {
+const mountedAt: string[] = [];
+/** Records every path at which the gated page really mounted. */
+function Probe() {
+  const { pathname } = useLocation();
+  React.useEffect(() => {
+    mountedAt.push(pathname);
+  }, [pathname]);
   return null;
 }
 function WhereAmIOutside() {
@@ -36,7 +43,7 @@ function screenAt(path: string) {
       <WorkspaceBar />
       <WorkspaceGate>
         <p>page content</p>
-        <WhereAmI />
+        <Probe />
       </WorkspaceGate>
       <WhereAmIOutside />
     </MemoryRouter>,
@@ -48,6 +55,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   resetActiveWorkspaceForTests();
   forgetWorkspaceList();
+  mountedAt.length = 0;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -100,9 +108,17 @@ describe('WorkspaceBar', () => {
     expect(await screen.findByLabelText('Work in')).toBeInTheDocument();
   });
 
-  it('drops a stored choice when the server cannot confirm it', async () => {
+  it('keeps the choice when a request fails, and drops it when the server is switched off', async () => {
     enterWorkspace('u-1', 'org-client', 'Acme Ltd');
-    vi.stubGlobal('fetch', vi.fn(async () => json(500, {})));
+    const failing = vi.fn(async () => json(500, {}));
+    vi.stubGlobal('fetch', failing);
+    const first = screenAt('/vendors');
+    await waitFor(() => expect(failing).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(activeWorkspaceFor('u-1')?.organizationId).toBe('org-client');
+    first.unmount();
+    forgetWorkspaceList();
+    vi.stubGlobal('fetch', vi.fn(async () => json(404, {})));
     screenAt('/vendors');
     await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
   });
@@ -155,6 +171,7 @@ describe('WorkspaceGate', () => {
     screenAt('/vendors/vendor_1/impact');
     expect(screen.getByTestId('workspace-gate')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Back to my organization' })[1]);
+    expect(mountedAt).not.toContain('/vendors/vendor_1/impact');
     await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent(/^\/vendors$/));
     expect(activeWorkspaceFor('u-1')).toBeNull();
   });
@@ -164,10 +181,18 @@ describe('WorkspaceGate', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
     screenAt('/vendors/vendor_1/impact');
     await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
-    expect(screen.getByTestId('path')).toHaveTextContent(/^\/vendors$/);
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent(/^\/vendors$/));
+    expect(mountedAt).not.toContain('/vendors/vendor_1/impact');
   });
 
-  it('stays on the vendor list when leaving from it', async () => {
+  it('keeps one constant key while the flag is off, so pages are never remounted', () => {
+    flags.partnerWorkspaces = false;
+    vi.stubGlobal('fetch', vi.fn());
+    screenAt('/settings');
+    expect(mountedAt).toEqual(['/settings']);
+  });
+
+  it('stays on the risk rating page when leaving from it', async () => {
     enterWorkspace('u-1', 'org-client', 'Acme Ltd');
     vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
     screenAt('/assessments/triage');

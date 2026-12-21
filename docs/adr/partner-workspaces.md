@@ -236,11 +236,12 @@ settings.
   changes, no request is added and no request carries the workspace header.
 - The chosen client workspace is kept per browser tab and per signed-in person. It is only a request:
   the server and the security rules decide on every read and write. The choices offered come from the
-  server's own list, and a stored choice the server no longer lists, or cannot confirm, is dropped.
+  server's own list, and a stored choice is dropped when the server answers without it or is switched
+  off. A request that fails proves nothing, so the last answer is kept; the server still refuses.
 - While a client workspace is open only the vendor list, "add vendor" (also in bulk) and the risk rating
   are shown; every other page is replaced by a notice. Leaving the workspace from such a page, or the
-  server dropping it there, goes to the person's own vendor list, and switching closes open dialogs and
-  forms. Plan usage, archiving, vendor invites and "advanced frameworks" are not offered there. Links in
+  server dropping it there, goes to the person's own vendor list; the hidden page stays unmounted until
+  that move has happened. Switching closes open dialogs and forms. Plan usage, archiving, vendor invites and "advanced frameworks" are not offered there. Links in
   the client's vendor list that lead elsewhere (impact page, assessments, steps 3 to 6) are still shown
   and end at the notice.
 - Seen in a real browser on the local emulators with the rules from slice 3 loaded (21 Dec 2026): with
@@ -257,6 +258,9 @@ settings.
     first; add a confirmation that names the partner.
   - The workspace list is asked for again on each page change and remembered for up to one minute, so a
     removed workspace can still be offered for that long (the server refuses it).
+  - Leaving from the risk rating page keeps the client's vendor id in the address; the page then finds
+    no such vendor in the home organization. Sign-out in another tab or an expired session does not
+    clear the stored choice (it stays bound to the person).
   - The request limit of 30 a minute on `/api/partner` is per process and shared by everyone behind one
     address.
   - Keyboard focus is not moved when the bar changes between the chooser and the banner or when "Remove"

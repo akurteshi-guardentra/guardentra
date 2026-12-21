@@ -14,9 +14,10 @@
 import { useSyncExternalStore } from 'react';
 import { FEATURES } from '../featureFlags';
 import { useAuth } from '../AuthContext';
+import { WORKSPACE_STORAGE_KEY } from './workspaceStorage';
 
 export const WORKSPACE_HEADER = 'X-Guardentra-Workspace';
-const STORAGE_KEY = 'guardentra_active_workspace';
+const STORAGE_KEY = WORKSPACE_STORAGE_KEY;
 const ID = /^[A-Za-z0-9-]{1,128}$/;
 
 export interface ActiveWorkspace {
