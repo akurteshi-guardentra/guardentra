@@ -52,7 +52,7 @@ export function VendorsFiltersBar({
           Processing", "Not Started"), so the labels ran into the neighbouring
           control. Wrapping matches the More Filters row directly below. */}
       <div className="flex flex-col gap-3 border-b border-white/5 p-4 lg:flex-row lg:flex-wrap lg:items-center">
-        <div className="relative flex-1 lg:min-w-[16rem]">
+        <div className="relative flex-1 lg:min-w-[12rem]">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <Input
             value={search}

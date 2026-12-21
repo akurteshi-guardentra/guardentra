@@ -8,12 +8,22 @@ export function VendorsPageHeader({
   onOpenBulk,
   onOpenAdd,
   onOpenInvite,
+  compact = false,
+  planLine,
   children,
 }: {
   dataMode: 'firestore' | 'local';
   onOpenBulk: () => void;
   onOpenAdd: () => void;
   onOpenInvite?: () => void;
+  /**
+   * Once the workspace has vendors, the list matters more than the introduction:
+   * the intro sentence gives way to the one-line plan meter and the page is set
+   * tighter, so more rows fit above the fold on a laptop.
+   */
+  compact?: boolean;
+  /** Plan meter shown in place of the intro sentence when compact. */
+  planLine?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   return (
@@ -22,15 +32,20 @@ export function VendorsPageHeader({
       title="Vendors"
       showFastTrack
       fastTrackStage="vendors"
+      className={compact ? 'space-y-4' : undefined}
       description={
+        compact && !planLine && dataMode !== 'local' ? undefined : (
         <>
-          Add the companies you work with, then triage their risk and send them a security assessment.
+          {compact
+            ? planLine
+            : 'Add the companies you work with, then triage their risk and send them a security assessment.'}
           {dataMode === 'local' ? (
-            <span className="ml-2 inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-300">
+            <span className={`${compact && !planLine ? '' : 'ml-2 '}inline-flex rounded-full border border-amber-500/30 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-300`}>
               Local store
             </span>
           ) : null}
         </>
+        )
       }
       actions={
         <>
