@@ -71,6 +71,13 @@ async function openReview(extra: Partial<StoredAssessment>) {
     </MemoryRouter>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+  // Nothing is selected in advance: the record button is off until an outcome is picked.
+  const record = await screen.findByRole('button', { name: 'Record decision' }, { timeout: 8000 });
+  expect(record).toBeDisabled();
+  for (const name of ['Approve', 'Conditional', 'Remediate', 'Reject']) {
+    expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
   return screen.findByRole('button', { name: 'Approve & close' }, { timeout: 8000 });
 }
 

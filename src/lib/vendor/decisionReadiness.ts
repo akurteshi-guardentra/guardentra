@@ -9,14 +9,15 @@ export type DecisionOutcomeChoice = 'approved' | 'conditional' | 'remediate' | '
 export type DecisionReadinessInput = {
   /** The vendor has started answering or has sent the questionnaire back. */
   vendorHasAnswered: boolean;
-  outcome: DecisionOutcomeChoice;
+  /** null until the reviewer picks one: no outcome is selected in advance. */
+  outcome: DecisionOutcomeChoice | null;
   notes: string;
   remediationOwner: string;
   remediationDueDate: string;
 };
 
 export type DecisionReadinessItem = {
-  id: 'answers' | 'notes' | 'owner' | 'dueDate';
+  id: 'answers' | 'outcome' | 'notes' | 'owner' | 'dueDate';
   label: string;
   done: boolean;
 };
@@ -24,6 +25,7 @@ export type DecisionReadinessItem = {
 export function decisionReadiness(input: DecisionReadinessInput): DecisionReadinessItem[] {
   const items: DecisionReadinessItem[] = [
     { id: 'answers', label: 'The vendor has answered', done: input.vendorHasAnswered },
+    { id: 'outcome', label: 'Outcome chosen', done: input.outcome !== null },
   ];
   if (input.outcome === 'conditional' || input.outcome === 'remediate') {
     items.push(
