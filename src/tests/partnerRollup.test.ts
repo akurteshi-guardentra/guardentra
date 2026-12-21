@@ -274,6 +274,14 @@ describe('GET /api/partner/rollup', () => {
     return { w, call: (token?: string) => fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} }) };
   }
 
+  it('answers 503 with no numbers when a client read fails', async () => {
+    const on = await serve(true);
+    on.w.deps.data.listAssessmentFields = async () => { throw new Error('database unavailable'); };
+    const res = await on.call('uid:partnerStaff');
+    expect(res.status).toBe(503);
+    expect(Object.keys(await res.json() as Data)).toEqual(['error']);
+  });
+
   it('is 404 while off, 401 without a session, and answers the assigned person', async () => {
     const off = await serve(false);
     expect((await off.call('uid:partnerStaff')).status).toBe(404);
