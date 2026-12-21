@@ -128,9 +128,10 @@ test('L3b an administrator changes a vendor contact on the screen; a member is o
   const moreActions = (p) => p.getByRole('button', { name: `More actions for ${vendorName}` });
   const changeContact = (p) => p.getByRole('button', { name: 'Change contact', exact: true });
 
-  // L3 left the founder signed in on the vendor list.
   await signInAs(page, founderEmail);
   await page.goto('/vendors');
+  // For an administrator the phone layout's button exists (hidden at this width); the member check below relies on that.
+  await expect(page.locator(`[aria-label="Change contact for ${vendorName}"]`)).toHaveCount(1);
   await moreActions(page).click();
   await changeContact(page).click();
   const dialog = page.getByRole('dialog', { name: 'Change contact' });
@@ -153,16 +154,20 @@ test('L3b an administrator changes a vendor contact on the screen; a member is o
   await signInAs(memberPage, teammateEmail);
   await memberPage.goto('/vendors');
   await expect(memberPage.getByText(vendorName).locator('visible=true').first()).toBeVisible();
-  // Opening the menu when a member has one must not offer the action; no control anywhere on the page names it.
-  if (await moreActions(memberPage).count()) await moreActions(memberPage).click();
+  // The member's menu opens (it shows the actions a member has) and does not offer the change.
+  await moreActions(memberPage).click();
+  await expect(memberPage.getByRole('button', { name: 'Impact assessment', exact: true })).toBeVisible();
   await expect(changeContact(memberPage)).toHaveCount(0);
-  await expect(memberPage.getByRole('button', { name: `Change contact for ${vendorName}` })).toHaveCount(0);
+  // The phone layout has its own button for it; it is in the page but hidden at this width, so look by attribute.
+  await expect(memberPage.locator(`[aria-label="Change contact for ${vendorName}"]`)).toHaveCount(0);
   const { idToken } = await emulatorSignIn(teammateEmail, PASSWORD);
   const refused = await memberPage.request.post('/api/org/vendor-contact', {
     headers: { Authorization: `Bearer ${idToken}` },
     data: { vendorId: syntheticVendorId, primaryContactName: 'Member Pick', primaryContactEmail: `member-${run}@example.test` },
   });
   expect(refused.status()).toBe(403);
+  // Refused for the role, not for another reason that also answers 403.
+  expect((await refused.json()).code).toBe('admin_required');
   expect((await getDocFields(`vendors/${syntheticVendorId}`))?.primaryContactEmail).toBe(newEmail);
   await context.close();
 });
