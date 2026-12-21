@@ -91,7 +91,11 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 export async function fetchPartnerOverview(fetcher: typeof fetch = fetch): Promise<PartnerOverviewResult> {
   const res = await fetcher('/api/partner/overview', { headers: await authHeaders() });
   if (res.status === 404) return { available: false };
-  if (!res.ok) throw new Error(await errorMessage(res, 'Partner settings could not be loaded.'));
+  if (!res.ok) {
+    throw Object.assign(new Error(await errorMessage(res, 'Partner settings could not be loaded.')), {
+      status: res.status,
+    });
+  }
   return { available: true, overview: parsePartnerOverview(await res.json()) };
 }
 
@@ -133,7 +137,15 @@ export function loadWorkspaceList(uid: string, now: number = Date.now()): Promis
   if (workspaceList && workspaceList.uid === uid && now - workspaceList.at < WORKSPACE_LIST_TTL_MS) {
     return workspaceList.rows;
   }
-  const rows = fetchPartnerOverview().then((result) => (result.available ? result.overview.workspaces : []));
+  const rows = fetchPartnerOverview().then(
+    (result) => (result.available ? result.overview.workspaces : []),
+    (error: unknown) => {
+      // "Not signed in" and "not allowed" are answers, not failures: this person has no workspace.
+      const status = (error as { status?: number } | null)?.status;
+      if (status === 401 || status === 403) return [] as WorkspaceRow[];
+      throw error;
+    },
+  );
   const entry = { uid, at: now, rows };
   workspaceList = entry;
   // A failed load is not remembered, so the next page tries again.

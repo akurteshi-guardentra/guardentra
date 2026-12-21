@@ -237,7 +237,8 @@ settings.
 - The chosen client workspace is kept per browser tab and per signed-in person. It is only a request:
   the server and the security rules decide on every read and write. The choices offered come from the
   server's own list, and a stored choice is dropped when the server answers without it or is switched
-  off. A request that fails proves nothing, so the last answer is kept; the server still refuses.
+  off, or says the person is not signed in or not allowed. A request that fails otherwise proves
+  nothing, so the last answer is kept; the server still refuses.
 - While a client workspace is open only the vendor list, "add vendor" (also in bulk) and the risk rating
   are shown; every other page is replaced by a notice. Leaving the workspace from such a page, or the
   server dropping it there, goes to the person's own vendor list; the hidden page stays unmounted until

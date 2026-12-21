@@ -79,6 +79,7 @@ export function WorkspaceBar() {
   // The server's list is the only source of choices; a stored choice it no longer lists is dropped.
   const stillListed = rows?.some((row) => row.organizationId === workspace.organizationId) ?? null;
   useEffect(() => {
+    // `leave` is left out of the dependencies on purpose: it is a new function on every render.
     if (workspace.acting && stillListed === false) leave();
   }, [workspace.acting, stillListed]);
 
@@ -156,14 +157,25 @@ export function WorkspaceGate({ children }: { children: React.ReactNode }) {
   // The visit (router location key) on which this gate last hid a page for a client workspace.
   const gatedVisit = useRef<string | null>(null);
   const allowedHere = pageWorksInClientWorkspace(location.pathname);
+  // Written during render so the very render in which the workspace is left already sees it. The value
+  // depends only on the visit, so a render React throws away writes nothing a later one would not.
   if (workspace.acting && !allowedHere) gatedVisit.current = location.key;
+  // Forgotten once the person has moved on, so coming back to that visit later (browser Back) shows the
+  // page normally. Cleared after commit only: clearing during render could let the hidden page mount.
+  useEffect(() => {
+    if (gatedVisit.current !== location.key) gatedVisit.current = null;
+  }, [location.key]);
   if (!workspace.acting && gatedVisit.current === location.key) {
     // The workspace was just left on a page it had hidden. The move to the own vendor list is under
     // way; until it lands, the hidden page (possibly a client's record opened by id) stays unmounted.
     return (
-      <p data-testid="workspace-leaving" className="text-sm text-slate-400">
+      <p role="status" data-testid="workspace-leaving" className="text-sm text-slate-400">
         Going back to your organization…{' '}
-        <Link to="/vendors" replace className="underline">
+        <Link
+          to="/vendors"
+          replace
+          className="underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
+        >
           Open your vendor list
         </Link>
       </p>

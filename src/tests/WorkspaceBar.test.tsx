@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const flags = vi.hoisted(() => ({ partnerWorkspaces: true }));
@@ -17,6 +17,10 @@ import {
   resetActiveWorkspaceForTests,
 } from '../lib/partner/activeWorkspace';
 import { forgetWorkspaceList, loadWorkspaceList } from '../lib/partner/partnerClient';
+import { WORKSPACE_STORAGE_KEY, clearStoredWorkspace } from '../lib/partner/workspaceStorage';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -34,7 +38,15 @@ function Probe() {
   return null;
 }
 function WhereAmIOutside() {
-  return <span data-testid="path">{useLocation().pathname}</span>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <span data-testid="path">{useLocation().pathname}</span>
+      <button type="button" onClick={() => navigate(-1)}>
+        browser back
+      </button>
+    </>
+  );
 }
 
 function screenAt(path: string) {
@@ -122,6 +134,24 @@ describe('WorkspaceBar', () => {
     screenAt('/vendors');
     await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
   });
+
+  it('drops the choice when the server says the person is not allowed', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    vi.stubGlobal('fetch', vi.fn(async () => json(403, { error: 'no' })));
+    screenAt('/vendors');
+    await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
+  });
+});
+
+describe('sign-out', () => {
+  it('clears the stored choice', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    expect(window.sessionStorage.getItem(WORKSPACE_STORAGE_KEY)).not.toBeNull();
+    clearStoredWorkspace();
+    expect(window.sessionStorage.getItem(WORKSPACE_STORAGE_KEY)).toBeNull();
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../lib/firebase-utils.ts'), 'utf8');
+    expect(source).toMatch(/export const logOut = async[^]*?clearStoredWorkspace\(\);[^]*?signOut\(auth\)/);
+  });
 });
 
 describe('workspace list', () => {
@@ -183,6 +213,21 @@ describe('WorkspaceGate', () => {
     await waitFor(() => expect(activeWorkspaceFor('u-1')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent(/^\/vendors$/));
     expect(mountedAt).not.toContain('/vendors/vendor_1/impact');
+  });
+
+  it('shows the own page again when the person comes back to a visit the gate once hid', async () => {
+    enterWorkspace('u-1', 'org-client', 'Acme Ltd');
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, overview([acme]))));
+    screenAt('/settings');
+    expect(screen.getByTestId('workspace-gate')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Vendor list of Acme Ltd' }));
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent(/^\/vendors$/));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to my organization' }));
+    await screen.findByLabelText('Work in');
+    fireEvent.click(screen.getByRole('button', { name: 'browser back' }));
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/settings'));
+    expect(screen.queryByTestId('workspace-leaving')).toBeNull();
+    expect(screen.getByText('page content')).toBeInTheDocument();
   });
 
   it('keeps one constant key while the flag is off, so pages are never remounted', () => {
