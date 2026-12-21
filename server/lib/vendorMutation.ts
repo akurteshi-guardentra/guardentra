@@ -10,6 +10,15 @@ import {
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
 import { effectiveVendorEntitlement, type VendorEntitlement } from './plans.ts';
+import {
+  actingAuditFields,
+  assertWorkspaceStillAllowed,
+  firestoreWorkspaceLoaders,
+  requestedWorkspaceId,
+  resolveCallerWorkspace,
+  WorkspaceRefusedError,
+  type CallerWorkspace,
+} from './partner/callerWorkspace.ts';
 
 const RISK_LEVELS = new Set(['Critical', 'High', 'Medium', 'Low']);
 
@@ -132,6 +141,8 @@ export async function createVendorWithDurableAudit(input: {
   ownerName: string;
   vendor: VendorCreateInput;
   nowIso?: string;
+  /** Set when partner staff act for a client; re-checked inside the transaction. */
+  workspace?: CallerWorkspace;
 }): Promise<VendorCreateResult> {
   const { db, organizationId, actorId, ownerName, vendor } = input;
   const nowIso = input.nowIso || new Date().toISOString();
@@ -144,6 +155,14 @@ export async function createVendorWithDurableAudit(input: {
     if (!orgSnap.exists) {
       throw new VendorMutationError(404, 'organization_missing', 'Organization not found.');
     }
+    if (input.workspace) {
+      if (input.workspace.organizationId !== organizationId) {
+        throw new VendorMutationError(403, 'workspace_mismatch', 'Workspace does not match the organization.');
+      }
+      // Partner staff: access taken away since the first check stops the write.
+      await assertWorkspaceStillAllowed(tx, db, actorId, input.workspace);
+    }
+    const acting = input.workspace ? actingAuditFields(input.workspace) : {};
 
     const vendorSnap = await tx.get(vendorRef);
     if (vendorSnap.exists) {
@@ -204,6 +223,7 @@ export async function createVendorWithDurableAudit(input: {
             restoredFromArchive: true,
             previousVendorCount: rawCount,
             nextVendorCount: rawCount + 1,
+            ...acting,
           },
         });
 
@@ -284,6 +304,7 @@ export async function createVendorWithDurableAudit(input: {
         category: vendor.category,
         criticality: vendor.criticality,
         primaryContactPresent: Boolean(vendor.primaryContactEmail),
+        ...acting,
       },
     });
 
@@ -445,7 +466,14 @@ export type VendorMutationDeps = {
     actorRole?: string;
     ownerName: string;
     vendor: VendorCreateInput;
+    workspace?: CallerWorkspace;
   }) => Promise<VendorCreateResult>;
+  /** Decides which organization the request acts in. Defaults to the live records. */
+  resolveWorkspace?: (args: {
+    uid: string;
+    user: Record<string, unknown>;
+    requestedOrganizationId: string;
+  }) => Promise<CallerWorkspace>;
   archiveVendor: (args: {
     organizationId: string;
     actorId: string;
@@ -464,6 +492,10 @@ export function liveVendorMutationDeps(): VendorMutationDeps {
       ensureAdmin();
       const snap = await getAdminDb().collection('users').doc(uid).get();
       return snap.exists ? (snap.data() as Record<string, unknown>) : null;
+    },
+    async resolveWorkspace(args) {
+      ensureAdmin();
+      return resolveCallerWorkspace({ ...args, ...firestoreWorkspaceLoaders(getAdminDb()) });
     },
     async createVendor(args) {
       ensureAdmin();
@@ -516,12 +548,27 @@ export async function handleOrgVendorCreate(
       res.status(403).json({ error: 'Organization membership required' });
       return;
     }
-    const organizationId = normalize(user.organizationId);
-    const role = normalize(user.role || 'member');
-    if (!organizationId) {
+    if (!normalize(user.organizationId)) {
       res.status(403).json({ error: 'Organization membership required' });
       return;
     }
+    // The request may name a client workspace (partner staff). With no name it
+    // is the caller's own organization and nothing else is read.
+    const requested = requestedWorkspaceId(req);
+    const workspace: CallerWorkspace =
+      requested && deps.resolveWorkspace
+        ? await deps.resolveWorkspace({ uid: decoded.uid, user, requestedOrganizationId: requested })
+        : await resolveCallerWorkspace({
+            uid: decoded.uid,
+            user,
+            requestedOrganizationId: requested,
+            // Without a resolver nothing can prove access to another organization.
+            enabled: false,
+            loadMembership: async () => null,
+            loadPartnerLink: async () => null,
+          });
+    const organizationId = workspace.organizationId;
+    const role = normalize(workspace.role);
     if (!['admin', 'owner', 'member'].includes(role)) {
       res.status(403).json({ error: 'Vendor create permission required' });
       return;
@@ -532,8 +579,12 @@ export async function handleOrgVendorCreate(
     }
 
     const vendor = parseVendorCreateInput(req.body);
+    // A partner person's email address is never written into the client's data:
+    // only the display name they chose, or a neutral label.
     const ownerName =
-      normalize(user.displayName) || normalize(user.email) || decoded.email || 'Unassigned';
+      workspace.via === 'partner'
+        ? normalize(user.displayName) || 'Partner staff'
+        : normalize(user.displayName) || normalize(user.email) || decoded.email || 'Unassigned';
 
     const result = await deps.createVendor({
       organizationId,
@@ -541,10 +592,11 @@ export async function handleOrgVendorCreate(
       ownerName,
       actorRole: role,
       vendor,
+      ...(workspace.via === 'partner' ? { workspace } : {}),
     });
     res.json({ ok: true, ...result });
   } catch (err) {
-    if (err instanceof VendorMutationError) {
+    if (err instanceof VendorMutationError || err instanceof WorkspaceRefusedError) {
       res.status(err.status).json({ error: err.message, code: err.code });
       return;
     }
