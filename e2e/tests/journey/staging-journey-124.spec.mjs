@@ -575,6 +575,9 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if ((await vendorPage.getByTestId('portal-uploads-off').count()) !== 0) mark('9', 'FAIL');
       cleanFiles += 1;
       await uploadAndExpect(vendorPage, cleanFile(cleanFiles), PASSED_LABEL);
+      // The file reaches the draft through a delayed autosave; save before the reload below.
+      await vendorPage.getByRole('button', { name: 'Save Draft', exact: true }).click();
+      await expect(vendorPage.getByText('Saved', { exact: true })).toBeVisible({ timeout: 30_000 });
     } else {
       // Uploads off: the portal shows the notice and no file picker.
       await expect(vendorPage.getByTestId('portal-uploads-off')).toBeVisible({ timeout: 30_000 });
@@ -633,8 +636,14 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await expect(cleanRow).toHaveCount(1);
       await expect(cleanRow).toContainText(PASSED_LABEL);
       page.once('popup', (popup) => { void popup.close().catch(() => {}); });
+      // The Open button asks for the link with a GET and a query string.
       const [opened] = await Promise.all([
-        waitForPost(page, target.baseURL, '/api/org/evidence-download'),
+        page.waitForResponse(
+          (response) => response.request().method() === 'GET' &&
+            new URL(response.url()).pathname === '/api/org/evidence-download' &&
+            new URL(response.url()).origin === new URL(target.baseURL).origin,
+          { timeout: 45_000 },
+        ),
         cleanRow.getByRole('button', { name: 'Open' }).click(),
       ]);
       if (opened.status() !== 200) {
