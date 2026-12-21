@@ -42,7 +42,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 |---|---|---|
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
-| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | four data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, record a decision, open an evidence file); the other routes not started |
+| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, not published, switch absent everywhere |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | not started |
 | P5 | Partner roll-up page (server-built, counts only) | not started |
@@ -85,26 +85,31 @@ not approval to deploy rules, spend money or offer the feature to anyone.
   ("Partner staff" instead). The evidence download is the first way partner
   staff can open a client's files: `storage.rules` stays closed to them, the
   server signs the short-lived link after the same scan checks as for a member.
-- Not opened: every other server route (vendor archive and triage, private
-  vendor link, attachment downloads, emptying an assessment, AI review, mail,
-  audit verify/export/activity, team, logo, billing). They ignore the header
-  and stay bound to the caller's own organization.
-- Open before the switch goes on anywhere: a partner person opening a
-  client's evidence file leaves no entry in the client's trail (no download is
-  recorded for members either), and for the first cross-company file read that
-  needs an audit event with the three organization fields; a signed file link
-  stays usable for up to 300 seconds after access was removed; the stored name
-  comes from the session for a decision and from the profile for a vendor
-  owner, and carries no marker that the person belongs to a partner; the
-  person's chosen name is stored as
-  the new vendor's owner and with a decision in the client's data, and the activity history shows
-  names only for people of the same organization, so the client sees the
-  partner person's action without a name; the server switch
+- Third part (21 Dec 2026): `POST /api/org/vendor-triage` (the vendor's risk
+  rating) uses the same decision, with a transactional re-check, and names home
+  and acting organization in its audit entry. Every evidence file a partner
+  person opens is now journalled in the client's trail first
+  (`evidence.partner_download`, with a fingerprint of the file instead of its
+  name or path); if the entry cannot be written, no link is signed. A member's
+  own download is still not recorded.
+- Not opened: every other server route (vendor archive, private vendor link,
+  attachment downloads, emptying an assessment, AI review, mail, audit
+  verify/export/activity, team, logo, billing). They ignore the header and
+  stay bound to the caller's own organization. AI review stays closed on
+  purpose: its usage limit is counted per caller organization, so a partner's
+  reviews of a client's assessments would need a decision on whose limit they
+  use.
+- Open before the switch goes on anywhere: a signed file link stays usable
+  for up to 300 seconds after access was removed; the name stored with a
+  decision comes from the session and the vendor owner name from the profile,
+  and neither carries a marker that the person belongs to a partner; the
+  activity history shows names only for people of the same organization, so
+  the client sees a partner person's action without a name; the server switch
   (`PARTNER_WORKSPACES_ENABLED`) and the rules switch (`system/partner_access`)
   are separate and both must be on for a partner screen to work end to end;
-  no browser code sends the header yet (slice P4); the vendor welcome and
-  reminder mails for an assessment started by partner staff have not been
-  walked through; not seen on a hosted project.
+  no browser code sends the header yet (slice P4); the mails that follow an
+  assessment or a decision made by partner staff have not been walked through;
+  not seen on a hosted project.
 
 ## What slice P1 does and does not do
 

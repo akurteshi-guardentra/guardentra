@@ -20,6 +20,15 @@ import {
   type ReviewCadence,
   type TriageAnswers,
 } from '../../src/lib/vendor/fastTrackTriage.ts';
+import {
+  actingAuditFields,
+  assertWorkspaceStillAllowed,
+  firestoreWorkspaceLoaders,
+  requestedWorkspaceId,
+  resolveCallerWorkspace,
+  WorkspaceRefusedError,
+  type CallerWorkspace,
+} from './partner/callerWorkspace.ts';
 
 const DATA_EXPOSURE = new Set<DataExposure>([
   'public',
@@ -130,8 +139,18 @@ export async function saveVendorTriageWithDurableAudit(input: {
   vendorId: string;
   answers: TriageAnswers;
   now?: Date;
+  /** Set when partner staff act for a client; re-checked inside the transaction. */
+  workspace?: CallerWorkspace;
+  /** Server switch for the in-transaction re-check; defaults to PARTNER_WORKSPACES_ENABLED. */
+  partnerEnabled?: boolean;
 }) {
   const { db, organizationId, actorId, vendorId, answers } = input;
+  const partner = input.workspace && input.workspace.via === 'partner' ? input.workspace : null;
+  if (partner && partner.organizationId !== organizationId) {
+    throw new VendorTriageMutationError(403, 'workspace_mismatch', 'Workspace does not match the organization.');
+  }
+  // The person's own organization: the client for a member, the partner for partner staff.
+  const callerHomeOrganizationId = partner ? partner.homeOrganizationId : organizationId;
   const recommendation = recommendFromTriage(answers);
   if (!recommendation) {
     throw new VendorTriageMutationError(400, 'incomplete_triage', 'Complete all FastTrack signals.');
@@ -162,7 +181,7 @@ export async function saveVendorTriageWithDurableAudit(input: {
     const currentUser = userSnap.data();
     if (
       !userSnap.exists ||
-      String(currentUser?.organizationId || '') !== organizationId
+      String(currentUser?.organizationId || '') !== callerHomeOrganizationId
     ) {
       throw new VendorTriageMutationError(
         403,
@@ -172,6 +191,10 @@ export async function saveVendorTriageWithDurableAudit(input: {
     }
     if (inviteSeatUnclaimed(currentUser)) {
       throw new VendorTriageMutationError(403, 'seat_unclaimed', INVITE_SEAT_UNCLAIMED_MESSAGE);
+    }
+    if (partner) {
+      // Partner staff: access taken away since the first check stops the write.
+      await assertWorkspaceStillAllowed(tx, db, actorId, partner, input.partnerEnabled);
     }
     if (!vendorSnap.exists) {
       throw new VendorTriageMutationError(404, 'vendor_missing', 'Vendor not found.');
@@ -213,6 +236,7 @@ export async function saveVendorTriageWithDurableAudit(input: {
         accessLevel: answers.accessLevel,
         businessCriticality: answers.businessCriticality,
         requirements: answers.requirements,
+        ...(partner ? actingAuditFields(partner) : {}),
       },
     });
 
@@ -255,6 +279,8 @@ export type VendorTriageMutationDeps = {
   db?: Firestore;
   verifyIdToken?: (token: string) => Promise<DecodedIdToken>;
   now?: () => Date;
+  /** Server switch for partner workspaces; defaults to PARTNER_WORKSPACES_ENABLED. */
+  partnerWorkspacesEnabled?: () => boolean;
 };
 
 export async function handleOrgVendorTriage(
@@ -302,9 +328,22 @@ export async function handleOrgVendorTriage(
       throw new VendorTriageMutationError(403, 'membership_required', 'Organization membership required.');
     }
     const user = userSnap.data() || {};
-    const organizationId = String(user.organizationId || '').trim();
-    const role = String(user.role || 'member');
-    if (!organizationId || !['admin', 'owner', 'member'].includes(role)) {
+    if (!String(user.organizationId || '').trim()) {
+      throw new VendorTriageMutationError(403, 'membership_required', 'Organization membership required.');
+    }
+    // The request may name a client workspace (partner staff). With no name it
+    // is the caller's own organization and nothing else is read.
+    const partnerEnabled = deps.partnerWorkspacesEnabled ? deps.partnerWorkspacesEnabled() : undefined;
+    const workspace = await resolveCallerWorkspace({
+      uid: decoded.uid,
+      user,
+      requestedOrganizationId: requestedWorkspaceId(req),
+      enabled: partnerEnabled,
+      ...firestoreWorkspaceLoaders(db),
+    });
+    const organizationId = workspace.organizationId;
+    const role = workspace.role;
+    if (!['admin', 'owner', 'member'].includes(role)) {
       throw new VendorTriageMutationError(403, 'membership_required', 'Organization membership required.');
     }
     if (inviteSeatUnclaimed(user)) {
@@ -318,10 +357,11 @@ export async function handleOrgVendorTriage(
       vendorId,
       answers,
       now: deps.now?.(),
+      ...(workspace.via === 'partner' ? { workspace, partnerEnabled } : {}),
     });
     res.json({ ok: true, ...result });
   } catch (err) {
-    if (err instanceof VendorTriageMutationError) {
+    if (err instanceof VendorTriageMutationError || err instanceof WorkspaceRefusedError) {
       res.status(err.status).json({ error: err.message, code: err.code });
       return;
     }
