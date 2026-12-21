@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 const h = vi.hoisted(() => ({
   auth: { user: null as unknown, profile: null as unknown, loading: false, profileError: null as unknown },
   signInEmail: vi.fn(),
+  signInGoogle: vi.fn(),
   signUp: vi.fn(),
   resolverFor: vi.fn(),
   hasAuthenticator: vi.fn(),
@@ -18,7 +19,7 @@ vi.mock('../lib/googleSignInWarmup', () => ({
   warmGoogleSignIn: () => () => {},
 }));
 vi.mock('../lib/firebase-utils', () => ({
-  signInWithGoogle: vi.fn(),
+  signInWithGoogle: h.signInGoogle,
   signInWithEmail: h.signInEmail,
   signUpWithEmail: h.signUp,
   resetPassword: vi.fn(),
@@ -53,6 +54,7 @@ async function signInNeedingCode() {
 beforeEach(() => {
   h.auth = { user: null, profile: null, loading: false, profileError: null };
   h.signInEmail.mockReset();
+  h.signInGoogle.mockReset();
   h.signUp.mockReset().mockResolvedValue(undefined);
   h.resolverFor.mockReset().mockReturnValue(null);
   h.hasAuthenticator.mockReset().mockReturnValue(true);
@@ -118,5 +120,33 @@ describe('sign-in: password length and the second step', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
     expect(await screen.findByText(/needs a second sign-in step that this page does not support/)).toBeInTheDocument();
     expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull();
+  });
+  it('a Google sign-in on an account with a second step also asks for the code', async () => {
+    h.signInGoogle.mockRejectedValue({ code: 'auth/multi-factor-auth-required' });
+    h.resolverFor.mockReturnValue(resolver);
+    renderLogin();
+    fireEvent.click(screen.getByRole('button', { name: /Google/ }));
+    fireEvent.change(await screen.findByLabelText('Code from your authenticator app'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(h.finish).toHaveBeenCalledWith(resolver, '123456'));
+  });
+
+  it('hides the other ways to sign in while the code is asked for', async () => {
+    await signInNeedingCode();
+    // jsdom loads no stylesheet, so check the class that hides them.
+    const others = screen.getByTestId('other-sign-in-options');
+    expect(others.className).toBe('hidden');
+    expect(others.contains(screen.getByRole('button', { name: /Google/ }))).toBe(true);
+    expect(others.contains(screen.getByRole('button', { name: 'Create one' }))).toBe(true);
+  });
+
+  it('an expired pending sign-in goes back to the sign-in form with a clear message', async () => {
+    const input = await signInNeedingCode();
+    h.finish.mockRejectedValue({ code: 'auth/invalid-multi-factor-session' });
+    fireEvent.change(input, { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText(/Sign in again and type the current code/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull());
+    expect(screen.getByTestId('other-sign-in-options').className).not.toBe('hidden');
   });
 });

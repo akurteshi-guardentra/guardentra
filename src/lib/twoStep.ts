@@ -79,6 +79,12 @@ export async function finishTwoStepSignIn(resolver: MultiFactorResolver, code: s
   await resolver.resolveSignIn(TotpMultiFactorGenerator.assertionForSignIn(hint.uid, code));
 }
 
+/** True when the pending sign-in itself has expired: another code cannot finish it. */
+export function twoStepSignInExpired(error: unknown): boolean {
+  const code = String((error as { code?: unknown } | null)?.code || '');
+  return code === 'auth/invalid-multi-factor-session' || code === 'auth/missing-multi-factor-session';
+}
+
 /** A sentence for the person, for the errors this flow can produce. */
 export function twoStepErrorMessage(error: unknown): string {
   const code = String((error as { code?: unknown } | null)?.code || '');
@@ -86,8 +92,10 @@ export function twoStepErrorMessage(error: unknown): string {
     case 'auth/invalid-verification-code':
       return 'That code is not right. Check the app and type the current code.';
     case 'auth/code-expired':
-    case 'auth/totp-challenge-timeout':
       return 'That took too long. Start again and type the current code.';
+    case 'auth/invalid-multi-factor-session':
+    case 'auth/missing-multi-factor-session':
+      return 'That took too long. Sign in again and type the current code.';
     case 'auth/requires-recent-login':
       return 'For your security, sign out, sign in again, and then repeat this step.';
     case 'auth/unverified-email':

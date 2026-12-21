@@ -57,9 +57,13 @@ export function TwoStepSignInCard() {
   };
   const remove = () =>
     run(async () => {
-      for (const factor of factors) await removeTwoStep(user, factor);
-      setConfirmRemove(false);
-      setFactors(authenticatorFactors(user));
+      try {
+        for (const factor of factors) await removeTwoStep(user, factor);
+        setConfirmRemove(false);
+      } finally {
+        // Also after a failure part-way: show what is really still set up.
+        setFactors(authenticatorFactors(user));
+      }
     });
 
   return (

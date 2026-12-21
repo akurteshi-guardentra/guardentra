@@ -18,6 +18,7 @@ import {
   resolverHasAuthenticator,
   twoStepErrorMessage,
   twoStepResolverFor,
+  twoStepSignInExpired,
 } from '../lib/twoStep';
 import { isGoogleSignInReady, warmGoogleSignIn, whenGoogleSignInReady } from '../lib/googleSignInWarmup';
 
@@ -185,6 +186,11 @@ export function Login() {
       setTwoStep(null);
     } catch (err) {
       setError(twoStepErrorMessage(err));
+      if (twoStepSignInExpired(err)) {
+        // The pending sign-in is gone; go back to the sign-in form.
+        setTwoStep(null);
+        setTwoStepCode('');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -423,6 +429,7 @@ export function Login() {
           </Button>
         </form>
 
+        <div className={twoStep ? 'hidden' : undefined} data-testid="other-sign-in-options">
         <div className="relative mb-6">
           <div className="absolute inset-0 flex items-center">
             <div className="w-full border-t border-white/10"></div>
@@ -476,6 +483,7 @@ export function Login() {
             {isSignUp ? 'Sign In' : 'Create one'}
           </button>
         </p>
+        </div>
       </div>
       <Link to="/" className="relative z-10 mt-6 text-sm text-slate-400 hover:text-white">
         ← Back to home
