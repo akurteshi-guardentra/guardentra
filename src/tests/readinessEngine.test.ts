@@ -305,6 +305,11 @@ describe('Audit Lab readiness engine', () => {
       now: NOW,
     });
     expect(oneLeft.recommendations.join(' ')).toMatch(/to the 1 vendor that has none\./);
+    // A Critical/High vendor with an open assessment is not one of the vendors with none.
+    const open = { ...assessment('a1', 'v1', 'Yes'), status: 'Sent', completedAt: undefined, answers: {} };
+    const withOpen = computeReadiness({ framework: FRAMEWORK, vendors, assessments: [open], now: NOW });
+    expect(withOpen.vendorCoverage.find((v) => v.vendorName === 'Acme')!.state).not.toBe('Not assessed');
+    expect(withOpen.recommendations.join(' ')).toMatch(/to the 2 other vendors that have none\./);
   });
 
   it('measures only Yes/No controls, not single or multiple choice profile questions', () => {

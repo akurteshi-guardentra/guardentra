@@ -483,14 +483,15 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     );
     recommendations.push(`Send a ${input.framework} assessment to ${listNames(criticalUnassessedNames)} first.`);
   }
-  if (notAssessedVendors - criticalUnassessed > 0 && activeVendors.length > 0) {
+  // Vendors with nothing sent at all, apart from the Critical/High ones named above.
+  // (A Critical/High vendor with an open assessment is "unassessed" but not in this group.)
+  const restNotAssessed = vendorCoverage.filter(
+    (v) => v.state === 'Not assessed' && !SEVERE.has(v.criticality || '')
+  ).length;
+  if (restNotAssessed > 0) {
+    const who = plural(restNotAssessed, criticalUnassessed > 0 ? 'other vendor' : 'vendor');
     recommendations.push(
-      (() => {
-        // Critical/High vendors already have their own line above, so count only the rest.
-        const rest = notAssessedVendors - criticalUnassessed;
-        const who = plural(rest, criticalUnassessed > 0 ? 'other vendor' : 'vendor');
-        return `Send a ${input.framework} assessment to the ${who} that ${rest === 1 ? 'has' : 'have'} none.`;
-      })()
+      `Send a ${input.framework} assessment to the ${who} that ${restNotAssessed === 1 ? 'has' : 'have'} none.`
     );
   }
   if (overdueAssessments > 0) {

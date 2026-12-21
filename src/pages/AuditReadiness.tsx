@@ -562,7 +562,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
               >
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-widest text-slate-400">
-                    {audit.framework}
+                    {audit.framework || 'Older estimate'}
                   </span>
                   <span
                     className={cn(
@@ -576,7 +576,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                           : 'text-rose-400'
                     )}
                   >
-                    {audit.readinessScore}%
+                    {typeof audit.readinessScore === 'number' ? `${audit.readinessScore}%` : '—'}
                   </span>
                 </div>
                 <h3 className="mb-1 text-sm font-bold text-white">
@@ -655,7 +655,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     Generated {formatReportDate(selectedAudit.createdAt, true)} ·{' '}
                     {selectedAudit.source === 'assessments'
                       ? `computed from your vendor assessments${selectedAudit.aiNotes ? ', notes by AI' : ''}`
-                      : 'older AI estimate (re-run the scan for an assessment-based report)'}
+                      : 'older AI estimate'}
                   </p>
                 </div>
                 <div className="flex items-center gap-8">
@@ -720,7 +720,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                         disabled={isScanning}
                         className="bg-primary text-white hover:bg-primary/90"
                       >
-                        {isScanning ? 'Scanning…' : 'Run a new scan now'}
+                        {isScanning ? 'Scanning…' : `Run a new ${selectedFramework} scan now`}
                       </Button>
                     </div>
                   )}

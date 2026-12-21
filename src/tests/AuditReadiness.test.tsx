@@ -278,7 +278,8 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
   function showReport(
     metrics: Record<string, unknown> | undefined,
     controlCoverage: Record<string, unknown>[],
-    source: string | undefined = 'assessments'
+    source: string | undefined = 'assessments',
+    bare = false
   ) {
     const onSnapshot = firestore.onSnapshot as unknown as ReturnType<typeof vi.fn>;
     const original = onSnapshot.getMockImplementation() as (...args: unknown[]) => unknown;
@@ -289,7 +290,7 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
     const docs = [
       {
         id: 'r1',
-        data: () => ({
+        data: () => (bare ? { source, readinessScore: 40 } : {
           framework: 'SOC 2',
           source,
           readinessScore: 28,
@@ -362,11 +363,22 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
     expect(screen.getByText('No recommended actions in this report.')).toBeInTheDocument();
   });
 
+  it('shows a bare older report without empty pills, dates or notes', async () => {
+    showReport(undefined, [], 'ai', true);
+    expect(await screen.findByTestId('older-report-notice')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Readiness Report' })).toBeInTheDocument();
+    expect(screen.getByText('Undated report')).toBeInTheDocument();
+    expect(screen.getAllByText('Older estimate').length).toBe(2); // framework label + status
+    expect(screen.queryByText('Readiness notes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not Ready')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Run a new .+ scan now$/ })).toBeInTheDocument();
+  });
+
   it('tells the user an older AI estimate has no details and offers a new scan', async () => {
     showReport(undefined, [], 'ai');
     const notice = await screen.findByTestId('older-report-notice');
     expect(notice).toHaveTextContent(/older estimate that was not calculated from your vendor assessments/);
-    expect(screen.getByRole('button', { name: 'Run a new scan now' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Run a new .+ scan now$/ })).toBeInTheDocument();
     expect(screen.queryByTestId('readiness-metrics')).not.toBeInTheDocument();
   });
 
