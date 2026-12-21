@@ -152,6 +152,8 @@ type VendorTableProps = {
   assessmentsByVendor: Map<string, AssessmentLike[]>;
   onNavigate: (path: string) => void;
   onArchiveVendor?: (vendor: Vendor) => void;
+  /** Administrators only: opens the recorded "change contact" dialog. */
+  onEditContact?: (vendor: Vendor) => void;
   canArchiveVendor?: boolean;
   archivingVendorId?: string | null;
   sort?: VendorSortKey | null;
@@ -177,6 +179,7 @@ export function VendorTable({
   assessmentsByVendor,
   onNavigate,
   onArchiveVendor,
+  onEditContact,
   canArchiveVendor = false,
   archivingVendorId = null,
   sort = null,
@@ -250,6 +253,16 @@ export function VendorTable({
                   >
                     Impact
                   </Link>
+                  {onEditContact && (
+                    <button
+                      type="button"
+                      className="inline-flex h-9 items-center rounded-md border border-white/15 px-3 text-xs font-medium text-slate-200 hover:bg-white/5"
+                      onClick={() => onEditContact(v)}
+                      aria-label={`Change contact for ${v.name}`}
+                    >
+                      Contact
+                    </button>
+                  )}
                   {canArchiveVendor && onArchiveVendor && (
                     <button
                       type="button"
@@ -436,6 +449,18 @@ export function VendorTable({
                           >
                             View assessments ({linked.length})
                           </button>
+                          {onEditContact && (
+                            <button
+                              type="button"
+                              className="block w-full px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/5"
+                              onClick={() => {
+                                setMenuVendorId(null);
+                                onEditContact(v);
+                              }}
+                            >
+                              Change contact
+                            </button>
+                          )}
                           {canArchiveVendor && onArchiveVendor && (
                             <button
                               type="button"

@@ -41,6 +41,9 @@ import { deriveAssessmentStatus } from '../components/vendor/vendorsHelpers';
 const AddVendorDialog = lazy(() =>
   import('../components/vendor/AddVendorDialog').then((m) => ({ default: m.AddVendorDialog }))
 );
+const EditVendorContactDialog = lazy(() =>
+  import('../components/vendor/EditVendorContactDialog').then((m) => ({ default: m.EditVendorContactDialog }))
+);
 const InviteVendorDialog = lazy(() =>
   import('../components/vendor/InviteVendorDialog').then((m) => ({ default: m.InviteVendorDialog }))
 );
@@ -137,6 +140,9 @@ export function VendorsDirectory() {
   const [saving, setSaving] = useState(false);
   const [menuVendorId, setMenuVendorId] = useState<string | null>(null);
   const [archivingVendorId, setArchivingVendorId] = useState<string | null>(null);
+  const [contactVendor, setContactVendor] = useState<Vendor | null>(null);
+  const [contactSaving, setContactSaving] = useState(false);
+  const [contactError, setContactError] = useState('');
   const [archiveBanner, setArchiveBanner] = useState<{ tone: 'ok' | 'err'; text: string } | null>(
     null,
   );
@@ -364,6 +370,32 @@ export function VendorsDirectory() {
 
   // Clears search and filters; the chosen sort order stays.
   const clearFilters = () => setView((v) => ({ ...DEFAULT_VENDOR_LIST_VIEW, sort: v.sort, dir: v.dir }));
+
+  const handleSaveContact = async (contact: { primaryContactName: string; primaryContactEmail: string }) => {
+    if (!contactVendor || !canArchiveVendor) return;
+    setContactError('');
+    setContactSaving(true);
+    try {
+      const response = await fetch('/api/org/vendor-contact', {
+        method: 'POST',
+        headers: await authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ vendorId: contactVendor.id, ...contact }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string; changed?: boolean };
+      if (!response.ok) throw new Error(body.error || 'Could not change the vendor contact.');
+      setArchiveBanner({
+        tone: 'ok',
+        text: body.changed === false
+          ? `The contact for ${contactVendor.name} was already up to date.`
+          : `Contact for ${contactVendor.name} changed to ${contact.primaryContactEmail}. Recorded in the activity history.`,
+      });
+      setContactVendor(null);
+    } catch (err) {
+      setContactError(err instanceof Error ? err.message : 'Could not change the vendor contact.');
+    } finally {
+      setContactSaving(false);
+    }
+  };
 
   const handleArchiveVendor = async (vendor: Vendor) => {
     if (!orgId || !canArchiveVendor) return;
@@ -938,6 +970,14 @@ export function VendorsDirectory() {
             canArchiveVendor={canArchiveVendor && dataMode === 'firestore'}
             archivingVendorId={archivingVendorId}
             onArchiveVendor={(v) => void handleArchiveVendor(v)}
+            onEditContact={
+              canArchiveVendor && dataMode === 'firestore'
+                ? (v) => {
+                    setContactError('');
+                    setContactVendor(v);
+                  }
+                : undefined
+            }
           />
         </PageBand>
       </div>
@@ -972,6 +1012,27 @@ export function VendorsDirectory() {
             inviteSaving={inviteSaving}
             onClose={() => setShowInvite(false)}
             onSubmit={handleInviteVendor}
+          />
+        </Suspense>
+      )}
+
+      {contactVendor && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 text-sm text-slate-300">
+              Opening…
+            </div>
+          }
+        >
+          <EditVendorContactDialog
+            key={contactVendor.id}
+            vendorName={contactVendor.name}
+            contactName={contactVendor.primaryContactName || ''}
+            contactEmail={contactVendor.primaryContactEmail || ''}
+            saving={contactSaving}
+            error={contactError}
+            onClose={() => setContactVendor(null)}
+            onSave={(contact) => void handleSaveContact(contact)}
           />
         </Suspense>
       )}
