@@ -45,3 +45,6 @@ Set the App Hosting live branch back to `release/rc-2026-10-08`, or roll back a 
 
 ## Not covered
 App Hosting rollouts never deploy Firestore rules or indexes. Those stay separate, owner-approved deploys; see the #126 rules correction.
+
+## While the staging automatic emails are on
+`apphosting.staging.yaml` switches on the vendor reminders and assessment status emails. Before a promotion that changes who would be mailed (new test organizations, vendor contacts or administrators), repeat the read-only recipient check: every staging vendor contact and administrator address must be synthetic or the owner's. The count of what a first pass would queue comes from `ops/prod-release-acceptance/06-readonly-first-pass-email.ps1 -Project guardentra-staging`. See [ENVIRONMENTS.md](../ENVIRONMENTS.md).
