@@ -354,7 +354,7 @@ export function Dashboard() {
 
       {hasWork && (
         <div className="grid gap-4 lg:grid-cols-3">
-          <div className="space-y-4 lg:col-span-2 lg:self-start">
+          <div className="min-w-0 space-y-4 lg:col-span-2 lg:self-start">
           <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-attention">
             <CardHeader>
               <CardTitle className="text-base text-white">Needs your attention</CardTitle>
@@ -416,7 +416,7 @@ export function Dashboard() {
           {overview.matrix.rows.length > 0 && <RiskMatrixCard matrix={overview.matrix} />}
           </div>
 
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <BreakdownCard
               title="Assessment progress"
               testId="dashboard-pipeline"
