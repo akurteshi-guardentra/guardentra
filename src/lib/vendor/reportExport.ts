@@ -211,7 +211,7 @@ export const NO_DECISION_RECORDED_LABEL = 'No decision recorded';
  * were collected. It describes only the questions that had none.
  */
 export const ANSWERS_ONLY_PACKET_LABEL =
-  'Written answers accepted for questions without evidence while uploads were off.';
+  'Written answers accepted for questions without evidence files.';
 
 /**
  * Packet date formatting (#124 acceptance finding 2: raw ISO timestamps were

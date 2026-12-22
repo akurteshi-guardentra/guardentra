@@ -177,8 +177,12 @@ export const APPROVAL_UNLINKED_EVIDENCE =
  * A missing or empty question snapshot (or one without a usable question id) is
  * never approvable, whatever the upload switch says.
  *
- * With uploads confirmed on, every required, answered question needs a trusted
- * file. Otherwise Approve may rest on written answers. In every upload state:
+ * A required, answered question without any file does not block: Approve may
+ * rest on the written answer, and the result then carries `basis: 'answers_only'`
+ * so the decision is recorded as such. The upload switch does not change this
+ * rule (owner decision "Allow written answers", 22 Dec 2026, #73; until then
+ * uploads on required a clean file on every required, answered question).
+ * Always:
  * - every required question must be answered. Blanking an answer also turns its
  *   evidence gap into `unanswered`, which would otherwise hide a bad file;
  * - every stored file must be trusted, on a required or optional question, or
@@ -190,15 +194,13 @@ export function checkApproval(input: {
   questions: Array<{ id?: string }>;
   evidenceByQuestion?: Record<string, unknown> | null;
   evidenceTrustByStoragePath?: EvidenceTrustMap | null;
-  uploads: 'on' | 'off' | 'unknown';
 }): { block: ApprovalBlock } | { block: null; basis?: ApprovalBasis } {
   const { exceptions, evidenceTrustByStoragePath: trust } = input;
-  const options = { uploadsEnabled: input.uploads !== 'off' };
   if (!input.questions.some((q) => q?.id)) return { block: 'no_questions' };
-  if (approvalBlockedByUntrustedEvidence(exceptions, options)) return { block: 'untrusted_evidence' };
-  // These two hold in every upload state. With uploads on they used to be skipped,
-  // so a blocked file next to a clean one, or a required question left blank, did
-  // not stop Approve (found by the 21 Dec 2026 staging scanner test, #73).
+  if (approvalBlockedByUntrustedEvidence(exceptions)) return { block: 'untrusted_evidence' };
+  // A blocked file next to a clean one, or a required question left blank, stops
+  // Approve (with uploads on these two were once skipped; found by the 21 Dec 2026
+  // staging scanner test, #73).
   if (exceptions.some((e) => e.reason === 'unanswered')) return { block: 'unanswered' };
   const current = new Set(input.questions.map((q) => q.id));
   const unresolved = Object.entries(input.evidenceByQuestion ?? {}).filter(
@@ -208,7 +210,7 @@ export function checkApproval(input: {
   );
   if (unresolved.some(([id]) => current.has(id))) return { block: 'unverified_evidence' };
   if (unresolved.length) return { block: 'unlinked_evidence' };
-  return approvalReliesOnAnswersOnly(exceptions, options)
+  return approvalReliesOnAnswersOnly(exceptions)
     ? { block: null, basis: 'answers_only' }
     : { block: null };
 }
@@ -239,11 +241,13 @@ export function exceptionsForReviewDisplay(
 /**
  * The sentence shown in the review and printed on exports when rows were left
  * out by `exceptionsForReviewDisplay`, so a short exception list never reads as
- * "evidence was checked". Empty when nothing was left out.
+ * "evidence was checked". Empty when nothing was left out. It does not name the
+ * upload switch: an approval on written answers can also be recorded with
+ * uploads on (22 Dec 2026, #73), and its rows are left out the same way.
  */
 export function noFileEvidenceNote(leftOut: number): string {
   if (leftOut <= 0) return '';
-  return `File uploads are off: ${leftOut} answered question${leftOut === 1 ? ' has' : 's have'} no evidence file and ${leftOut === 1 ? 'is' : 'are'} not listed as ${leftOut === 1 ? 'an exception' : 'exceptions'}. This review rests on written answers.`;
+  return `${leftOut} answered question${leftOut === 1 ? ' has' : 's have'} no evidence file and ${leftOut === 1 ? 'is' : 'are'} not listed as ${leftOut === 1 ? 'an exception' : 'exceptions'}. This review rests on written answers.`;
 }
 
 /** One reviewer-facing row per question, carrying every reason it was flagged. */

@@ -133,7 +133,7 @@ describe('review dialog: answer summary and questionnaire order', () => {
   it('with uploads off the table still counts every question while the list is the filtered one', () => {
     renderPanel({ questions, answers } as never, {
       exceptions: [{ id: 'd1', category: 'Data Protection', question: 'Encrypted at rest?', reason: 'negative_answer', answer: 'No', evidenceStatus: 'none' }],
-      note: 'File uploads are off: 2 answered questions have no evidence file and are not listed as exceptions. This review rests on written answers.',
+      note: '2 answered questions have no evidence file and are not listed as exceptions. This review rests on written answers.',
     });
     expect(screen.getByTestId('no-file-evidence-note')).toBeInTheDocument();
     expect(within(screen.getByTestId('answer-summary')).getAllByRole('row')).toHaveLength(5);

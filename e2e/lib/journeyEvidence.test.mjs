@@ -64,7 +64,7 @@ test('public report discards private strings even when included in input', () =>
   }
 });
 
-test('scanner rehearsal relabels only steps 9 and 10, and the summary keeps the labels', () => {
+test('scanner rehearsal relabels only steps 9, 10 and 12, and the summary keeps the labels', () => {
   const steps = makeJourneyEvidence({}).steps.map((s) => ({ id: s.id, status: ['6', '7', '14'].includes(s.id) ? 'EXTERNAL' : 'PASS' }));
   const sha = 'a'.repeat(40);
   const normal = makeJourneyEvidence({ steps, observedSha: sha, expectedSha: sha });
@@ -77,6 +77,9 @@ test('scanner rehearsal relabels only steps 9 and 10, and the summary keeps the 
     if (step.id === '9' || step.id === '10') {
       assert.match(step.name, /^Uploads on: /);
       assert.match(before, /^Uploads off: /);
+    } else if (step.id === '12') {
+      assert.match(step.name, /^Approval recorded /);
+      assert.match(before, /conditional decision/);
     } else {
       assert.equal(step.name, before);
     }
