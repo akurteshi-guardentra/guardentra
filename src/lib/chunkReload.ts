@@ -74,12 +74,31 @@ export function isReloadInFlight(): boolean {
   }
 }
 
+/**
+ * True for a few seconds after this page started to unload (typed address, bookmark,
+ * browser reload). Safari then cancels chunk downloads that are still running and
+ * reports each as "Importing a module script failed". That is not a stale chunk:
+ * reloading for it would cancel the person's own navigation (see public/boot-recovery.js,
+ * which keeps the clock).
+ */
+export function isLeavingPage(): boolean {
+  try {
+    const api = (window as unknown as { __guardentraBootRecovery?: { isLeaving?: () => boolean } })
+      .__guardentraBootRecovery;
+    return Boolean(api?.isLeaving?.());
+  } catch {
+    return false;
+  }
+}
+
 let reloadStarted = false;
 
 /** Reloads the page if the guard allows it. Returns true when a reload started. */
 export function reloadOnceForChunkError(error: unknown): boolean {
   if (!isChunkLoadError(error)) return false;
   if (reloadStarted || isReloadInFlight()) return true;
+  // Checked before the guard is claimed, so the one automatic reload is not spent.
+  if (isLeavingPage()) return false;
   if (!claimChunkReload(sessionStore())) return false;
   reloadStarted = true;
   reloadFresh();

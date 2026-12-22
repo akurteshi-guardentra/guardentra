@@ -52,6 +52,64 @@ describe('RouteErrorBoundary', () => {
     expect(container.textContent).toBe('');
   });
 
+  it('neither reloads nor flashes the card when a download is cancelled because the page is being left', () => {
+    // Safari, staging 22 Dec 2026: leaving right after sign-in cancelled a lazy page's
+    // download; the reload that followed cancelled the navigation the person had started.
+    vi.useFakeTimers();
+    (window as unknown as Record<string, unknown>).__guardentraBootRecovery = { isLeaving: () => true };
+    const { container } = render(
+      <MemoryRouter>
+        <RouteErrorBoundary label="Guardentra">
+          <Boom error={new TypeError('Importing a module script failed.')} />
+        </RouteErrorBoundary>
+      </MemoryRouter>
+    );
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
+    expect(container.textContent).toBe('');
+    // Still "leaving" when the wait ends (cannot happen for long in a browser): the card.
+    act(() => {
+      vi.advanceTimersByTime(RELOAD_STALL_MS);
+    });
+    expect(reload).not.toHaveBeenCalled();
+    expect(container.textContent).toMatch(/failed to load/);
+    // Another kind of error while leaving still shows its card at once.
+    const other = render(
+      <MemoryRouter>
+        <RouteErrorBoundary label="Guardentra">
+          <Boom error={new Error('boom')} />
+        </RouteErrorBoundary>
+      </MemoryRouter>
+    );
+    expect(other.container.textContent).toMatch(/failed to load/);
+  });
+
+  it('tries the one guarded reload when the page stayed after it announced leaving (mail link, download)', () => {
+    vi.useFakeTimers();
+    let leaving = true;
+    (window as unknown as Record<string, unknown>).__guardentraBootRecovery = { isLeaving: () => leaving };
+    const { container } = render(
+      <MemoryRouter>
+        <RouteErrorBoundary label="Guardentra">
+          <Boom error={new TypeError(STALE)} />
+        </RouteErrorBoundary>
+      </MemoryRouter>
+    );
+    expect(reload).not.toHaveBeenCalled();
+    leaving = false;
+    act(() => {
+      vi.advanceTimersByTime(RELOAD_STALL_MS);
+    });
+    // A really stale file is recovered after all, without a card in between.
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe('');
+    // If that reload never happens either, the card appears.
+    act(() => {
+      vi.advanceTimersByTime(RELOAD_STALL_MS);
+    });
+    expect(container.textContent).toMatch(/failed to load/);
+  });
+
   it('stays empty for a real React.lazy whose import rejects like Vite does (event not cancelled)', async () => {
     // Vite: baseModule().catch(err => { dispatch vite:preloadError; if (!defaultPrevented) throw err })
     const Lazy = lazy(() =>
