@@ -14,7 +14,7 @@ import {
 import type { SortDir, VendorSortKey } from '../../lib/vendor/vendorListView';
 import { pageSelectionState } from '../../lib/vendor/vendorSelection';
 import { Button } from '../ui/button';
-import { cn } from '../../lib/utils';
+import { cn, PINNED_ACTION_CELL } from '../../lib/utils';
 import type { AssessmentStatus, Vendor } from '../../lib/vendor/types';
 import {
   assessmentStatusClasses,
@@ -90,7 +90,6 @@ function formatDate(iso?: string) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-/** A column heading that sorts the list when pressed; plain text when no handler is given. */
 /** Where the row menu goes: under its button, or above it when there is no room below. */
 export function rowMenuPlacement(
   rect: { top: number; bottom: number; right: number },
@@ -107,6 +106,7 @@ export function rowMenuPlacement(
   };
 }
 
+/** A column heading that sorts the list when pressed; plain text when no handler is given. */
 function SortableHeader({
   label,
   sortKey,
@@ -214,7 +214,9 @@ export function VendorTable({
   React.useEffect(() => {
     if (!menuVendorId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuVendorId(null);
+      if (e.key !== 'Escape') return;
+      setMenuVendorId(null);
+      menuButtonRef.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -226,21 +228,41 @@ export function VendorTable({
   const menuButtonRef = React.useRef<HTMLElement | null>(null);
   const placeRowMenu = React.useCallback(() => {
     const button = menuButtonRef.current;
-    if (!button || !button.isConnected) return;
-    setMenuBox(rowMenuPlacement(button.getBoundingClientRect(), window.innerWidth, window.innerHeight));
-  }, []);
+    const rect = button?.isConnected ? button.getBoundingClientRect() : null;
+    // The row left the page (filter, paging, archive) or the table is hidden: close.
+    if (!rect || rect.width === 0) {
+      setMenuVendorId(null);
+      return;
+    }
+    const next = rowMenuPlacement(rect, window.innerWidth, window.innerHeight);
+    setMenuBox((prev) =>
+      prev && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom ? prev : next,
+    );
+  }, [setMenuVendorId]);
   const openRowMenu = (vendorId: string, button: HTMLElement) => {
     if (menuVendorId === vendorId) {
       setMenuVendorId(null);
       return;
     }
     menuButtonRef.current = button;
-    placeRowMenu();
+    setMenuBox(rowMenuPlacement(button.getBoundingClientRect(), window.innerWidth, window.innerHeight));
     setMenuVendorId(vendorId);
   };
+  const closeRowMenu = (returnFocus: boolean) => {
+    setMenuVendorId(null);
+    if (returnFocus) menuButtonRef.current?.focus();
+  };
+  // The menu sits at the end of the page, so focus moves into it when it opens
+  // and the rows re-rendering (sort, live update) re-check where its button is.
+  React.useEffect(() => {
+    if (menuVendorId) menuRef.current?.querySelector('button')?.focus();
+  }, [menuVendorId]);
+  React.useEffect(() => {
+    if (menuVendorId) placeRowMenu();
+  }, [menuVendorId, pageRows, placeRowMenu]);
   React.useEffect(() => {
     if (!menuVendorId) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const target = e.target instanceof Element ? e.target : null;
       if (target && (menuRef.current?.contains(target) || target.closest('[data-row-menu-button]'))) return;
       setMenuVendorId(null);
@@ -248,11 +270,11 @@ export function VendorTable({
     // The menu follows its button while the page or the table scrolls.
     window.addEventListener('scroll', placeRowMenu, true);
     window.addEventListener('resize', placeRowMenu);
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown);
     return () => {
       window.removeEventListener('scroll', placeRowMenu, true);
       window.removeEventListener('resize', placeRowMenu);
-      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('pointerdown', onDown);
     };
   }, [menuVendorId, setMenuVendorId, placeRowMenu]);
 
@@ -388,7 +410,7 @@ export function VendorTable({
                 <tr
                   key={v.id}
                   className={cn(
-                    'border-t border-white/5 hover:bg-white/[0.03]',
+                    'group border-t border-white/5 hover:bg-white/[0.03]',
                     selectable && selectedIds?.has(v.id) && 'bg-primary/10',
                   )}
                 >
@@ -444,7 +466,13 @@ export function VendorTable({
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-400">
                     {formatDate(v.nextReviewAt)}
                   </td>
-                  <td className="sticky right-0 whitespace-nowrap border-l border-white/5 bg-background px-4 py-3 text-right">
+                  <td
+                    className={cn(
+                      PINNED_ACTION_CELL,
+                      'whitespace-nowrap',
+                      selectable && selectedIds?.has(v.id) && 'after:bg-primary/10',
+                    )}
+                  >
                     <Link
                       to={`/vendors/${v.id}/impact`}
                       className="mr-2 text-xs font-medium text-slate-300 hover:text-white hover:underline"
@@ -464,6 +492,7 @@ export function VendorTable({
                         className="rounded p-1 text-slate-400 hover:text-white"
                         aria-label={`More actions for ${v.name}`}
                         aria-expanded={menuVendorId === v.id}
+                        aria-haspopup="true"
                         data-row-menu-button
                         onClick={(e) => openRowMenu(v.id, e.currentTarget)}
                       >
@@ -473,6 +502,12 @@ export function VendorTable({
                         <div
                           ref={menuRef}
                           style={menuBox}
+                          onKeyDown={(e) => {
+                            // Tab leaves the menu and lands on its button, not at the end of the page.
+                            if (e.key !== 'Tab') return;
+                            e.preventDefault();
+                            closeRowMenu(true);
+                          }}
                           className="z-50 w-48 rounded-lg border border-white/10 bg-slate-950 py-1 shadow-xl"
                         >
                           <button

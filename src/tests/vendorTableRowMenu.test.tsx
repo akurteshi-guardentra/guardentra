@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { VendorTable, rowMenuPlacement } from '../components/vendor/VendorTable';
@@ -33,6 +33,14 @@ function Harness() {
 }
 
 describe('vendor table row menu', () => {
+  // jsdom lays nothing out, so every box is 0 x 0 and would read as a hidden button.
+  beforeAll(() => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 100, bottom: 124, left: 1276, right: 1300, width: 24, height: 24, x: 1276, y: 100, toJSON: () => ({}),
+    } as DOMRect);
+  });
+  afterAll(() => vi.restoreAllMocks());
+
   it('opens under its button when there is room below', () => {
     expect(rowMenuPlacement({ top: 100, bottom: 124, right: 1300 }, 1366, 768)).toEqual({
       position: 'fixed',
@@ -61,11 +69,11 @@ describe('vendor table row menu', () => {
     expect(item.parentElement?.style.position).toBe('fixed');
   });
 
-  it('closes on a press outside the menu and on Escape, and stays open while the page scrolls', () => {
+  it('closes on a press or tap outside the menu and on Escape, and stays open while the page scrolls', () => {
     render(<Harness />);
     const open = () => fireEvent.click(screen.getByRole('button', { name: 'More actions for Acme' }));
     open();
-    fireEvent.mouseDown(document.body);
+    fireEvent.pointerDown(document.body);
     expect(screen.queryByRole('button', { name: 'Impact assessment' })).toBeNull();
     open();
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -79,10 +87,24 @@ describe('vendor table row menu', () => {
     render(<Harness />);
     const button = screen.getByRole('button', { name: 'More actions for Acme' });
     fireEvent.click(button);
-    fireEvent.mouseDown(screen.getByRole('button', { name: 'Impact assessment' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Impact assessment' }));
     expect(screen.getByRole('button', { name: 'Impact assessment' })).toBeInTheDocument();
-    fireEvent.mouseDown(button);
+    fireEvent.pointerDown(button);
     fireEvent.click(button);
     expect(screen.queryByRole('button', { name: 'Impact assessment' })).toBeNull();
+  });
+
+  it('moves focus into the menu, and Escape or Tab hands it back to the button', () => {
+    render(<Harness />);
+    const button = screen.getByRole('button', { name: 'More actions for Acme' });
+    fireEvent.click(button);
+    const first = screen.getByRole('button', { name: 'Impact assessment' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Impact assessment' }), { key: 'Tab' });
+    expect(screen.queryByRole('button', { name: 'Impact assessment' })).toBeNull();
+    expect(document.activeElement).toBe(button);
   });
 });

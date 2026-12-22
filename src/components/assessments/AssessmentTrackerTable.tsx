@@ -18,7 +18,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { assessmentStatusClasses } from '../../lib/vendor/risk';
-import { cn } from '../../lib/utils';
+import { cn, PINNED_ACTION_CELL } from '../../lib/utils';
 import {
   deriveStatusFromAssessments,
   type StoredAssessment,
@@ -425,7 +425,7 @@ export function AssessmentTrackerTable({
                       {lifecycleDatesLabel(a)}
                     </div>
                   </td>
-                  <td className="sticky right-0 border-l border-white/5 bg-background px-4 py-3 text-right">
+                  <td className={PINNED_ACTION_CELL}>
                     <div className="inline-flex items-center gap-0.5">
                       <Button
                         variant="ghost"
