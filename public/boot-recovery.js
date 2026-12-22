@@ -226,8 +226,9 @@
 
   root.addEventListener('beforeunload', markLeaving);
   root.addEventListener('pagehide', markLeaving);
-  // Back from the browser's page cache: this page is in use again.
-  root.addEventListener('pageshow', function () { leavingAt = 0; });
+  // Back from the browser's page cache: this page is in use again. Only then: the
+  // first pageshow of a normal load must not clear a leaving mark set while loading.
+  root.addEventListener('pageshow', function (event) { if (event && event.persisted) leavingAt = 0; });
 
   // A hashed script or stylesheet under /assets/ failed to load (404, wrong MIME).
   root.addEventListener('error', function (event) {

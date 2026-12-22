@@ -356,9 +356,31 @@ describe('public/boot-recovery.js', () => {
 
       const second = load();
       second.fire('pagehide', {});
-      second.fire('pageshow', {});
+      // The first pageshow of an ordinary load does not clear the mark; a page-cache restore does.
+      second.fire('pageshow', { persisted: false });
+      second.fire('unhandledrejection', { reason: cancelled });
+      expect(second.reload).not.toHaveBeenCalled();
+      second.fire('pageshow', { persisted: true });
       second.fire('unhandledrejection', { reason: cancelled });
       expect(second.reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('recovers when the clock went backwards after the page announced leaving', () => {
+      const { reload, fire } = load();
+      fire('beforeunload', {});
+      vi.setSystemTime(new Date('2026-12-22T08:00:00Z'));
+      fire('unhandledrejection', { reason: cancelled });
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('its own reload comes first: failures after it started stay quiet even though the page is now leaving', () => {
+      const { reload, fire, fakeWindow } = load();
+      const stale = { payload: new TypeError('Failed to fetch dynamically imported module: /assets/Settings-old.js') };
+      fire('vite:preloadError', stale);
+      fire('beforeunload', {});
+      const api = fakeWindow.__guardentraBootRecovery as { recover: (o?: unknown) => boolean };
+      expect(api.recover({ reactHandles: true })).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
     });
 
     it('still reloads for a stale file after a rollout when nobody is leaving', () => {

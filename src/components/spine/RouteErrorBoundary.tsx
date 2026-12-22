@@ -38,11 +38,26 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
     // A chunk "failure" while the page is being left is the browser cancelling downloads:
     // no reload (it would cancel the person's navigation) and no card flashed on the way out.
     // If the page stays after all, the card appears after RELOAD_STALL_MS as usual.
-    if (reloadOnceForChunkError(error) || (isChunkLoadError(error) && isLeavingPage())) {
-      this.setState({ reloading: true });
-      if (this.stallTimer) clearTimeout(this.stallTimer);
-      this.stallTimer = setTimeout(() => this.setState({ reloading: false }), RELOAD_STALL_MS);
+    if (reloadOnceForChunkError(error)) {
+      this.waitForReload();
+    } else if (isChunkLoadError(error) && isLeavingPage()) {
+      // The page stayed after all (a mail link, a download, Back from the page cache):
+      // the file may really be stale, so try the one guarded reload now, else show the card.
+      this.waitForReload(() => reloadOnceForChunkError(error));
     }
+  }
+
+  /** Render nothing for RELOAD_STALL_MS; then `retry` may start a reload, else the card shows. */
+  private waitForReload(retry?: () => boolean) {
+    this.setState({ reloading: true });
+    if (this.stallTimer) clearTimeout(this.stallTimer);
+    this.stallTimer = setTimeout(() => {
+      if (retry?.()) {
+        this.waitForReload();
+        return;
+      }
+      this.setState({ reloading: false });
+    }, RELOAD_STALL_MS);
   }
 
   componentDidUpdate(prev: Props, prevState: State) {

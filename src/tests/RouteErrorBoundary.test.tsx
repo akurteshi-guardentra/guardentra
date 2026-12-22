@@ -67,10 +67,11 @@ describe('RouteErrorBoundary', () => {
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.length).toBe(0);
     expect(container.textContent).toBe('');
-    // The page stayed after all: the usual card with its Reload button appears.
+    // Still "leaving" when the wait ends (cannot happen for long in a browser): the card.
     act(() => {
       vi.advanceTimersByTime(RELOAD_STALL_MS);
     });
+    expect(reload).not.toHaveBeenCalled();
     expect(container.textContent).toMatch(/failed to load/);
     // Another kind of error while leaving still shows its card at once.
     const other = render(
@@ -81,6 +82,32 @@ describe('RouteErrorBoundary', () => {
       </MemoryRouter>
     );
     expect(other.container.textContent).toMatch(/failed to load/);
+  });
+
+  it('tries the one guarded reload when the page stayed after it announced leaving (mail link, download)', () => {
+    vi.useFakeTimers();
+    let leaving = true;
+    (window as unknown as Record<string, unknown>).__guardentraBootRecovery = { isLeaving: () => leaving };
+    const { container } = render(
+      <MemoryRouter>
+        <RouteErrorBoundary label="Guardentra">
+          <Boom error={new TypeError(STALE)} />
+        </RouteErrorBoundary>
+      </MemoryRouter>
+    );
+    expect(reload).not.toHaveBeenCalled();
+    leaving = false;
+    act(() => {
+      vi.advanceTimersByTime(RELOAD_STALL_MS);
+    });
+    // A really stale file is recovered after all, without a card in between.
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe('');
+    // If that reload never happens either, the card appears.
+    act(() => {
+      vi.advanceTimersByTime(RELOAD_STALL_MS);
+    });
+    expect(container.textContent).toMatch(/failed to load/);
   });
 
   it('stays empty for a real React.lazy whose import rejects like Vite does (event not cancelled)', async () => {
