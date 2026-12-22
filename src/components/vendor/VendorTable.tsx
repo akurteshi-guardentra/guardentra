@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   MoreVertical,
@@ -13,7 +14,7 @@ import {
 import type { SortDir, VendorSortKey } from '../../lib/vendor/vendorListView';
 import { pageSelectionState } from '../../lib/vendor/vendorSelection';
 import { Button } from '../ui/button';
-import { cn } from '../../lib/utils';
+import { cn, PINNED_ACTION_CELL } from '../../lib/utils';
 import type { AssessmentStatus, Vendor } from '../../lib/vendor/types';
 import {
   assessmentStatusClasses,
@@ -87,6 +88,22 @@ function formatDate(iso?: string) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** Where the row menu goes: under its button, or above it when there is no room below. */
+export function rowMenuPlacement(
+  rect: { top: number; bottom: number; right: number },
+  viewportWidth: number,
+  viewportHeight: number,
+  menuHeight = 200,
+): React.CSSProperties {
+  const below = viewportHeight - rect.bottom - 8;
+  const openUp = below < menuHeight && rect.top - 8 > below;
+  return {
+    position: 'fixed',
+    right: Math.max(8, viewportWidth - rect.right),
+    ...(openUp ? { bottom: viewportHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+  };
 }
 
 /** A column heading that sorts the list when pressed; plain text when no handler is given. */
@@ -197,11 +214,69 @@ export function VendorTable({
   React.useEffect(() => {
     if (!menuVendorId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuVendorId(null);
+      if (e.key !== 'Escape') return;
+      setMenuVendorId(null);
+      menuButtonRef.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [menuVendorId, setMenuVendorId]);
+  // The row menu is drawn on top of the page, not inside the scrolling table,
+  // so a short list (one or two vendors) cannot cut it off.
+  const [menuBox, setMenuBox] = React.useState<React.CSSProperties | null>(null);
+  const menuRef = React.useRef<HTMLDivElement>(null);
+  const menuButtonRef = React.useRef<HTMLElement | null>(null);
+  const placeRowMenu = React.useCallback(() => {
+    const button = menuButtonRef.current;
+    const rect = button?.isConnected ? button.getBoundingClientRect() : null;
+    // The row left the page (filter, paging, archive) or the table is hidden: close.
+    if (!rect || rect.width === 0) {
+      setMenuVendorId(null);
+      return;
+    }
+    const next = rowMenuPlacement(rect, window.innerWidth, window.innerHeight);
+    setMenuBox((prev) =>
+      prev && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom ? prev : next,
+    );
+  }, [setMenuVendorId]);
+  const openRowMenu = (vendorId: string, button: HTMLElement) => {
+    if (menuVendorId === vendorId) {
+      setMenuVendorId(null);
+      return;
+    }
+    menuButtonRef.current = button;
+    setMenuBox(rowMenuPlacement(button.getBoundingClientRect(), window.innerWidth, window.innerHeight));
+    setMenuVendorId(vendorId);
+  };
+  const closeRowMenu = (returnFocus: boolean) => {
+    setMenuVendorId(null);
+    if (returnFocus) menuButtonRef.current?.focus();
+  };
+  // The menu sits at the end of the page, so focus moves into it when it opens
+  // and the rows re-rendering (sort, live update) re-check where its button is.
+  React.useEffect(() => {
+    if (menuVendorId) menuRef.current?.querySelector('button')?.focus();
+  }, [menuVendorId]);
+  React.useEffect(() => {
+    if (menuVendorId) placeRowMenu();
+  }, [menuVendorId, pageRows, placeRowMenu]);
+  React.useEffect(() => {
+    if (!menuVendorId) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target && (menuRef.current?.contains(target) || target.closest('[data-row-menu-button]'))) return;
+      setMenuVendorId(null);
+    };
+    // The menu follows its button while the page or the table scrolls.
+    window.addEventListener('scroll', placeRowMenu, true);
+    window.addEventListener('resize', placeRowMenu);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('scroll', placeRowMenu, true);
+      window.removeEventListener('resize', placeRowMenu);
+      document.removeEventListener('pointerdown', onDown);
+    };
+  }, [menuVendorId, setMenuVendorId, placeRowMenu]);
 
   return (
     <>
@@ -238,7 +313,7 @@ export function VendorTable({
                   <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
                   <span className="text-xs text-slate-400">Next review: {formatDate(v.nextReviewAt)}</span>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Link
                     to={`/assessments/triage?vendorId=${v.id}`}
                     className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
@@ -306,7 +381,7 @@ export function VendorTable({
               <SortableHeader label="Assessment" sortKey="assessment" sort={sort} dir={sortDir} onSort={onSort} />
               <SortableHeader label="Owner" sortKey="owner" sort={sort} dir={sortDir} onSort={onSort} />
               <SortableHeader label="Next Review" sortKey="nextReview" sort={sort} dir={sortDir} onSort={onSort} />
-              <th scope="col" className="px-4 py-3 font-medium">
+              <th scope="col" className="sticky right-0 border-l border-white/5 bg-background px-4 py-3 font-medium">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
@@ -335,7 +410,7 @@ export function VendorTable({
                 <tr
                   key={v.id}
                   className={cn(
-                    'border-t border-white/5 hover:bg-white/[0.03]',
+                    'group border-t border-white/5 hover:bg-white/[0.03]',
                     selectable && selectedIds?.has(v.id) && 'bg-primary/10',
                   )}
                 >
@@ -391,7 +466,13 @@ export function VendorTable({
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-400">
                     {formatDate(v.nextReviewAt)}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right">
+                  <td
+                    className={cn(
+                      PINNED_ACTION_CELL,
+                      'whitespace-nowrap',
+                      selectable && selectedIds?.has(v.id) && 'after:bg-primary/10',
+                    )}
+                  >
                     <Link
                       to={`/vendors/${v.id}/impact`}
                       className="mr-2 text-xs font-medium text-slate-300 hover:text-white hover:underline"
@@ -411,14 +492,24 @@ export function VendorTable({
                         className="rounded p-1 text-slate-400 hover:text-white"
                         aria-label={`More actions for ${v.name}`}
                         aria-expanded={menuVendorId === v.id}
-                        onClick={() =>
-                          setMenuVendorId((id) => (id === v.id ? null : v.id))
-                        }
+                        aria-haspopup="true"
+                        data-row-menu-button
+                        onClick={(e) => openRowMenu(v.id, e.currentTarget)}
                       >
                         <MoreVertical className="h-4 w-4" />
                       </button>
-                      {menuVendorId === v.id && (
-                        <div className="absolute right-0 z-20 mt-1 w-48 rounded-lg border border-white/10 bg-slate-950 py-1 shadow-xl">
+                      {menuVendorId === v.id && menuBox && createPortal(
+                        <div
+                          ref={menuRef}
+                          style={menuBox}
+                          onKeyDown={(e) => {
+                            // Tab leaves the menu and lands on its button, not at the end of the page.
+                            if (e.key !== 'Tab') return;
+                            e.preventDefault();
+                            closeRowMenu(true);
+                          }}
+                          className="z-50 w-48 rounded-lg border border-white/10 bg-slate-950 py-1 shadow-xl"
+                        >
                           <button
                             type="button"
                             className="block w-full px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/5"
@@ -474,7 +565,8 @@ export function VendorTable({
                               {archivingVendorId === v.id ? 'Archiving…' : 'Archive vendor'}
                             </button>
                           )}
-                        </div>
+                        </div>,
+                        document.body,
                       )}
                     </div>
                   </td>
