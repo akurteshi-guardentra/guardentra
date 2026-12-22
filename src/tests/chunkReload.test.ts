@@ -6,6 +6,7 @@ import {
   RELOAD_WINDOW_MS,
   claimChunkReload,
   isChunkLoadError,
+  isLeavingPage,
   reloadOnceForChunkError,
   __resetChunkReloadForTests,
 } from '../lib/chunkReload';
@@ -156,6 +157,42 @@ describe('reloadOnceForChunkError', () => {
     expect(reloadOnceForChunkError(new Error('boom'))).toBe(false);
     expect(reload).not.toHaveBeenCalled();
   });
+
+  it('does not reload while the page is being left, and keeps the one automatic reload for later', () => {
+    // Safari cancels running chunk downloads when the person navigates away and reports
+    // each as a failed import (staging, 22 Dec 2026). A reload would cancel their navigation.
+    const w = window as Window & { __guardentraBootRecovery?: { isLeaving?: () => boolean } };
+    let leaving = true;
+    w.__guardentraBootRecovery = { isLeaving: () => leaving };
+    try {
+      const err = new TypeError('Importing a module script failed.');
+      expect(isLeavingPage()).toBe(true);
+      expect(reloadOnceForChunkError(err)).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem(CHUNK_RELOAD_KEY)).toBeNull();
+      // The page stayed after all (or this is a later failure): recovery works as before.
+      leaving = false;
+      expect(reloadOnceForChunkError(err)).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      delete w.__guardentraBootRecovery;
+    }
+  });
+
+  it('treats a missing or broken boot script as "not leaving"', () => {
+    const w = window as Window & { __guardentraBootRecovery?: unknown };
+    expect(isLeavingPage()).toBe(false);
+    w.__guardentraBootRecovery = {
+      isLeaving: () => {
+        throw new Error('boom');
+      },
+    };
+    try {
+      expect(isLeavingPage()).toBe(false);
+    } finally {
+      delete w.__guardentraBootRecovery;
+    }
+  });
 });
 
 describe('public/boot-recovery.js', () => {
@@ -282,6 +319,77 @@ describe('public/boot-recovery.js', () => {
     page2.fire('error', { target: script });
     expect(page1.reload).toHaveBeenCalledTimes(1);
     expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+  });
+
+  describe('while the page is being left', () => {
+    const cancelled = new TypeError('Importing a module script failed.');
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-22T09:00:00Z'));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it.each(['beforeunload', 'pagehide'])('ignores cancelled downloads after %s', (signal) => {
+      const { reload, fire, store, fakeWindow } = load();
+      const script = document.createElement('script');
+      script.src = 'https://app.example/assets/Settings-abc.js';
+      fire(signal, {});
+      const api = fakeWindow.__guardentraBootRecovery as { isLeaving: () => boolean };
+      expect(api.isLeaving()).toBe(true);
+      fire('unhandledrejection', { reason: cancelled });
+      fire('vite:preloadError', { payload: cancelled });
+      fire('error', { target: script });
+      expect(reload).not.toHaveBeenCalled();
+      // The one automatic reload was not spent, and no notice was added.
+      expect(store.getItem('guardentra_chunk_reload_at')).toBeNull();
+      expect(document.getElementById('guardentra-boot-recovery')).toBeNull();
+    });
+
+    it('recovers again when the page stayed: after a few seconds, or when it comes back from the page cache', () => {
+      const first = load();
+      first.fire('beforeunload', {});
+      first.fire('unhandledrejection', { reason: cancelled });
+      expect(first.reload).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5000);
+      first.fire('unhandledrejection', { reason: cancelled });
+      expect(first.reload).toHaveBeenCalledTimes(1);
+
+      const second = load();
+      second.fire('pagehide', {});
+      // The first pageshow of an ordinary load does not clear the mark; a page-cache restore does.
+      second.fire('pageshow', { persisted: false });
+      second.fire('unhandledrejection', { reason: cancelled });
+      expect(second.reload).not.toHaveBeenCalled();
+      second.fire('pageshow', { persisted: true });
+      second.fire('unhandledrejection', { reason: cancelled });
+      expect(second.reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('recovers when the clock went backwards after the page announced leaving', () => {
+      const { reload, fire } = load();
+      fire('beforeunload', {});
+      vi.setSystemTime(new Date('2026-12-22T08:00:00Z'));
+      fire('unhandledrejection', { reason: cancelled });
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('its own reload comes first: failures after it started stay quiet even though the page is now leaving', () => {
+      const { reload, fire, fakeWindow } = load();
+      const stale = { payload: new TypeError('Failed to fetch dynamically imported module: /assets/Settings-old.js') };
+      fire('vite:preloadError', stale);
+      fire('beforeunload', {});
+      const api = fakeWindow.__guardentraBootRecovery as { recover: (o?: unknown) => boolean };
+      expect(api.recover({ reactHandles: true })).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('still reloads for a stale file after a rollout when nobody is leaving', () => {
+      const { reload, fire } = load();
+      fire('vite:preloadError', {
+        payload: new TypeError('Failed to fetch dynamically imported module: /assets/Settings-old.js'),
+      });
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('reloads for an uncaught module export mismatch', () => {
