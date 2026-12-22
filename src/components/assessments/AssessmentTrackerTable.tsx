@@ -328,7 +328,7 @@ export function AssessmentTrackerTable({
               <th scope="col" className="px-4 py-3 text-xs font-medium uppercase tracking-wide text-slate-400">
                 Due / Timeline
               </th>
-              <th scope="col" className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-400">
+              <th scope="col" className="sticky right-0 border-l border-white/5 bg-background px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-400">
                 Actions
               </th>
             </tr>
@@ -425,7 +425,7 @@ export function AssessmentTrackerTable({
                       {lifecycleDatesLabel(a)}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="sticky right-0 border-l border-white/5 bg-background px-4 py-3 text-right">
                     <div className="inline-flex items-center gap-0.5">
                       <Button
                         variant="ghost"
