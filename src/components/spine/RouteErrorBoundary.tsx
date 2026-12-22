@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { isChunkLoadError, reloadFresh, reloadOnceForChunkError } from '../../lib/chunkReload';
+import { isChunkLoadError, isLeavingPage, reloadFresh, reloadOnceForChunkError } from '../../lib/chunkReload';
 import { reportClientError } from '../../lib/errorReporter';
 
 type Props = {
@@ -35,7 +35,10 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
     reportClientError('react', error);
     // One guarded automatic reload; after that the manual Reload button below.
     // While that reload is in flight, render nothing instead of flashing the card.
-    if (reloadOnceForChunkError(error)) {
+    // A chunk "failure" while the page is being left is the browser cancelling downloads:
+    // no reload (it would cancel the person's navigation) and no card flashed on the way out.
+    // If the page stays after all, the card appears after RELOAD_STALL_MS as usual.
+    if (reloadOnceForChunkError(error) || (isChunkLoadError(error) && isLeavingPage())) {
       this.setState({ reloading: true });
       if (this.stallTimer) clearTimeout(this.stallTimer);
       this.stallTimer = setTimeout(() => this.setState({ reloading: false }), RELOAD_STALL_MS);

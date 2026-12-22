@@ -23,8 +23,22 @@
   // Set once this page has started an automatic reload, so the other failures
   // from the same stale load neither show the notice nor a second reload.
   var reloading = false;
+  // When the visitor started leaving this page (typed address, bookmark, browser reload).
+  // Safari then cancels file downloads that are still running and reports each as
+  // "Importing a module script failed", which reads like a stale file. Reloading for it
+  // would cancel the visitor's own navigation and bring them back to this page.
+  var LEAVING_WINDOW_MS = 5000;
+  var leavingAt = 0;
 
   function now() { return Date.now(); }
+
+  /** True for a few seconds after the page started to unload. */
+  function isLeaving() {
+    if (!leavingAt) return false;
+    var since = now() - leavingAt;
+    return since >= 0 && since < LEAVING_WINDOW_MS;
+  }
+  function markLeaving() { leavingAt = now(); }
 
   function readLast(storage) {
     try {
@@ -164,6 +178,9 @@
    */
   function recover(opts) {
     if (reloading) return true;
+    // The page is being left: this failure is the browser cancelling downloads, not a
+    // stale file. No reload, no notice, and the one automatic reload is not spent.
+    if (isLeaving()) return false;
     var storage;
     try { storage = root.sessionStorage; } catch (_e) { storage = null; }
     if (storage && claimReload(storage)) {
@@ -203,8 +220,14 @@
     recover: recover,
     reloadFresh: reloadFresh,
     isReloading: function () { return reloading; },
+    isLeaving: isLeaving,
   };
   root.__guardentraBootRecovery = api;
+
+  root.addEventListener('beforeunload', markLeaving);
+  root.addEventListener('pagehide', markLeaving);
+  // Back from the browser's page cache: this page is in use again.
+  root.addEventListener('pageshow', function () { leavingAt = 0; });
 
   // A hashed script or stylesheet under /assets/ failed to load (404, wrong MIME).
   root.addEventListener('error', function (event) {
