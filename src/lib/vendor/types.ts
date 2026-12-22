@@ -99,7 +99,7 @@ export interface VendorAssessment {
   completedAt?: string;
   /** Org sign-off outcome (FastTrack decision terminal). */
   decisionOutcome?: 'approved' | 'conditional' | 'remediate' | 'rejected';
-  /** Server-stamped: the approval relied on written answers only (no-upload launch). */
+  /** Server-stamped: the approval relied on a written answer for a question without files. */
   approvalBasis?: 'answers_only';
   decisionNotes?: string | null;
   decidedAt?: string;

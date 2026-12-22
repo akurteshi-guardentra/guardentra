@@ -194,7 +194,7 @@ export type DecisionPacketInput = {
   remediationOwner?: string;
   remediationDueAt?: string;
   residualRiskLevel?: string;
-  /** No-upload launch: 'answers_only' when the approval relied on written answers alone. */
+  /** 'answers_only' when the approval relied on a written answer for a question without files. */
   approvalBasis?: string;
   nextReviewAt?: string;
   exceptions: { question: string; reason: string; answer?: string }[];

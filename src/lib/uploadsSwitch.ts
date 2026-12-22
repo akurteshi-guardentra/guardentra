@@ -62,8 +62,9 @@ export type UploadsSwitchState = 'on' | 'off' | 'unknown';
 
 /**
  * Three states: 'unknown' while loading or after a read error. Use this where
- * "off" is the more permissive answer (the answers-only Approve rule), so the
- * strict rule stays in force until the switch is actually read.
+ * "off" is the more permissive answer, so the stricter behaviour stays in force
+ * until the switch is actually read. The Approve rule no longer reads it
+ * (22 Dec 2026, #73); the review page uses it for the exception list.
  */
 export function useUploadsSwitchState(firestore: Firestore | null | undefined): UploadsSwitchState {
   const [state, setState] = useState<UploadsSwitchState>('unknown');

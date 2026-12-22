@@ -80,7 +80,7 @@ describe('exceptions shown to the reviewer', () => {
       answers: { q1: 'Yes' },
       evidenceByQuestion: {},
     });
-    const input = { questions: questions.slice(0, 1), evidenceByQuestion: {}, uploads: 'off' as const };
+    const input = { questions: questions.slice(0, 1), evidenceByQuestion: {} };
     // Full list: the approval is recorded as resting on answers only.
     expect(checkApproval({ ...input, exceptions: clean })).toEqual({ block: null, basis: 'answers_only' });
     // Filtered list: that basis would be lost.

@@ -372,7 +372,7 @@ export type OrgDecisionPatch = {
   progress?: number;
   portalOpen: boolean;
   completedAt?: string;
-  /** No-upload launch: set to 'answers_only' when Approve relied on written answers alone. */
+  /** Set to 'answers_only' when Approve relied on a written answer for a question without files (uploads off or on). */
   approvalBasis?: 'answers_only';
 };
 

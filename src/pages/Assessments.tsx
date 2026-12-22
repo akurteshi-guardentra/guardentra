@@ -142,8 +142,8 @@ function withRecoveredQuestions(
 
 export function Assessments() {
   const { user, profile, loading: authLoading } = useAuth();
-  // No-upload launch: with uploads off, Approve may rely on written answers alone.
-  // 'unknown' (loading/error) keeps the strict rule; the server decides either way.
+  // The Approve rule does not depend on this switch (22 Dec 2026, #73). It decides which
+  // no-file rows the exception list shows and how an empty questionnaire is rebuilt.
   const uploadsState = useUploadsSwitchState(profile?.organizationId ? db : null);
   // Partner staff may be working in a client workspace (switched off by default). There they review
   // answers, open files and record the decision; mail, the vendor's private link, AI review and

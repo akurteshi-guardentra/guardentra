@@ -604,6 +604,8 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await answerCurrent(vendorPage);
       // One question (the second) keeps a written answer with no file: Approve may rest
       // on written answers with uploads on as well (owner decision, 22 Dec 2026, #73).
+      // This needs a questionnaire of at least three questions (the staging pack has 35):
+      // the test virus file below must land on a later question that has a clean file.
       if (uploadsRehearsal && i === 0) writtenOnly += 1;
       else if (uploadsRehearsal) {
         phase = '9';

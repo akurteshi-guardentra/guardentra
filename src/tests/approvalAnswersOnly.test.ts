@@ -136,6 +136,11 @@ function deps(
   return { d, audits };
 }
 
+/**
+ * The decision no longer reads the upload switch (22 Dec 2026, #73), so `switchState`
+ * only sets the `uploadsEnabled` mock, which a decision must never call. The
+ * "uploads on" and "uploads off" cases below pin that both give the same result.
+ */
 async function decide(
   assessment: Record<string, unknown>,
   switchState: 'on' | 'off' | 'unknown' | undefined,
@@ -208,7 +213,7 @@ describe('written-answers exception applies only when a question truly has no fi
     expect(gap?.evidenceStatus).toBe('unreadable');
   });
 
-  it.each(BROKEN_EVIDENCE)('uploads off: %s blocks Approve and is never answers-only', (_label, value) => {
+  it.each(BROKEN_EVIDENCE)('%s blocks Approve and is never answers-only', (_label, value) => {
     const ex = exceptionsFor(withBrokenEvidence(value));
     expect(approvalBlockedByUntrustedEvidence(ex)).toBe(true);
     expect(approvalReliesOnAnswersOnly(ex)).toBe(false);
