@@ -62,6 +62,18 @@ describe('activity wording', () => {
     );
   });
 
+  it('words reminders, link copies and archived assessments (#436 B4)', () => {
+    expect(
+      activitySentence(item({ eventType: 'assessment.reminder_queued', actorType: 'worker', actorName: null })),
+    ).toBe('Guardentra queued a reminder email for Acme Hosting.');
+    expect(activitySentence(item({ eventType: 'assessment.link_issued' }))).toBe(
+      'Ada Admin took a copy of the vendor link for Acme Hosting.',
+    );
+    expect(activitySentence(item({ eventType: 'assessment.archived', objectName: null }))).toBe(
+      'Ada Admin archived an empty assessment.',
+    );
+  });
+
   it('words partner events; staff changes by the partner are not called a team member', () => {
     const partner = (eventType: string, actorName: string | null) =>
       activitySentence(item({ eventType, actorName, objectType: 'org_membership', objectName: null }));

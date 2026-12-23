@@ -1352,6 +1352,31 @@ export async function handleArchiveEmptyAssessment(req: Request, res: Response, 
         reason,
         archivedBy: decoded.uid,
       }) as unknown as Record<string, unknown>;
+    },
+    // Archiving closes the assessment for good, so it is recorded in the same
+    // transaction. One assessment can be archived once (a terminal decision is
+    // refused above), so the id needs no timestamp and a retry adds nothing.
+    (current, archivePatch) => {
+      const tenantId = String(current.organizationId || '').trim();
+      if (!tenantId) {
+        throw new HttpError(500, 'Assessment organization is required for durable audit');
+      }
+      return {
+        eventId: materialAuditEventId([tenantId, 'assessment.archived', assessmentId]),
+        tenantId,
+        eventType: 'assessment.archived',
+        actorId: decoded.uid,
+        actorType: 'user',
+        objectType: 'assessment',
+        objectId: assessmentId,
+        createdAt: typeof archivePatch.archivedAt === 'string' ? archivePatch.archivedAt : undefined,
+        payload: {
+          vendorId: typeof current.vendorId === 'string' ? current.vendorId : null,
+          previousStatus: typeof current.status === 'string' ? current.status : null,
+          reason: String(archivePatch.archiveReason || '').slice(0, 500),
+          emptyQuestionSnapshot: true,
+        },
+      };
     });
 
     res.json({ ok: true, patch });

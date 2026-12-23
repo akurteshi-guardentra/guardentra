@@ -5,6 +5,8 @@ const h = vi.hoisted(() => ({
   markerSet: vi.fn(),
   mailCreate: vi.fn(),
   mailDoc: vi.fn(),
+  auditCreate: vi.fn(),
+  auditDoc: vi.fn(),
   collection: vi.fn(),
   vendorGet: vi.fn(),
   orgGet: vi.fn(),
@@ -18,6 +20,19 @@ const h = vi.hoisted(() => ({
 vi.mock('../../server/lib/adminDb.ts', () => ({
   getAdminDb: () => ({
     collection: h.collection,
+    // Atomic write: every create must succeed, otherwise nothing is kept. The
+    // fake runs them in order and stops at the first refusal.
+    batch: () => {
+      const ops: Array<() => Promise<unknown>> = [];
+      return {
+        create: (ref: { create: (doc: unknown) => Promise<unknown> }, doc: unknown) => {
+          ops.push(() => ref.create(doc));
+        },
+        commit: async () => {
+          for (const op of ops) await op();
+        },
+      };
+    },
   }),
 }));
 
@@ -47,11 +62,13 @@ function buildDbFixture() {
   h.limit.mockReturnValue(assessmentQuery);
   h.startAfter.mockReturnValue(assessmentQuery);
 
-  h.mailDoc.mockImplementation(() => ({ create: h.mailCreate }));
+  h.mailDoc.mockImplementation((id: string) => ({ id, create: h.mailCreate }));
+  h.auditDoc.mockImplementation((id: string) => ({ id, create: h.auditCreate }));
 
   h.collection.mockImplementation((name: string) => {
     if (name === 'assessments') return assessmentQuery;
     if (name === 'mail') return { doc: h.mailDoc };
+    if (name === 'audit_material_intents') return { doc: h.auditDoc };
     if (name === 'vendors') return { doc: (id: string) => ({ get: () => h.vendorGet(id) }) };
     if (name === 'organizations') return { doc: (id: string) => ({ get: () => h.orgGet(id) }) };
     if (name === 'assessment_portal_links') return { doc: (id: string) => ({ get: () => h.linkGet(id) }) };
@@ -113,6 +130,7 @@ beforeEach(() => {
   h.assessmentGet.mockResolvedValue({ docs: [assessment()] });
   h.markerSet.mockResolvedValue(undefined);
   h.mailCreate.mockResolvedValue(undefined);
+  h.auditCreate.mockResolvedValue(undefined);
   h.vendorGet.mockResolvedValue({
     exists: true,
     data: () => ({
@@ -598,5 +616,99 @@ describe('#360 private vendor link in reminders', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
     expect(queuedMail().message.text).toContain('https://app.example.test/portal/asm_123\n');
     expect(queuedMail().message.text).not.toContain('#k=');
+  });
+});
+
+describe('#436 B4: an automatic reminder is recorded with its email', () => {
+  const alreadyExists = () => Object.assign(new Error('already exists'), { code: 6 });
+  const auditEntry = (call = 0) =>
+    h.auditCreate.mock.calls[call]?.[0] as {
+      eventId: string;
+      state: string;
+      envelope: Record<string, any>;
+    };
+
+  it('queues the email and one audit entry together', async () => {
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+
+    expect(h.mailCreate).toHaveBeenCalledTimes(1);
+    expect(h.auditCreate).toHaveBeenCalledTimes(1);
+    const entry = auditEntry();
+    expect(entry.eventId).toMatch(/^mat_[0-9a-f]{64}$/);
+    expect(h.auditDoc).toHaveBeenCalledWith(entry.eventId);
+    expect(entry.state).toBe('pending');
+    expect(entry.envelope).toMatchObject({
+      tenantId: 'org_123',
+      eventType: 'assessment.reminder_queued',
+      actorId: null,
+      actorType: 'worker',
+      objectType: 'assessment',
+      objectId: 'asm_123',
+      createdAt: new Date(NOW).toISOString(),
+      payload: {
+        vendorId: 'ven_1',
+        reminderKind: 'on_due',
+        mailId: 'assessment-reminder_asm_123_on_due',
+        recipientEmail: 'security@example.com',
+        automatic: true,
+      },
+    });
+  });
+
+  it('never puts the vendor link or the email text into the audit entry', async () => {
+    const key = 'PRIVATEKEY'.padEnd(43, 'x');
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue({
+      exists: true,
+      data: () => ({ organizationId: 'org_123', key, recipientEmail: 'security@example.com', version: 0 }),
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(queuedMail().message.text).toContain(key);
+    const text = JSON.stringify(auditEntry());
+    expect(text).not.toContain(key);
+    expect(text).not.toContain('/portal/');
+  });
+
+  it('gives the same reminder the same entry id on every pass', async () => {
+    await processAssessmentReminders(NOW);
+    await processAssessmentReminders(NOW + 60_000);
+    expect(auditEntry(0).eventId).toBe(auditEntry(1).eventId);
+  });
+
+  it('uses a different entry for a different reminder of the same assessment', async () => {
+    await processAssessmentReminders(NOW);
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(7, { reminderSchedule: { daysBeforeDue: 3, onDue: true, daysAfterDue: 7 } })] });
+    await processAssessmentReminders(NOW);
+    expect(auditEntry(0).eventId).not.toBe(auditEntry(1).eventId);
+  });
+
+  it('keeps nothing and sets no marker when the atomic write fails', async () => {
+    h.auditCreate.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.markerSet).not.toHaveBeenCalled();
+  });
+
+  it('adds the missing entry when the email was queued earlier, without a second email', async () => {
+    h.mailCreate.mockRejectedValueOnce(alreadyExists());
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    // The batch stopped at the existing email; the repair wrote the entry alone.
+    expect(h.mailCreate).toHaveBeenCalledTimes(1);
+    expect(h.auditCreate).toHaveBeenCalledTimes(1);
+    expect(auditEntry().envelope.eventType).toBe('assessment.reminder_queued');
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts that both already exist', async () => {
+    h.mailCreate.mockRejectedValueOnce(alreadyExists());
+    h.auditCreate.mockRejectedValueOnce(alreadyExists());
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not mark the reminder done when the missing entry cannot be written', async () => {
+    h.mailCreate.mockRejectedValueOnce(alreadyExists());
+    h.auditCreate.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.markerSet).not.toHaveBeenCalled();
   });
 });

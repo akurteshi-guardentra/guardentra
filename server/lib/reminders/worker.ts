@@ -1,6 +1,11 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { safeMailLabel } from '../mailText.ts';
 import { getAdminDb } from '../adminDb.ts';
+import {
+  buildMaterialAuditIntentDocument,
+  materialAuditEventId,
+  MATERIAL_AUDIT_COLLECTION,
+} from '../audit/materialIntent.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
 import {
@@ -378,12 +383,39 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   if (validateMailInput(input)) return false;
 
   const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version));
+  // The reminder and its audit entry are queued together or not at all, so a
+  // vendor is never chased without a record of it. The entry's id comes from
+  // the mail id: one reminder, one entry, also across retries.
+  const nowIso = new Date(nowMs).toISOString();
+  const auditIntent = buildMaterialAuditIntentDocument(
+    {
+      eventId: materialAuditEventId([organizationId, 'assessment.reminder_queued', queueRef.id]),
+      tenantId: organizationId,
+      eventType: 'assessment.reminder_queued',
+      actorId: null,
+      actorType: 'worker',
+      objectType: 'assessment',
+      objectId: docSnap.id,
+      createdAt: nowIso,
+      payload: {
+        vendorId: typeof data.vendorId === 'string' ? data.vendorId : null,
+        reminderKind: planned.kind,
+        dueAt: data.dueAt,
+        mailId: queueRef.id,
+        recipientEmail: recipient,
+        automatic: true,
+      },
+    },
+    nowIso,
+  );
+  const auditRef = db.collection(MATERIAL_AUDIT_COLLECTION).doc(auditIntent.eventId);
   let created = false;
   try {
     // Same builder (and therefore the same `source`) as /api/notify/mail: the
     // self-managed worker only delivers `guardentra.notify` documents, so a
     // separate reminder source would be rejected as INVALID_QUEUE (#191).
-    await queueRef.create({
+    const write = db.batch();
+    write.create(queueRef, {
       ...buildMailQueueDocument(input),
       notification: {
         intentType: 'assessment_reminder',
@@ -392,9 +424,18 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
         reminderKind: planned.kind,
       },
     });
+    write.create(auditRef, auditIntent);
+    await write.commit();
     created = true;
   } catch (err) {
     if (!isAlreadyExistsError(err)) throw err;
+    // The reminder was queued by an earlier pass or another server instance.
+    // If that happened before reminders were recorded, add the missing entry.
+    try {
+      await auditRef.create(auditIntent);
+    } catch (repairErr) {
+      if (!isAlreadyExistsError(repairErr)) throw repairErr;
+    }
   }
 
   // Marker repair is intentionally after the durable queue create. If this write
