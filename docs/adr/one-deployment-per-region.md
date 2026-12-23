@@ -1,6 +1,9 @@
 # ADR: one deployment per data region
 
-Status: **proposed** (20 Dec 2026), issue #347. Code readiness only. This is not
+Status: **accepted** (23 Dec 2026; proposed 20 Dec 2026), issue #347. Accepted by
+Claude under the owner's general delegation of routine choices (project chat,
+19 Dec 2026 20:10Z). The owner was told on 22 Dec 2026 and can still object; an
+objection returns this record to proposed. Code readiness only. Acceptance is not
 approval to create a project, spend money, move data or tell any customer that
 EU hosting exists, and it makes no residency statement. Provisioning a regional
 deployment stays an owner decision (spend, IAM, DNS), and any customer-facing
@@ -25,7 +28,7 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
   "Current region: EU (locked)". The pin only wrote the field, moved no data and
   could not be undone.
 
-## Decision (proposed)
+## Decision
 
 1. **One deployment serves one region.** A regional offering is a second, complete
    deployment: its own Firebase project (database and file bucket created in that
@@ -46,7 +49,7 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
    (`us` is the default written at creation, so it proves no selection and gets no
    note.) It does not state where data is stored.
 5. **Per-request routing (`regionRouter.ts`) is not built on.** It stays in the
-   repository, marked as not wired, until this ADR is accepted; then it, the
+   repository, marked as not wired. Now that this ADR is accepted, it, the
    client helper `src/lib/orgRegion.ts` (now used only by tests) and their tests
    can be removed in a separate change.
 

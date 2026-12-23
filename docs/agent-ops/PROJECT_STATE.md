@@ -63,7 +63,8 @@ Emails only: set `ASSESSMENT_REMINDER_WORKER_ENABLED` and
 
 Remaining owner decisions: the A4 upload and scanner rollout (#325), the two-step
 sign-in switch-on (needs the Identity Platform upgrade), partner workspaces
-switch-on, acceptance of the data region ADR.
+switch-on. The data region ADR was accepted on 23 Dec 2026 under the owner's
+delegation of routine choices; the owner can still object.
 
 ## 2026-12-20 — Release 3 deployed to production (f65d189); Release 2 on 19 Dec (b19dc0e)
 
