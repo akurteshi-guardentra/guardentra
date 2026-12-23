@@ -1056,3 +1056,17 @@ audit database option, acceptance of the ADR.
   Rollback (unused): rules `d52701b2` / `dbea0827`, then `build-2026-12-20-001`.
   Remaining owner decisions: A4 upload rollout, two-step sign-in switch-on,
   partner workspaces switch-on, data region ADR.
+
+## 2026-12-23 — Data region ADR accepted
+
+- `docs/adr/one-deployment-per-region.md` moved from proposed to accepted (#347).
+  Accepted by Claude under the owner's general delegation of routine choices
+  (project chat, 19 Dec 2026 20:10Z); the owner was told on 22 Dec 2026 and can
+  still object.
+- Impact: documentation only. No code, rules, data, configuration or spend
+  change, and no residency statement. Limitation: nothing of a regional
+  deployment exists; the ADR lists what it still needs. Rollback: revert the
+  commit. Remaining owner decisions: any regional deployment (spend, IAM, DNS)
+  and any customer-facing residency wording. Follow-up, separate change: remove
+  the unused `server/lib/regionRouter.ts`, `src/lib/orgRegion.ts` and their tests
+  (`src/tests/fastTrackPhase2Gate.test.ts` also imports from the router).
