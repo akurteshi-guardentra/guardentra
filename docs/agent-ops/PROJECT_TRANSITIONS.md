@@ -1035,7 +1035,6 @@ audit database option, acceptance of the ADR.
   `21e5f158`, then `build-2026-12-19-002`. Remaining owner decisions: own look at
   production, #340 phone sign-in tap on staging, optional required check.
 
-
 ## 2026-12-23 — Release 4 deployed to production
 
 - 22 Dec 2026 08:42Z: staging Firestore rules moved to the d2ba729 rules (#415)
@@ -1043,7 +1042,7 @@ audit database option, acceptance of the ADR.
   `8a02b2a9-dad1-4c51-b7f0-75aa513dd99a`) on the owner's typed approval; journey
   run 51013581043 passed. Earlier staging rules steps of 20 and 21 Dec (3d306ba,
   then 3768639 as `251aa072`) preceded it.
-- 22 Dec 2026 10:19Z to 10:22Z: staging smoke, regression (run 51031226405) and
+- 22 Dec 2026 10:13Z to 10:22Z: staging smoke, regression (run 51031226405) and
   journey (run 51032688219) passed on `01e2955`.
 - 23 Dec 2026 00:07Z to 00:16Z: keep policy `keep-rollback-f65d189` added; `main`
   fast-forwarded `f65d189` to `01e2955` (no force); production app
