@@ -283,8 +283,10 @@ readback and a hosted clean/EICAR run.
 Rollback: pause the queue (uploads stay `scan_pending`, fail-closed), or roll
 traffic back to the previous prod build.
 
-A4 run order (prepared 20 Dec 2026, **not run**; owner-run scripts in the project's ops
-folder `ops/73-prod-scanner/2026-12-27/`, run sheet `RUN-A4.md`):
+A4 run order (prepared 20 Dec 2026, updated 23 Dec 2026, **not run**; scripts in the project's ops
+folder `ops/73-prod-scanner/2026-12-27/`, run sheet `RUN-A4.md`). Release order agreed on 23 Dec:
+the release without this configuration first (it carries the written-answers Approve rule, PR #425),
+then this configuration alone as its own production release, then the steps below:
 
 1. `A4-0-READBACK.ps1` (read-only): the readbacks above, the live revision and the uploads switch.
 2. `A4-1-QUEUE-LIMITS.ps1`: one scan at a time; the queue stays paused.
@@ -296,12 +298,23 @@ folder `ops/73-prod-scanner/2026-12-27/`, run sheet `RUN-A4.md`):
 4. `A4-2-CONNECTIVITY-AND-RESUME.ps1`: connectivity test from the live revision to the VM on
    tcp:3310; resumes the queue only if the result is REACHABLE.
 5. `A4-3-UPLOADS-SWITCH.ps1 -On`: sets `system/uploads`; refused unless the VM, queue, live
-   scanner configuration and connectivity test all pass. Then one clean and one EICAR test upload.
+   scanner configuration and connectivity test all pass, and a live probe over IAP ssh shows that
+   clamd answers on tcp:3310 now (a clean sample passes, the EICAR string is detected). A started
+   service is not enough: the staging scanner reported "started" about 20 s before its signatures
+   were loaded (23 Dec 2026 rehearsal). Then one clean and one EICAR test upload.
 6. `A4-9-ROLLBACK.ps1`: uploads off and, optionally, pause the queue.
 
-Owner decision of 20 Dec 2026: uploads may go on with the scanner alone
-(`docs/release/NO_UPLOAD_LAUNCH.md`). Each step above that changes production still needs
-the owner's approval. The secret was created by ops `03` from 32 random bytes (44 characters
+Owner decisions: 20 Dec 2026, uploads may go on with the scanner alone
+(`docs/release/NO_UPLOAD_LAUNCH.md`); 22 Dec 2026, Approve may rest on written answers with
+uploads on (PR #425, must be in production before step 5); 23 Dec 2026, connect the scanner
+before January (#73). Each production release still needs the owner's typed line for its exact
+commit, and step 5 the owner's "uploads on".
+
+Staging rehearsals with real uploads (journey input `uploads_rehearsal=true`): vendor and reviewer
+side passed on 21 Dec 2026 (runs 50848840836, 50901688894) and with the written-answers rule on
+23 Dec 2026 (run 51302745967). The staging VM is larger than the production e2-micro, so these runs
+say nothing about production scan times. Before A4, check the ClamAV engine version on the
+production VM (`04-VERIFY` prints it); the staging VM reported 1.4.6 as outdated. The secret was created by ops `03` from 32 random bytes (44 characters
 as text), which satisfies the 16-character minimum; its value is never read back.
 
 ## Staging secrets / IAM
