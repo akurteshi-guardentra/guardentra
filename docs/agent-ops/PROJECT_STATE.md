@@ -1,5 +1,70 @@
 # GuardEntra Project State
 
+## 2026-12-23 — Release 4 deployed to production (01e2955)
+
+**Production (`guardentra-prod`), Verified 23 Dec 2026 00:16Z:** guardentra.com
+serves `01e29554db929a120560f41bb2f7ebd5096ec776` (build `build-2026-12-23-001`,
+100% traffic since 00:15:51Z). At release time `main` = the same commit (fast-forward
+from `f65d189`, no force) and it was the RC head; the RC has since moved on (#425
+onward), which is not in production. Rules from the same commit are live and read
+back as matching: Firestore ruleset `775ea652-0b6f-4d70-b3dc-e80bf453bd30`
+(`firestore.rules` LF sha256 `d30d2b1f62a9e1479f58e67c131fa0398f31e1c3f034e75348422e37bcbe4954`),
+Storage ruleset `66a2d06e-c230-4a3c-bd1d-c6eb18b0350b` (file unchanged since
+Release 3). Read-only production smoke run 51206495401 pinned to the commit: 12/12
+passed, page-speed job passed. Owner approval: typed in the project thread on
+22 Dec 15:08Z naming the commit, release time chosen by the owner on a decision
+card ("tonight at 01:00 Vienna"); not released before 23 Dec 00:00Z, the start of
+the Free plan. Evidence: #124 comment 7973234381.
+
+Release 4 contents (53 commits over Release 3): vendor answers only through the
+vendor's private link, with the permission matrix in CI (#361, #378); in-house
+security items of #360 (verified senders and a daily email allowance #382, member
+removal, role change, seat limit and single-use invitations #392, no browser
+delete of a sent assessment #395, 12-character passwords with optional two-step
+sign-in behind a switch that is off #396, vendor contact and assessment labels
+server-only #415, recorded "Change contact" for administrators #418); automatic
+vendor reminders and assessment status emails (#366, #373, #377, #381), switched
+ON in production with this release (#412, owner direction of 21 Dec); company
+logo (#362); Release 4 screens, review dialog and phone fixes (#369, #379, #383,
+#388, #404, #408, #417, #421, #424); homepage additions (#386, #419); Audit Lab
+and readiness fixes (#389, #391, #405); browser error reports to the server log
+(#368); status page link and trust register row (#397, #398); page reload
+recovery for cancelled downloads (#423); stricter Approve check with uploads on
+(#413) and the scanner rehearsal journey (#414), uploads still off in production.
+Built but switched OFF everywhere: partner workspaces (#355, #380, #387, #390,
+#400, #401, #403, #407, #410, #411, #416; switch document `system/partner_access`
+absent in production) and vendor answer reuse (#371).
+
+Staging got the rules first: the #415 file as ruleset
+`8a02b2a9-dad1-4c51-b7f0-75aa513dd99a` on 22 Dec 08:42Z (previous
+`251aa072-0ec1-46c4-b2bc-ea229242435b`), journey run 51013581043 passed on it;
+smoke and regression run 51031226405 and journey run 51032688219 passed on the
+release commit.
+
+Read-only checks before the release (owner's PC): preflight P1 to P5 PASS after
+the keep policy, production `org_invites` 0 documents, first-pass email count
+0 reminders / 0 answers-in / 0 decision emails, mail consumer `deliverMail` and
+`recoverMail` ACTIVE. Nothing was queued by the first pass right after the rollout.
+
+Limitations: production evidence is smoke only; the automatic emails have not yet
+sent a real message in production, and the mail consumer had delivered one
+message before this release. `ops/prod-release-acceptance/01-readonly-prechecks.ps1`
+still carries pins from the August release and prints stale FAIL lines (script
+fault, to be corrected). Recorded, cause not proven: 2 of about 66 staging
+sign-ins took about 31 s in repeated test runs; the same code was already in
+production.
+
+Rollback for Release 4 (not used): rules back to Firestore
+`d52701b2-792e-4db9-b9a6-945695b67348` and Storage
+`dbea0827-c14f-4c23-92ae-70cedc9b5e91` first, then the kept build
+`build-2026-12-20-001` at `f65d189` (keep policy `keep-rollback-f65d189`).
+Emails only: set `ASSESSMENT_REMINDER_WORKER_ENABLED` and
+`ASSESSMENT_STATUS_MAIL_ENABLED` to "false" and roll out.
+
+Remaining owner decisions: the A4 upload and scanner rollout (#325), the two-step
+sign-in switch-on (needs the Identity Platform upgrade), partner workspaces
+switch-on, acceptance of the data region ADR.
+
 ## 2026-12-20 — Release 3 deployed to production (f65d189); Release 2 on 19 Dec (b19dc0e)
 
 **Production (`guardentra-prod`), Verified 20 Dec 2026 about 14:06Z:** guardentra.com
