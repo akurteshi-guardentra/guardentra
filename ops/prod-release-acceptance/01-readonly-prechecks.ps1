@@ -114,10 +114,10 @@ $scannerNeeds = [ordered]@{
   'EVIDENCE_SCANNER_TASK_LOCATION' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_LOCATION\s*\r?\n\s*value:\s*"?[a-z]+-[a-z]+\d"?\s*$'
   'EVIDENCE_SCANNER_TASK_QUEUE' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_QUEUE\s*\r?\n\s*value:\s*"?[a-z][a-z0-9-]+"?\s*$'
   'EVIDENCE_SCANNER_TASK_SERVICE_ACCOUNT in guardentra-prod' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_SERVICE_ACCOUNT\s*\r?\n\s*value:\s*"?[a-z][a-z0-9-]+@guardentra-prod\.iam\.gserviceaccount\.com"?\s*$'
-  'EVIDENCE_SCANNER_TASK_TARGET_URL (https, scan task path)' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_TARGET_URL\s*\r?\n\s*value:\s*"?https://\S+/api/internal/evidence-scan-task"?\s*$'
-  'EVIDENCE_SCANNER_TASK_AUDIENCE' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_AUDIENCE\s*\r?\n\s*value:\s*"?https://\S+"?\s*$'
+  'EVIDENCE_SCANNER_TASK_TARGET_URL (production app address, scan task path)' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_TARGET_URL\s*\r?\n\s*value:\s*"?https://guardentra-prod--guardentra-prod\.us-central1\.hosted\.app/api/internal/evidence-scan-task"?\s*$'
+  'EVIDENCE_SCANNER_TASK_AUDIENCE' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_AUDIENCE\s*\r?\n\s*value:\s*"?https://guardentra-prod--guardentra-prod\.us-central1\.hosted\.app/\S*"?\s*$'
   'Direct VPC egress, private ranges only' = '(?m)^\s*egress:\s*PRIVATE_RANGES_ONLY\s*$'
-  'Direct VPC egress network' = '(?m)^\s*-?\s*network:\s*\S+\s*$'
+  'Direct VPC egress network' = '(?m)^[ \t]*-?[ \t]*network:[ \t]*\S+[ \t]*\r?$'
 }
 # The base file is shared by every environment: it never carries scanner settings.
 $scannerAnyRx = '(?m)^\s*-\s*variable:\s*(CLAMAV_[A-Z_]+|EVIDENCE_SCANNER_[A-Z_]+)\b'
@@ -132,11 +132,11 @@ foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $
   if ($pair[1] -match $spineRx) { $e7bad += "$($pair[0]): AUDIT_SPINE_ENABLED=true" }
   $isProdFile = $pair[0] -ne 'apphosting.yaml'
   if ($ScannerRollout -and $isProdFile) {
-    foreach ($need in $scannerNeeds.Keys) { if ($pair[1] -notmatch $scannerNeeds[$need]) { $e7bad += "$($pair[0]): scanner rollout needs $need" } }
+    foreach ($need in $scannerNeeds.Keys) { if ($pair[1] -cnotmatch $scannerNeeds[$need]) { $e7bad += "$($pair[0]): scanner rollout needs $need" } }
     # Cloud Tasks signs for the audience; the server accepts only its own target URL.
     $target = Get-YamlValue $pair[1] 'EVIDENCE_SCANNER_TASK_TARGET_URL'
     $audience = Get-YamlValue $pair[1] 'EVIDENCE_SCANNER_TASK_AUDIENCE'
-    if ($target -and $audience -and $target -ne $audience) { $e7bad += "$($pair[0]): scanner task audience differs from the target URL" }
+    if ($target -and $audience -and $target -cne $audience) { $e7bad += "$($pair[0]): scanner task audience differs from the target URL" }
     if ($pair[1] -match '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_MODE\b') { $e7bad += "$($pair[0]): EVIDENCE_SCANNER_MODE is set (test-only mode, never in production)" }
   } elseif ($pair[1] -match $scannerRx) {
     $e7bad += "$($pair[0]): EVIDENCE_SCANNER_ENABLED is active (this release would switch the scanner on; -ScannerRollout is for the owner-approved A4 release and the releases after it)"
