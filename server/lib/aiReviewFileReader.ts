@@ -41,9 +41,13 @@ export const PARSE_BUDGET_MS = 40_000;
 export const DOWNLOAD_TIMEOUT_MS = 15_000;
 /**
  * The parser process is killed above this resident size. The app instance has
- * 512 MiB in total; an idle parser is around 100 MB.
+ * 512 MiB in total. An ordinary report peaks at 75 to 140 MB in the parser;
+ * the kernel limit below stops it at about 165 MB. The watchdog polls, so the
+ * parser can overshoot this number before it is killed.
  */
-export const PARSE_MAX_RSS_BYTES = 256 * 1024 * 1024;
+export const PARSE_MAX_RSS_BYTES = 200 * 1024 * 1024;
+/** Reviews reading files at the same time in one server process. More are told to try again. */
+export const MAX_CONCURRENT_FILE_REVIEWS = 2;
 /**
  * Kernel limit on the parser's data segment (`ulimit -d`), the first line of
  * defence; the watchdog is the second. An address-space limit (`ulimit -v`)
@@ -71,6 +75,88 @@ export type PdfTextResult =
   | { ok: true; pages: string[]; pagesTotal: number }
   /** `detail` is an exit code or signal name for the log, never file content. */
   | { ok: false; reason: PdfTextFailure; detail?: string };
+
+/**
+ * Proves, once per server process, that the kernel really enforces the data
+ * limit here. Some sandboxes accept `ulimit -d` and then do not apply it. A
+ * small program that keeps allocating must die under the wrapper; if it
+ * survives, or grows past the limit, the limit is not real and nothing is parsed.
+ */
+const CANARY_SOURCE = `
+const held = [];
+let n = 0;
+const step = () => {
+  held.push(Buffer.alloc(32 * 1024 * 1024, 1));
+  n += 1;
+  if (n >= 12) { process.stdout.write('SURVIVED'); process.exit(0); }
+  setTimeout(step, 60);
+};
+step();
+`;
+
+let limitProof: Promise<boolean> | null = null;
+
+export function kernelLimitEnforced(dataLimitKb: number = PARSE_DATA_LIMIT_KB): Promise<boolean> {
+  if (dataLimitKb !== PARSE_DATA_LIMIT_KB) return proveKernelLimit(dataLimitKb);
+  if (!limitProof) limitProof = proveKernelLimit(dataLimitKb);
+  return limitProof;
+}
+
+function proveKernelLimit(dataLimitKb: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!existsSync('/bin/sh')) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    let output = '';
+    let child: ReturnType<typeof spawn>;
+    const finish = (enforced: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearInterval(watchdog);
+      try {
+        child?.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      resolve(enforced);
+    };
+    const timer = setTimeout(() => finish(false), 10_000);
+    // The canary must never be allowed to fill the instance while proving the limit is missing.
+    const ceiling = dataLimitKb * 1024 + 64 * 1024 * 1024;
+    const watchdog = setInterval(() => {
+      if (child?.pid && residentBytes(child.pid) > ceiling) finish(false);
+    }, 20);
+    try {
+      child = spawn(
+        '/bin/sh',
+        [
+          '-c',
+          `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`,
+          String(dataLimitKb),
+          process.execPath,
+          `--max-old-space-size=${PARSE_MAX_HEAP_MB}`,
+          '-e',
+          CANARY_SOURCE,
+        ],
+        { env: {}, stdio: ['ignore', 'pipe', 'ignore'], cwd: process.cwd() },
+      );
+    } catch {
+      finish(false);
+      return;
+    }
+    child.once('error', () => finish(false));
+    child.stdout?.on('data', (chunk: Buffer) => {
+      output += chunk.toString('utf8');
+    });
+    child.once('close', (code, signal) => {
+      // Enforced means: it started, and it was stopped before it could finish allocating.
+      finish(code !== LIMIT_NOT_SET_EXIT && !output.includes('SURVIVED') && (Boolean(signal) || code !== 0));
+    });
+  });
+}
 
 export type ReviewFileReaderDeps = {
   /** The bytes of exactly this generation, or null when it no longer exists. */
@@ -192,7 +278,15 @@ export function extractPdfTextInChild(bytes: Buffer, options: ParseOptions = {})
   return run.catch((): PdfTextResult => ({ ok: false, reason: 'start_failed' }));
 }
 
-function parseInChild(bytes: Buffer, options: ParseOptions): Promise<PdfTextResult> {
+async function parseInChild(bytes: Buffer, options: ParseOptions): Promise<PdfTextResult> {
+  const dataLimitKb = options.dataLimitKb ?? PARSE_DATA_LIMIT_KB;
+  if (dataLimitKb !== 0 && Number.isFinite(dataLimitKb) && !(await kernelLimitEnforced(dataLimitKb))) {
+    return { ok: false, reason: 'start_failed', detail: 'limit_not_enforced' };
+  }
+  return spawnParser(bytes, options);
+}
+
+function spawnParser(bytes: Buffer, options: ParseOptions): Promise<PdfTextResult> {
   return new Promise((resolve) => {
     let moduleUrl: string;
     try {
@@ -349,6 +443,33 @@ export async function readReviewFiles(
 ): Promise<ExtractedReviewFile[]> {
   const now = deps.now || Date.now;
   const log = deps.log || ((reason: string) => console.warn(`[ai] evidence file not read: ${reason}`));
+  // Admission comes before the first fetch, so reviews that are turned away hold no file bytes.
+  if (activeFileReviews >= MAX_CONCURRENT_FILE_REVIEWS) {
+    log('busy');
+    const out: ExtractedReviewFile[] = [];
+    for (const file of files) {
+      const early = preReadStatus(file);
+      out.push({ file, status: early || 'try_again', pages: [], pagesTotal: 0, ...(early ? {} : { busy: true }) });
+    }
+    return out;
+  }
+  activeFileReviews += 1;
+  try {
+    return await readAdmitted(files, deps, maxChars, now, log);
+  } finally {
+    activeFileReviews -= 1;
+  }
+}
+
+let activeFileReviews = 0;
+
+async function readAdmitted(
+  files: EligibleReviewFile[],
+  deps: ReviewFileReaderDeps,
+  maxChars: number,
+  now: () => number,
+  log: (reason: string) => void,
+): Promise<ExtractedReviewFile[]> {
   const startedAt = now();
   const out: ExtractedReviewFile[] = [];
   const skip = (file: EligibleReviewFile, status: ExtractedReviewFile['status']) =>
@@ -408,7 +529,8 @@ export async function readReviewFiles(
     if (!parsed.ok) {
       log(parsed.detail ? `${parsed.reason} (${parsed.detail})` : parsed.reason);
       // A file the parser refuses stays refused. Anything else may work on another try.
-      skip(file, parsed.reason === 'parse_error' || parsed.reason === 'limit' ? 'unreadable' : 'try_again');
+      if (parsed.reason === 'parse_error' || parsed.reason === 'limit') skip(file, 'unreadable');
+      else out.push({ file, status: 'try_again', pages: [], pagesTotal: 0, ...(parsed.reason === 'busy' ? { busy: true } : {}) });
       continue;
     }
     chars += parsed.pages.reduce((sum, p) => sum + p.length, 0);

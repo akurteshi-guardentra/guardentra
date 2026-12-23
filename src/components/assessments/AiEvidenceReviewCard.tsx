@@ -471,8 +471,8 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
               </ul>
               {retryFiles && (
                 <p className="mt-2 text-xs text-amber-100">
-                  A file could not be read when this review ran. Reading the files again replaces
-                  the draft below.
+                  A file could not be read when this review ran. You can read the files again; if
+                  more can be read, the draft below is replaced.
                 </p>
               )}
             </div>

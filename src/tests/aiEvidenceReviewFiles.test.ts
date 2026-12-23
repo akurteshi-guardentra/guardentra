@@ -6,14 +6,17 @@ import {
   handleAiReviewDecision,
   handleAiReviewGenerate,
   handleAiReviewGet,
+  rerunOutcome,
   sourceHashOf,
   type AiReviewDeps,
   type StoredAiReview,
 } from '../../server/lib/aiEvidenceReview';
 import zlib from 'node:zlib';
 import {
+  MAX_CONCURRENT_FILE_REVIEWS,
   PARSE_MAX_WAITING,
   extractPdfTextInChild,
+  kernelLimitEnforced,
   liveReviewFileDownload,
   readReviewFiles,
   type PdfTextResult,
@@ -433,12 +436,13 @@ describe('parsing in a separate process', () => {
         });
       }
     }
-    const parsed = await extractPdfTextInChild(Buffer.from(await doc.save()));
+    // The character cap is lifted so that every page is parsed, not only the first part.
+    const parsed = await extractPdfTextInChild(Buffer.from(await doc.save()), { maxChars: 10_000_000 });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.pagesTotal).toBe(count);
-    expect(parsed.pages.length).toBeGreaterThan(100);
-    expect(parsed.pages[99]).toContain('Page 100 line 1:');
+    expect(parsed.pages).toHaveLength(count);
+    expect(parsed.pages[count - 1]).toContain(`Page ${count} line 1:`);
   }, 60_000);
 
   it('counts the wait for a turn against the time limit', async () => {
@@ -480,6 +484,17 @@ describe('parsing in a separate process', () => {
     expect(peak - before).toBeLessThan(80 * 1024 * 1024);
     // The parser still works afterwards.
     expect((await extractPdfTextInChild(await makePdf([PAGE_1]))).ok).toBe(true);
+  }, 40_000);
+
+  it('proves the kernel limit is real before trusting it, and notices one that is not', async () => {
+    expect(await kernelLimitEnforced()).toBe(true);
+    // A limit far above what the canary allocates: it survives, so this "limit" protects nothing.
+    expect(await kernelLimitEnforced(8 * 1024 * 1024)).toBe(false);
+    expect(await extractPdfTextInChild(await makePdf([PAGE_1]), { dataLimitKb: 8 * 1024 * 1024 })).toEqual({
+      ok: false,
+      reason: 'start_failed',
+      detail: 'limit_not_enforced',
+    });
   }, 40_000);
 
   it('parses nothing when the kernel limit cannot be set', async () => {
@@ -613,6 +628,35 @@ describe('reading the bytes', () => {
     expect(timeouts).toEqual([20_000, 20_000, 4_000]);
   });
 
+  it('turns a review away before any fetch when too many are reading files', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const download = vi.fn(async () => {
+      await gate;
+      return Buffer.from('%PDF-1.7');
+    });
+    const extractPdfText = async (): Promise<PdfTextResult> => ({ ok: true, pages: ['text'], pagesTotal: 1 });
+    const one = [{ ...file, storagePath: 'portal/a1/held.pdf' }];
+    const held = Array.from({ length: MAX_CONCURRENT_FILE_REVIEWS }, () =>
+      readReviewFiles(one, { download, extractPdfText, ...quiet }),
+    );
+    const turnedAway = await readReviewFiles(
+      [...one, { ...file, storagePath: 'portal/a1/c.png', contentType: 'image/png' }],
+      { download, extractPdfText, ...quiet },
+    );
+    expect(turnedAway.map((o) => [o.status, o.busy === true])).toEqual([
+      ['try_again', true],
+      ['unsupported_type', false],
+    ]);
+    expect(download).toHaveBeenCalledTimes(MAX_CONCURRENT_FILE_REVIEWS);
+    release();
+    expect((await Promise.all(held)).every((r) => r[0].status === 'read')).toBe(true);
+    // The places are given back.
+    expect((await readReviewFiles(one, { download, extractPdfText, ...quiet }))[0].status).toBe('read');
+  });
+
   it('counts a slow fetch against the review time before parsing', async () => {
     let clock = 0;
     const extractPdfText = vi.fn(async (): Promise<PdfTextResult> => ({ ok: true, pages: ['text'], pagesTotal: 1 }));
@@ -667,6 +711,9 @@ type World = {
   uploadsOn: boolean | 'unknown';
   read: ExtractedReviewFile['status'];
   readCalls: EligibleReviewFile[][];
+  /** Overrides `read` per file id when set. */
+  readBy?: Record<string, { status: ExtractedReviewFile['status']; busy?: boolean; pages?: string[] }>;
+  modelFails?: boolean;
   ids: number;
 };
 
@@ -731,18 +778,19 @@ function deps(w: World, extra: Partial<AiReviewDeps> = {}): AiReviewDeps {
     aiAvailable: () => true,
     generate: async (prompt, options) => {
       w.prompts.push({ prompt, withFiles: options?.withFiles === true });
+      if (w.modelFails) throw new Error('model timeout');
       return { text: w.modelText, model: 'gemini-test' };
     },
     sendUpstreamError: (res) => res.status(502).json({ error: 'AI generation failed' }),
     uploadsState: async () => (w.uploadsOn === 'unknown' ? 'unknown' : w.uploadsOn ? 'on' : 'off'),
     readFiles: async (files) => {
       w.readCalls.push(files);
-      return files.map((file) => ({
-        file,
-        status: w.read,
-        pages: w.read === 'read' ? [PAGE_1, PAGE_2, PAGE_3] : [],
-        pagesTotal: w.read === 'read' ? 3 : 0,
-      }));
+      return files.map((file) => {
+        const by = w.readBy?.[file.fileId];
+        const status = by ? by.status : w.read;
+        const pages = status === 'read' ? by?.pages || [PAGE_1, PAGE_2, PAGE_3] : [];
+        return { file, status, pages, pagesTotal: pages.length, ...(by?.busy ? { busy: true } : {}) };
+      });
     },
     now: () => new Date('2026-12-23T12:00:00.000Z'),
     newId: () => `rev-${(w.ids += 1)}`,
@@ -822,12 +870,12 @@ describe('the review with the uploads switch off', () => {
     }
   });
 
-  it('treats an unreadable switch as off when showing or deciding a stored file review', async () => {
+  it('shows a stored file review as out of date and records no decision while the switch cannot be read', async () => {
     const w = world();
     await generate(w);
     w.uploadsOn = 'unknown';
     expect((await get(w)).body.review.stale).toBe(true);
-    expect((await decide(w)).statusCode).toBe(409);
+    expect((await decide(w)).statusCode).toBe(503);
   });
 
   it('treats a missing switch reader and a missing file reader as off', async () => {
@@ -948,6 +996,143 @@ describe('the review with the uploads switch on', () => {
     expect((await generate(w, deps(w), null)).statusCode).toBe(401);
     expect(w.readCalls).toEqual([]);
     expect(w.prompts).toEqual([]);
+  });
+});
+
+describe('reruns never cost more or cover less than they should', () => {
+  const SECOND = 'portal/a1/1700000000010_policy.pdf';
+  function twoFiles(): World {
+    const w = world();
+    (w.assessment.evidenceByQuestion as any).q1 = [{ fileName: 'policy.pdf', storagePath: SECOND }];
+    Object.assign(w.assessment.evidenceTrustByStoragePath as any, trust(SECOND, 'clean'));
+    return w;
+  }
+
+  it('compares what was read file by file', () => {
+    const f = (fileId: string, status: any, pagesRead: number) => ({
+      fileId,
+      fileName: 'x.pdf',
+      questionNumber: 1,
+      status,
+      pagesRead,
+      pagesTotal: 10,
+    });
+    expect(rerunOutcome([f('F1', 'read', 3), f('F2', 'try_again', 0)], [f('F1', 'read', 3), f('F2', 'read', 4)])).toBe('replace');
+    expect(rerunOutcome([f('F1', 'read', 3), f('F2', 'try_again', 0)], [f('F1', 'try_again', 0), f('F2', 'read', 4)])).toBe('keep');
+    expect(rerunOutcome([f('F1', 'read', 3), f('F2', 'try_again', 0)], [f('F1', 'read', 3), f('F2', 'unreadable', 0)])).toBe('keep');
+    expect(rerunOutcome([f('F1', 'read', 3)], [])).toBe('keep');
+  });
+
+  it('keeps accepted findings when the rerun could not read a file it read before', async () => {
+    const w = twoFiles();
+    // policy.pdf is F1 (question 1), soc2.pdf is F2 (question 3).
+    w.readBy = { F1: { status: 'read' }, F2: { status: 'try_again' } };
+    w.modelText = JSON.stringify({
+      findings: [
+        {
+          type: 'risk',
+          severity: 'high',
+          title: 'Late removal of leaver access',
+          detail: 'The auditor noted an exception.',
+          citations: [{ sourceId: 'F1P3', field: 'file', quote: 'access was removed after 9 days' }],
+        },
+      ],
+    });
+    await generate(w);
+    expect((await decide(w)).statusCode).toBe(200);
+    const reviewId = w.reviews.a1.reviewId;
+
+    w.readBy = { F1: { status: 'try_again', busy: true }, F2: { status: 'read', pages: [PAGE_1, PAGE_2, PAGE_3, PAGE_3] } };
+    const rerun = await generate(w);
+    expect(rerun.body.reused).toBe(true);
+    expect(w.prompts).toHaveLength(1);
+    expect(w.reviews.a1.reviewId).toBe(reviewId);
+    expect(w.reviews.a1.findings[0].decision?.decision).toBe('accepted');
+
+    // When both can be read, the review is replaced by one that covers both.
+    w.readBy = { F1: { status: 'read' }, F2: { status: 'read' } };
+    const full = await generate(w);
+    expect(full.body.reused).toBe(false);
+    expect(w.prompts).toHaveLength(2);
+    expect(full.body.review.files.map((f: any) => f.status)).toEqual(['read', 'read']);
+    expect(full.body.review.canRetryFiles).toBe(false);
+  });
+
+  it('shows a file as unreadable once a rerun finds that out, and offers no more reruns for it', async () => {
+    const w = world({ read: 'try_again', modelText: '{"findings":[]}' });
+    await generate(w);
+    w.read = 'unreadable';
+    const rerun = await generate(w);
+    expect(rerun.body.review.files[0].status).toBe('unreadable');
+    expect(rerun.body.review.canRetryFiles).toBe(false);
+    expect(w.prompts).toHaveLength(1);
+  });
+
+  it('makes no model call and stores nothing when the reader was too busy to read anything', async () => {
+    const w = world();
+    w.readBy = { F1: { status: 'try_again', busy: true } };
+    const first = await generate(w);
+    expect(first.statusCode).toBe(503);
+    expect(first.body.code).toBeUndefined();
+    expect(w.prompts).toEqual([]);
+    expect(w.reviews.a1).toBeUndefined();
+    expect(w.audits).toEqual([]);
+
+    // Busy on a rerun uses up none of the reruns.
+    w.readBy = undefined;
+    w.read = 'try_again';
+    w.modelText = '{"findings":[]}';
+    await generate(w);
+    w.readBy = { F1: { status: 'try_again', busy: true } };
+    expect((await generate(w)).statusCode).toBe(503);
+    expect(w.reviews.a1.fileRetries).toBeUndefined();
+  });
+
+  it('counts a rerun whose model call fails, so failures cannot be repeated without end', async () => {
+    const w = world({ read: 'try_again', modelText: '{"findings":[]}' });
+    await generate(w);
+    w.read = 'read';
+    w.modelFails = true;
+    for (let i = 0; i < 6; i += 1) await generate(w);
+    // One first run, then two counted reruns that reached the model. No more after that.
+    expect(w.prompts).toHaveLength(3);
+    expect(w.reviews.a1.fileRetries).toBe(2);
+    expect((await get(w)).body.review.canRetryFiles).toBe(false);
+  });
+
+  it('runs one review per assessment at a time', async () => {
+    const w = world();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = deps(w, {
+      generate: async (prompt, options) => {
+        w.prompts.push({ prompt, withFiles: options?.withFiles === true });
+        await gate;
+        return { text: FILE_OUTPUT, model: 'gemini-test' };
+      },
+    });
+    const first = generate(w, slow);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const others = await Promise.all(Array.from({ length: 9 }, () => generate(w, slow)));
+    expect(others.every((r) => r.statusCode === 409)).toBe(true);
+    release();
+    expect((await first).statusCode).toBe(200);
+    expect(w.prompts).toHaveLength(1);
+    expect(w.audits).toHaveLength(1);
+    // The place is free again afterwards, also after a failure.
+    expect((await generate(w)).body.reused).toBe(true);
+  });
+
+  it('does not record a finding decision while the switch cannot be read', async () => {
+    const w = world();
+    await generate(w);
+    w.uploadsOn = 'unknown';
+    const res = await decide(w);
+    expect(res.statusCode).toBe(503);
+    expect(w.reviews.a1.findings[0].decision).toBeNull();
+    expect(w.audits).toHaveLength(1);
   });
 });
 

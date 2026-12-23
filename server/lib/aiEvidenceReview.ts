@@ -174,6 +174,48 @@ function madeWithCurrentMethod(review: Pick<StoredAiReview, 'promptVersion'>): b
  */
 export const MAX_FILE_RETRIES = 2;
 
+/**
+ * One review run per assessment at a time in this server process. Ten clicks,
+ * or ten browser tabs, must not become ten model calls. Another instance of the
+ * server does not see this set; the stored-review check still limits the cost
+ * there to one extra call per instance.
+ */
+const reviewsInFlight = new Set<string>();
+
+/**
+ * What a rerun does with the files it read, compared with the stored review:
+ * - 'replace' only when everything read before was read again and more was
+ *   added, so a new review never covers less than the one it replaces;
+ * - otherwise 'keep' the stored findings and their decisions.
+ */
+export function rerunOutcome(stored: ReviewFileSummary[], now: ReviewFileSummary[]): 'replace' | 'keep' {
+  const nowById = new Map(now.map((f) => [f.fileId, f]));
+  let gained = false;
+  for (const before of stored) {
+    const after = nowById.get(before.fileId);
+    const afterPages = after && after.status === 'read' ? after.pagesRead : 0;
+    const beforePages = before.status === 'read' ? before.pagesRead : 0;
+    if (afterPages < beforePages) return 'keep';
+    if (afterPages > beforePages) gained = true;
+  }
+  return gained ? 'replace' : 'keep';
+}
+
+/**
+ * For a kept review: a file that could not be read "just now" and has since
+ * turned out to be unreadable for good is shown as such. Files that were read
+ * keep their entry, because the stored findings come from that read.
+ */
+function settledFileStates(stored: ReviewFileSummary[], now: ReviewFileSummary[]): ReviewFileSummary[] {
+  const nowById = new Map(now.map((f) => [f.fileId, f]));
+  return stored.map((before) => {
+    const after = nowById.get(before.fileId);
+    if (before.status !== 'try_again' || !after) return before;
+    if (after.status === 'read' || after.status === 'try_again') return before;
+    return { ...before, status: after.status, pagesRead: 0, pagesTotal: after.pagesTotal };
+  });
+}
+
 /** A file could not be read for a passing reason when the review ran; running again may read it. */
 function hasRetryableFile(review: Pick<StoredAiReview, 'files' | 'fileRetries'>): boolean {
   if ((review.fileRetries || 0) >= MAX_FILE_RETRIES) return false;
@@ -390,7 +432,33 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
       res.status(503).json({ error: 'The review could not start just now. Try again in a moment.' });
       return;
     }
-    const uploadsOn = uploadsState === 'on';
+    if (reviewsInFlight.has(assessmentId)) {
+      res.status(409).json({ error: 'An AI review of this assessment is already running. Wait for it to finish.' });
+      return;
+    }
+    reviewsInFlight.add(assessmentId);
+    try {
+      await runGenerate(res, deps, { decoded, assessmentId, assessment, uploadsOn: uploadsState === 'on' });
+    } finally {
+      reviewsInFlight.delete(assessmentId);
+    }
+  } catch (err) {
+    sendError(res, err, deps);
+  }
+}
+
+async function runGenerate(
+  res: Response,
+  deps: AiReviewDeps,
+  args: {
+    decoded: DecodedIdToken;
+    assessmentId: string;
+    assessment: Record<string, unknown>;
+    uploadsOn: boolean;
+  },
+): Promise<void> {
+  const { decoded, assessmentId, assessment, uploadsOn } = args;
+  {
     const eligibleFiles = reviewFilesOf(assessmentId, assessment, uploadsOn);
     const { hash, sourceSet } = sourceHashOf(assessment, eligibleFiles);
     if (sourceSet.sources.length === 0) {
@@ -421,22 +489,43 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
       eligibleFiles.length > 0 && deps.readFiles ? await deps.readFiles(eligibleFiles) : [];
     const fileSet = buildFilePages(extracted);
     const retryOf = existing && existing.sourceHash === hash && madeWithCurrentMethod(existing) ? existing : null;
+    // The reader was too busy to take a file and nothing was read: this is load, not a result.
+    // No review is stored, no model call is made and no rerun is used up.
+    if (fileSet.pages.length === 0 && extracted.some((e) => e.status === 'try_again' && e.busy)) {
+      res.status(503).json({
+        error: 'The uploaded files could not be read just now because the server is busy. Try again in a moment.',
+      });
+      return;
+    }
     const fileRetries = retryOf ? (retryOf.fileRetries || 0) + 1 : 0;
-    // A rerun that read no more pages than last time has nothing new for the model: keep the
-    // stored findings and their decisions, count the attempt, and make no model call.
-    if (retryOf && fileSet.pages.length <= (retryOf.coverage.filePagesRead || 0)) {
+    if (retryOf) {
+      // Count the attempt before anything is paid for, so a rerun whose model call fails or
+      // times out is still counted. A rerun replaces the stored review only when it covers
+      // everything that one covered and more; otherwise the findings and decisions stay.
+      const outcome = rerunOutcome(retryOf.files || [], fileSet.files);
       const kept = await deps.transact(assessmentId, async ({ assessment: latest, review: stored }) => {
         if (!latest) throw new HttpError(404, 'Assessment not found');
         await requireOrgAssessmentAccess(decoded, latest, deps.getUser);
+        if (hasTerminalOrgDecision(latest)) {
+          throw new HttpError(409, 'This assessment already has a recorded decision.');
+        }
         const current = reviewForAssessment(stored, assessmentId, latest);
         if (!current || current.reviewId !== retryOf.reviewId) {
           throw new HttpError(409, 'This AI review was replaced by a newer one. Reload and try again.');
         }
-        const next: StoredAiReview = { ...current, fileRetries };
+        const next: StoredAiReview = {
+          ...current,
+          fileRetries,
+          ...(outcome === 'keep' && current.files
+            ? { files: settledFileStates(current.files, fileSet.files) }
+            : {}),
+        };
         return { result: { review: next, assessment: latest }, review: next };
       });
-      res.json({ review: toReviewView(kept.review, kept.assessment, uploadsOn), reused: true });
-      return;
+      if (outcome === 'keep') {
+        res.json({ review: toReviewView(kept.review, kept.assessment, uploadsOn), reused: true });
+        return;
+      }
     }
     const withFiles = fileSet.pages.length > 0;
     const promptVersion = withFiles ? AI_REVIEW_FILES_PROMPT_VERSION : AI_REVIEW_PROMPT_VERSION;
@@ -525,8 +614,6 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     });
 
     res.json({ review: toReviewView(saved.review, saved.assessment, uploadsOn), reused: false });
-  } catch (err) {
-    sendError(res, err, deps);
   }
 }
 
@@ -551,7 +638,13 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
     }
     // Refuse a foreign or missing assessment before opening a transaction.
     await loadAuthorizedAssessment(decoded, assessmentId, deps);
-    const uploadsOn = await uploadsOnFor(deps);
+    // Whether the review is still current depends on the switch: without it, record nothing.
+    const uploadsState = await uploadsStateFor(deps);
+    if (uploadsState === 'unknown') {
+      res.status(503).json({ error: 'Your choice could not be saved just now. Try again in a moment.' });
+      return;
+    }
+    const uploadsOn = uploadsState === 'on';
 
     const nowIso = (deps.now?.() || new Date()).toISOString();
     const saved = await deps.transact(assessmentId, async ({ assessment, review: stored }) => {

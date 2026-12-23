@@ -76,6 +76,8 @@ export type ExtractedReviewFile = {
   pages: string[];
   /** Pages in the document, when the parser got that far. */
   pagesTotal: number;
+  /** With 'try_again': the reader was too busy to take the file at all. */
+  busy?: boolean;
 };
 
 /** Stored on the review and shown on the card. */
