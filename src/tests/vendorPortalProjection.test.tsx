@@ -411,6 +411,14 @@ describe('questionnaire: section overview, "why we ask" and explanations for No 
     expect(JSON.parse(window.localStorage.getItem('guardentra_portal_gap_exempt_a') || 'null')).toEqual(['q1']);
   });
 
+  it('a saved "No" whose AI suggestion is still waiting is remembered as an earlier answer too', async () => {
+    boundary.assessment = draft({ answers: { q1: 'No', q2: 'Yes' },
+      answerProposals: { q1: { status: 'proposed', answer: 'No' } } });
+    page();
+    await screen.findByRole('heading', { name: 'MFA enforced?' });
+    expect(JSON.parse(window.localStorage.getItem('guardentra_portal_gap_exempt_a') || 'null')).toEqual(['q1']);
+  });
+
   it('on a later visit the saved list still applies: a "No" given after the first visit is asked for', async () => {
     window.localStorage.setItem('guardentra_portal_gap_exempt_a', '[]');
     boundary.assessment = draft({ answers: { q1: 'No', q2: 'Yes' } });

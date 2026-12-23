@@ -342,10 +342,10 @@ export function VendorPortal() {
           exemptGapAnswers(
             assessmentId,
             qs,
-            effectiveAnswersForProgress(
-              (data.answers || {}) as Parameters<typeof effectiveAnswersForProgress>[0],
-              (data.answerProposals || {}) as Record<string, AnswerProposal>,
-            ),
+            // The saved answers as stored, including one whose AI suggestion is
+            // still waiting for the vendor: confirming it later must not turn an
+            // answer from before this check into a blocker.
+            (data.answers || {}) as Record<string, unknown>,
             (data.comments || {}) as Record<string, string>,
             (data.evidenceByQuestion || {}) as Record<string, unknown>,
             browserStorage(),
