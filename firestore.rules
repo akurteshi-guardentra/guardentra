@@ -380,6 +380,14 @@ service cloud.firestore {
         .hasOnly(['seatCount']);
     }
 
+    // Workspace settings (#436 B4): the name, industry and default framework
+    // packs are saved by POST /api/org/settings, which records the change in the
+    // audit journal. A browser write would change them without a record.
+    function orgRecordedSettingsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['name', 'industry', 'frameworkPackDefaults', 'settingsUpdatedAt']);
+    }
+
     // P2B: dataRegion ('eu'|'us') is immutable after first set.
     function orgDataRegionPreserved() {
       return !('dataRegion' in resource.data)
@@ -439,6 +447,7 @@ service cloud.firestore {
       // dataRegion is always immutable once set (admins included).
       allow update: if isOrganizationPrincipal() && orgDataRegionPreserved() &&
         billingFieldsUnchanged() && vendorCountUnchanged() && seatCountChangeIsOneStep() &&
+        orgRecordedSettingsUnchanged() &&
         (
           (isOrgMember(orgId) && (isAdmin() || onlyMemberWritableOrgFieldsChanged()))
           || (isPendingSeatClaimant(orgId)
@@ -471,31 +480,25 @@ service cloud.firestore {
       // Client vendor creates are denied (#160).
       // Issue #61: invite role is allowlisted — forged privileged values cannot
       // be stored for later self-elevation at join time.
-      allow create: if isCreatingForOwnOrg() && isAdmin()
-        && request.resource.data.email is string
-        && request.resource.data.role is string
-        && isAllowedBootstrapRole(request.resource.data.role)
-        && request.resource.data.status == 'pending'
-        && orgField(request.resource.data.organizationId, 'seatCount', 1) <
-        orgField(request.resource.data.organizationId, 'seatCap', 3);
+      // Team invitations are made and revoked by POST /api/org/member-invite and
+      // /api/org/member-invite-revoke (#436 B4). The server checks the seat cap
+      // and the allowed roles and writes the audit journal entry in the same
+      // transaction, so no browser may create one.
+      allow create: if false;
       // An invitation is used once: the invitee may only take a pending one to
-      // accepted, and an administrator may only revoke a pending one. Nobody can
+      // accepted. Revoking is a recorded server action. Nobody can
       // make a used or closed invitation pending again or point it at another
       // address (that would be a second seat without a new invitation).
-      allow update: if isOrganizationPrincipal() && resource.data.status == 'pending' && (
-        (hasVerifiedEmail(resource.data.email) &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt']) &&
-         request.resource.data.status == 'accepted' &&
-         request.resource.data.get('acceptedByUid', null) == request.auth.uid &&
-         request.resource.data.organizationId == resource.data.organizationId &&
-         request.resource.data.role == resource.data.role &&
-         request.resource.data.email == resource.data.email) ||
-        (isDocOrgMember() && isAdmin()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'role'])
-          && request.resource.data.status in ['pending', 'revoked']
-          && isAllowedBootstrapRole(request.resource.data.role))
-      );
-      allow delete: if isDocOrgMember() && isAdmin();
+      allow update: if isOrganizationPrincipal() && resource.data.status == 'pending' &&
+        hasVerifiedEmail(resource.data.email) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt']) &&
+        request.resource.data.status == 'accepted' &&
+        request.resource.data.get('acceptedByUid', null) == request.auth.uid &&
+        request.resource.data.organizationId == resource.data.organizationId &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.email == resource.data.email;
+      // An invitation is part of the record of who was let in. It is never removed.
+      allow delete: if false;
     }
 
     // Risks Collection
@@ -562,13 +565,17 @@ service cloud.firestore {
     // server together with the decision, triage, send or submit they belong
     // to. Lists, the dashboard, the readiness count and reports show them as
     // the latest review result, so a browser can never change, add or remove
-    // them. Impact, criticality and notes stay editable: they are staff input.
+    // them.
     function vendorArchiveFieldsUnchanged() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
+      // Impact rating (#436 B4): saved by POST /api/org/vendor-impact, which
+      // works out the final rating itself and records the change.
       return !affected.hasAny(['status', 'archivedAt', 'archivedBy', 'archiveReason',
                                'name', 'primaryContactEmail', 'primaryContactName',
                                'residualRiskLevel', 'nextReviewAt', 'lastAssessmentAt',
-                               'assessmentStatus', 'reviewReminderFor']);
+                               'assessmentStatus', 'reviewReminderFor',
+                               'impactLevel', 'criticality', 'finalRating', 'impactNotes',
+                               'impactCompletedAt', 'impactCompletedBy']);
     }
 
     // Seat-cap helper. Hosted vendor create/delete are not client writes: the vendors
@@ -728,8 +735,7 @@ service cloud.firestore {
     // whenever it is set, so an org browser must not be able to stamp it.
     // What the vendor was asked and who was invited is set by the server at
     // creation (framework, vendor name, invited address). An org browser cannot
-    // relabel an assessment afterwards. The due date stays editable: extending
-    // a deadline is ordinary work and changes nothing the vendor stated.
+    // relabel an assessment afterwards.
     // The reminder plan is fixed by the server at creation and the reminder
     // worker keeps its own progress notes next to it. The worker trusts those
     // fields when it decides whether to email the vendor, so an org browser
@@ -742,7 +748,10 @@ service cloud.firestore {
         .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion',
                  'frameworkName', 'vendorName', 'inviteEmail',
                  'reminderSchedule', 'reminderScheduleId', 'lastReminderKind', 'lastReminderAt',
-                 'vendorMailHeld', 'submittedAt', 'submittedNoticeFor', 'decisionNoticeFor']);
+                 'vendorMailHeld', 'submittedAt', 'submittedNoticeFor', 'decisionNoticeFor',
+                 // Due date (#436): changed only by the recorded server route.
+                 'dueAt', 'dueDate', 'dueRevision', 'dueDateChangedAt', 'dueDateChangedBy',
+                 'lastReminderRevision']);
     }
 
     // The vendor's statement belongs to the vendor. An org browser can never

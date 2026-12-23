@@ -125,8 +125,9 @@ async function main() {
 
   console.log('\nOrganization settings are admin-only (task #27 finding):');
 
-  await check('admin CAN update org name/industry', () =>
-    assertSucceeds(updateDoc(doc(db, 'organizations', ORG), { name: 'Renamed Co', industry: 'FinTech' })),
+  // #436 B4: name and industry are saved by the recorded server route.
+  await check('admin CANNOT update org name/industry from a browser', () =>
+    assertFails(updateDoc(doc(db, 'organizations', ORG), { name: 'Renamed Co', industry: 'FinTech' })),
   );
 
   await check('non-admin member CANNOT update org name — the gap this fix closes', () =>
@@ -1144,10 +1145,10 @@ async function main() {
       }),
     ),
   );
-  await check('org member CAN change dueAt after a nonterminal remediate decision', () =>
+  await check('org member CAN change a working field after a nonterminal remediate decision', () =>
     assertSucceeds(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
-        dueAt: '2027-01-01T00:00:00.000Z',
+        internalTag: 'follow-up',
       }),
     ),
   );
@@ -1713,8 +1714,9 @@ async function main() {
     ),
   );
 
-  await check('admin CAN create a member invite with an allowlisted role', () =>
-    assertSucceeds(
+  // #436 B4: invitations are created by the recorded server route only.
+  await check('admin CANNOT create a member invite from a browser, even with an allowlisted role', () =>
+    assertFails(
       setDoc(doc(db, 'org_invites/inv-ok-role'), {
         organizationId: ORG,
         email: 'ok61@example.com',
@@ -1798,8 +1800,8 @@ async function main() {
   await check('org admin CANNOT set their own planId', () =>
     assertFails(updateDoc(doc(db, 'organizations', ORG), { planId: 'gov' })),
   );
-  await check('org admin CAN still update a settings field', () =>
-    assertSucceeds(updateDoc(doc(db, 'organizations', ORG), { industry: 'Fintech' })),
+  await check('org admin CAN still update a non-billing field', () =>
+    assertSucceeds(updateDoc(doc(db, 'organizations', ORG), { sampleSeedVersion: 2 })),
   );
 
   // Stripe webhook ordering cursor (server/lib/stripeWebhookIntegrity.ts). A client-written
@@ -2192,7 +2194,7 @@ async function main() {
       );
       await check(`member CAN save with requester branding unchanged on ${label}`, () =>
         assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), {
-          dueAt: '2027-02-01T00:00:00.000Z',
+          internalTag: 'follow-up',
           ...BRANDING,
         })),
       );
@@ -2478,8 +2480,9 @@ async function main() {
       organizationId: ORG, name: 'Impact Co', attachments: impactRows,
     });
   });
-  await check('uploads off: org member CAN save impact notes when attachments are left out', () =>
-    assertSucceeds(updateDoc(doc(memberDb, 'vendors', IMPACT), { impactNotes: 'Core workflow', impactLevel: 'High' })),
+  // #436 B4: the impact rating itself is saved by the recorded server route.
+  await check('uploads off: org member CANNOT save impact notes from a browser', () =>
+    assertFails(updateDoc(doc(memberDb, 'vendors', IMPACT), { impactNotes: 'Core workflow', impactLevel: 'High' })),
   );
   await check('uploads off: org member CANNOT rewrite who uploaded a stored attachment', () =>
     assertFails(updateDoc(doc(memberDb, 'vendors', IMPACT), {
@@ -3010,8 +3013,8 @@ async function main() {
       assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'pending', acceptedByUid: 'x' })));
     await check('seat limit: admin CANNOT create an invitation that is already accepted', () =>
       assertFails(setDoc(doc(sAdmin, 'org_invites/seat-new-accepted'), { organizationId: S_ORG, email: 'x@seat.test', role: 'member', status: 'accepted' })));
-    await check('seat limit: admin CAN create a pending invitation below the cap', () =>
-      assertSucceeds(setDoc(doc(sAdmin, 'org_invites/seat-new'), { organizationId: S_ORG, email: 'x@seat.test', role: 'member', status: 'pending' })));
+    await check('seat limit: admin CANNOT create a pending invitation from a browser, even below the cap', () =>
+      assertFails(setDoc(doc(sAdmin, 'org_invites/seat-new'), { organizationId: S_ORG, email: 'x@seat.test', role: 'member', status: 'pending' })));
     await check('seat limit: the invitee CANNOT accept in the name of another account', () =>
       assertFails(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted', acceptedByUid: 'decoy' })));
     await check('seat limit: the invitee CANNOT accept without saying who accepted', () =>
@@ -3021,8 +3024,8 @@ async function main() {
     await check('seat limit: the invitee CAN accept a pending invitation', () =>
       assertSucceeds(updateDoc(doc(sJoiner, 'org_invites/seat-pending'), { status: 'accepted', acceptedByUid: 'seat-joiner', acceptedAt: 'now' })));
     await seed(2);
-    await check('seat limit: admin CAN revoke a pending invitation', () =>
-      assertSucceeds(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { status: 'revoked' })));
+    await check('seat limit: admin CANNOT revoke a pending invitation from a browser', () =>
+      assertFails(updateDoc(doc(sAdmin, 'org_invites/seat-pending'), { status: 'revoked' })));
   }
 
   {
@@ -3093,8 +3096,65 @@ async function main() {
       assertFails(updateDoc(doc(db, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
     await check('org member CAN still change other vendor fields (risk score)', () =>
       assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { riskScore: 60 })));
-    await check('org member CAN still extend the due date of a sent assessment', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
+    await check('org member CANNOT change the due date of a sent assessment from a browser', () =>
+      assertFails(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
+  }
+
+  // #436 B4 slice 6: actions that moved to recorded server routes can no longer
+  // be done from a browser, where they would leave no entry in the audit journal.
+  {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const fs = ctx.firestore();
+      await setDoc(doc(fs, 'org_invites/b4-pending'), { organizationId: ORG, email: 'b4-new@example.com', role: 'member', status: 'pending' });
+      await setDoc(doc(fs, 'org_invites/b4-accepted'), { organizationId: ORG, email: 'b4-old@example.com', role: 'member', status: 'accepted', acceptedByUid: 'someone' });
+      await setDoc(doc(fs, 'vendors/b4-vendor'), { organizationId: ORG, name: 'B4 Vendor', riskScore: 40, criticality: 'Low', impactLevel: 'Low', finalRating: 'Low' });
+      await setDoc(doc(fs, 'assessments/b4-asm'), {
+        organizationId: ORG, vendorId: 'b4-vendor', status: 'Sent', sentAt: '2026-12-01T00:00:00.000Z',
+        dueAt: '2027-01-15T00:00:00.000Z', dueDate: '2027-01-15', dueRevision: 1,
+      });
+    });
+
+    await check('B4: org admin CANNOT create a team invitation from a browser', () =>
+      assertFails(setDoc(doc(db, 'org_invites/b4-client-created'), { organizationId: ORG, email: 'b4-x@example.com', role: 'member', status: 'pending' })));
+    await check('B4: org member CANNOT create a team invitation from a browser', () =>
+      assertFails(setDoc(doc(memberDb, 'org_invites/b4-client-created-2'), { organizationId: ORG, email: 'b4-y@example.com', role: 'member', status: 'pending' })));
+    await check('B4: org admin CANNOT revoke a pending invitation from a browser', () =>
+      assertFails(updateDoc(doc(db, 'org_invites/b4-pending'), { status: 'revoked' })));
+    await check('B4: org admin CANNOT change the role on a pending invitation from a browser', () =>
+      assertFails(updateDoc(doc(db, 'org_invites/b4-pending'), { role: 'admin' })));
+    await check('B4: org admin CANNOT delete an invitation record from a browser', () =>
+      assertFails(deleteDoc(doc(db, 'org_invites/b4-accepted'))));
+    await check('B4: org admin CAN still read the invitations of their organization', () =>
+      assertSucceeds(getDoc(doc(db, 'org_invites/b4-pending'))));
+
+    for (const [who, fs] of [['admin', db], ['member', memberDb]]) {
+      for (const [field, value] of [
+        ['impactLevel', 'Critical'], ['criticality', 'Critical'], ['finalRating', 'High'],
+        ['impactNotes', 'typed in a browser'], ['impactCompletedAt', '2026-12-23T00:00:00.000Z'], ['impactCompletedBy', 'someone'],
+      ]) {
+        await check(`B4: org ${who} CANNOT write vendor ${field} from a browser`, () =>
+          assertFails(updateDoc(doc(fs, 'vendors', 'b4-vendor'), { [field]: value })));
+      }
+      for (const [field, value] of [
+        ['dueAt', '2027-06-01T00:00:00.000Z'], ['dueDate', '2027-06-01'], ['dueRevision', 2],
+        ['dueDateChangedAt', '2026-12-23T00:00:00.000Z'], ['dueDateChangedBy', 'someone'],
+        ['lastReminderKind', 'overdue'], ['lastReminderAt', '2026-12-23T00:00:00.000Z'], ['lastReminderRevision', 1],
+      ]) {
+        await check(`B4: org ${who} CANNOT write assessment ${field} from a browser`, () =>
+          assertFails(updateDoc(doc(fs, 'assessments', 'b4-asm'), { [field]: value })));
+      }
+    }
+    await check('B4: org member CAN still change other vendor fields (risk score)', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'b4-vendor'), { riskScore: 45 })));
+
+    for (const [field, value] of [['name', 'Renamed In Browser'], ['industry', 'Other'], ['frameworkPackDefaults', ['soc2']], ['settingsUpdatedAt', '2026-12-23T00:00:00.000Z']]) {
+      await check(`B4: org admin CANNOT write organization ${field} from a browser`, () =>
+        assertFails(updateDoc(doc(db, 'organizations', ORG), { [field]: value })));
+    }
+    await check('B4: org member CANNOT write the organization name from a browser', () =>
+      assertFails(updateDoc(doc(memberDb, 'organizations', ORG), { name: 'Renamed By Member' })));
+    await check('B4: org admin CAN still write other organization fields (sample data marker)', () =>
+      assertSucceeds(updateDoc(doc(db, 'organizations', ORG), { sampleSeedVersion: 3 })));
   }
 
   {
@@ -3154,15 +3214,16 @@ async function main() {
       assertFails(updateDoc(doc(memberDb, 'vendors', 'v-unreviewed'), { residualRiskLevel: 'Low' })));
     await check('org member CANNOT add a next review date to a vendor that has none', () =>
       assertFails(updateDoc(doc(memberDb, 'vendors', 'v-unreviewed'), { nextReviewAt: '2031-01-01T00:00:00.000Z' })));
-    await check('org member CAN still save an impact assessment on a reviewed vendor', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), {
+    // #436 B4: the impact rating is saved by the recorded server route.
+    await check('org member CANNOT save an impact assessment on a reviewed vendor from a browser', () =>
+      assertFails(updateDoc(doc(memberDb, 'vendors', 'v-posture'), {
         impactLevel: 'High', impactNotes: 'Core workflow', impactCompletedAt: 't', impactCompletedBy: 'm',
         finalRating: 'High', criticality: 'High',
       })));
     await check('org member CAN still save a vendor with the server fields sent back unchanged', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), { impactNotes: 'again', residualRiskLevel: 'Critical', assessmentStatus: 'Under Review' })));
-    await check('org member CAN still extend the due date of an assessment with reminders', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reminders'), { dueAt: '2027-02-01T00:00:00.000Z' })));
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), { riskScore: 61, residualRiskLevel: 'Critical', assessmentStatus: 'Under Review' })));
+    await check('org member CANNOT change the due date of an assessment with reminders from a browser', () =>
+      assertFails(updateDoc(doc(memberDb, 'assessments', 'asm-reminders'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }
 
   // #436 B4 slice 2: an invitation saved by the server (it also carries who
