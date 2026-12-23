@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { getDoc, onSnapshot, updateDoc } from 'firebase/firestore';
@@ -319,3 +319,113 @@ describe('#124 portal consumes safe projected data', () => {
     expect(onSnapshot).not.toHaveBeenCalled();
   });
 });
+
+describe('questionnaire: section overview, "why we ask" and explanations for No or Partially', () => {
+  const MFA_KEY = 'does_your_organization_enforce_multi_factor_authentication_f';
+  const draft = (over: Record<string, unknown> = {}) => ({ ...editable(),
+    questions: [
+      { id: 'q1', controlKey: MFA_KEY, category: 'Access Control', question: 'MFA enforced?', type: 'yesno', options: ['Yes', 'No', 'Partially', 'Not Applicable'], required: true },
+      { id: 'q2', controlKey: 'no_line_for_this_one', category: 'Data Protection', question: 'Data encrypted?', type: 'yesno', options: ['Yes', 'No', 'Partially', 'Not Applicable'], required: true },
+    ],
+    answers: {}, comments: {}, ...over });
+  const attest = () => {
+    fireEvent.click(screen.getByRole('checkbox', { name: /accurate to the best of my knowledge/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /authorized to respond/ }));
+    fireEvent.change(screen.getByPlaceholderText('Your name'), { target: { value: 'Vendor Person' } });
+  };
+  beforeEach(() => { window.localStorage.clear(); });
+
+  it('the start screen lists the sections with their question counts', async () => {
+    boundary.assessment = draft({ progressPct: 0 });
+    page();
+    const overview = await screen.findByTestId('portal-sections-overview');
+    expect(overview).toHaveTextContent('Access Control');
+    expect(overview).toHaveTextContent('1 question');
+    expect(overview).toHaveTextContent('Data Protection');
+    expect(overview).not.toHaveTextContent('Incident Response');
+  });
+
+  it('shows how many questions are left and a "Why we ask" line only where one exists', async () => {
+    boundary.assessment = draft();
+    page();
+    expect(await screen.findByTestId('portal-questions-left')).toHaveTextContent('2 left');
+    expect(screen.getByTestId('portal-why-we-ask')).toHaveTextContent('a stolen password alone is not enough');
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(screen.getByTestId('portal-questions-left')).toHaveTextContent('1 left');
+    fireEvent.click(screen.getByRole('button', { name: 'Next Question' }));
+    expect(await screen.findByRole('heading', { name: 'Data encrypted?' })).toBeInTheDocument();
+    expect(screen.queryByTestId('portal-why-we-ask')).toBeNull();
+  });
+
+  it('a new "No" must be explained before Submit, and the review step leads back to it', async () => {
+    boundary.assessment = draft({ answers: { q2: 'Yes' } });
+    page();
+    expect(await screen.findByRole('heading', { name: 'MFA enforced?' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Add context for your response (optional)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    const box = screen.getByLabelText('Explain this answer (required)');
+    expect(box).toHaveAttribute('aria-required', 'true');
+    expect(screen.getByTestId('portal-comment-hint')).toHaveTextContent('what is planned and by when');
+
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    expect(await screen.findByTestId('portal-review-status')).toHaveTextContent(
+      '1 "No" or "Partially" answer still needs a short explanation before you can submit.',
+    );
+    attest();
+    const submit = screen.getByRole('button', { name: 'Submit' });
+    expect(submit).toBeDisabled();
+    expect(boundary.submit).not.toHaveBeenCalled();
+
+    fireEvent.click(within(screen.getByTestId('portal-review-unexplained')).getByRole('button', { name: /MFA enforced\?/ }));
+    fireEvent.change(await screen.findByLabelText('Explain this answer (required)'), {
+      target: { value: 'Rolling out to administrators by the end of March.' },
+    });
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    expect(await screen.findByTestId('portal-review-status')).toHaveTextContent('Confirm the two statements below and submit.');
+    expect(screen.queryByTestId('portal-review-unexplained')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
+  });
+
+  it('"Partially" needs one too, but "Not Applicable" does not', async () => {
+    boundary.assessment = draft({ answers: { q2: 'Yes' } });
+    page();
+    expect(await screen.findByRole('heading', { name: 'MFA enforced?' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Partially' }));
+    expect(screen.getByLabelText('Explain this answer (required)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Not Applicable' }));
+    expect(screen.getByLabelText('Add context for your response (optional)')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    attest();
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
+  });
+
+  it('a questionnaire already in progress stays submittable with its saved "No"', async () => {
+    boundary.assessment = draft({ answers: { q1: 'No', q2: 'Yes' } });
+    page();
+    expect(await screen.findByTestId('portal-review-status')).toHaveTextContent('Confirm the two statements below and submit.');
+    expect(screen.queryByTestId('portal-review-unexplained')).toBeNull();
+    attest();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(boundary.submit).toHaveBeenCalledOnce());
+    // The explanation stays optional on that question.
+    expect(JSON.parse(window.localStorage.getItem('guardentra_portal_gap_exempt_a') || 'null')).toEqual(['q1']);
+  });
+
+  it('a saved "No" whose AI suggestion is still waiting is remembered as an earlier answer too', async () => {
+    boundary.assessment = draft({ answers: { q1: 'No', q2: 'Yes' },
+      answerProposals: { q1: { status: 'proposed', answer: 'No' } } });
+    page();
+    await screen.findByRole('heading', { name: 'MFA enforced?' });
+    expect(JSON.parse(window.localStorage.getItem('guardentra_portal_gap_exempt_a') || 'null')).toEqual(['q1']);
+  });
+
+  it('on a later visit the saved list still applies: a "No" given after the first visit is asked for', async () => {
+    window.localStorage.setItem('guardentra_portal_gap_exempt_a', '[]');
+    boundary.assessment = draft({ answers: { q1: 'No', q2: 'Yes' } });
+    page();
+    expect(await screen.findByTestId('portal-review-status')).toHaveTextContent('still needs a short explanation');
+    attest();
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+  });
+});
+
