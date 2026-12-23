@@ -66,6 +66,12 @@ export function fakeDb(seed: Record<string, Record<string, unknown>>) {
         set(target: any, data: Record<string, unknown>) {
           writes.push(() => rows.set(target.key, { ...data }));
         },
+        create(target: any, data: Record<string, unknown>) {
+          writes.push(() => {
+            if (rows.has(target.key)) throw new Error(`already exists ${target.key}`);
+            rows.set(target.key, { ...data });
+          });
+        },
         delete(target: any) {
           writes.push(() => rows.delete(target.key));
         },

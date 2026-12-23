@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel' | 'validation' | 'verdict', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel' | 'validation' | 'verdict' | 'change', string>
   >;
   sealed: boolean;
 }
@@ -97,6 +97,10 @@ export function activityAction(item: ActivityItem): string {
       return `queued a reminder email${forVendor(item)}`;
     case 'assessment.archived':
       return `archived an empty assessment${forVendor(item)}`;
+    case 'organization.logo_changed':
+      return d.change === 'removed' ? 'removed the company logo' : 'changed the company logo';
+    case 'organization.settings_changed':
+      return 'changed the workspace settings';
     case 'member.invited':
       return `invited ${d.memberEmail || 'a teammate'} as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.invite_revoked':

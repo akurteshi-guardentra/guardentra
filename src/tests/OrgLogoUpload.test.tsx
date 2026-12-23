@@ -210,13 +210,16 @@ describe('#359 company logo in Settings', () => {
     vi.mocked(firestore.getDoc).mockResolvedValue(
       orgSnap({ name: 'Synthetic Co', industry: 'SaaS', logoUrl: OWN_LOGO }) as never,
     );
-    vi.mocked(firestore.updateDoc).mockResolvedValue(undefined as never);
+    fetchMock.mockResolvedValue(jsonResponse(200, { changed: false }));
     render(<OrgBrandingCard />);
     await screen.findByDisplayValue('Synthetic Co');
     fireEvent.click(screen.getByRole('button', { name: /Save organization profile/i }));
-    await waitFor(() => expect(firestore.updateDoc).toHaveBeenCalledTimes(1));
-    const payload = vi.mocked(firestore.updateDoc).mock.calls[0][1] as unknown;
-    expect(payload).toEqual({ name: 'Synthetic Co', industry: 'SaaS', autoCreated: false });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/org/settings');
+    // Name and industry only: the logo has its own upload and removal.
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ profile: { name: 'Synthetic Co', industry: 'SaaS' } });
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
   });
 
   it('a member sees the logo but has no upload or remove control', async () => {
