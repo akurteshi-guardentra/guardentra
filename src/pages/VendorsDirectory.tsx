@@ -37,6 +37,7 @@ import { VendorsPageHeader, VendorsStatsGrid } from '../components/vendor/Vendor
 import { VendorsFiltersBar } from '../components/vendor/VendorsFiltersBar';
 import { VendorTable } from '../components/vendor/VendorTable';
 import { deriveAssessmentStatus } from '../components/vendor/vendorsHelpers';
+import { reviewDueState } from '../lib/vendor/reviewDue';
 
 const AddVendorDialog = lazy(() =>
   import('../components/vendor/AddVendorDialog').then((m) => ({ default: m.AddVendorDialog }))
@@ -106,7 +107,7 @@ export function VendorsDirectory() {
   // reload and can be shared as a link.
   const [searchParams, setSearchParams] = useSearchParams();
   const [view, setView] = useState<VendorListView>(() => parseVendorListView(searchParams));
-  const { search, risk: riskFilter, category: categoryFilter, status: statusFilter, owner: ownerFilter } = view;
+  const { search, risk: riskFilter, category: categoryFilter, status: statusFilter, owner: ownerFilter, review: reviewFilter } = view;
   const setSearch = (value: string) => setView((v) => ({ ...v, search: value }));
   const setRiskFilter = (value: string) => setView((v) => ({ ...v, risk: value }));
   const setCategoryFilter = (value: string) => setView((v) => ({ ...v, category: value }));
@@ -321,9 +322,10 @@ export function VendorsDirectory() {
         return false;
       }
       if (ownerFilter !== 'all' && (v.ownerName || 'Unassigned') !== ownerFilter) return false;
+      if (reviewFilter === 'due' && reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) !== 'due') return false;
       return true;
     });
-  }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, assessmentsByVendor]);
+  }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, reviewFilter, assessmentsByVendor]);
 
   const sorted = useMemo(
     () =>
@@ -350,7 +352,7 @@ export function VendorsDirectory() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter, view.sort, view.dir]);
+  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter, reviewFilter, view.sort, view.dir]);
 
   const kpis = useMemo(() => {
     const criticalHigh = activeVendors.filter((v) => {
@@ -363,7 +365,12 @@ export function VendorsDirectory() {
     }).length;
     const needsAttention = activeVendors.filter((v) => {
       const s = deriveAssessmentStatus(v, assessmentsByVendor.get(v.id));
-      return s === 'Overdue' || s === 'Due Soon' || effectiveRiskLevel(v) === 'Critical';
+      return (
+        s === 'Overdue' ||
+        s === 'Due Soon' ||
+        effectiveRiskLevel(v) === 'Critical' ||
+        reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) === 'due'
+      );
     }).length;
     return { total: activeVendors.length, criticalHigh, due, needsAttention };
   }, [activeVendors, assessmentsByVendor]);

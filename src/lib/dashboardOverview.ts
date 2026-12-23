@@ -1,5 +1,5 @@
 import { submittedTimeOf } from './vendor/submittedTime';
-import { deriveAttentionItems, type AttentionItem } from './dashboardAttention';
+import { deriveAttentionItems, deriveReassessItems, type AttentionItem } from './dashboardAttention';
 import { effectiveRiskLevel } from './vendor/risk';
 import type { RiskLevel } from './vendor/types';
 
@@ -14,6 +14,8 @@ export type DashboardOverview = {
   reviewCount: number;
   /** Open questionnaires past their due day. */
   overdueCount: number;
+  /** Vendors whose next review date has arrived and who have no assessment under way. */
+  reassessCount: number;
   /** Assessments by stored status, in workflow order; statuses with none are left out. */
   pipeline: OverviewCount[];
   pipelineTotal: number;
@@ -89,8 +91,17 @@ const RISK_LEVELS = new Set<string>(RISK_ORDER);
  * Everything the overview shows, derived from rows the signed-in team can already read.
  * No new reads and no estimates: every number is a count of stored rows.
  */
-export function deriveDashboardOverview(assessments: Row[], vendors: Row[], today: string): DashboardOverview {
-  const attention = deriveAttentionItems(assessments, today);
+export function deriveDashboardOverview(
+  assessments: Row[],
+  vendors: Row[],
+  today: string,
+  nowMs: number = Date.now(),
+): DashboardOverview {
+  // Answers to review and late questionnaires first; periodic reviews that have come due after them.
+  const attention = [
+    ...deriveAttentionItems(assessments, today),
+    ...deriveReassessItems(vendors, assessments, nowMs),
+  ];
 
   const byStatus = new Map<string, number>();
   for (const row of assessments) {
@@ -118,6 +129,7 @@ export function deriveDashboardOverview(assessments: Row[], vendors: Row[], toda
     attention,
     reviewCount: attention.filter((a) => a.kind === 'review').length,
     overdueCount: attention.filter((a) => a.kind === 'overdue').length,
+    reassessCount: attention.filter((a) => a.kind === 'reassess').length,
     pipeline,
     pipelineTotal: assessments.length,
     activeVendorCount: activeVendors.length,
@@ -127,13 +139,18 @@ export function deriveDashboardOverview(assessments: Row[], vendors: Row[], toda
 }
 
 /** One sentence that says whether anything is waiting on the team. */
-export function overviewHeadline(o: Pick<DashboardOverview, 'reviewCount' | 'overdueCount'>): {
+export function overviewHeadline(
+  o: Pick<DashboardOverview, 'reviewCount' | 'overdueCount'> & Partial<Pick<DashboardOverview, 'reassessCount'>>,
+): {
   tone: 'clear' | 'action';
   text: string;
 } {
   const parts: string[] = [];
   if (o.reviewCount > 0) parts.push(`${o.reviewCount} ${o.reviewCount === 1 ? 'assessment is' : 'assessments are'} ready for your review`);
   if (o.overdueCount > 0) parts.push(`${o.overdueCount} ${o.overdueCount === 1 ? 'questionnaire is' : 'questionnaires are'} overdue`);
+  const reassess = o.reassessCount ?? 0;
+  if (reassess > 0) parts.push(`${reassess} ${reassess === 1 ? 'vendor is' : 'vendors are'} due for a new review`);
   if (parts.length === 0) return { tone: 'clear', text: 'All clear. Nothing is waiting on you right now.' };
-  return { tone: 'action', text: `${parts.join(' and ')}.` };
+  const last = parts.pop()!;
+  return { tone: 'action', text: `${parts.length ? `${parts.join(', ')} and ` : ''}${last}.` };
 }

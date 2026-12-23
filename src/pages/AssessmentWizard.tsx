@@ -143,6 +143,8 @@ export function AssessmentWizard() {
       if (!presetFrameworks.length && triage.frameworks?.length) {
         setFrameworks((prev) => (prev.length ? prev : triage.frameworks));
       }
+    }).catch(() => {
+      // No stored triage to read (a vendor that was never triaged): the form keeps its defaults.
     });
     return () => {
       cancelled = true;

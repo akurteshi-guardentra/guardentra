@@ -7,6 +7,7 @@ import {
   Clock,
   Circle,
   Loader2,
+  RefreshCw,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -24,6 +25,25 @@ import {
   riskBandClasses,
 } from '../../lib/vendor/risk';
 import { deriveAssessmentStatus } from './vendorsHelpers';
+import { reviewDueState, startReviewHref, type ReviewDueState } from '../../lib/vendor/reviewDue';
+
+/**
+ * "Review due" once a vendor's next review date has arrived and no assessment
+ * is under way (#431). It sits beside the assessment stage, which stays on
+ * screen at every width; the Next Review column can be scrolled out of view.
+ */
+function ReviewDueChip({ state }: { state: ReviewDueState }) {
+  if (state !== 'due') return null;
+  return (
+    <span
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200"
+      title="The next review date has arrived. Start review sends a new questionnaire."
+    >
+      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+      Review due
+    </span>
+  );
+}
 
 function assessmentStatusIcon(status: AssessmentStatus) {
   if (status === 'Completed') return <CheckCircle2 className="h-3.5 w-3.5" />;
@@ -295,8 +315,9 @@ export function VendorTable({
           pageRows.map((v) => {
             const linked = assessmentsByVendor.get(v.id) || [];
             const aStatus = deriveAssessmentStatus(v, linked);
+            const review = reviewDueState(v, linked, Date.now());
             return (
-              <li key={v.id} className="space-y-3 px-4 py-4">
+              <li key={v.id} className="space-y-3 px-4 py-4" data-review-state={review ?? 'none'}>
                 <div className="min-w-0">
                   <Link
                     to={`/vendors/${v.id}/impact`}
@@ -311,15 +332,16 @@ export function VendorTable({
                 <div className="flex flex-wrap items-center gap-2">
                   <RiskBadge v={v} />
                   <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
+                  <ReviewDueChip state={review} />
                   <span className="text-xs text-slate-400">Next review: {formatDate(v.nextReviewAt)}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Link
-                    to={`/assessments/triage?vendorId=${v.id}`}
+                    to={review === 'due' ? startReviewHref(v.id) : `/assessments/triage?vendorId=${v.id}`}
                     className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-                    aria-label={`Assess ${v.name}`}
+                    aria-label={review === 'due' ? `Start the review of ${v.name}` : `Assess ${v.name}`}
                   >
-                    Assess
+                    {review === 'due' ? 'Start review' : 'Assess'}
                   </Link>
                   <Link
                     to={`/vendors/${v.id}/impact`}
@@ -406,9 +428,11 @@ export function VendorTable({
             {pageRows.map((v) => {
               const linked = assessmentsByVendor.get(v.id) || [];
               const aStatus = deriveAssessmentStatus(v, linked);
+              const review = reviewDueState(v, linked, Date.now());
               return (
                 <tr
                   key={v.id}
+                  data-review-state={review ?? 'none'}
                   className={cn(
                     'group border-t border-white/5 hover:bg-white/[0.03]',
                     selectable && selectedIds?.has(v.id) && 'bg-primary/10',
@@ -458,12 +482,20 @@ export function VendorTable({
                     <RiskBadge v={v} />
                   </td>
                   <td className="px-4 py-3">
-                    <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
+                    <span className="flex flex-col items-start gap-1">
+                      <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
+                      <ReviewDueChip state={review} />
+                    </span>
                   </td>
                   <td className="max-w-[9rem] truncate px-4 py-3 text-slate-400" title={v.ownerName || undefined}>
                     {v.ownerName || '—'}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-400">
+                  <td
+                    className={cn(
+                      'whitespace-nowrap px-4 py-3 tabular-nums',
+                      review === 'due' ? 'font-medium text-amber-200' : 'text-slate-400',
+                    )}
+                  >
                     {formatDate(v.nextReviewAt)}
                   </td>
                   <td
@@ -480,11 +512,11 @@ export function VendorTable({
                       Impact
                     </Link>
                     <Link
-                      to={`/assessments/triage?vendorId=${v.id}`}
+                      to={review === 'due' ? startReviewHref(v.id) : `/assessments/triage?vendorId=${v.id}`}
                       className="mr-2 text-xs font-medium text-primary-text hover:underline"
-                      aria-label={`Assess ${v.name}`}
+                      aria-label={review === 'due' ? `Start the review of ${v.name}` : `Assess ${v.name}`}
                     >
-                      Assess
+                      {review === 'due' ? 'Start review' : 'Assess'}
                     </Link>
                     <div className="relative inline-block">
                       <button

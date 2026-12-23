@@ -80,7 +80,7 @@ describe('vendor list sorting', () => {
 describe('vendor list view in the address', () => {
   it('round-trips a view and keeps a plain list address empty', () => {
     expect(vendorListViewToParams(DEFAULT_VENDOR_LIST_VIEW).toString()).toBe('');
-    const view = { search: ' acme ', risk: 'High', category: 'all', status: 'Under Review', owner: 'Ali', sort: 'nextReview' as const, dir: 'desc' as const };
+    const view = { search: ' acme ', risk: 'High', category: 'all', status: 'Under Review', owner: 'Ali', review: 'all' as const, sort: 'nextReview' as const, dir: 'desc' as const };
     const params = vendorListViewToParams(view);
     expect(params.toString()).toBe('q=acme&risk=High&status=Under+Review&owner=Ali&sort=nextReview&dir=desc');
     expect(parseVendorListView(params)).toEqual({ ...view, search: 'acme' });
