@@ -63,6 +63,13 @@ import {
   orderPortalQuestions,
   portalReviewSummary,
 } from '../lib/vendor/portalReview';
+import {
+  answerNeedsExplanation,
+  browserStorage,
+  exemptGapAnswers,
+  explanationsStillNeeded,
+} from '../lib/vendor/portalGapNotes';
+import { whyWeAsk } from '../lib/vendor/questionRationale';
 import { createAuditBatcher } from '../lib/auditClient';
 import { startProjectedTrustRefresh } from '../lib/vendor/projectedTrustRefresh';
 import { safeOrgLogoPath } from '../lib/orgLogo';
@@ -133,6 +140,9 @@ export function VendorPortal() {
   const [answers, setAnswers] = useState<AnswersMap>({});
   const [comments, setComments] = useState<CommentsMap>({});
   const [evidence, setEvidence] = useState<EvidenceMap>({});
+  // "No" or "Partially" answers that were already saved without an explanation
+  // when this browser first opened the questionnaire; they stay submittable.
+  const [gapExempt, setGapExempt] = useState<ReadonlySet<string>>(() => new Set());
   // Latest values for work that outlives one render (a batch of uploads).
   const answersRef = useRef(answers);
   answersRef.current = answers;
@@ -327,6 +337,19 @@ export function VendorPortal() {
         }
 
         setQuestions(qs);
+        setGapExempt(
+          exemptGapAnswers(
+            assessmentId,
+            qs,
+            effectiveAnswersForProgress(
+              (data.answers || {}) as Parameters<typeof effectiveAnswersForProgress>[0],
+              (data.answerProposals || {}) as Record<string, AnswerProposal>,
+            ),
+            (data.comments || {}) as Record<string, string>,
+            (data.evidenceByQuestion || {}) as Record<string, unknown>,
+            browserStorage(),
+          ),
+        );
         if (data.answers) setAnswers(data.answers);
         if (data.comments) setComments(data.comments);
         if (data.evidenceByQuestion) setEvidence(data.evidenceByQuestion);
@@ -745,6 +768,13 @@ export function VendorPortal() {
       );
       return;
     }
+    const unexplained = explanationsStillNeeded(questions, effective, comments, evidence, gapExempt);
+    if (unexplained.length) {
+      setUploadError(
+        `Add a short explanation to each "No" or "Partially" answer (${unexplained.length} remaining).`
+      );
+      return;
+    }
     if (!attestationsComplete(attestations) || !attestedByName.trim()) {
       setUploadError('Confirm both attestations and enter your name before submit.');
       return;
@@ -954,7 +984,8 @@ export function VendorPortal() {
           ? '2. Add optional context and upload evidence (PDF, DOCX, XLSX, PNG, JPG).'
           : '2. Add context in the comment box. File uploads are not available yet, so describe your evidence there.',
         '3. Progress autosaves — you can leave and return with this link.',
-        '4. Submit when all required questions are complete.',
+        '4. Explain each "No" or "Partially" answer in the comment box.',
+        '5. Submit when all required questions are complete.',
       ].join('\n');
       const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -1015,6 +1046,23 @@ export function VendorPortal() {
                   ? 'You can upload supporting evidence with each answer.'
                   : 'Describe your evidence in the comment box for each answer.'}
               </p>
+              {questions.length > 0 && (
+                <div className="mt-6 border-t border-white/5 pt-4" data-testid="portal-sections-overview">
+                  <p className="text-xs font-semibold text-slate-400">What is inside</p>
+                  <ul className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+                    {QUESTION_CATEGORIES.filter((cat) => catStats[cat].total > 0).map((cat) => (
+                      <li key={cat} className="flex items-baseline justify-between gap-3">
+                        <span className="min-w-0 text-slate-200">{cat}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-slate-400">
+                          {catStats[cat].answered > 0
+                            ? `${catStats[cat].answered} of ${catStats[cat].total} answered`
+                            : `${catStats[cat].total} ${catStats[cat].total === 1 ? 'question' : 'questions'}`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
             <div className="flex flex-col items-center justify-center">
               <div className="relative h-28 w-28">
@@ -1053,6 +1101,8 @@ export function VendorPortal() {
   const orderedQuestions = orderPortalQuestions(questions);
   const reviewSummary = portalReviewSummary(orderedQuestions, progressAnswers);
   const reviewMissing = missingRequiredCount(reviewSummary);
+  const reviewUnexplained = explanationsStillNeeded(orderedQuestions, progressAnswers, comments, evidence, gapExempt);
+  const questionsLeft = orderedQuestions.filter((q) => !isAnswered(progressAnswers[q.id])).length;
   // The control that was pressed leaves the page with its view, so focus moves to
   // the new view's heading for keyboard and screen-reader users.
   const focusAfterRender = (id: string) => {
@@ -1128,14 +1178,17 @@ export function VendorPortal() {
 
       <div className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-[240px_1fr] lg:p-6">
         <aside
-          className="h-fit space-y-1 rounded-xl border border-white/5 bg-card p-3 max-lg:flex max-lg:gap-2 max-lg:space-y-0 max-lg:overflow-x-auto"
+          // "relative" keeps the screen-reader-only status text inside this scrolling
+          // row; without it that text widened the whole page on a phone.
+          className="h-fit space-y-1 rounded-xl border border-white/5 bg-card p-3 max-lg:relative max-lg:flex max-lg:gap-2 max-lg:space-y-0 max-lg:overflow-x-auto"
           aria-label="Question categories"
         >
           <p className="px-2 pb-2 text-xs font-semibold text-slate-400 max-lg:sr-only">Categories</p>
           {QUESTION_CATEGORIES.map((cat) => {
             const stats = catStats[cat];
             if (!stats.total) return null;
-            const done = stats.answered === stats.total;
+            const needsNote = reviewUnexplained.some((q) => q.category === cat);
+            const done = stats.answered === stats.total && !needsNote;
             const inProgress = stats.answered > 0 && !done;
             return (
               <button
@@ -1163,13 +1216,16 @@ export function VendorPortal() {
                 )}
                 <span className="min-w-0 flex-1 leading-snug max-lg:flex-none">
                   {cat}
+                  <span className="ml-1.5 text-xs tabular-nums text-slate-400 lg:hidden" aria-hidden="true">
+                    {stats.answered}/{stats.total}
+                  </span>
                   <span
                     className={cn(
                       'block text-xs font-medium max-lg:sr-only',
                       done ? 'text-emerald-300' : inProgress ? 'text-sky-300' : 'text-slate-400'
                     )}
                   >
-                    {done ? 'Complete' : inProgress ? 'In progress' : 'Not started'}
+                    {done ? 'Complete' : needsNote && stats.answered === stats.total ? 'Explanation needed' : inProgress ? 'In progress' : 'Not started'}
                     <span className="tabular-nums"> · {stats.answered} of {stats.total}</span>
                   </span>
                 </span>
@@ -1200,16 +1256,18 @@ export function VendorPortal() {
                 Review and submit
               </h2>
               <p className="mt-1 text-sm text-slate-300" data-testid="portal-review-status">
-                {reviewMissing === 0
-                  ? 'Every required question has an answer. Confirm the two statements below and submit.'
-                  : `${reviewMissing} required ${reviewMissing === 1 ? 'question still needs' : 'questions still need'} an answer before you can submit.`}
+                {reviewMissing > 0
+                  ? `${reviewMissing} required ${reviewMissing === 1 ? 'question still needs' : 'questions still need'} an answer before you can submit.`
+                  : reviewUnexplained.length > 0
+                    ? `Every required question has an answer. ${reviewUnexplained.length} "No" or "Partially" ${reviewUnexplained.length === 1 ? 'answer still needs' : 'answers still need'} a short explanation before you can submit.`
+                    : 'Every required question has an answer. Confirm the two statements below and submit.'}
               </p>
               <ul className="mt-4 divide-y divide-white/5 rounded-lg border border-white/5">
                 {reviewSummary.map((row) => (
                   <li key={row.category} className="p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-2 text-sm font-medium text-white">
-                        {row.missing.length === 0 ? (
+                        {row.missing.length === 0 && !reviewUnexplained.some((q) => q.category === row.category) ? (
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
                         ) : (
                           <Circle className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
@@ -1235,6 +1293,27 @@ export function VendorPortal() {
                           </li>
                         ))}
                       </ul>
+                    )}
+                    {reviewUnexplained.some((q) => q.category === row.category) && (
+                      <div className="mt-2 pl-6" data-testid="portal-review-unexplained">
+                        <p className="text-xs font-medium text-amber-200">Needs a short explanation</p>
+                        <ul className="mt-1 space-y-1">
+                          {reviewUnexplained
+                            .filter((q) => q.category === row.category)
+                            .map((q) => (
+                              <li key={q.id}>
+                                <button
+                                  type="button"
+                                  className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                                  onClick={() => goToQuestion(q)}
+                                >
+                                  <span className="sr-only">Explain: </span>
+                                  {q.question}
+                                </button>
+                              </li>
+                            ))}
+                        </ul>
+                      </div>
                     )}
                   </li>
                 ))}
@@ -1277,11 +1356,13 @@ export function VendorPortal() {
                   {uploadError}
                 </p>
               )}
-              {(!attestationReady || reviewMissing > 0) && (
+              {(!attestationReady || reviewMissing > 0 || reviewUnexplained.length > 0) && (
                 <p className="mt-4 text-xs text-slate-400" id="portal-submit-hint">
                   {reviewMissing > 0
                     ? 'To submit, answer the open questions listed above, tick both attestations and enter your full name.'
-                    : 'To submit, tick both attestations and enter your full name.'}
+                    : reviewUnexplained.length > 0
+                      ? 'To submit, add the explanations listed above, tick both attestations and enter your full name.'
+                      : 'To submit, tick both attestations and enter your full name.'}
                 </p>
               )}
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
@@ -1298,8 +1379,8 @@ export function VendorPortal() {
                 </Button>
                 <Button
                   className="bg-emerald-600 text-white hover:bg-emerald-500"
-                  aria-describedby={!attestationReady || reviewMissing > 0 ? 'portal-submit-hint' : undefined}
-                  disabled={isSubmitting || !attestationReady || reviewMissing > 0 || questions.length === 0}
+                  aria-describedby={!attestationReady || reviewMissing > 0 || reviewUnexplained.length > 0 ? 'portal-submit-hint' : undefined}
+                  disabled={isSubmitting || !attestationReady || reviewMissing > 0 || reviewUnexplained.length > 0 || questions.length === 0}
                   onClick={() => void handleSubmit()}
                 >
                   {isSubmitting ? (
@@ -1320,9 +1401,19 @@ export function VendorPortal() {
                 </p>
                 <p className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs font-medium tabular-nums text-slate-300">
                   Question {Math.max(1, globalIndex + 1)} of {questions.length}
+                  <span className="text-slate-400" data-testid="portal-questions-left">
+                    {' · '}
+                    {questionsLeft === 0 ? 'all answered' : `${questionsLeft} left`}
+                  </span>
                 </p>
               </div>
               <h2 id="portal-question" tabIndex={-1} className="outline-none text-lg font-semibold leading-snug text-white sm:text-xl">{currentQuestion.question}</h2>
+              {whyWeAsk(currentQuestion.controlKey) && (
+                <p className="mt-2 text-sm leading-relaxed text-slate-400" data-testid="portal-why-we-ask">
+                  <span className="font-medium text-slate-300">Why we ask: </span>
+                  {whyWeAsk(currentQuestion.controlKey)}
+                </p>
+              )}
 
               <div className="mt-6 grid gap-2 sm:grid-cols-2" role="group" aria-labelledby="portal-question">
                 {currentQuestion.options.map((option) => {
@@ -1376,20 +1467,49 @@ export function VendorPortal() {
                 );
               })()}
 
-              <div className="mt-6">
-                <label htmlFor="portal-comment" className="text-sm font-medium text-slate-300">
-                  Add context for your response (optional)
-                </label>
-                <textarea
-                  id="portal-comment"
-                  className="mt-1 w-full rounded-xl border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
-                  rows={3}
-                  value={comments[currentQuestion.id] || ''}
-                  onChange={(e) => setComment(currentQuestion.id, e.target.value)}
-                  maxLength={2000}
-                  placeholder="Explain controls, exceptions, or compensating measures…"
-                />
-              </div>
+              {(() => {
+                const gapAnswer = answerNeedsExplanation(currentQuestion, progressAnswers[currentQuestion.id]);
+                const explanationRequired = gapAnswer && !gapExempt.has(currentQuestion.id);
+                const explanationOpen = reviewUnexplained.some((q) => q.id === currentQuestion.id);
+                return (
+                  <div className="mt-6">
+                    <label htmlFor="portal-comment" className="text-sm font-medium text-slate-300">
+                      {explanationRequired
+                        ? 'Explain this answer (required)'
+                        : 'Add context for your response (optional)'}
+                    </label>
+                    {gapAnswer && (
+                      <p
+                        id="portal-comment-hint"
+                        className={cn('mt-1 text-xs', explanationOpen ? 'text-amber-200' : 'text-slate-400')}
+                        data-testid="portal-comment-hint"
+                      >
+                        {uploadsOn
+                          ? 'Say what is in place today, or what is planned and by when. A file below counts as well. The reviewer reads this next to your answer.'
+                          : 'Say what is in place today, or what is planned and by when. The reviewer reads this next to your answer.'}
+                      </p>
+                    )}
+                    <textarea
+                      id="portal-comment"
+                      className={cn(
+                        'mt-1 w-full rounded-xl border bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400',
+                        explanationOpen ? 'border-amber-400/60' : 'border-input'
+                      )}
+                      rows={3}
+                      value={comments[currentQuestion.id] || ''}
+                      onChange={(e) => setComment(currentQuestion.id, e.target.value)}
+                      maxLength={2000}
+                      aria-required={explanationRequired || undefined}
+                      aria-describedby={gapAnswer ? 'portal-comment-hint' : undefined}
+                      placeholder={
+                        gapAnswer
+                          ? 'What is in place today, what is missing, and what is planned…'
+                          : 'Explain controls, exceptions, or compensating measures…'
+                      }
+                    />
+                  </div>
+                );
+              })()}
 
               <div className="mt-6">
                 <p className="text-sm font-medium text-slate-300">Supporting evidence (optional)</p>
