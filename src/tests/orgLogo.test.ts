@@ -371,3 +371,81 @@ describe('#359 logo serving and removal', () => {
     expect(rows.get('organizations/org-1')?.logoUrl).toBe(before);
   });
 });
+
+describe('#436 B4: a logo change is recorded with the change', () => {
+  const entries = (rows: Map<string, Record<string, unknown>>) =>
+    [...rows.entries()]
+      .filter(([key]) => key.startsWith('audit_material_intents/'))
+      .map(([, data]) => data as { eventId: string; state: string; envelope: Record<string, any> });
+
+  it('an upload writes one entry for the caller company, without the image', async () => {
+    const { db, rows } = fakeDb(seed());
+    const res = mockRes();
+    await handleOrgLogoUpload(upload(pngBytes()), res, { db, ...asUser('admin-1') });
+    expect(res.statusCode).toBe(200);
+    const version = parseOrgLogoPath(res.body.logoUrl)?.version;
+    const list = entries(rows);
+    expect(list).toHaveLength(1);
+    expect(list[0].state).toBe('pending');
+    expect(list[0].envelope).toMatchObject({
+      tenantId: 'org-1',
+      eventType: 'organization.logo_changed',
+      actorId: 'admin-1',
+      actorType: 'user',
+      objectType: 'organization',
+      objectId: 'org-1',
+      payload: { change: 'uploaded', logoVersion: version, previousLogoVersion: null },
+    });
+    expect(Object.keys(list[0].envelope.payload).sort()).toEqual(['change', 'logoVersion', 'previousLogoVersion']);
+  });
+
+  it('a removal writes its own entry that names the version taken down', async () => {
+    const { db, rows } = fakeDb(seed());
+    const up = mockRes();
+    await handleOrgLogoUpload(upload(pngBytes()), up, { db, ...asUser('admin-1') });
+    const version = parseOrgLogoPath(up.body.logoUrl)?.version;
+    const res = mockRes();
+    await handleOrgLogoRemove(upload(undefined), res, { db, ...asUser('admin-1') });
+    expect(res.statusCode).toBe(200);
+    const removed = entries(rows).filter((e) => e.envelope.payload.change === 'removed');
+    expect(removed).toHaveLength(1);
+    expect(removed[0].envelope.payload).toEqual({ change: 'removed', logoVersion: null, previousLogoVersion: version });
+    expect(entries(rows)).toHaveLength(2);
+  });
+
+  it('a removal that had to be retried still writes one entry', async () => {
+    const { db, rows } = fakeDb(seed());
+    await handleOrgLogoUpload(upload(pngBytes()), mockRes(), { db, ...asUser('admin-1') });
+    const collection = db.collection.bind(db);
+    db.collection = (name: string) => {
+      if (name === 'assessments') throw new Error('synthetic query failure');
+      return collection(name);
+    };
+    const res = mockRes();
+    await handleOrgLogoRemove(upload(undefined), res, { db, ...asUser('admin-1') });
+    expect(res.statusCode).toBe(200);
+    expect(entries(rows).filter((e) => e.envelope.payload.change === 'removed')).toHaveLength(1);
+  });
+
+  it('removing when there is no logo records nothing', async () => {
+    const { db, rows } = fakeDb(seed());
+    const res = mockRes();
+    await handleOrgLogoRemove(upload(undefined), res, { db, ...asUser('admin-1') });
+    expect(res.statusCode).toBe(200);
+    expect(entries(rows)).toHaveLength(0);
+  });
+
+  it('a refused upload or removal records nothing', async () => {
+    const { db, rows } = fakeDb(seed());
+    const res = mockRes();
+    await handleOrgLogoUpload(upload(pngBytes()), res, { db, ...asUser('member-1') });
+    expect(res.statusCode).toBe(403);
+    const bad = mockRes();
+    await handleOrgLogoUpload(upload(Buffer.from('not an image')), bad, { db, ...asUser('admin-1') });
+    expect(bad.statusCode).toBe(415);
+    const remove = mockRes();
+    await handleOrgLogoRemove(upload(undefined), remove, { db, ...asUser('member-1') });
+    expect(remove.statusCode).toBe(403);
+    expect(entries(rows)).toHaveLength(0);
+  });
+});

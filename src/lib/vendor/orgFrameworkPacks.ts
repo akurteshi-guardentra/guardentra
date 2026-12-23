@@ -1,7 +1,8 @@
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import type { FrameworkId } from './types';
 import { FRAMEWORK_PACKS, getPack } from './frameworkPacks';
+import { saveOrgSettings } from '../orgSettingsClient';
 
 /** organizations/{id}.frameworkPackDefaults — admin-pinned pack per framework family. */
 export type FrameworkPackDefaults = Partial<Record<FrameworkId, string>>;
@@ -26,18 +27,17 @@ export async function loadOrgFrameworkPackDefaults(
   }
 }
 
+/** An administrator saves the question set versions. Recorded in the activity history. */
 export async function saveOrgFrameworkPackDefaults(
-  organizationId: string,
+  _organizationId: string,
   defaults: FrameworkPackDefaults
 ): Promise<void> {
   const cleaned: FrameworkPackDefaults = {};
   for (const [fw, packId] of Object.entries(defaults)) {
     if (packId && getPack(packId)) cleaned[fw as FrameworkId] = packId;
   }
-  await updateDoc(doc(db, 'organizations', organizationId), {
-    frameworkPackDefaults: cleaned,
-    frameworkPackDefaultsUpdatedAt: new Date().toISOString(),
-  });
+  // The server saves for the caller's own organization, whatever id the page holds.
+  await saveOrgSettings({ frameworkPackDefaults: cleaned });
 }
 
 /** Seed defaults to current packs for frameworks activated at onboarding. */

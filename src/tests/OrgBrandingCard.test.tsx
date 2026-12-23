@@ -19,6 +19,10 @@ vi.mock('../lib/AuthContext', () => ({
   }),
 }));
 
+vi.mock('../lib/authHeaders', () => ({
+  authHeaders: async (extra: Record<string, string> = {}) => ({ ...extra, Authorization: 'Bearer t' }),
+}));
+
 function orgSnap(data: Record<string, unknown>) {
   return { exists: () => true, data: () => data };
 }
@@ -212,17 +216,45 @@ describe('OrgBrandingCard save errors (Settings, #315)', () => {
     fireEvent.click(button);
   }
 
-  it('shows a plain admin-only message on permission-denied, never the raw Firebase text', async () => {
-    vi.mocked(firestore.updateDoc).mockRejectedValueOnce(
-      Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
-    );
+  const respond = (status: number, body: unknown) =>
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })));
+  const sent = () => {
+    const call = vi.mocked(fetch).mock.calls[0];
+    return { url: call?.[0], body: JSON.parse(String((call?.[1] as RequestInit)?.body)) };
+  };
+
+  it('saves name and industry through the server, without writing the organization from the browser', async () => {
+    respond(200, { changed: true });
+    await save();
+    expect(await screen.findByText('Organization profile saved.')).toBeInTheDocument();
+    expect(sent().url).toBe('/api/org/settings');
+    expect(Object.keys(sent().body)).toEqual(['profile']);
+    expect(sent().body.profile.name).toBe('Synthetic Org');
+    expect(typeof sent().body.profile.industry).toBe('string');
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
+  });
+
+  it('shows a plain admin-only message when the server refuses, never the raw answer', async () => {
+    respond(403, { error: 'Administrator permission required', code: 'not_admin' });
     await save();
     expect(await screen.findByText(/Only an admin of this organization/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Missing or insufficient permissions/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Administrator permission required/i)).not.toBeInTheDocument();
+  });
+
+  it('shows what is wrong with the input when the server says so', async () => {
+    respond(400, { error: 'The organization name can have at most 120 characters.' });
+    await save();
+    expect(await screen.findByText('The organization name can have at most 120 characters.')).toBeInTheDocument();
   });
 
   it('shows a retry message on other failures', async () => {
-    vi.mocked(firestore.updateDoc).mockRejectedValueOnce(new Error('unavailable'));
+    respond(500, { error: 'Could not save the settings.' });
+    await save();
+    expect(await screen.findByText(/Check your connection and try again/i)).toBeInTheDocument();
+  });
+
+  it('shows a retry message when the server cannot be reached', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     await save();
     expect(await screen.findByText(/Check your connection and try again/i)).toBeInTheDocument();
   });
