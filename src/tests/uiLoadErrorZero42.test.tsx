@@ -74,6 +74,8 @@ describe('Dashboard load/error/zero states (#42)', () => {
     expect(screen.getByTestId('dashboard-vendor-count')).toHaveTextContent('—');
     expect(screen.getByTestId('dashboard-pending-count')).toHaveTextContent('—');
     expect(screen.queryByText(/^0$/)).not.toBeInTheDocument();
+    // The readiness ring stays empty too: it never draws a number the tile does not show.
+    expect(document.querySelector('[data-ring-percent]')).toHaveAttribute('data-ring-percent', '');
     // A failed load never shows the overview status line (no false "all clear").
     expect(screen.queryByTestId('dashboard-status')).not.toBeInTheDocument();
   });
@@ -103,6 +105,7 @@ describe('Dashboard load/error/zero states (#42)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('dashboard-readiness')).toHaveTextContent('84%');
+      expect(document.querySelector('[data-ring-percent]')).toHaveAttribute('data-ring-percent', '84');
     });
   });
 
