@@ -341,6 +341,10 @@ describe('Audit Lab report with nothing measured (Dec 2026 walk)', () => {
     expect(strip.textContent).toMatch(/control coverage is not measured yet and is left out, so it is 60% vendors assessed \(50%, Critical\/High\s+count double\) \+ 40% follow-up hygiene/);
     expect(strip.textContent).not.toMatch(/50% control coverage/);
     expect(screen.getByTestId('score-controls-not-measured')).toHaveTextContent('Controls not measured yet');
+    // The number stays written out; the ring around it is left empty.
+    const score = screen.getByTestId('audit-readiness-score');
+    expect(score.textContent).toMatch(/^\d+%$/);
+    expect(score.closest('[data-ring-percent]')).toHaveAttribute('data-ring-percent', '');
   });
 
   it('keeps the old 50/30/20 wording for a report saved before the score change', async () => {
