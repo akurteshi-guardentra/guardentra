@@ -64,6 +64,8 @@ import {
   findExistingDuplicates,
   parseVendorCsv,
   type ParsedBulkVendor,
+  findLikelyDuplicates,
+  type LikelyDuplicate,
 } from '../lib/vendor/csvBulk';
 import { downloadVendorRegisterReport } from '../lib/vendor/reportExport';
 import { sendNotificationIntent } from '../lib/notifications';
@@ -137,6 +139,7 @@ export function VendorsDirectory() {
   const [bulkErrors, setBulkErrors] = useState<string[]>([]);
   const [bulkDupes, setBulkDupes] = useState<string[]>([]);
   const [bulkExisting, setBulkExisting] = useState<string[]>([]);
+  const [bulkLikely, setBulkLikely] = useState<LikelyDuplicate[]>([]);
   const [bulkImporting, setBulkImporting] = useState(false);
   const [bulkMessage, setBulkMessage] = useState('');
   const [bulkFileName, setBulkFileName] = useState('');
@@ -670,6 +673,7 @@ export function VendorsDirectory() {
     setBulkErrors([]);
     setBulkDupes([]);
     setBulkExisting([]);
+    setBulkLikely([]);
     setBulkImporting(false);
     setBulkMessage('');
     setBulkFileName('');
@@ -700,6 +704,7 @@ export function VendorsDirectory() {
       setBulkRows([]);
       setBulkDupes([]);
       setBulkExisting([]);
+    setBulkLikely([]);
       setBulkMessage('');
       return;
     }
@@ -711,6 +716,7 @@ export function VendorsDirectory() {
     setBulkDupes(parsed.duplicatesInFile);
     setBulkRows(parsed.rows);
     setBulkExisting(findExistingDuplicates(parsed.rows, activeVendors.map((v) => v.name)));
+    setBulkLikely(findLikelyDuplicates(parsed.rows, activeVendors));
     setBulkMessage(
       parsed.rows.length
         ? ''
@@ -728,15 +734,17 @@ export function VendorsDirectory() {
     if (!bulkRows.length || bulkImporting) return;
     setBulkImporting(true);
     setBulkMessage('');
-    const existing = new Set(activeVendors.map((v) => v.name.trim().toLowerCase()));
+    // Decided again at import time against the list as it is now: a vendor
+    // added since the file was read counts too.
+    const duplicateRows = new Set(findLikelyDuplicates(bulkRows, activeVendors).map((d) => d.rowIndex));
     let imported = 0;
     let skipped = 0;
     const failures: string[] = [];
     const pending = [...bulkRows];
     try {
-      for (const row of pending) {
+      for (const [rowIndex, row] of pending.entries()) {
         const name = row.name!.trim();
-        if (skipExisting && existing.has(name.toLowerCase())) {
+        if (skipExisting && duplicateRows.has(rowIndex)) {
           skipped += 1;
           continue;
         }
@@ -753,14 +761,13 @@ export function VendorsDirectory() {
             primaryContactEmail: row.primaryContactEmail?.trim() || '',
             source: 'import',
           });
-          existing.add(name.toLowerCase());
           imported += 1;
         } catch (rowErr: any) {
           failures.push(`${name}: ${rowErr?.message || 'failed'}`);
         }
       }
       const failNote = failures.length ? ` ${failures.length} failed.` : '';
-      const summary = `Imported ${imported} vendor(s)${skipped ? `, skipped ${skipped} existing` : ''}.${failNote}`;
+      const summary = `Imported ${imported} vendor(s)${skipped ? `, skipped ${skipped} possible duplicate(s)` : ''}.${failNote}`;
       setBulkMessage(summary);
       setBulkErrors(failures);
       if (imported > 0 || (skipExisting && skipped > 0 && failures.length === 0)) {
@@ -768,6 +775,7 @@ export function VendorsDirectory() {
         setBulkRows([]);
         setBulkDupes([]);
         setBulkExisting([]);
+    setBulkLikely([]);
       }
     } catch (ex: any) {
       setBulkMessage(ex?.message || 'Import failed.');
@@ -1123,6 +1131,7 @@ export function VendorsDirectory() {
             bulkErrors={bulkErrors}
             bulkDupes={bulkDupes}
             bulkExisting={bulkExisting}
+          bulkLikely={bulkLikely}
             bulkMessage={bulkMessage}
             bulkSuccess={bulkSuccess}
             bulkImporting={bulkImporting}

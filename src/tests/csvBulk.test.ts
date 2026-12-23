@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   findExistingDuplicates,
+  findLikelyDuplicates,
+  vendorNameKey,
   parseVendorCsv,
   splitCsvLine,
   buildVendorCsvTemplate,
@@ -83,3 +85,51 @@ Nordic AS;Cloud Services;LOW;c@d.com
     expect(result.duplicatesInFile).toEqual([]);
   });
 });
+
+describe('duplicate vendor warning on import (#436 B10)', () => {
+  it('reduces a name to what identifies the company', () => {
+    for (const name of ['Acme Inc.', 'ACME, Inc', ' acme  LLC ', 'The Acme Company', 'Acme Co., Ltd.', 'Acmé GmbH']) {
+      expect(vendorNameKey(name), name).toBe('acme');
+    }
+    expect(vendorNameKey('Johnson & Johnson')).toBe(vendorNameKey('Johnson and Johnson'));
+    expect(vendorNameKey('Acme Cloud')).not.toBe(vendorNameKey('Acme'));
+    expect(vendorNameKey('Acme 2')).not.toBe(vendorNameKey('Acme'));
+    // A name that is only a company-form word keeps it, and a name without letters has no key.
+    expect(vendorNameKey('Co')).toBe('co');
+    expect(vendorNameKey('The')).toBe('the');
+    expect(vendorNameKey('!!!')).toBe('');
+  });
+
+  const register = [
+    { name: 'Acme Inc.', primaryContactEmail: 'Security@Acme.example' },
+    { name: 'Northwind', primaryContactEmail: '' },
+  ];
+  const row = (name: string, primaryContactEmail = '') => ({ name, category: 'SaaS', primaryContactEmail });
+
+  it('finds the same name, almost the same name and the same contact email on the list', () => {
+    const found = findLikelyDuplicates(
+      [row('acme inc.'), row('ACME LLC'), row('Brand New Co'), row('Totally Different', 'security@acme.example'), row('NORTHWIND GmbH')],
+      register,
+    );
+    expect(found).toEqual([
+      { rowIndex: 0, rowName: 'acme inc.', matchName: 'Acme Inc.', matchIn: 'register', reason: 'same_name' },
+      { rowIndex: 1, rowName: 'ACME LLC', matchName: 'Acme Inc.', matchIn: 'register', reason: 'similar_name' },
+      { rowIndex: 3, rowName: 'Totally Different', matchName: 'Acme Inc.', matchIn: 'register', reason: 'same_email' },
+      { rowIndex: 4, rowName: 'NORTHWIND GmbH', matchName: 'Northwind', matchIn: 'register', reason: 'similar_name' },
+    ]);
+  });
+
+  it('finds repeats inside the file and keeps the first row', () => {
+    const found = findLikelyDuplicates([row('Zeta Ltd', 'a@zeta.example'), row('Zeta'), row('Other', 'A@zeta.example'), row('Zeta Ltd')], []);
+    expect(found.map((d) => [d.rowIndex, d.matchName, d.matchIn, d.reason])).toEqual([
+      [1, 'Zeta Ltd', 'file', 'similar_name'],
+      [2, 'Zeta Ltd', 'file', 'same_email'],
+      [3, 'Zeta Ltd', 'file', 'same_name'],
+    ]);
+  });
+
+  it('does not match on an empty email, an empty name key or different companies', () => {
+    expect(findLikelyDuplicates([row('!!!'), row('???'), row('Alpha'), row('Beta')], [{ name: '###' }, { name: 'Gamma' }])).toEqual([]);
+  });
+});
+
