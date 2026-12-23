@@ -859,11 +859,11 @@ export function AssessmentWizard() {
                 value={selected.primaryContactEmail || ''}
                 readOnly
                 aria-readonly="true"
-                placeholder="Add a primary contact email on the vendor first"
+                placeholder="No contact email yet: an administrator adds it from the vendor list"
                 className="mt-2 border-white/10 bg-black/20 text-slate-300"
               />
               <span className="mt-1 block text-xs text-slate-400">
-                Recipient is controlled by the vendor record. Edit the vendor to change it.
+                Recipient is the vendor&apos;s contact. An administrator can change it from the vendor list (Change contact).
               </span>
             </label>
             <label className="block text-sm">

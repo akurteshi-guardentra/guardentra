@@ -189,12 +189,22 @@ export function actingAuditFields(workspace: CallerWorkspace): Data {
 
 /**
  * Name shown in a client's data for a partner person: the name they chose,
- * never an email address or the sign-up placeholder.
+ * never an email address or the sign-up placeholder, and always marked as
+ * partner staff. People choose their own display name, so without the mark a
+ * partner person could read like one of the client's own employees.
  */
+export const PARTNER_STAFF_LABEL = 'Partner staff';
+export const PARTNER_STAFF_MARK = ' (partner staff)';
 export function partnerPersonLabel(name: unknown): string {
-  const value = typeof name === 'string' ? name.trim() : '';
-  if (!value || value.includes('@') || value === 'New User') return 'Partner staff';
-  return value;
+  // Control, invisible and text-direction characters are dropped so a name cannot hide or reorder the mark.
+  const cleaned = typeof name === 'string'
+    ? name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim()
+    : '';
+  // Cut by whole characters, never through the middle of one.
+  const value = Array.from(cleaned).slice(0, 100).join('').trim();
+  if (!value || value.includes('@') || value === 'New User') return PARTNER_STAFF_LABEL;
+  // A name that already ends with the mark is not marked twice.
+  return value.toLowerCase().endsWith(PARTNER_STAFF_MARK.trim()) ? value : `${value}${PARTNER_STAFF_MARK}`;
 }
 
 export { orgMembershipDocId, partnerLinkDocId };

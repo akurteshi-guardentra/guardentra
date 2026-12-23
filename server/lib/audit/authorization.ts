@@ -32,6 +32,7 @@ const EVENT_OBJECT_TYPE = new Map<string, 'vendor' | 'assessment' | 'organizatio
   ['vendor.invite_queued', 'vendor'],
   ['vendor.archived', 'vendor'],
   ['vendor.restored', 'vendor'],
+  ['vendor.contact_changed', 'vendor'],
   ['triage.completed', 'vendor'],
   ['assessment.created', 'assessment'],
   ['assessment.sent', 'assessment'],

@@ -53,7 +53,9 @@ export function SelectMenu({
   const place = React.useCallback(() => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const wanted = Math.min(264, options.length * 36 + 10);
+    // Rows are 44 px on a phone (touch) and 36 px from the sm breakpoint up.
+    const rowHeight = window.innerWidth < 640 ? 44 : 36;
+    const wanted = Math.min(264, options.length * rowHeight + 10);
     const below = window.innerHeight - rect.bottom - 8;
     const above = rect.top - 8;
     const openUp = below < wanted && above > below;
@@ -198,7 +200,7 @@ export function SelectMenu({
         onClick={() => (open ? setOpen(false) : openList())}
         onKeyDown={onKeyDown}
         className={cn(
-          'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-white/15 bg-surface-raised px-3 text-sm text-white transition-colors hover:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text disabled:cursor-not-allowed disabled:opacity-60',
+          'flex h-11 w-full items-center justify-between gap-2 rounded-md border border-white/15 bg-surface-raised px-3 text-sm text-white transition-colors sm:h-9 hover:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text disabled:cursor-not-allowed disabled:opacity-60',
           open && 'border-primary-text/60',
         )}
       >
@@ -233,7 +235,7 @@ export function SelectMenu({
                 onMouseEnter={() => !option.disabled && setActiveIndex(index)}
                 onClick={() => choose(index)}
                 className={cn(
-                  'flex min-h-9 cursor-pointer items-center justify-between gap-3 whitespace-nowrap rounded-md px-3 py-1.5 text-sm text-slate-200',
+                  'flex min-h-11 cursor-pointer items-center justify-between gap-3 whitespace-nowrap rounded-md px-3 py-1.5 text-sm text-slate-200 sm:min-h-9',
                   index === activeIndex && 'bg-white/10 text-white',
                   isSelected && 'font-medium text-white',
                   option.disabled && 'cursor-not-allowed opacity-50',

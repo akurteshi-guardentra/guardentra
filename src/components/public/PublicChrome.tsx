@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { STATUS_PAGE_URL, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
 import { warmLogin } from '../../lib/routePreload';
 
-/** Request a demo goes to the support inbox; sign-in is a separate link. */
+/** Request a demo goes to the support inbox (linked from the home page, not the header). */
 export const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo request')}`;
 
 /** Header shared by the signed-out pages (home, pricing). */
@@ -34,22 +34,33 @@ export function PublicHeader() {
             Contact
           </a>
         </nav>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1 sm:gap-3">
+          {/* The main links are hidden below lg; pricing is the one a phone visitor looks for. */}
+          <Link
+            to="/pricing"
+            className="inline-flex h-11 items-center whitespace-nowrap rounded-lg px-3 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white lg:hidden"
+          >
+            Pricing
+          </Link>
           <Link
             to="/login"
-            className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white"
+            className="inline-flex h-11 items-center whitespace-nowrap rounded-lg px-3 text-sm font-semibold text-slate-200 hover:bg-white/5 hover:text-white sm:px-4"
             onPointerEnter={warmLogin}
             onFocus={warmLogin}
           >
             Sign in
           </Link>
-          <a
-            href={DEMO_MAILTO}
-            className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+          {/* The product is self-serve with a Free plan, so the one button every visitor
+              sees opens sign-up. A demo request (an email) stays on the home page. */}
+          <Link
+            to="/login?signup=1"
+            className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 sm:px-5"
+            onPointerEnter={warmLogin}
+            onFocus={warmLogin}
           >
-            Request a demo
+            Start free
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </a>
+          </Link>
         </div>
       </header>
   );

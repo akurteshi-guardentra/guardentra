@@ -24,9 +24,9 @@ export function uploadsSwitchOn(data: Record<string, unknown> | null | undefined
 export type UploadsSwitchState = 'on' | 'off' | 'unknown';
 
 /**
- * Three states, for callers where "off" is the more permissive answer (the
- * answers-only Approve rule): 'unknown' means the read failed, and those
- * callers must then keep their strict behaviour.
+ * Three states, for callers where "off" is the more permissive answer:
+ * 'unknown' means the read failed, and those callers must then keep their
+ * strict behaviour. The Approve rule no longer reads the switch (22 Dec 2026, #73).
  */
 export async function readUploadsSwitchState(db: Firestore): Promise<UploadsSwitchState> {
   try {

@@ -128,3 +128,27 @@ describe('SelectMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SelectMenu placement on a phone', () => {
+  it('opens upward when the taller phone rows do not fit below the button', () => {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 600, bottom: 644, left: 20, right: 370, width: 350, height: 44, x: 20, y: 600, toJSON: () => ({}),
+    } as DOMRect);
+    try {
+      // Four rows of 44 px need 186 px; 148 px are free below (they fitted at 36 px a row).
+      const { button } = setup('all');
+      fireEvent.click(button);
+      const list = screen.getByRole('listbox');
+      expect(list.style.bottom).toBe('204px');
+      expect(list.style.top).toBe('');
+    } finally {
+      rect.mockRestore();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    }
+  });
+});
