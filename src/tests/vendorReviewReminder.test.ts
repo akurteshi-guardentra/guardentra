@@ -9,10 +9,12 @@ const h = vi.hoisted(() => ({
   vendorUpdate: vi.fn(),
   where: vi.fn(),
   collection: vi.fn(),
+  batch: vi.fn(),
+  batchCommit: vi.fn(),
 }));
 
 vi.mock('../../server/lib/adminDb.ts', () => ({
-  getAdminDb: () => ({ collection: h.collection }),
+  getAdminDb: () => ({ collection: h.collection, batch: h.batch }),
 }));
 vi.mock('firebase-admin/auth', () => ({
   getAuth: () => {
@@ -39,7 +41,27 @@ type Fields = Record<string, unknown>;
 /** Mail documents that exist, by queue id. `create` fails on an existing id, like Firestore. */
 let mailStore: Map<string, Fields>;
 
+/** A batch like Firestore's: everything is written at commit, or nothing is. */
+function fakeBatch() {
+  const creates: Array<[string, Fields]> = [];
+  const updates: Array<[string, Fields]> = [];
+  return {
+    create: (ref: { id: string }, data: Fields) => void creates.push([ref.id, data]),
+    update: (ref: { id: string }, data: Fields) => void updates.push([ref.id, data]),
+    commit: async () => {
+      await h.batchCommit();
+      if (creates.some(([id]) => mailStore.has(id))) throw Object.assign(new Error('exists'), { code: 6 });
+      for (const [id, data] of creates) {
+        h.mailCreate(id, data);
+        mailStore.set(id, data);
+      }
+      for (const [id, data] of updates) h.vendorUpdate(id, data);
+    },
+  };
+}
+
 function buildDb() {
+  h.batch.mockImplementation(fakeBatch);
   h.collection.mockImplementation((name: string) => {
     if (name === 'vendors') {
       const q: Record<string, unknown> = {};
@@ -66,11 +88,7 @@ function buildDb() {
     if (name === 'mail') {
       return {
         doc: (id: string) => ({
-          create: async (data: Fields) => {
-            h.mailCreate(id, data);
-            if (mailStore.has(id)) throw Object.assign(new Error('exists'), { code: 6 });
-            mailStore.set(id, data);
-          },
+          id,
           get: async () => {
             h.mailGet(id);
             return { exists: mailStore.has(id), data: () => mailStore.get(id) };
@@ -93,7 +111,7 @@ function vendor(id: string, overrides: Fields = {}) {
       primaryContactEmail: 'contact@vendor.example',
       ...overrides,
     }),
-    ref: { update: (data: Fields) => h.vendorUpdate(id, data) },
+    ref: { id, update: (data: Fields) => h.vendorUpdate(id, data) },
   };
 }
 
@@ -121,6 +139,7 @@ beforeEach(() => {
   h.assessmentsGet.mockResolvedValue(asm([]));
   h.usersGet.mockImplementation(async (orgId: string) => admins(orgId === 'org_1' ? ['u_admin'] : ['u_other']));
   h.vendorUpdate.mockResolvedValue(undefined);
+  h.batchCommit.mockResolvedValue(undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
@@ -131,7 +150,7 @@ describe('review due email text', () => {
       vendors: [{ id: 'v1', name: 'Acme Cloud', reviewDay: '2026-12-22' }],
       listUrl: 'https://app.example.test/vendors?review=due',
     });
-    expect(mail.subject).toBe('Time to review again: Acme Cloud');
+    expect(mail.subject).toBe('Vendor review due: Acme Cloud');
     expect(mail.text).toContain('- Acme Cloud (review date 2026-12-22)');
     expect(mail.text).toContain('https://app.example.test/vendors?review=due');
     expect(validateMailInput({ to: 'a@b.example', ...mail })).toBeNull();
@@ -140,7 +159,7 @@ describe('review due email text', () => {
   it('counts the vendors and writes out at most ten names, within the mail limits', () => {
     const vendors = Array.from({ length: 100 }, (_, i) => ({ id: `v${i}`, name: 'N'.repeat(120), reviewDay: '2026-12-22' }));
     const mail = buildReviewDueMail({ vendors, listUrl: 'https://app.example.test/vendors?review=due' });
-    expect(mail.subject).toBe('Time to review 100 vendors again');
+    expect(mail.subject).toBe('Vendor reviews due: 100 vendors');
     expect(mail.text.match(/\(review date/g)).toHaveLength(MAX_LISTED_VENDORS);
     expect(mail.text).toContain('- and 90 more');
     expect(validateMailInput({ to: 'a@b.example', ...mail })).toBeNull();
@@ -171,7 +190,7 @@ describe('review due worker', () => {
     expect([...mailStore.keys()]).toEqual([id]);
     const mail = mailOf(id);
     expect(mail.to).toEqual(['jordan@northwind.example']);
-    expect(mail.message.subject).toBe('Time to review 2 vendors again');
+    expect(mail.message.subject).toBe('Vendor reviews due: 2 vendors');
     // Longest waiting first.
     expect(mail.message.text.indexOf('Borealis')).toBeLessThan(mail.message.text.indexOf('Acme Cloud'));
     expect(mail.message.text).toContain('https://app.example.test/vendors?review=due');
@@ -221,7 +240,7 @@ describe('review due worker', () => {
     );
     expect(await processVendorReviewReminders(NOW, lookup)).toBe(1);
     const mail = mailOf(reviewDueMailQueueId('org_1', '2026-12-23', 'u_admin'));
-    expect(mail.message.subject).toBe('Time to review again: Borealis');
+    expect(mail.message.subject).toBe('Vendor review due: Borealis');
     expect(mail.notification.vendorIds).toEqual(['v2']);
     expect(marked()).toEqual(['v1', 'v2']);
   });
@@ -256,14 +275,70 @@ describe('review due worker', () => {
     expect(marked()).toEqual(['v2']);
   });
 
-  it('repairs the markers after a pass that queued the email and then stopped', async () => {
+  it('writes the emails and the markers together: a failed write leaves neither, and the retry sends once', async () => {
     h.vendorsGet.mockResolvedValue({ docs: [vendor('v1')] });
-    h.vendorUpdate.mockRejectedValueOnce(new Error('unavailable'));
-    expect(await processVendorReviewReminders(NOW, lookup)).toBe(1);
+    h.batchCommit.mockRejectedValueOnce(new Error('unavailable'));
+    expect(await processVendorReviewReminders(NOW, lookup)).toBe(0);
+    expect(mailStore.size).toBe(0);
+    expect(h.vendorUpdate).not.toHaveBeenCalled();
 
-    expect(await processVendorReviewReminders(NOW + 60_000, lookup)).toBe(0);
+    // The retry may come after midnight UTC; it is still the first and only email.
+    expect(await processVendorReviewReminders(NOW + DAY, lookup)).toBe(1);
+    expect([...mailStore.keys()]).toEqual([reviewDueMailQueueId('org_1', '2026-12-24', 'u_admin')]);
+    expect(marked()).toEqual(['v1']);
+
+    h.vendorsGet.mockResolvedValue({ docs: [vendor('v1', { reviewReminderFor: at(-1) })] });
+    expect(await processVendorReviewReminders(NOW + 2 * DAY, lookup)).toBe(0);
     expect(mailStore.size).toBe(1);
-    expect(h.vendorUpdate).toHaveBeenLastCalledWith('v1', { reviewReminderFor: at(-1) });
+  });
+
+  it('tells every admin about the same vendors, or none of them', async () => {
+    h.usersGet.mockResolvedValue(admins(['u_admin', 'u_admin2']));
+    h.vendorsGet.mockResolvedValue({ docs: [vendor('v1')] });
+    expect(await processVendorReviewReminders(NOW, lookup)).toBe(2);
+    const a = mailOf(reviewDueMailQueueId('org_1', '2026-12-23', 'u_admin'));
+    const b = mailOf(reviewDueMailQueueId('org_1', '2026-12-23', 'u_admin2'));
+    expect(a.notification.vendorIds).toEqual(['v1']);
+    expect(b.notification.vendorIds).toEqual(['v1']);
+    expect(b.to).toEqual(['sam@northwind.example']);
+    h.vendorUpdate.mockClear();
+
+    // v2 comes due later the same day, and a third admin has joined: nobody is
+    // mailed and v2 is not marked, so tomorrow's email reaches all of them.
+    h.usersGet.mockResolvedValue(admins(['u_admin', 'u_admin2', 'u_other']));
+    h.vendorsGet.mockResolvedValue({ docs: [vendor('v2', { nextReviewAt: at(0) })] });
+    expect(await processVendorReviewReminders(NOW + 3_600_000, lookup)).toBe(0);
+    expect(mailStore.size).toBe(2);
+    expect(h.vendorUpdate).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when another server instance queued the same email first', async () => {
+    h.vendorsGet.mockResolvedValue({ docs: [vendor('v1')] });
+    h.batchCommit.mockImplementationOnce(async () => {
+      mailStore.set(reviewDueMailQueueId('org_1', '2026-12-23', 'u_admin'), { other: 'instance' });
+    });
+    expect(await processVendorReviewReminders(NOW, lookup)).toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.vendorUpdate).not.toHaveBeenCalled();
+  });
+
+  it('covers at most 100 vendors in one email and leaves the rest for the next day', async () => {
+    h.vendorsGet.mockResolvedValue({
+      docs: Array.from({ length: 130 }, (_, i) => vendor(`v${String(i).padStart(3, '0')}`, { nextReviewAt: new Date(NOW - DAY + i * 1000).toISOString() })),
+    });
+    expect(await processVendorReviewReminders(NOW, lookup)).toBe(1);
+    expect(mailStore.size).toBe(1);
+    expect(marked()).toHaveLength(100);
+    expect(marked()[0]).toBe('v000');
+    expect(marked()).not.toContain('v100');
+  });
+
+  it('reads on past a full page of vendors', async () => {
+    const full = { docs: Array.from({ length: 200 }, (_, i) => vendor(`a${i}`, { reviewReminderFor: at(-1) })) };
+    h.vendorsGet.mockResolvedValueOnce(full).mockResolvedValueOnce({ docs: [vendor('late', { name: 'Late Co' })] });
+    expect(await processVendorReviewReminders(NOW, lookup)).toBe(1);
+    expect(h.vendorsGet).toHaveBeenCalledTimes(2);
+    expect(mailOf(reviewDueMailQueueId('org_1', '2026-12-23', 'u_admin')).message.subject).toBe('Vendor review due: Late Co');
   });
 
   it('marks the vendors handled when no admin has a verified address, without mail', async () => {

@@ -93,8 +93,8 @@ public address there is no questionnaire link, and nothing is queued.
 ## Vendor review reminder (#431)
 
 `server/lib/reminders/reviewDue.ts` runs inside the app server next to the two
-workers above. When a vendor's `nextReviewAt` arrives it queues one "Time to
-review again" email to the customer's admins (up to 5, verified sign-in address
+workers above. When a vendor's `nextReviewAt` arrives it queues one "Vendor
+review due" email to the customer's admins (up to 5, verified sign-in address
 only) with a link to the vendor list filtered to the vendors that are due.
 It is **off unless** `VENDOR_REVIEW_REMINDER_ENABLED=true` (optional
 `VENDOR_REVIEW_REMINDER_POLL_MS`, default 15 minutes). It also needs `PUBLIC_APP_URL`.
@@ -106,8 +106,9 @@ It is **off unless** `VENDOR_REVIEW_REMINDER_ENABLED=true` (optional
 - No email for a vendor that is archived or terminated, or that has an
   assessment under way.
 - The marker `reviewReminderFor` on the vendor holds the review date that was
-  announced; a new review date is announced again.
-- The app shows "Review due", the "Time to review again" quick view and the
+  announced; a new review date is announced again. The emails and the markers
+  of one workspace are written in one atomic batch.
+- The app shows "Review due", the "Review due" quick view and the
   overview item without this switch; the switch only controls the email.
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging
   first. Production needs the owner's approval: it is a new kind of email to customers.

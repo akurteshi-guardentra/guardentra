@@ -71,7 +71,7 @@ test('R1 a vendor whose review date has arrived is marked, filtered and listed o
   await expect(row(page, laterVendor).getByRole('link', { name: `Assess ${laterVendor}` })).toBeVisible();
   await shot(page, '1-vendor-list');
 
-  await page.getByRole('button', { name: 'Time to review again' }).click();
+  await page.getByRole('button', { name: 'Review due', exact: true }).click();
   await expect(page).toHaveURL(/review=due/);
   await expect(row(page, dueVendor)).toBeVisible();
   await expect(row(page, laterVendor)).toHaveCount(0);
@@ -84,7 +84,7 @@ test('R1 a vendor whose review date has arrived is marked, filtered and listed o
 
   await page.goto('/dashboard');
   const item = page.getByTestId('dashboard-attention').getByRole('link').filter({ hasText: dueVendor });
-  await expect(item).toContainText('Time to review again');
+  await expect(item).toContainText('Review due. The review date was');
   await expect(item).toHaveAttribute('href', `/assessments/new?vendorId=${dueId}`);
   await shot(page, '3-overview');
 });
@@ -113,6 +113,6 @@ test('R2 "Start review" opens the new assessment with the vendor chosen; once se
   await page.goto('/vendors?review=due');
   await expect(row(page, dueVendor)).toHaveCount(0);
   await page.goto('/dashboard');
-  await expect(page.getByTestId('dashboard-attention').getByRole('link').filter({ hasText: 'Time to review again' })).toHaveCount(0);
+  await expect(page.getByTestId('dashboard-attention').getByRole('link').filter({ hasText: 'Review due.' })).toHaveCount(0);
   await shot(page, '5-after-sending');
 });

@@ -90,7 +90,7 @@ describe('overview: vendors to review again', () => {
       action: 'Start review',
       waitingDays: 3,
     });
-    expect(items[1].detail).toContain('Time to review again');
+    expect(items[1].detail).toBe('Review due. The review date was Dec 20, 2026.');
     expect(items[2].vendorName).toBe('Vendor');
     expect(formatWaiting(items[1])).toBe('Due 3 days ago');
     expect(formatWaiting(items[2])).toBe('Due today');
@@ -106,6 +106,22 @@ describe('overview: vendors to review again', () => {
     expect(o.attention.map((a) => a.kind)).toEqual(['review', 'overdue', 'reassess', 'reassess', 'reassess']);
     expect(o.reviewCount).toBe(1);
     expect(o.overdueCount).toBe(1);
+    expect(o.reassessCount).toBe(3);
+  });
+
+  it('lists no due reviews when the rows may be incomplete', () => {
+    const o = deriveDashboardOverview(assessments, vendors, '2026-12-23', NOW, false);
+    expect(o.reassessCount).toBe(0);
+    expect(o.attention).toEqual([]);
+  });
+});
+
+describe('assessment stage and review date are separate', () => {
+  it('does not call a vendor with no questionnaire out overdue because its review date passed', async () => {
+    const { deriveAssessmentStatus } = await import('../components/vendor/vendorsHelpers');
+    const vendor = { id: 'v', name: 'V', nextReviewAt: at(-30) } as never;
+    expect(deriveAssessmentStatus(vendor, [])).toBe('Not Started');
+    expect(reviewDueState({ nextReviewAt: at(-30) }, [], NOW)).toBe('due');
   });
 });
 

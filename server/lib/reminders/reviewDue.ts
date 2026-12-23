@@ -1,11 +1,11 @@
 /**
- * "Time to review again" (#431): when a vendor's next review date arrives, the
+ * "Vendor review due" (#431): when a vendor's next review date arrives, the
  * customer's admins get one email that lists the vendors and links to the
  * vendor list, where "Start review" opens the reassessment.
  *
  * It runs like the two workers beside it: a bounded scan, a deterministic mail
- * queue id so nothing is sent twice, and a marker written after the queue
- * entry. Three choices keep it quiet:
+ * queue id so nothing is sent twice, and a marker written with the queue
+ * entry, in one atomic write. Three choices keep it quiet:
  *
  *  - one email per admin per workspace per UTC day, however many vendors come
  *    due that day (a bulk import gives fifty vendors the same review date);
@@ -64,7 +64,7 @@ export function buildReviewDueMail(input: { vendors: DueVendor[]; listUrl: strin
   const lines = listed.map((v) => `- ${v.name} (review date ${v.reviewDay})`);
   if (count > listed.length) lines.push(`- and ${count - listed.length} more`);
   return {
-    subject: count === 1 ? `Time to review again: ${vendors[0].name}` : `Time to review ${count} vendors again`,
+    subject: count === 1 ? `Vendor review due: ${vendors[0].name}` : `Vendor reviews due: ${count} vendors`,
     text:
       `Hello,\n\n` +
       (count === 1
@@ -73,7 +73,7 @@ export function buildReviewDueMail(input: { vendors: DueVendor[]; listUrl: strin
       `\n\n${lines.join('\n')}\n\n` +
       `Start the new review here: ${listUrl}\n\n` +
       'Press "Start review" next to a vendor to send a new questionnaire. ' +
-      'The earlier assessment and its answers stay on record.\n\n' +
+      'Earlier assessments and their answers stay on record.\n\n' +
       'You are receiving this because you are an admin of this Guardentra workspace.',
   };
 }
@@ -88,11 +88,8 @@ const authLookup: AdminLookup = async (uid) => {
   }
 };
 
-type VendorSnap = {
-  id: string;
-  data: () => unknown;
-  ref: { update: (data: Record<string, unknown>) => Promise<unknown> };
-};
+type VendorRef = ReturnType<ReturnType<Db['collection']>['doc']>;
+type VendorSnap = { id: string; data: () => unknown; ref: VendorRef };
 
 type Candidate = { snap: VendorSnap; nextReviewAt: string; name: string };
 
@@ -151,33 +148,45 @@ async function announceOrganization(
     listUrl: `${baseUrl}${REVIEW_DUE_LIST_PATH}`,
   });
   const vendorIds = batch.map((c) => c.snap.id);
-  // Vendors that some admin's email of today names. Only those are marked: a
-  // vendor that came due after today's email went out waits for tomorrow's.
-  const covered = new Set<string>();
-  let created = 0;
+
+  const mails: Array<{ ref: ReturnType<ReturnType<Db['collection']>['doc']>; doc: Record<string, unknown> }> = [];
   for (const { uid, email } of recipients) {
     const input = { to: email, subject: mail.subject, text: mail.text };
-    if (validateMailInput(input)) continue;
+    const invalid = validateMailInput(input);
+    if (invalid) {
+      console.warn(`[review-reminder] organization ${organizationId}: email not queued (${invalid.error})`);
+      continue;
+    }
     const ref = db.collection(MAIL_COLLECTION).doc(reviewDueMailQueueId(organizationId, utcDay, uid));
-    try {
-      await ref.create({
+    // One email per admin per day: when today's email to any admin exists, these
+    // vendors came due after it went out and wait for tomorrow's.
+    if ((await ref.get()).exists) return 0;
+    mails.push({
+      ref,
+      doc: {
         ...buildMailQueueDocument(input),
         notification: { intentType: 'vendor_review_due', organizationId, vendorIds },
-      });
-      created += 1;
-      for (const id of vendorIds) covered.add(id);
-    } catch (err) {
-      if (!isAlreadyExistsError(err)) throw err;
-      // Today's email to this admin exists already: either an earlier pass sent
-      // it and stopped before the markers (repair them now), or other vendors
-      // came due earlier today (these wait for tomorrow).
-      const existing = await ref.get();
-      const named = existing.exists ? existing.data()?.notification?.vendorIds : null;
-      if (Array.isArray(named)) for (const id of named) if (typeof id === 'string') covered.add(id);
-    }
+      },
+    });
   }
-  await mark(batch.filter((c) => covered.has(c.snap.id)));
-  return created;
+  if (!mails.length) return 0;
+
+  // The emails and the vendors' markers are written together or not at all, so
+  // a pass that stops halfway can neither send twice (markers missing) nor skip
+  // an admin (markers set, email missing). `create` fails when another server
+  // instance queued the same email a moment ago; then nothing here is written.
+  // `update` fails for a vendor deleted since it was read, which holds the
+  // whole workspace back until the next pass reads the vendors afresh.
+  const write = db.batch();
+  for (const m of mails) write.create(m.ref, m.doc);
+  for (const c of batch) write.update(c.snap.ref, { reviewReminderFor: c.nextReviewAt });
+  try {
+    await write.commit();
+  } catch (err) {
+    if (isAlreadyExistsError(err)) return 0;
+    throw err;
+  }
+  return mails.length;
 }
 
 export async function processVendorReviewReminders(
@@ -221,6 +230,9 @@ export async function processVendorReviewReminders(
       }
       if (snap.docs.length < PAGE_SIZE) break;
       cursor = snap.docs[snap.docs.length - 1];
+      // Vendors already announced still count towards this limit: they stay in
+      // the range for seven days. Far above today's volume; filter the query
+      // (or raise the limit) before a week holds this many review dates.
       if (page === MAX_PAGES - 1) {
         console.warn(
           `[review-reminder] scan stopped at ${PAGE_SIZE * MAX_PAGES} vendors; later review dates wait for the next pass`,

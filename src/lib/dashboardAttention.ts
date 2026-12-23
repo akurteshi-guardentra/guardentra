@@ -105,7 +105,7 @@ export function deriveReassessItems(vendors: VendorRow[], assessments: Assessmen
       kind: 'reassess',
       vendorId: vendor.id,
       vendorName: typeof vendor.name === 'string' && vendor.name.trim() ? vendor.name.trim() : 'Vendor',
-      detail: `Time to review again. The review date was ${formatDueDay(day, 'en-US')}.`,
+      detail: `Review due. The review date was ${formatDueDay(day, 'en-US')}.`,
       href: startReviewHref(vendor.id),
       action: 'Start review',
       waitingDays: reviewDaysPast(vendor.nextReviewAt, nowMs),

@@ -96,11 +96,13 @@ export function deriveDashboardOverview(
   vendors: Row[],
   today: string,
   nowMs: number = Date.now(),
+  /** False when the rows may be incomplete: a missing open assessment would make a vendor look due. */
+  complete: boolean = true,
 ): DashboardOverview {
   // Answers to review and late questionnaires first; periodic reviews that have come due after them.
   const attention = [
     ...deriveAttentionItems(assessments, today),
-    ...deriveReassessItems(vendors, assessments, nowMs),
+    ...(complete ? deriveReassessItems(vendors, assessments, nowMs) : []),
   ];
 
   const byStatus = new Map<string, number>();

@@ -147,6 +147,8 @@ export function Dashboard() {
           rowsOf(assessSnap.docs),
           rowsOf(vendorsSnap.docs),
           new Date().toISOString().slice(0, 10),
+          Date.now(),
+          assessSnap.size < READ_LIMIT && vendorsSnap.size < READ_LIMIT,
         );
 
         if (!cancelled) {
@@ -418,7 +420,7 @@ export function Dashboard() {
                       </Link>
                       {overview.attention.some((item) => item.kind === 'reassess') && (
                         <Link to={REVIEW_DUE_LIST_PATH} className="text-primary-text hover:underline">
-                          Vendors to review again
+                          Vendors with a review due
                         </Link>
                       )}
                     </p>

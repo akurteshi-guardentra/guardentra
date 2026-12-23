@@ -148,7 +148,7 @@ export function sortVendorRows<T extends VendorSortRow>(
 export type VendorQuickFilters = Partial<Pick<VendorListView, 'risk' | 'status' | 'review'>>;
 
 export const VENDOR_QUICK_VIEWS: { id: string; label: string; filters: VendorQuickFilters }[] = [
-  { id: 'review-again', label: 'Time to review again', filters: { review: 'due' } },
+  { id: 'review-again', label: 'Review due', filters: { review: 'due' } },
   { id: 'overdue', label: 'Questionnaire overdue', filters: { status: 'Overdue' } },
   { id: 'due-soon', label: 'Questionnaire due soon', filters: { status: 'Due Soon' } },
   { id: 'under-review', label: 'Answers to review', filters: { status: 'Under Review' } },
