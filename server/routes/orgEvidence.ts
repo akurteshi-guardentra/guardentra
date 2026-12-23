@@ -16,6 +16,7 @@ import {
 } from '../lib/vendorMutation.ts';
 import { handleOrgVendorContact, liveVendorContactDeps } from '../lib/vendorContact.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
+import { handleOrgVendorImpact } from '../lib/vendorImpact.ts';
 import { handleOrgPortalLink, handleOrgPortalLinkRecipient } from '../lib/portalLinkIssue.ts';
 import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts';
 import { handleOrgMemberInvite, handleOrgMemberInviteRevoke } from '../lib/orgInvites.ts';
@@ -45,6 +46,7 @@ router.post('/vendor-archive', limiter, (req, res) =>
 
 router.post('/vendor-contact', limiter, (req, res) => handleOrgVendorContact(req, res, vendorContactDeps));
 router.post('/vendor-triage', limiter, (req, res) => handleOrgVendorTriage(req, res));
+router.post('/vendor-impact', limiter, (req, res) => handleOrgVendorImpact(req, res));
 
 router.post('/assessment-create', limiter, (req, res) => handleAssessmentCreate(req, res));
 router.post('/assessment-due-date', limiter, (req, res) => handleAssessmentDueDate(req, res));

@@ -221,18 +221,21 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
     setSaving(true);
     setError('');
     try {
-      const security = securityLevelFromScore(vendor.riskScore);
-      const finalRating = combineImpactAndSecurity(impactLevel, security) || undefined;
-      await updateDoc(doc(db, 'vendors', vendor.id), {
-        impactLevel,
-        impactNotes: notes.trim() || null,
-        impactCompletedAt: new Date().toISOString(),
-        impactCompletedBy: profile.displayName || profile.email || user?.uid,
-        finalRating: finalRating || null,
-        criticality: impactLevel,
-        // While uploads are off the rules refuse a rewritten list, and the list
-        // cannot have grown: removals are saved straight away.
-        ...(uploadsOn && {
+      // The server works out the rating, saves the change and records it in
+      // the activity history in one step.
+      const response = await fetch('/api/org/vendor-impact', {
+        method: 'POST',
+        headers: await authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ vendorId: vendor.id, impactLevel, impactNotes: notes.trim() || null }),
+      });
+      if (!response.ok) {
+        const detail = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(detail.error || 'Failed to save impact assessment.');
+      }
+      // While uploads are off the rules refuse a rewritten list, and the list
+      // cannot have grown: removals are saved straight away.
+      if (uploadsOn) {
+        await updateDoc(doc(db, 'vendors', vendor.id), {
           attachments: attachments.map((a) => ({
             fileName: a.fileName,
             contentType: a.contentType,
@@ -241,8 +244,8 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
             uploadedAt: a.uploadedAt,
             uploadedBy: profile.displayName || profile.email || user?.uid,
           })),
-        }),
-      });
+        });
+      }
       navigate('/vendors');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save impact assessment.');
