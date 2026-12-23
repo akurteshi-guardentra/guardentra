@@ -91,6 +91,10 @@ export function activityAction(item: ActivityItem): string {
       return `queued a reminder email${forVendor(item)}`;
     case 'assessment.archived':
       return `archived an empty assessment${forVendor(item)}`;
+    case 'member.invited':
+      return `invited ${d.memberEmail || 'a teammate'} as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
+    case 'member.invite_revoked':
+      return `withdrew the invitation for ${d.memberEmail || 'a teammate'}`;
     case 'member.role_changed':
       return `changed ${d.memberEmail || 'a member'} to ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.removed':
