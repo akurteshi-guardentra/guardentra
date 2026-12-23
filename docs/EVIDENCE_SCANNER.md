@@ -262,7 +262,7 @@ Owner-authorized workstream #73. State on 2026-12-19:
 | Cloud Tasks | queue `evidence-malware-scan` (us-central1), created **PAUSED** |
 | Task SA | `evidence-scan-task@guardentra-prod.iam.gserviceaccount.com`, no project roles |
 | Secret | `EVIDENCE_SCANNER_SECRET` (Secret Manager reference only) |
-| Read-only verify | ops `04-VERIFY` passed: clean file passes, EICAR caught, 25 MB scan 19.2 s (limit 20 s, tight on e2-micro) |
+| Read-only verify | ops `04-VERIFY` passed: clean file passes, EICAR caught, 25 MB scan 19.2 s (the verify script's own bar is 20 s; the app waits up to 60 s for the scanner, `server/lib/malwareScanner/engine.ts`) |
 | App config | `apphosting.prod.yaml` / `apphosting.production.yaml`: Direct VPC egress + scanner variables; static gate `config_ready` |
 | Rollout | **NOT DONE.** Owner-gated (scanner A4, with the uploads decision): roll out, read back revision/env/vpcAccess, run a connectivity test from the app subnet to `10.128.0.2:3310`, then resume the queue |
 

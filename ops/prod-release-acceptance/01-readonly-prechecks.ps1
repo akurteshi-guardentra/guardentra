@@ -1,8 +1,14 @@
 # READ-ONLY production release pre-checks (RUNBOOK.md sections 2-3). Prepared 2026-10-31.
 #   .\01-readonly-prechecks.ps1 -ReleaseSha <full 40-char RC commit>
-#   .\01-readonly-prechecks.ps1 -ReleaseSha <sha> -ScannerRollout   (only for the owner-approved scanner "A4" release, #73)
+#   .\01-readonly-prechecks.ps1 -ReleaseSha <sha> -ScannerRollout -AutomaticEmailRollout
+#     (the owner-approved scanner "A4" release, #73, and every release after it: the production files keep
+#      the scanner configuration and, since Release 4, the automatic email switches)
 # Without -ScannerRollout, check E7 FAILS if the release would switch the scanner on in production.
-# With it, E7 instead requires the complete scanner configuration in both production files.
+# With it, E7 instead requires the scanner configuration in both production files: every variable the server
+# needs to start with Cloud Tasks delivery, target URL equal to the audience, the prod task service account,
+# and Direct VPC egress with a network. The static gate scripts/release/scanner-prod-preflight.mjs checks more
+# (it runs on pull requests); E7 is the check on the exact release commit.
+# With -ScannerRollout, P4 also requires access to EVIDENCE_SCANNER_SECRET and P8 requires that secret to exist.
 # Every call is an HTTP GET, a gcloud list/describe/get-iam-policy, or a Firestore count
 # aggregation (a read-only POST). Nothing is created, changed or deleted. Secret VALUES are never
 # read, only names, version states and IAM bindings. No token is written to disk.
@@ -104,7 +110,20 @@ $scannerNeeds = [ordered]@{
   'CLAMAV_HOST a private address'  = '(?m)^\s*-\s*variable:\s*CLAMAV_HOST\s*\r?\n\s*value:\s*"?10\.\d+\.\d+\.\d+"?\s*$'
   'EVIDENCE_SCANNER_DELIVERY cloud_tasks' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_DELIVERY\s*\r?\n\s*value:\s*"?cloud_tasks"?\s*$'
   'EVIDENCE_SCANNER_TASK_PROJECT guardentra-prod' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_PROJECT\s*\r?\n\s*value:\s*"?guardentra-prod"?\s*$'
+  'CLAMAV_PORT 3310' = '(?m)^\s*-\s*variable:\s*CLAMAV_PORT\s*\r?\n\s*value:\s*"?3310"?\s*$'
+  'EVIDENCE_SCANNER_TASK_LOCATION' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_LOCATION\s*\r?\n\s*value:\s*"?[a-z]+-[a-z]+\d"?\s*$'
+  'EVIDENCE_SCANNER_TASK_QUEUE' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_QUEUE\s*\r?\n\s*value:\s*"?[a-z][a-z0-9-]+"?\s*$'
+  'EVIDENCE_SCANNER_TASK_SERVICE_ACCOUNT in guardentra-prod' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_SERVICE_ACCOUNT\s*\r?\n\s*value:\s*"?[a-z][a-z0-9-]+@guardentra-prod\.iam\.gserviceaccount\.com"?\s*$'
+  'EVIDENCE_SCANNER_TASK_TARGET_URL (https, scan task path)' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_TARGET_URL\s*\r?\n\s*value:\s*"?https://\S+/api/internal/evidence-scan-task"?\s*$'
+  'EVIDENCE_SCANNER_TASK_AUDIENCE' = '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_TASK_AUDIENCE\s*\r?\n\s*value:\s*"?https://\S+"?\s*$'
   'Direct VPC egress, private ranges only' = '(?m)^\s*egress:\s*PRIVATE_RANGES_ONLY\s*$'
+  'Direct VPC egress network' = '(?m)^\s*-?\s*network:\s*\S+\s*$'
+}
+# The base file is shared by every environment: it never carries scanner settings.
+$scannerAnyRx = '(?m)^\s*-\s*variable:\s*(CLAMAV_[A-Z_]+|EVIDENCE_SCANNER_[A-Z_]+)\b'
+function Get-YamlValue($text, $name) {
+  $m = [regex]::Match($text, '(?m)^\s*-\s*variable:\s*' + $name + '\s*\r?\n\s*value:\s*"?([^"\r\n]+?)"?\s*$')
+  if ($m.Success) { $m.Groups[1].Value } else { $null }
 }
 $e7bad = @()
 foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $prodYaml), @('apphosting.production.yaml', $productionYaml))) {
@@ -114,8 +133,15 @@ foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $
   $isProdFile = $pair[0] -ne 'apphosting.yaml'
   if ($ScannerRollout -and $isProdFile) {
     foreach ($need in $scannerNeeds.Keys) { if ($pair[1] -notmatch $scannerNeeds[$need]) { $e7bad += "$($pair[0]): scanner rollout needs $need" } }
+    # Cloud Tasks signs for the audience; the server accepts only its own target URL.
+    $target = Get-YamlValue $pair[1] 'EVIDENCE_SCANNER_TASK_TARGET_URL'
+    $audience = Get-YamlValue $pair[1] 'EVIDENCE_SCANNER_TASK_AUDIENCE'
+    if ($target -and $audience -and $target -ne $audience) { $e7bad += "$($pair[0]): scanner task audience differs from the target URL" }
+    if ($pair[1] -match '(?m)^\s*-\s*variable:\s*EVIDENCE_SCANNER_MODE\b') { $e7bad += "$($pair[0]): EVIDENCE_SCANNER_MODE is set (test-only mode, never in production)" }
   } elseif ($pair[1] -match $scannerRx) {
-    $e7bad += "$($pair[0]): EVIDENCE_SCANNER_ENABLED is active (this release would switch the scanner on; use -ScannerRollout only for the owner-approved A4 release)"
+    $e7bad += "$($pair[0]): EVIDENCE_SCANNER_ENABLED is active (this release would switch the scanner on; -ScannerRollout is for the owner-approved A4 release and the releases after it)"
+  } elseif (-not $isProdFile -and $pair[1] -match $scannerAnyRx) {
+    $e7bad += "$($pair[0]): $($Matches[1]) is set in the shared base file"
   }
   foreach ($name in $emailNames) {
     $setRx = '(?m)^\s*-\s*variable:\s*' + $name + '\b'
@@ -135,7 +161,7 @@ if ($ScannerRollout -and $prodYaml -and $productionYaml -and (($prodYaml -replac
   $e7bad += 'apphosting.prod.yaml and apphosting.production.yaml differ outside comments'
 }
 $e7parts = @()
-$e7parts += if ($ScannerRollout) { 'scanner rollout (A4): complete scanner config in both prod files' } else { 'scanner stays off' }
+$e7parts += if ($ScannerRollout) { 'scanner rollout (A4): scanner start-up config and VPC egress in both prod files' } else { 'scanner stays off' }
 $e7parts += if ($AutomaticEmailRollout) { 'both automatic email switches are on in the two production files only' } else { 'reminder/status-mail switches stay off' }
 $e7label = 'Prod config: ' + ($e7parts -join '; ') + '; mail-worker and spine switches stay off'
 Add-Check 'E7' $e7label (PassFail ($e7bad.Count -eq 0)) $e7bad
@@ -188,7 +214,10 @@ $sa = if ($be.serviceAccount) { $be.serviceAccount } else { "firebase-app-hostin
 $projIam = $null; try { $projIam = (& gcloud projects get-iam-policy $Proj --format json 2>$null) | Out-String | ConvertFrom-Json } catch {}
 $projAccess = @($projIam.bindings | Where-Object { ($_.role -eq 'roles/secretmanager.secretAccessor' -or $_.role -eq 'roles/owner' -or $_.role -eq 'roles/editor') -and ($_.members -contains "serviceAccount:$sa") }).Count -gt 0
 $secDetail = [ordered]@{}; $p4 = $true
-foreach ($s in 'VITE_FIREBASE_API_KEY', 'GEMINI_API_KEY', 'AUDIT_DATABASE_URL') {
+$p4Secrets = @('VITE_FIREBASE_API_KEY', 'GEMINI_API_KEY', 'AUDIT_DATABASE_URL')
+# A scanner release resolves this secret at start-up; without access the new revision does not start.
+if ($ScannerRollout) { $p4Secrets += 'EVIDENCE_SCANNER_SECRET' }
+foreach ($s in $p4Secrets) {
   $v = Get-Api "https://secretmanager.googleapis.com/v1/projects/$Proj/secrets/$s/versions?filter=state:ENABLED"
   $iam = Get-Api "https://secretmanager.googleapis.com/v1/projects/$Proj/secrets/${s}:getIamPolicy"
   $secAccess = @($iam.bindings | Where-Object { $_.role -eq 'roles/secretmanager.secretAccessor' -and ($_.members -contains "serviceAccount:$sa") }).Count -gt 0
@@ -214,7 +243,11 @@ $mailExt = @($ext.instances | Where-Object { "$($_.config.extensionRef)" -like '
 $secList = Get-Api "https://secretmanager.googleapis.com/v1/projects/$Proj/secrets?pageSize=200"
 $secNames = @($secList.secrets | ForEach-Object { ($_.name -split '/')[-1] })
 $scannerSecret = $secNames -contains 'EVIDENCE_SCANNER_SECRET'
-Add-Check 'P8' 'No mail extension and no scanner secret on prod (email + scanner stay off)' (PassFail (-not $mailExt -and -not $scannerSecret)) @{ extensions = $extNames; extError = $ext.apiError; secretNames = $secNames }
+if ($ScannerRollout) {
+  Add-Check 'P8' 'No mail extension on prod; scanner secret exists (scanner rollout)' (PassFail (-not $mailExt -and $scannerSecret)) @{ extensions = $extNames; extError = $ext.apiError; secretNames = $secNames }
+} else {
+  Add-Check 'P8' 'No mail extension and no scanner secret on prod (email + scanner stay off)' (PassFail (-not $mailExt -and -not $scannerSecret)) @{ extensions = $extNames; extError = $ext.apiError; secretNames = $secNames }
+}
 
 # ---------- P9: data baseline (count aggregation, read-only) ----------
 $counts = [ordered]@{}
