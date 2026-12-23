@@ -59,8 +59,23 @@ export function linkVersionSuffix(version: number): string {
   return Number.isInteger(version) && version > 0 ? `_v${version}` : '';
 }
 
-export function assessmentReminderQueueId(assessmentId: string, kind: string, linkVersion = 0): string {
-  return `assessment-reminder_${assessmentId}_${kind}${linkVersionSuffix(linkVersion)}`;
+/**
+ * Suffix for a queue id after the due date was moved (assessmentDueDate.ts
+ * raises `dueRevision`). A "due in 3 days" sent for the old date must not
+ * count as already sent for the new one.
+ */
+export function dueRevisionSuffix(revision: unknown): string {
+  const n = Number(revision);
+  return Number.isInteger(n) && n > 0 ? `_d${n}` : '';
+}
+
+export function assessmentReminderQueueId(
+  assessmentId: string,
+  kind: string,
+  linkVersion = 0,
+  dueRevision: unknown = 0,
+): string {
+  return `assessment-reminder_${assessmentId}_${kind}${dueRevisionSuffix(dueRevision)}${linkVersionSuffix(linkVersion)}`;
 }
 
 export function isAlreadyExistsError(err: unknown): boolean {
@@ -149,6 +164,8 @@ type AssessmentData = {
   reminderSchedule?: { daysBeforeDue?: unknown; onDue?: unknown; daysAfterDue?: unknown } | null;
   reminderScheduleId?: unknown;
   lastReminderKind?: unknown;
+  /** Raised each time the due date is moved; part of the queue id. */
+  dueRevision?: unknown;
 };
 
 function dueDayOf(data: AssessmentData, dueMs: number): string {
@@ -377,7 +394,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const input = { to: recipient, subject: mail.subject, text: mail.text };
   if (validateMailInput(input)) return false;
 
-  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version));
+  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version, data.dueRevision));
   let created = false;
   try {
     // Same builder (and therefore the same `source`) as /api/notify/mail: the

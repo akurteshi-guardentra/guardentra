@@ -13,6 +13,7 @@ export type AuditEventType =
   | 'assessment.created'
   | 'assessment.sent'
   | 'assessment.link_recipient_changed'
+  | 'assessment.due_date_changed'
   | 'member.role_changed'
   | 'member.removed'
   | 'answer.saved'

@@ -4,6 +4,7 @@ export type NotificationIntentType =
   | 'vendor_welcome'
   | 'assessment_invite'
   | 'assessment_reminder'
+  | 'assessment_due_changed'
   | 'team_invite';
 
 export interface NotificationIntentInput {

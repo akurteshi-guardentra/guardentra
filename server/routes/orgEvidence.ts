@@ -8,6 +8,7 @@ import {
   liveEvidenceDeps,
 } from '../lib/evidenceAccess.ts';
 import { handleAssessmentCreate } from '../lib/assessmentCreate.ts';
+import { handleAssessmentDueDate } from '../lib/assessmentDueDate.ts';
 import {
   handleOrgVendorArchive,
   handleOrgVendorCreate,
@@ -45,6 +46,7 @@ router.post('/vendor-contact', limiter, (req, res) => handleOrgVendorContact(req
 router.post('/vendor-triage', limiter, (req, res) => handleOrgVendorTriage(req, res));
 
 router.post('/assessment-create', limiter, (req, res) => handleAssessmentCreate(req, res));
+router.post('/assessment-due-date', limiter, (req, res) => handleAssessmentDueDate(req, res));
 router.post('/assessment-decision', limiter, (req, res) => handleOrgDecision(req, res, deps));
 
 router.post('/portal-link', limiter, (req, res) => handleOrgPortalLink(req, res, deps));

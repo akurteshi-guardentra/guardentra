@@ -11,6 +11,7 @@ import {
   Loader2,
   FileText,
   Mail,
+  CalendarClock,
   AlertTriangle,
   ClipboardCheck,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
   type StoredAssessment,
 } from '../../lib/vendor/localAssessmentStore';
 import { FRAMEWORK_CATALOG } from '../../lib/vendor/constants';
+import { canChangeDueDate } from '../../lib/vendor/changeDueDate';
 import { hasEmptyQuestionSnapshot } from '../../lib/vendor/emptyAssessmentRecovery';
 
 
@@ -141,6 +143,8 @@ export type AssessmentTrackerTableProps = {
   isLocalAssessment: (a: StoredAssessment) => boolean;
   onOpenPortalLink: (a: StoredAssessment) => void;
   onSendReminder: (a: StoredAssessment) => void;
+  /** Opens the change-due-date dialog; the button is hidden when not given. */
+  onChangeDueDate?: (a: StoredAssessment) => void;
   onReview: (a: StoredAssessment) => void;
   onCreateNew: () => void;
 };
@@ -159,6 +163,7 @@ export function AssessmentTrackerTable({
   isLocalAssessment,
   onOpenPortalLink,
   onSendReminder,
+  onChangeDueDate,
   onReview,
   onCreateNew,
 }: AssessmentTrackerTableProps) {
@@ -302,6 +307,18 @@ export function AssessmentTrackerTable({
                         : reminderState[a.id] === 'error'
                           ? 'Could not send'
                           : 'Remind'}
+                    </Button>
+                  )}
+                  {onChangeDueDate && canChangeDueDate(a) && !isLocalAssessment(a) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-11 border-white/10 px-3"
+                      onClick={() => onChangeDueDate(a)}
+                      aria-label={`Change due date for ${a.vendorName || 'vendor'}`}
+                    >
+                      <CalendarClock className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                      Due date
                     </Button>
                   )}
                 </div>
@@ -479,6 +496,18 @@ export function AssessmentTrackerTable({
                           ) : (
                             <Mail className="h-4 w-4" />
                           )}
+                        </Button>
+                      )}
+                      {onChangeDueDate && canChangeDueDate(a) && !isLocalAssessment(a) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 text-slate-400 transition-colors hover:text-primary-text"
+                          onClick={() => onChangeDueDate(a)}
+                          title="Change due date"
+                          aria-label={`Change due date for ${a.vendorName || 'vendor'}`}
+                        >
+                          <CalendarClock className="h-4 w-4" aria-hidden="true" />
                         </Button>
                       )}
                       <Button
