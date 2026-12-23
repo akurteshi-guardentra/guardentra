@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   collection: vi.fn(),
   batch: vi.fn(),
   batchCommit: vi.fn(),
+  precondition: vi.fn(),
 }));
 
 vi.mock('../../server/lib/adminDb.ts', () => ({
@@ -47,7 +48,10 @@ function fakeBatch() {
   const updates: Array<[string, Fields]> = [];
   return {
     create: (ref: { id: string }, data: Fields) => void creates.push([ref.id, data]),
-    update: (ref: { id: string }, data: Fields) => void updates.push([ref.id, data]),
+    update: (ref: { id: string }, data: Fields, precondition?: Fields) => {
+      h.precondition(ref.id, precondition);
+      updates.push([ref.id, data]);
+    },
     commit: async () => {
       await h.batchCommit();
       if (creates.some(([id]) => mailStore.has(id))) throw Object.assign(new Error('exists'), { code: 6 });
@@ -111,6 +115,7 @@ function vendor(id: string, overrides: Fields = {}) {
       primaryContactEmail: 'contact@vendor.example',
       ...overrides,
     }),
+    updateTime: `t_${id}`,
     ref: { id, update: (data: Fields) => h.vendorUpdate(id, data) },
   };
 }
@@ -199,6 +204,18 @@ describe('review due worker', () => {
     expect(mail.notification).toEqual({ intentType: 'vendor_review_due', organizationId: 'org_1', vendorIds: ['v2', 'v1'] });
     expect(h.vendorUpdate).toHaveBeenCalledWith('v1', { reviewReminderFor: at(-1) });
     expect(h.vendorUpdate).toHaveBeenCalledWith('v2', { reviewReminderFor: at(-3) });
+    // The marker only lands on the vendor as it was read: a review date moved meanwhile fails the write.
+    expect(h.precondition).toHaveBeenCalledWith('v1', { lastUpdateTime: 't_v1' });
+    expect(h.where).toHaveBeenCalledWith('nextReviewAt', '>=', at(-REVIEW_DUE_WINDOW_DAYS));
+  });
+
+  it('reads nothing more once the email of the day has gone out', async () => {
+    h.vendorsGet.mockResolvedValue({ docs: [vendor('v1')] });
+    await processVendorReviewReminders(NOW, lookup);
+    h.assessmentsGet.mockClear();
+    h.vendorsGet.mockResolvedValue({ docs: [vendor('v2')] });
+    expect(await processVendorReviewReminders(NOW + 60_000, lookup)).toBe(0);
+    expect(h.assessmentsGet).not.toHaveBeenCalled();
   });
 
   it('does not announce the same review date twice, and announces a new one', async () => {

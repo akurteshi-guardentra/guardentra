@@ -120,3 +120,9 @@ export async function findDocId(collection, field, value) {
   const name = (await r.json())[0]?.document?.name;
   return name ? name.split('/').pop() : null;
 }
+
+/** Creates or replaces a document from Firestore REST `fields`, with the emulator admin bypass. */
+export async function putDocFields(path, fields) {
+  const r = await fetch(`${DOCS}/${path}`, { method: 'PATCH', headers: ADMIN, body: JSON.stringify({ fields }) });
+  if (!r.ok) throw new Error(`write ${path}: ${r.status}`);
+}

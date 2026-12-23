@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
-import { findDocId, setStringFields } from '../../lib/emulatorAdmin.mjs';
+import { findDocId, getDocFields, putDocFields, setStringFields } from '../../lib/emulatorAdmin.mjs';
 
 // Issue #431: when a vendor's next review date has arrived, the customer sees it
 // and starts the reassessment in one press. Emulators only; never a cloud target.
@@ -90,6 +90,19 @@ test('R1 a vendor whose review date has arrived is marked, filtered and listed o
 });
 
 test('R2 "Start review" opens the new assessment with the vendor chosen; once sent, the vendor is no longer due', async ({ page }) => {
+  // The choices stored at the last triage: the new review must start from them.
+  const dueId = await findDocId('vendors', 'name', dueVendor);
+  const vendor = await getDocFields(`vendors/${dueId}`);
+  const str = (stringValue) => ({ stringValue });
+  await putDocFields(`vendor_triage/${dueId}`, {
+    organizationId: str(vendor.organizationId),
+    vendorId: str(dueId),
+    tier: str('Standard'),
+    reviewCadence: str('annual'),
+    frameworks: { arrayValue: { values: [str('iso27001')] } },
+    completedAt: str(new Date(Date.now() - 400 * DAY).toISOString()),
+  });
+
   await signIn(page);
   await page.goto('/vendors');
   await row(page, dueVendor).getByRole('link', { name: `Start the review of ${dueVendor}` }).click();
@@ -106,6 +119,9 @@ test('R2 "Start review" opens the new assessment with the vendor chosen; once se
   ]);
   expect(created.status(), await created.text()).toBe(200);
   await page.waitForURL(/\/assessments\?/);
+  const assessment = await getDocFields(`assessments/${(await created.json()).assessmentId}`);
+  const sent = (assessment.frameworks?.arrayValue?.values || []).map((v) => v.stringValue);
+  expect(sent, 'the stored triage frameworks, not the form defaults').toEqual(['iso27001']);
 
   await page.goto('/vendors');
   await expect(row(page, dueVendor)).toHaveAttribute('data-review-state', 'none');

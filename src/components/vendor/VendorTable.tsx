@@ -187,6 +187,8 @@ type VendorTableProps = {
   menuVendorId: string | null;
   setMenuVendorId: (value: string | null | ((prev: string | null) => string | null)) => void;
   assessmentsByVendor: Map<string, AssessmentLike[]>;
+  /** False while assessments are loading or could not be read: no vendor is marked "Review due" then. */
+  assessmentsKnown?: boolean;
   onNavigate: (path: string) => void;
   onArchiveVendor?: (vendor: Vendor) => void;
   /** Administrators only: opens the recorded "change contact" dialog. */
@@ -214,6 +216,7 @@ export function VendorTable({
   menuVendorId,
   setMenuVendorId,
   assessmentsByVendor,
+  assessmentsKnown = true,
   onNavigate,
   onArchiveVendor,
   onEditContact,
@@ -315,7 +318,7 @@ export function VendorTable({
           pageRows.map((v) => {
             const linked = assessmentsByVendor.get(v.id) || [];
             const aStatus = deriveAssessmentStatus(v, linked);
-            const review = reviewDueState(v, linked, Date.now());
+            const review = assessmentsKnown ? reviewDueState(v, linked, Date.now()) : null;
             return (
               <li key={v.id} className="space-y-3 px-4 py-4" data-review-state={review ?? 'none'}>
                 <div className="min-w-0">
@@ -428,7 +431,7 @@ export function VendorTable({
             {pageRows.map((v) => {
               const linked = assessmentsByVendor.get(v.id) || [];
               const aStatus = deriveAssessmentStatus(v, linked);
-              const review = reviewDueState(v, linked, Date.now());
+              const review = assessmentsKnown ? reviewDueState(v, linked, Date.now()) : null;
               return (
                 <tr
                   key={v.id}

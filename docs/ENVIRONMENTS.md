@@ -108,6 +108,10 @@ It is **off unless** `VENDOR_REVIEW_REMINDER_ENABLED=true` (optional
 - The marker `reviewReminderFor` on the vendor holds the review date that was
   announced; a new review date is announced again. The emails and the markers
   of one workspace are written in one atomic batch.
+- Not retried by email: a vendor whose assessment was under way when its date
+  arrived, a workspace with no verified admin at that moment, and vendors beyond
+  100 per workspace per day that leave the 7-day window. All of them still show
+  "Review due" in the app.
 - The app shows "Review due", the "Review due" quick view and the
   overview item without this switch; the switch only controls the email.
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging

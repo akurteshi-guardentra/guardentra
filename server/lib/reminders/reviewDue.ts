@@ -89,7 +89,12 @@ const authLookup: AdminLookup = async (uid) => {
 };
 
 type VendorRef = ReturnType<ReturnType<Db['collection']>['doc']>;
-type VendorSnap = { id: string; data: () => unknown; ref: VendorRef };
+type VendorSnap = {
+  id: string;
+  data: () => unknown;
+  ref: VendorRef;
+  updateTime?: FirebaseFirestore.Timestamp;
+};
 
 type Candidate = { snap: VendorSnap; nextReviewAt: string; name: string };
 
@@ -121,7 +126,25 @@ async function announceOrganization(
   baseUrl: string,
   lookup: AdminLookup,
 ): Promise<number> {
-  // A vendor whose reassessment has started needs no "time to review": handled.
+  const recipients = await adminRecipients(db, organizationId, lookup);
+  if (!recipients.length) {
+    // Nobody can be told by email; the app still shows "Review due". Marked so
+    // an admin who verifies later is not sent old news.
+    await mark(candidates);
+    return 0;
+  }
+
+  // One email per admin per day: when today's email to any admin exists, these
+  // vendors came due after it went out and wait for tomorrow's. Checked before
+  // anything else is read, so the rest of the day costs one read per admin.
+  const utcDay = new Date(nowMs).toISOString().slice(0, 10);
+  const mailRefs = recipients.map(({ uid, email }) => ({
+    email,
+    ref: db.collection(MAIL_COLLECTION).doc(reviewDueMailQueueId(organizationId, utcDay, uid)),
+  }));
+  for (const { ref } of mailRefs) if ((await ref.get()).exists) return 0;
+
+  // A vendor whose reassessment has started needs no "review due": handled.
   const due: Candidate[] = [];
   const moot: Candidate[] = [];
   for (const c of candidates) {
@@ -134,33 +157,20 @@ async function announceOrganization(
   due.sort((a, b) => a.nextReviewAt.localeCompare(b.nextReviewAt));
   const batch = due.slice(0, MAX_VENDORS_PER_DIGEST);
 
-  const recipients = await adminRecipients(db, organizationId, lookup);
-  if (!recipients.length) {
-    // Nobody can be told by email; the app still shows "Review due". Marked so
-    // an admin who verifies later is not sent old news.
-    await mark(batch);
-    return 0;
-  }
-
-  const utcDay = new Date(nowMs).toISOString().slice(0, 10);
   const mail = buildReviewDueMail({
     vendors: batch.map((c) => ({ id: c.snap.id, name: c.name, reviewDay: c.nextReviewAt.slice(0, 10) })),
     listUrl: `${baseUrl}${REVIEW_DUE_LIST_PATH}`,
   });
   const vendorIds = batch.map((c) => c.snap.id);
 
-  const mails: Array<{ ref: ReturnType<ReturnType<Db['collection']>['doc']>; doc: Record<string, unknown> }> = [];
-  for (const { uid, email } of recipients) {
+  const mails: Array<{ ref: (typeof mailRefs)[number]['ref']; doc: Record<string, unknown> }> = [];
+  for (const { email, ref } of mailRefs) {
     const input = { to: email, subject: mail.subject, text: mail.text };
     const invalid = validateMailInput(input);
     if (invalid) {
       console.warn(`[review-reminder] organization ${organizationId}: email not queued (${invalid.error})`);
       continue;
     }
-    const ref = db.collection(MAIL_COLLECTION).doc(reviewDueMailQueueId(organizationId, utcDay, uid));
-    // One email per admin per day: when today's email to any admin exists, these
-    // vendors came due after it went out and wait for tomorrow's.
-    if ((await ref.get()).exists) return 0;
     mails.push({
       ref,
       doc: {
@@ -175,11 +185,16 @@ async function announceOrganization(
   // a pass that stops halfway can neither send twice (markers missing) nor skip
   // an admin (markers set, email missing). `create` fails when another server
   // instance queued the same email a moment ago; then nothing here is written.
-  // `update` fails for a vendor deleted since it was read, which holds the
-  // whole workspace back until the next pass reads the vendors afresh.
+  // `update` fails for a vendor deleted or changed since it was read (its
+  // review date may have moved), which holds the whole workspace back until
+  // the next pass reads the vendors afresh.
   const write = db.batch();
   for (const m of mails) write.create(m.ref, m.doc);
-  for (const c of batch) write.update(c.snap.ref, { reviewReminderFor: c.nextReviewAt });
+  for (const c of batch) {
+    const unchanged = c.snap.updateTime ? { lastUpdateTime: c.snap.updateTime } : undefined;
+    if (unchanged) write.update(c.snap.ref, { reviewReminderFor: c.nextReviewAt }, unchanged);
+    else write.update(c.snap.ref, { reviewReminderFor: c.nextReviewAt });
+  }
   try {
     await write.commit();
   } catch (err) {
@@ -209,7 +224,10 @@ export async function processVendorReviewReminders(
         .collection('vendors')
         .where('nextReviewAt', '>=', oldest)
         .where('nextReviewAt', '<=', newest)
-        .orderBy('nextReviewAt')
+        // Newest first: a vendor is handled in the pass after its date arrives,
+        // so when a week holds more review dates than one pass reads, the ones
+        // cut off are old and already handled, not the ones that just came due.
+        .orderBy('nextReviewAt', 'desc')
         .limit(PAGE_SIZE);
       if (cursor) query = query.startAfter(cursor);
       const snap = await query.get();
@@ -230,12 +248,9 @@ export async function processVendorReviewReminders(
       }
       if (snap.docs.length < PAGE_SIZE) break;
       cursor = snap.docs[snap.docs.length - 1];
-      // Vendors already announced still count towards this limit: they stay in
-      // the range for seven days. Far above today's volume; filter the query
-      // (or raise the limit) before a week holds this many review dates.
       if (page === MAX_PAGES - 1) {
         console.warn(
-          `[review-reminder] scan stopped at ${PAGE_SIZE * MAX_PAGES} vendors; later review dates wait for the next pass`,
+          `[review-reminder] scan stopped at ${PAGE_SIZE * MAX_PAGES} vendors; older review dates in the window were not checked this pass`,
         );
       }
     }

@@ -83,7 +83,10 @@ export function VendorsDirectory() {
   // A partner staff member may be working in a client workspace (switched off by default).
   const workspace = useWorkspace();
   const orgId = workspace.organizationId;
-  const { assessments: orgAssessments } = useOrgAssessments(orgId);
+  const { assessments: orgAssessments, loading: assessmentsLoading, mode: assessmentsMode } = useOrgAssessments(orgId);
+  // "Review due" depends on knowing that no assessment is under way. Until the
+  // assessments have loaded, or when they could not be read, nothing is marked due.
+  const assessmentsKnown = !assessmentsLoading && assessmentsMode !== 'unavailable';
 
   const assessmentsByVendor = useMemo(() => {
     const map = new Map<string, typeof orgAssessments>();
@@ -322,10 +325,10 @@ export function VendorsDirectory() {
         return false;
       }
       if (ownerFilter !== 'all' && (v.ownerName || 'Unassigned') !== ownerFilter) return false;
-      if (reviewFilter === 'due' && reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) !== 'due') return false;
+      if (reviewFilter === 'due' && !(assessmentsKnown && reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) === 'due')) return false;
       return true;
     });
-  }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, reviewFilter, assessmentsByVendor]);
+  }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, reviewFilter, assessmentsByVendor, assessmentsKnown]);
 
   const sorted = useMemo(
     () =>
@@ -369,11 +372,11 @@ export function VendorsDirectory() {
         s === 'Overdue' ||
         s === 'Due Soon' ||
         effectiveRiskLevel(v) === 'Critical' ||
-        reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) === 'due'
+        (assessmentsKnown && reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) === 'due')
       );
     }).length;
     return { total: activeVendors.length, criticalHigh, due, needsAttention };
-  }, [activeVendors, assessmentsByVendor]);
+  }, [activeVendors, assessmentsByVendor, assessmentsKnown]);
 
   // Clears search and filters; the chosen sort order stays.
   const clearFilters = () => setView((v) => ({ ...DEFAULT_VENDOR_LIST_VIEW, sort: v.sort, dir: v.dir }));
@@ -973,6 +976,7 @@ export function VendorsDirectory() {
             menuVendorId={menuVendorId}
             setMenuVendorId={setMenuVendorId}
             assessmentsByVendor={assessmentsByVendor}
+            assessmentsKnown={assessmentsKnown}
             onNavigate={navigate}
             canArchiveVendor={canArchiveVendor && dataMode === 'firestore'}
             archivingVendorId={archivingVendorId}
