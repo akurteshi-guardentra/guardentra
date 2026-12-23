@@ -9,7 +9,7 @@ import { PageBand } from '../components/spine/PageShell';
 import { AssessmentsPageHeader, AssessmentsStatsGrid } from '../components/assessments/AssessmentsTop';
 import { AssessmentTrackerTable } from '../components/assessments/AssessmentTrackerTable';
 import { ChangeDueDateDialog } from '../components/assessments/ChangeDueDateDialog';
-import { changeAssessmentDueDate } from '../lib/vendor/changeDueDate';
+import { canEmailNewDueDate, changeAssessmentDueDate } from '../lib/vendor/changeDueDate';
 import { assessmentDueDay, formatDueDay } from '../lib/vendor/dueDate';
 
 const AssessmentReviewPanel = lazy(() =>
@@ -1103,6 +1103,7 @@ export function Assessments() {
           vendorName={dueDateFor.vendorName || 'Vendor'}
           currentDay={assessmentDueDay(dueDateFor)}
           contactEmail={vendors.find((v) => v.id === dueDateFor.vendorId)?.primaryContactEmail || ''}
+          invitationSent={canEmailNewDueDate(dueDateFor)}
           saving={dueDateSaving}
           error={dueDateError}
           onClose={() => setDueDateFor(null)}

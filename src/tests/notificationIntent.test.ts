@@ -366,6 +366,7 @@ describe('new due date email (#436 B1)', () => {
         inviteEmail: 'attacker@example.net',
         dueAt: '2027-01-15T12:00:00.000Z',
         status: 'Sent',
+        sentAt: '2026-12-20T10:00:00.000Z',
         dueRevision: 2,
         ...extra,
       }),
@@ -408,6 +409,12 @@ describe('new due date email (#436 B1)', () => {
   it('is refused once the vendor has answered', async () => {
     for (const extra of [{ status: 'Under Review' }, { status: 'Completed' }, { submittedAt: '2026-12-20T00:00:00.000Z' }, { completedAt: 'x' }]) {
       await expectIntentError(resolve(changed(extra)), 409, 'assessment_complete');
+    }
+  });
+
+  it('is never the first email: refused while the invitation has not gone out', async () => {
+    for (const extra of [{ status: 'Not Started' }, { sentAt: undefined }, { sentAt: '' }, { status: 'Not Started', sentAt: undefined }]) {
+      await expectIntentError(resolve(changed(extra)), 409, 'assessment_not_sent');
     }
   });
 

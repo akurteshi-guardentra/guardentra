@@ -600,3 +600,37 @@ describe('#360 private vendor link in reminders', () => {
     expect(queuedMail().message.text).not.toContain('#k=');
   });
 });
+
+describe('reminders after the due date was moved (#436 B1)', () => {
+  it('queues under an id that carries the due revision and stamps the revision on the marker', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2 })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due_d2');
+    expect(h.markerSet).toHaveBeenCalledWith({
+      lastReminderKind: 'on_due',
+      lastReminderAt: new Date(NOW).toISOString(),
+      lastReminderRevision: 2,
+      vendorMailHeld: FieldValue.delete(),
+    });
+  });
+
+  it('a marker written for the old date does not hide the same reminder for the new date', async () => {
+    // What a pass that overlapped the change leaves behind: the old kind, no (or an older) revision.
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due' })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    h.mailCreate.mockClear();
+    h.assessmentGet.mockResolvedValue({
+      docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due', lastReminderRevision: 1 })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+  });
+
+  it('a marker for the current date still stops a second reminder of the same kind', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due', lastReminderRevision: 2 })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+  });
+});
+

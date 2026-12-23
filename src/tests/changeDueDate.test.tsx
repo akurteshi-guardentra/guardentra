@@ -5,6 +5,7 @@ import { AssessmentTrackerTable } from '../components/assessments/AssessmentTrac
 import { ChangeDueDateDialog } from '../components/assessments/ChangeDueDateDialog';
 import {
   canChangeDueDate,
+  canEmailNewDueDate,
   changeAssessmentDueDate,
   dueDayProblem,
   latestDueDay,
@@ -15,7 +16,8 @@ const NOW = new Date('2026-12-23T13:00:00.000Z');
 
 describe('change due date: what the dialog accepts', () => {
   it('accepts today up to one year ahead and names the problem otherwise', () => {
-    expect(dueDayProblem('2026-12-23', '2026-12-30', NOW)).toBe('');
+    expect(dueDayProblem('2026-12-24', '2026-12-30', NOW)).toBe('');
+    expect(dueDayProblem('2026-12-23', '2026-12-30', NOW)).toBe('The earliest new due date is 2026-12-24.');
     expect(dueDayProblem(latestDueDay(NOW), null, NOW)).toBe('');
     expect(dueDayProblem('', null, NOW)).toBe('Choose a due date.');
     expect(dueDayProblem('2026-12-22', null, NOW)).toBe('The new due date cannot be in the past.');
@@ -116,6 +118,7 @@ describe('ChangeDueDateDialog', () => {
         vendorName="Acme"
         currentDay="2026-12-30"
         contactEmail="vera@acme.example"
+        invitationSent
         saving={false}
         error=""
         onClose={onClose}
@@ -156,6 +159,21 @@ describe('ChangeDueDateDialog', () => {
     fireEvent.change(screen.getByLabelText('New due date'), { target: { value: day } });
     fireEvent.click(screen.getByRole('button', { name: 'Save due date' }));
     expect(onSave).toHaveBeenCalledWith({ dueDate: day, notifyVendor: false });
+  });
+
+  it('offers no email while the vendor has not received the invitation', () => {
+    const { onSave } = renderDialog({ invitationSent: false });
+    const box = screen.getByRole('checkbox') as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(/has not received the invitation yet/)).toBeTruthy();
+    const day = future();
+    fireEvent.change(screen.getByLabelText('New due date'), { target: { value: day } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save due date' }));
+    expect(onSave).toHaveBeenCalledWith({ dueDate: day, notifyVendor: false });
+    expect(canEmailNewDueDate({ status: 'Sent', sentAt: '2026-12-01T00:00:00.000Z' })).toBe(true);
+    expect(canEmailNewDueDate({ status: 'Not Started' })).toBe(false);
+    expect(canEmailNewDueDate({ status: 'Sent' })).toBe(false);
   });
 
   it('shows the server error and blocks a second save while saving', () => {

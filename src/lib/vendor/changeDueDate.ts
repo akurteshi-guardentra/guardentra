@@ -17,6 +17,16 @@ export function todayUtcDay(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
 
+/** The first day the server accepts: tomorrow on the UTC calendar. */
+export function earliestDueDay(now: Date = new Date()): string {
+  return new Date(Date.parse(`${todayUtcDay(now)}T12:00:00.000Z`) + DAY_MS).toISOString().slice(0, 10);
+}
+
+/** The new-date email is only for a vendor that already received the invitation. */
+export function canEmailNewDueDate(a: { status?: string; sentAt?: unknown }): boolean {
+  return a.status !== 'Not Started' && Boolean(a.sentAt);
+}
+
 export function latestDueDay(now: Date = new Date()): string {
   return new Date(Date.parse(`${todayUtcDay(now)}T12:00:00.000Z`) + MAX_DUE_DAYS_AHEAD * DAY_MS)
     .toISOString()
@@ -27,6 +37,7 @@ export function latestDueDay(now: Date = new Date()): string {
 export function dueDayProblem(day: string, currentDay: string | null, now: Date = new Date()): string {
   if (!DAY_RE.test(day)) return 'Choose a due date.';
   if (day < todayUtcDay(now)) return 'The new due date cannot be in the past.';
+  if (day < earliestDueDay(now)) return `The earliest new due date is ${earliestDueDay(now)}.`;
   if (day > latestDueDay(now)) return 'Choose a due date within the next 12 months.';
   if (currentDay && day === currentDay) return 'This is already the due date.';
   return '';

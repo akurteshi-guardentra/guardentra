@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   dueAtForDay,
+  earliestDueDay,
   dueDateLockedReason,
   handleAssessmentDueDate,
   parseNewDueDay,
@@ -100,6 +101,7 @@ async function call(
   body: Record<string, unknown>,
   decoded: Record<string, unknown> = { uid: 'user-1' },
   headers: Record<string, string> = {},
+  partnerOn = false,
 ) {
   const res = mockRes();
   await handleAssessmentDueDate(request(body, headers), res, {
@@ -109,7 +111,7 @@ async function call(
       return decoded as any;
     },
     now: () => NOW,
-    partnerWorkspacesEnabled: () => false,
+    partnerWorkspacesEnabled: () => partnerOn,
     deleteField: () => DELETED,
   });
   return res;
@@ -171,9 +173,12 @@ describe('changing the due date of an assessment (#436 B1)', () => {
     expect(audits(env)).toHaveLength(0);
   });
 
-  it('allows today and refuses yesterday, a day that does not exist and a day more than a year ahead', async () => {
-    expect((await call(seed(), { assessmentId: 'asm-1', dueDate: '2026-12-23' })).statusCode).toBe(200);
+  it('allows tomorrow and refuses today, yesterday, a day that does not exist and a day more than a year ahead', async () => {
+    expect((await call(seed(), { assessmentId: 'asm-1', dueDate: '2026-12-24' })).statusCode).toBe(200);
+    const today = await call(seed(), { assessmentId: 'asm-1', dueDate: '2026-12-23' });
+    expect(today.body).toMatchObject({ code: 'due_date_past', error: 'The earliest new due date is 2026-12-24.' });
     for (const [dueDate, code] of [
+      ['2026-12-23', 'due_date_past'],
       ['2026-12-22', 'due_date_past'],
       ['2027-02-31', 'due_date_invalid'],
       ['15.01.2027', 'due_date_invalid'],
@@ -208,6 +213,8 @@ describe('changing the due date of an assessment (#436 B1)', () => {
       { completedAt: '2026-12-20T00:00:00.000Z' },
       { decisionOutcome: 'approved' },
       { decidedAt: '2026-12-20T00:00:00.000Z' },
+      { archivedAt: '2026-12-20T00:00:00.000Z' },
+      { status: 'Archived' },
     ]) {
       const env = seed({ ...openAssessment, ...extra });
       const res = await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-15' });
@@ -251,6 +258,74 @@ describe('changing the due date of an assessment (#436 B1)', () => {
     expect(env.rows.get('assessments/asm-1')).toEqual(openAssessment);
   });
 
+  it('a browser that lowered the revision cannot make a change go unrecorded: the change is refused', async () => {
+    const env = seed();
+    await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-15' });
+    // Back to the state before the change, as a direct browser write could do today.
+    env.rows.set('assessments/asm-1', { ...openAssessment });
+    const res = await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-15' });
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('due_date_conflict');
+    expect(env.rows.get('assessments/asm-1')).toEqual(openAssessment);
+    expect(audits(env)).toHaveLength(1);
+    // A different date from the same lowered revision is a different record and goes through.
+    const other = await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-16' });
+    expect(other.statusCode).toBe(200);
+    expect(audits(env)).toHaveLength(2);
+  });
+
+  it('ignores a revision that is not a whole positive number', async () => {
+    for (const dueRevision of ['7', 2.5, -3, null]) {
+      const env = seed({ ...openAssessment, dueRevision });
+      const res = await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-15' });
+      expect(res.body.dueRevision, String(dueRevision)).toBe(1);
+    }
+  });
+
+  describe('partner staff working in a client workspace', () => {
+    const partnerSeed = (extra: Record<string, Record<string, unknown>> = {}) =>
+      fakeDb({
+        'users/user-1': { organizationId: 'partner-co', role: 'admin' },
+        'org_memberships/user-1_org-1': { uid: 'user-1', organizationId: 'org-1', partnerOrgId: 'partner-co', role: 'member', status: 'active' },
+        'partner_links/partner-co_org-1': { partnerOrgId: 'partner-co', clientOrgId: 'org-1', status: 'active' },
+        'assessments/asm-1': openAssessment,
+        ...extra,
+      });
+    const header = { 'x-guardentra-workspace': 'org-1' };
+
+    it('may move the date for an assigned client, and the record says who acted for whom', async () => {
+      const env = partnerSeed();
+      const res = await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-15' }, { uid: 'user-1' }, header, true);
+      expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+      expect(env.rows.get('assessments/asm-1')).toMatchObject({ dueDate: '2027-01-15', organizationId: 'org-1' });
+      const journal = audits(env);
+      expect(journal).toHaveLength(1);
+      expect(journal[0].envelope.tenantId).toBe('org-1');
+      expect(JSON.stringify(journal[0].envelope.payload)).toContain('partner-co');
+    });
+
+    it('is refused without an assignment, with a removed link, and while partner workspaces are switched off', async () => {
+      const cases: Array<[string, ReturnType<typeof fakeDb>, boolean]> = [
+        ['no membership', partnerSeed({ 'org_memberships/user-1_org-1': { uid: 'user-1', organizationId: 'org-1', partnerOrgId: 'partner-co', role: 'member', status: 'removed' } }), true],
+        ['link removed', partnerSeed({ 'partner_links/partner-co_org-1': { partnerOrgId: 'partner-co', clientOrgId: 'org-1', status: 'removed' } }), true],
+        ['switched off', partnerSeed(), false],
+      ];
+      for (const [label, env, on] of cases) {
+        const res = await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-15' }, { uid: 'user-1' }, header, on);
+        expect(res.statusCode, label).toBeGreaterThanOrEqual(400);
+        expect(env.rows.get('assessments/asm-1'), label).toEqual(openAssessment);
+        expect(audits(env), label).toHaveLength(0);
+      }
+    });
+
+    it('without naming the client workspace, the client assessment is simply not found', async () => {
+      const env = partnerSeed();
+      const res = await call(env, { assessmentId: 'asm-1', dueDate: '2027-01-15' }, { uid: 'user-1' }, {}, true);
+      expect(res.statusCode).toBe(404);
+      expect(env.rows.get('assessments/asm-1')).toEqual(openAssessment);
+    });
+  });
+
   it('refuses an assessment id that is not a plain id', async () => {
     for (const assessmentId of ['', 'a/b', 'a b', '../x', 'x'.repeat(129)]) {
       const res = await call(seed(), { assessmentId, dueDate: '2027-01-15' });
@@ -259,7 +334,8 @@ describe('changing the due date of an assessment (#436 B1)', () => {
   });
 
   it('parses days against the UTC calendar', () => {
-    expect(parseNewDueDay(' 2026-12-23 ', NOW)).toBe('2026-12-23');
+    expect(parseNewDueDay(' 2026-12-24 ', NOW)).toBe('2026-12-24');
+    expect(earliestDueDay(new Date('2026-12-31T23:30:00.000Z'))).toBe('2027-01-01');
     expect(dueAtForDay('2027-01-15')).toBe('2027-01-15T12:00:00.000Z');
   });
 });
@@ -270,6 +346,6 @@ describe('reminder queue ids after a due date change', () => {
     expect(assessmentReminderQueueId('asm_1', 'before_3', 0, undefined)).toBe('assessment-reminder_asm_1_before_3');
     expect(assessmentReminderQueueId('asm_1', 'before_3', 0, 2)).toBe('assessment-reminder_asm_1_before_3_d2');
     expect(assessmentReminderQueueId('asm_1', 'before_3', 4, 2)).toBe('assessment-reminder_asm_1_before_3_d2_v4');
-    for (const bad of [0, -1, 1.5, '2x', null, {}, Number.NaN]) expect(dueRevisionSuffix(bad)).toBe('');
+    for (const bad of [0, -1, 1.5, '2', '2x', null, {}, Number.NaN]) expect(dueRevisionSuffix(bad)).toBe('');
   });
 });

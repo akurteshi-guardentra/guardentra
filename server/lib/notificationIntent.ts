@@ -47,6 +47,7 @@ export type NotificationAuthorityAssessment = {
   dueRevision?: unknown;
   submittedAt?: unknown;
   completedAt?: unknown;
+  sentAt?: unknown;
 };
 
 export type NotificationAuthorityOrganization = {
@@ -394,6 +395,11 @@ export async function resolveNotificationIntent(input: {
     const status = typeof assessment.status === 'string' ? assessment.status.toLowerCase() : '';
     if (status === 'completed' || status === 'under review' || assessment.submittedAt || assessment.completedAt) {
       throw new NotificationIntentError(409, 'assessment_complete', 'The vendor has already answered this assessment');
+    }
+    // Never the first email a vendor gets: the invitation is what marks the
+    // assessment as sent and opens the portal for answers.
+    if (status === 'not started' || typeof assessment.sentAt !== 'string' || !assessment.sentAt) {
+      throw new NotificationIntentError(409, 'assessment_not_sent', 'This assessment has not been sent to the vendor yet');
     }
     return {
       intentType: intent.intentType,

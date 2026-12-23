@@ -3,7 +3,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { formatDueDay } from '../../lib/vendor/dueDate';
-import { dueDayProblem, latestDueDay, todayUtcDay } from '../../lib/vendor/changeDueDate';
+import { dueDayProblem, earliestDueDay, latestDueDay } from '../../lib/vendor/changeDueDate';
 
 type ChangeDueDateDialogProps = {
   vendorName: string;
@@ -11,6 +11,8 @@ type ChangeDueDateDialogProps = {
   currentDay: string | null;
   /** The vendor's contact email, or '' when the vendor has none. */
   contactEmail: string;
+  /** False while the vendor has not received the invitation yet; then no email is offered. */
+  invitationSent: boolean;
   saving: boolean;
   error: string;
   onClose: () => void;
@@ -22,13 +24,15 @@ export function ChangeDueDateDialog({
   vendorName,
   currentDay,
   contactEmail,
+  invitationSent,
   saving,
   error,
   onClose,
   onSave,
 }: ChangeDueDateDialogProps) {
   const [day, setDay] = useState('');
-  const [notifyVendor, setNotifyVendor] = useState(Boolean(contactEmail));
+  const canEmail = Boolean(contactEmail) && invitationSent;
+  const [notifyVendor, setNotifyVendor] = useState(canEmail);
   const [touched, setTouched] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, () => {
@@ -45,7 +49,7 @@ export function ChangeDueDateDialog({
             e.preventDefault();
             setTouched(true);
             if (problem) return;
-            onSave({ dueDate: day, notifyVendor: notifyVendor && Boolean(contactEmail) });
+            onSave({ dueDate: day, notifyVendor: notifyVendor && canEmail });
           }}
           className="space-y-4 rounded-xl border border-white/10 bg-slate-900 p-6 shadow-xl"
           data-testid="change-due-date-dialog"
@@ -69,7 +73,7 @@ export function ChangeDueDateDialog({
               data-autofocus
               type="date"
               required
-              min={todayUtcDay()}
+              min={earliestDueDay()}
               max={latestDueDay()}
               value={day}
               onChange={(e) => {
@@ -83,16 +87,18 @@ export function ChangeDueDateDialog({
             <input
               type="checkbox"
               className="mt-0.5 h-4 w-4 accent-[var(--color-primary,#6366f1)]"
-              checked={notifyVendor && Boolean(contactEmail)}
-              disabled={!contactEmail}
+              checked={notifyVendor && canEmail}
+              disabled={!canEmail}
               onChange={(e) => setNotifyVendor(e.target.checked)}
             />
             <span>
               Email the new date and the link to the vendor
               <span className="block text-xs text-slate-400">
-                {contactEmail
-                  ? `Goes to ${contactEmail}.`
-                  : 'This vendor has no contact email, so no email can be sent.'}
+                {!contactEmail
+                  ? 'This vendor has no contact email, so no email can be sent.'
+                  : !invitationSent
+                    ? 'The vendor has not received the invitation yet, so there is no earlier date to correct by email.'
+                    : `Goes to ${contactEmail}.`}
               </span>
             </span>
           </label>

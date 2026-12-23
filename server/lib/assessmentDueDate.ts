@@ -7,6 +7,11 @@
  * vendor still owes the first answer; once the vendor has submitted, or a
  * decision exists, the date is history and stays as it was.
  *
+ * Known gap, tracked on #436 for the rules change of the B4 lane: firestore.rules
+ * does not yet stop a workspace browser from writing `dueAt`, `dueRevision` or
+ * `lastReminderKind` directly. This route never trusts the revision for its
+ * own record (see the conflict check below).
+ *
  * Each change raises `dueRevision`. The reminder worker and the "new due date"
  * email put that number in their queue ids, so reminders for the new date are
  * not dropped as duplicates of the ones sent for the old date.
@@ -66,8 +71,13 @@ export function dueAtForDay(day: string): string {
   return `${day}T12:00:00.000Z`;
 }
 
+/** The first day a due date can be moved to: tomorrow on the UTC calendar. */
+export function earliestDueDay(now: Date): string {
+  return new Date(Date.parse(dueAtForDay(now.toISOString().slice(0, 10))) + DAY_MS).toISOString().slice(0, 10);
+}
+
 /**
- * A real calendar day, not before today (UTC) and not more than a year ahead.
+ * A real calendar day, from tomorrow (UTC) to a year ahead.
  * Returns the day unchanged or throws with the reason shown to the user.
  */
 export function parseNewDueDay(value: unknown, now: Date): string {
@@ -80,9 +90,17 @@ export function parseNewDueDay(value: unknown, now: Date): string {
   if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== day) {
     throw new AssessmentDueDateError(400, 'due_date_invalid', 'Choose a due date.');
   }
+  // Tomorrow (UTC) at the earliest. The stored moment is noon UTC, so "today"
+  // could already be past, and the vendor would get "new due date" and "due
+  // today" within minutes of each other.
   const today = now.toISOString().slice(0, 10);
-  if (day < today) {
-    throw new AssessmentDueDateError(400, 'due_date_past', 'The new due date cannot be in the past.');
+  const earliest = earliestDueDay(now);
+  if (day < earliest) {
+    throw new AssessmentDueDateError(
+      400,
+      'due_date_past',
+      day < today ? 'The new due date cannot be in the past.' : `The earliest new due date is ${earliest}.`,
+    );
   }
   const latest = new Date(Date.parse(dueAtForDay(today)) + MAX_DUE_DAYS_AHEAD * DAY_MS).toISOString().slice(0, 10);
   if (day > latest) {
@@ -125,8 +143,8 @@ function storedDueDay(assessment: AssessmentFields): string | null {
 }
 
 export function storedDueRevision(assessment: AssessmentFields | null | undefined): number {
-  const n = Number(assessment?.dueRevision);
-  return Number.isInteger(n) && n > 0 ? n : 0;
+  const n = assessment?.dueRevision;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0;
 }
 
 function bearer(req: Request): string {
@@ -249,7 +267,14 @@ export async function handleAssessmentDueDate(
       const vendorId = typeof assessment.vendorId === 'string' ? assessment.vendorId : null;
 
       const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
-        eventId: materialAuditEventId([organizationId, 'assessment.due_date_changed', assessmentId, nextRevision]),
+        eventId: materialAuditEventId([
+          organizationId,
+          'assessment.due_date_changed',
+          assessmentId,
+          nextRevision,
+          previousDueAt,
+          dueAt,
+        ]),
         tenantId: organizationId,
         eventType: 'assessment.due_date_changed',
         actorId: decoded.uid,
@@ -265,6 +290,18 @@ export async function handleAssessmentDueDate(
         },
         createdAt: at,
       });
+
+      // The revision is a field a browser in the workspace can still write
+      // (firestore.rules has no allowlist for it yet). If it was lowered, this
+      // change could land on a journal entry that already exists and would then
+      // go unrecorded. No record, no change.
+      if (preparedAudit.exists) {
+        throw new AssessmentDueDateError(
+          409,
+          'due_date_conflict',
+          'The due date could not be changed because its change record is out of step. Contact support.',
+        );
+      }
 
       tx.update(assessmentRef, {
         dueAt,

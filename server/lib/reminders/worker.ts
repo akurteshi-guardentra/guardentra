@@ -64,9 +64,13 @@ export function linkVersionSuffix(version: number): string {
  * raises `dueRevision`). A "due in 3 days" sent for the old date must not
  * count as already sent for the new one.
  */
+export function dueRevisionNumber(revision: unknown): number {
+  return typeof revision === 'number' && Number.isInteger(revision) && revision > 0 ? revision : 0;
+}
+
 export function dueRevisionSuffix(revision: unknown): string {
-  const n = Number(revision);
-  return Number.isInteger(n) && n > 0 ? `_d${n}` : '';
+  const n = dueRevisionNumber(revision);
+  return n > 0 ? `_d${n}` : '';
 }
 
 export function assessmentReminderQueueId(
@@ -166,6 +170,8 @@ type AssessmentData = {
   lastReminderKind?: unknown;
   /** Raised each time the due date is moved; part of the queue id. */
   dueRevision?: unknown;
+  /** The due revision `lastReminderKind` was written for (absent = never moved). */
+  lastReminderRevision?: unknown;
 };
 
 function dueDayOf(data: AssessmentData, dueMs: number): string {
@@ -354,7 +360,15 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
 
   const sentMs = typeof data.sentAt === 'string' ? Date.parse(data.sentAt) : Number.NaN;
   const planned = planReminder({ nowMs, dueMs, schedule: data.reminderSchedule, sentMs });
-  if (!planned || data.lastReminderKind === planned.kind) return false;
+  if (!planned) return false;
+  // The marker counts only for the due date it was written for. A pass that
+  // read the assessment before the date was moved may stamp its old kind back
+  // afterwards; with the revision beside it, that cannot hide the same kind
+  // of reminder for the new date.
+  const dueRevision = dueRevisionNumber(data.dueRevision);
+  if (data.lastReminderKind === planned.kind && dueRevisionNumber(data.lastReminderRevision) === dueRevision) {
+    return false;
+  }
 
   const organizationId = typeof data.organizationId === 'string' ? data.organizationId : '';
   if (!organizationId) return false;
@@ -394,7 +408,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const input = { to: recipient, subject: mail.subject, text: mail.text };
   if (validateMailInput(input)) return false;
 
-  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version, data.dueRevision));
+  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version, dueRevision));
   let created = false;
   try {
     // Same builder (and therefore the same `source`) as /api/notify/mail: the
@@ -422,6 +436,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   await docSnap.ref.update({
     lastReminderKind: planned.kind,
     lastReminderAt: new Date(nowMs).toISOString(),
+    ...(dueRevision > 0 ? { lastReminderRevision: dueRevision } : {}),
     // Always cleared, not only when this pass read a hold: the other worker
     // may have noted one since the document was read.
     vendorMailHeld: FieldValue.delete(),
