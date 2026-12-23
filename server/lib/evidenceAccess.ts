@@ -1131,6 +1131,10 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       listAssessmentExceptions,
     } = await import('../../src/lib/vendor/assessmentExceptions.ts');
     let approvalBasis: 'answers_only' | undefined;
+    // The answers that were flagged when the decision was taken, as the server
+    // sees them. They go into the decision's audit entry, so the record of
+    // what the reviewer decided over does not depend on the browser.
+    let flaggedAnswers: { count: number; reasons: Record<string, number> } = { count: 0, reasons: {} };
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
@@ -1171,6 +1175,11 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         evidenceByQuestion,
         evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
       });
+      flaggedAnswers = { count: exceptions.length, reasons: {} };
+      for (const exception of exceptions) {
+        const reason = String(exception.reason);
+        flaggedAnswers.reasons[reason] = (flaggedAnswers.reasons[reason] || 0) + 1;
+      }
       const approval =
         outcome === 'approved'
           ? checkApproval({
@@ -1283,6 +1292,9 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             remediationDueAt: remediationDueAt || null,
             hasNotes: Boolean(decisionNotes.trim()),
             approvalBasis: decisionPatch.approvalBasis === 'answers_only' ? 'answers_only' : null,
+            // Counts per reason only: question and answer text stay on the assessment.
+            flaggedAnswerCount: flaggedAnswers.count,
+            flaggedAnswerReasons: flaggedAnswers.reasons,
             ...(acting ? actingAuditFields(acting) : {}),
           },
         };

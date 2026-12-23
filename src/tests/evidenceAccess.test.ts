@@ -1779,6 +1779,64 @@ describe('empty assessment archive', () => {
   });
 });
 
+describe('#436 B4: the decision entry records the flagged answers as the server sees them', () => {
+  async function decideOver(answers: Record<string, string>) {
+    let intent: any = null;
+    const current = {
+      organizationId: 'org1',
+      vendorId: 'vendor-1',
+      status: 'Under Review',
+      progressPct: 100,
+      progress: 100,
+      questions: [
+        { id: 'q1', category: 'Access', question: 'SECRET QUESTION TEXT one', required: true },
+        { id: 'q2', category: 'Access', question: 'SECRET QUESTION TEXT two', required: true },
+        { id: 'q3', category: 'Access', question: 'SECRET QUESTION TEXT three', required: true },
+      ],
+      answers,
+    };
+    const d = deps({
+      runAssessmentTransaction: vi.fn(async (_id, updater, auditIntentFactory) => {
+        const patch = await updater(current);
+        intent = auditIntentFactory?.(current, patch) ?? null;
+        return patch;
+      }),
+    });
+    const res = mockRes();
+    await handleOrgDecision(
+      // The browser sends its own idea of the exceptions; it is ignored.
+      req({ token: 'org', body: { assessmentId: 'asmA', outcome: 'rejected', exceptions: [], flaggedAnswerCount: 0 } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBe(200);
+    return intent;
+  }
+
+  it('counts them per reason, without question or answer text', async () => {
+    const intent = await decideOver({ q1: 'No', q2: 'Partially', q3: 'Yes' });
+    expect(intent.eventType).toBe('decision.finalized');
+    expect(intent.payload.flaggedAnswerCount).toBeGreaterThanOrEqual(2);
+    const total = Object.values(intent.payload.flaggedAnswerReasons as Record<string, number>).reduce((a, b) => a + b, 0);
+    expect(total).toBe(intent.payload.flaggedAnswerCount);
+    const text = JSON.stringify(intent);
+    expect(text).not.toContain('SECRET QUESTION TEXT');
+    expect(text).not.toContain('Partially');
+  });
+
+  it('records fewer when fewer answers are flagged', async () => {
+    const many = await decideOver({ q1: 'No', q2: 'No', q3: 'No' });
+    const few = await decideOver({ q1: 'No', q2: 'Yes', q3: 'Yes' });
+    expect(few.payload.flaggedAnswerCount).toBeLessThan(many.payload.flaggedAnswerCount);
+  });
+
+  it('keeps the same entry id whatever is flagged, so a retry adds nothing', async () => {
+    const a = await decideOver({ q1: 'No', q2: 'Yes', q3: 'Yes' });
+    const b = await decideOver({ q1: 'No', q2: 'No', q3: 'Yes' });
+    expect(a.eventId).toBe(b.eventId);
+  });
+});
+
 describe('#436 B4: archiving an empty assessment is recorded with the change', () => {
   function archiveWith(current: Record<string, unknown>) {
     let intent: any = null;
