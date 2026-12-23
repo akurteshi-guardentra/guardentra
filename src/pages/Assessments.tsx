@@ -24,6 +24,7 @@ import { useOrgVendors } from '../lib/vendor/useOrgVendors';
 import {
   confirmVendorLinkRecipient,
   NotificationRequestError,
+  assessmentMailIntent,
   sendNotificationIntent,
 } from '../lib/notifications';
 import {
@@ -369,14 +370,15 @@ export function Assessments() {
     }
     setReminderState((prev) => ({ ...prev, [assessment.id]: 'sending' }));
     try {
+      const intentType = assessmentMailIntent(assessment.status);
       await sendNotificationIntent({
-        intentType: 'assessment_reminder',
+        intentType,
         objectId: assessment.id,
       });
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',
-        text: `Reminder queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
+        text: `${intentType === 'assessment_invite' ? 'Invitation' : 'Reminder'} queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
       });
     } catch (e) {
       if (e instanceof NotificationRequestError && e.code === 'recipient_confirmation_required' && e.recipientChange) {
@@ -407,7 +409,7 @@ export function Assessments() {
     setRecipientConfirm({ ...recipientConfirm, busy: true });
     try {
       await confirmVendorLinkRecipient(assessment.id, to);
-      await sendNotificationIntent({ intentType: 'assessment_reminder', objectId: assessment.id });
+      await sendNotificationIntent({ intentType: assessmentMailIntent(assessment.status), objectId: assessment.id });
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',

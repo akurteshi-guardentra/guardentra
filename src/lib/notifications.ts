@@ -12,6 +12,16 @@ export interface NotificationIntentInput {
   objectId: string;
 }
 
+/**
+ * Which email "Remind" sends. An assessment that is still Not Started never
+ * had its invitation queued (no contact at the time, or the send failed), so
+ * the vendor needs the invitation: it is what marks the assessment as sent
+ * and lets the portal save answers. A reminder would carry the link without that.
+ */
+export function assessmentMailIntent(status: string | undefined): 'assessment_invite' | 'assessment_reminder' {
+  return status === 'Not Started' ? 'assessment_invite' : 'assessment_reminder';
+}
+
 export type NotificationRecipientChange = { from: string | null; to: string };
 
 /** A refused notification, with the server's reason code when it gave one. */

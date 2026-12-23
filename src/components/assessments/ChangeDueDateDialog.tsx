@@ -97,7 +97,7 @@ export function ChangeDueDateDialog({
                 {!contactEmail
                   ? 'This vendor has no contact email, so no email can be sent.'
                   : !invitationSent
-                    ? 'The vendor has not received the invitation yet, so there is no earlier date to correct by email.'
+                    ? 'The vendor has not received the invitation yet. Send it with Remind after saving; it carries the new date.'
                     : `Goes to ${contactEmail}.`}
               </span>
             </span>
