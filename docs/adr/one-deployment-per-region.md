@@ -2,8 +2,10 @@
 
 Status: **accepted** (23 Dec 2026; proposed 20 Dec 2026), issue #347. Accepted by
 Claude under the owner's general delegation of routine choices (project chat,
-19 Dec 2026 20:10Z). The owner was told on 22 Dec 2026 and can still object; an
-objection returns this record to proposed. Code readiness only. Acceptance is not
+19 Dec 2026 20:10Z; evidence:
+https://github.com/akurteshi-guardentra/guardentra/issues/347#issuecomment-7974009266).
+The owner was told on 22 Dec 2026 and can still object; an objection returns this
+record to proposed. Code readiness only. Acceptance is not
 approval to create a project, spend money, move data or tell any customer that
 EU hosting exists, and it makes no residency statement. Provisioning a regional
 deployment stays an owner decision (spend, IAM, DNS), and any customer-facing
