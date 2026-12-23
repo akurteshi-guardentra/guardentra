@@ -632,5 +632,22 @@ describe('reminders after the due date was moved (#436 B1)', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.mailCreate).not.toHaveBeenCalled();
   });
-});
 
+  it('holds back "due in 3 days" for a day after the new date was announced, then sends it', async () => {
+    const dueAt = new Date(NOW + 3 * DAY - 3_600_000).toISOString();
+    const moved = (agoMs: number) =>
+      assessment({
+        dueAt,
+        dueDate: dueAt.slice(0, 10),
+        dueRevision: 1,
+        sentAt: new Date(NOW - 20 * DAY).toISOString(),
+        dueDateChangedAt: new Date(NOW - agoMs).toISOString(),
+      });
+    h.assessmentGet.mockResolvedValue({ docs: [moved(10 * 60_000)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    h.assessmentGet.mockResolvedValue({ docs: [moved(DAY + 60_000)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_before_3_d1');
+  });
+});

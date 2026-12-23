@@ -79,6 +79,20 @@ describe('change due date: saving', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('asks for the email again when a repeated save finds the change already recorded', async () => {
+    const notify = vi.fn(async () => {});
+    const result = await changeAssessmentDueDate(
+      { assessmentId: 'a', dueDate: '2027-01-15', notifyVendor: true },
+      {
+        fetchImpl: (async () => ok({ changed: false, dueDate: '2027-01-15', dueRevision: 1 })) as unknown as typeof fetch,
+        headers,
+        notify,
+      },
+    );
+    expect(notify).toHaveBeenCalledWith({ intentType: 'assessment_due_changed', objectId: 'a' });
+    expect(result).toMatchObject({ changed: false, mail: 'sent' });
+  });
+
   it('keeps the saved date and reports the reason when the email is refused', async () => {
     const result = await changeAssessmentDueDate(
       { assessmentId: 'a', dueDate: '2027-01-15', notifyVendor: true },

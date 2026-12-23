@@ -85,11 +85,21 @@ export async function changeAssessmentDueDate(
     headers: await headers({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ assessmentId: input.assessmentId, dueDate: input.dueDate }),
   });
-  const body = (await response.json().catch(() => ({}))) as { error?: string; dueDate?: string; changed?: boolean };
+  const body = (await response.json().catch(() => ({}))) as {
+    error?: string;
+    dueDate?: string;
+    changed?: boolean;
+    dueRevision?: number;
+  };
   if (!response.ok) throw new Error(body.error || 'The due date could not be changed.');
   const changed = body.changed === true;
   const result: DueDateChangeResult = { dueDate: body.dueDate || input.dueDate, changed, mail: 'skipped' };
-  if (!input.notifyVendor || !changed) return result;
+  // "Not changed" with a recorded revision and the day that was asked for is a
+  // repeat of a save whose answer was lost. The email may not have gone out
+  // then; asking again is safe, because the server queues it once per change.
+  const repeatOfSavedChange =
+    !changed && body.dueDate === input.dueDate && typeof body.dueRevision === 'number' && body.dueRevision >= 1;
+  if (!input.notifyVendor || !(changed || repeatOfSavedChange)) return result;
   try {
     await notify({ intentType: 'assessment_due_changed', objectId: input.assessmentId });
     result.mail = 'sent';

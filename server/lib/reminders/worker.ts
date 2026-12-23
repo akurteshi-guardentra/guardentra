@@ -172,6 +172,7 @@ type AssessmentData = {
   dueRevision?: unknown;
   /** The due revision `lastReminderKind` was written for (absent = never moved). */
   lastReminderRevision?: unknown;
+  dueDateChangedAt?: unknown;
 };
 
 function dueDayOf(data: AssessmentData, dueMs: number): string {
@@ -358,7 +359,12 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const dueMs = Date.parse(data.dueAt);
   if (!Number.isFinite(dueMs)) return false;
 
-  const sentMs = typeof data.sentAt === 'string' ? Date.parse(data.sentAt) : Number.NaN;
+  const invitedMs = typeof data.sentAt === 'string' ? Date.parse(data.sentAt) : Number.NaN;
+  // A moved due date is announced by its own email; like the invitation, it
+  // already says when the assessment is due, so a "due in N days" right after
+  // it would only be a second email.
+  const movedMs = typeof data.dueDateChangedAt === 'string' ? Date.parse(data.dueDateChangedAt) : Number.NaN;
+  const sentMs = Number.isFinite(movedMs) && !(invitedMs > movedMs) ? movedMs : invitedMs;
   const planned = planReminder({ nowMs, dueMs, schedule: data.reminderSchedule, sentMs });
   if (!planned) return false;
   // The marker counts only for the due date it was written for. A pass that
