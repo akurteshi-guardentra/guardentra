@@ -1,0 +1,25 @@
+{
+  "displayName": "Guardentra audit record: tamper check finding",
+  "documentation": {
+    "content": "The scheduled audit tamper check reported a finding. Open docs/release/AUDIT_TAMPER_ALARM.md in the repository and follow the steps for the `kind` shown in the log line. CRITICAL = the record no longer matches; ERROR = the check could not run or recorded actions gave up before reaching the record.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "audit_tamper_check finding",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_revision\" AND severity>=ERROR AND jsonPayload.event=\"audit_tamper_check\" AND jsonPayload.result=\"finding\"",
+        "labelExtractors": {
+          "kind": "EXTRACT(jsonPayload.kind)"
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": { "period": "3600s" },
+    "autoClose": "604800s"
+  },
+  "severity": "CRITICAL",
+  "notificationChannels": []
+}
