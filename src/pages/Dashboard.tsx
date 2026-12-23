@@ -627,7 +627,10 @@ function StatTile({
             >
               {value}
             </CardTitle>
-            {ring !== undefined && <ScoreRing value={ring} size={44} className="text-primary-text" />}
+            {/* Hidden from lg to xl, where five tiles share the row and the ring would not fit. */}
+            {ring !== undefined && (
+              <ScoreRing value={ring} size={40} className="text-primary-text lg:hidden xl:inline-flex" />
+            )}
           </div>
         </CardHeader>
         <CardContent className="text-xs text-slate-400" data-testid={captionTestId}>

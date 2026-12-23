@@ -680,20 +680,23 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
                       Readiness Score
                     </p>
+                    {/* The ring is coloured only for a score computed from assessments; an
+                        older estimate keeps its number but gets a muted ring. */}
                     <ScoreRing
                       value={nothingMeasured(selectedAudit) ? null : selectedAudit.readinessScore}
                       size={104}
                       stroke={8}
                       className={cn(
                         'mt-2',
-                        nothingMeasured(selectedAudit)
-                          ? 'text-amber-400'
-                          : selectedAudit.readinessScore > 80
-                            ? 'text-emerald-400'
-                            : 'text-rose-400',
+                        selectedAudit.source === 'assessments' ? readinessTone(selectedAudit) : 'text-slate-500',
                       )}
                     >
-                      <p className="font-mono text-2xl font-bold">{selectedAudit.readinessScore}%</p>
+                      <p
+                        className={cn('font-mono text-2xl font-bold', readinessTone(selectedAudit))}
+                        data-testid="audit-readiness-score"
+                      >
+                        {selectedAudit.readinessScore}%
+                      </p>
                     </ScoreRing>
                     {nothingMeasured(selectedAudit) && (
                       <p className="text-xs text-amber-300" data-testid="score-controls-not-measured">
@@ -940,6 +943,11 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
 }
 
 /** True when a scan ran but no submitted questionnaire contained any control of the pack. */
+function readinessTone(audit: AuditAssessment): string {
+  if (nothingMeasured(audit)) return 'text-amber-400';
+  return audit.readinessScore > 80 ? 'text-emerald-400' : 'text-rose-400';
+}
+
 function nothingMeasured(audit: AuditAssessment): boolean {
   const m = audit.metrics;
   return Boolean(m && m.totalControls > 0 && (m.notAskedControls ?? 0) >= m.totalControls);

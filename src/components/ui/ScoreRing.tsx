@@ -30,7 +30,7 @@ export function ScoreRing({
   const radius = (size - stroke) / 2;
   const length = 2 * Math.PI * radius;
   return (
-    <span
+    <div
       className={cn('relative inline-flex shrink-0 items-center justify-center', className)}
       style={{ width: size, height: size }}
       data-ring-percent={percent ?? ''}
@@ -51,7 +51,7 @@ export function ScoreRing({
           />
         )}
       </svg>
-      {children !== undefined && <span className="absolute inset-0 flex items-center justify-center">{children}</span>}
-    </span>
+      {children !== undefined && <div className="absolute inset-0 flex items-center justify-center">{children}</div>}
+    </div>
   );
 }
