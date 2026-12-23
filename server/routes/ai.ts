@@ -32,6 +32,8 @@ import {
 } from '../lib/aiReviewFileReader.ts';
 import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
+import { createAiProvenance, liveAiProvenanceDeps, reportModelCall } from '../lib/aiProvenance';
+import { isProductionLike } from '../middleware/requireFirebaseAuth';
 
 const router = Router();
 
@@ -77,6 +79,20 @@ router.use(
     errorMessage: 'Too many AI requests, please slow down.',
     keyFn: aiRateLimitKey,
   })
+);
+
+// #17: after the seat check and the rate limiter, before every handler. A model
+// result is written to the audit journal before it is returned.
+router.use(
+  createAiProvenance(
+    liveAiProvenanceDeps(
+      () => {
+        if (getApps().length === 0) ensureAdmin();
+        return getAdminDb();
+      },
+      () => isProductionLike(),
+    ),
+  ),
 );
 
 const isPlaceholderKey = (key?: string) => {
@@ -146,7 +162,14 @@ async function generateGemini(params: {
   timeoutMs?: number;
 }) {
   if (!ai) throw new Error('AI not configured');
-  return ai.models.generateContent(geminiGenerateRequest(params));
+  const response = await ai.models.generateContent(geminiGenerateRequest(params));
+  // #17: the one place a model answers. Sizes only, never the text.
+  reportModelCall({
+    model: response.modelVersion || params.model,
+    promptChars: params.contents.length,
+    responseChars: (response.text || '').length,
+  });
+  return response;
 }
 
 async function loadGenerateOrganizationProfile(uid: string): Promise<object | null> {
