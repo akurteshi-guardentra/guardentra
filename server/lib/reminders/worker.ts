@@ -2,9 +2,9 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { safeMailLabel } from '../mailText.ts';
 import { getAdminDb } from '../adminDb.ts';
 import {
-  buildMaterialAuditIntentDocument,
+  commitPreparedMaterialAuditIntent,
   materialAuditEventId,
-  MATERIAL_AUDIT_COLLECTION,
+  prepareMaterialAuditIntent,
 } from '../audit/materialIntent.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
@@ -383,12 +383,28 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   if (validateMailInput(input)) return false;
 
   const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version));
-  // The reminder and its audit entry are queued together or not at all, so a
-  // vendor is never chased without a record of it. The entry's id comes from
-  // the mail id: one reminder, one entry, also across retries.
+  // The reminder and its audit entry are queued in one transaction, so a vendor
+  // is never chased without a record of it. Each is created only when missing:
+  // a retry or a second server instance adds nothing, a reminder queued before
+  // reminders were recorded gets its entry without a second email, and an
+  // entry never stands in for an email that is not there. The entry's id comes
+  // from the mail id: one reminder, one entry.
   const nowIso = new Date(nowMs).toISOString();
-  const auditIntent = buildMaterialAuditIntentDocument(
-    {
+  // Same builder (and therefore the same `source`) as /api/notify/mail: the
+  // self-managed worker only delivers `guardentra.notify` documents, so a
+  // separate reminder source would be rejected as INVALID_QUEUE (#191).
+  const mailDocument = {
+    ...buildMailQueueDocument(input),
+    notification: {
+      intentType: 'assessment_reminder',
+      assessmentId: docSnap.id,
+      organizationId,
+      reminderKind: planned.kind,
+    },
+  };
+  const created = await db.runTransaction(async (tx) => {
+    const mailSnap = await tx.get(queueRef);
+    const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
       eventId: materialAuditEventId([organizationId, 'assessment.reminder_queued', queueRef.id]),
       tenantId: organizationId,
       eventType: 'assessment.reminder_queued',
@@ -402,41 +418,15 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
         reminderKind: planned.kind,
         dueAt: data.dueAt,
         mailId: queueRef.id,
-        recipientEmail: recipient,
+        // The address itself stays in the mail queue; the record keeps the domain.
+        toDomain: recipient.split('@')[1] || null,
         automatic: true,
       },
-    },
-    nowIso,
-  );
-  const auditRef = db.collection(MATERIAL_AUDIT_COLLECTION).doc(auditIntent.eventId);
-  let created = false;
-  try {
-    // Same builder (and therefore the same `source`) as /api/notify/mail: the
-    // self-managed worker only delivers `guardentra.notify` documents, so a
-    // separate reminder source would be rejected as INVALID_QUEUE (#191).
-    const write = db.batch();
-    write.create(queueRef, {
-      ...buildMailQueueDocument(input),
-      notification: {
-        intentType: 'assessment_reminder',
-        assessmentId: docSnap.id,
-        organizationId,
-        reminderKind: planned.kind,
-      },
     });
-    write.create(auditRef, auditIntent);
-    await write.commit();
-    created = true;
-  } catch (err) {
-    if (!isAlreadyExistsError(err)) throw err;
-    // The reminder was queued by an earlier pass or another server instance.
-    // If that happened before reminders were recorded, add the missing entry.
-    try {
-      await auditRef.create(auditIntent);
-    } catch (repairErr) {
-      if (!isAlreadyExistsError(repairErr)) throw repairErr;
-    }
-  }
+    if (!mailSnap.exists) tx.create(queueRef, mailDocument);
+    commitPreparedMaterialAuditIntent(tx, preparedAudit);
+    return !mailSnap.exists;
+  });
 
   // Marker repair is intentionally after the durable queue create. If this write
   // fails, the next cycle reuses the same deterministic queue id, observes the

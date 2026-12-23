@@ -1813,10 +1813,11 @@ describe('#436 B4: archiving an empty assessment is recorded with the change', (
       payload: {
         vendorId: 'vendor-1',
         previousStatus: 'Sent',
-        reason: 'Legacy empty snapshot',
+        hasReason: true,
         emptyQuestionSnapshot: true,
       },
     });
+    expect(JSON.stringify(intent)).not.toContain('Legacy empty snapshot');
     expect(typeof intent.actorId).toBe('string');
     expect(intent.createdAt).toBe((res.body as any).patch.archivedAt);
   });

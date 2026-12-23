@@ -80,6 +80,15 @@ describe.skipIf(!host)('#436 B4: taking the vendor link is recorded, real Firest
     expect(await audits(id)).toHaveLength(0);
   });
 
+  it('writes nothing at all when the link record belongs to another organization', async () => {
+    const id = await seed();
+    await expect(
+      recordPortalLinkIssue(db, id, entry('2026-12-23T12:00:00.000Z', 'admin-1', 'org-b')),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await db.doc(`${PORTAL_LINK_COLLECTION}/${id}`).get()).data()!.issuedLog).toBeUndefined();
+    expect(await audits(id)).toHaveLength(0);
+  });
+
   it('writes nothing at all when the assessment has no organization', async () => {
     const id = await seed();
     await expect(recordPortalLinkIssue(db, id, entry('2026-12-23T12:00:00.000Z', 'admin-1', ' '))).rejects.toMatchObject({ status: 500 });

@@ -1373,7 +1373,8 @@ export async function handleArchiveEmptyAssessment(req: Request, res: Response, 
         payload: {
           vendorId: typeof current.vendorId === 'string' ? current.vendorId : null,
           previousStatus: typeof current.status === 'string' ? current.status : null,
-          reason: String(archivePatch.archiveReason || '').slice(0, 500),
+          // The typed reason stays on the assessment; the record notes that one was given.
+          hasReason: Boolean(String(archivePatch.archiveReason || '').trim()),
           emptyQuestionSnapshot: true,
         },
       };

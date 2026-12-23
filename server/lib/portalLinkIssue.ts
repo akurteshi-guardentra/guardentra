@@ -54,6 +54,11 @@ export async function recordPortalLinkIssue(
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) throw new HttpError(409, 'The vendor link for this assessment is unavailable.');
+    // A link record of another organization is never logged against this one.
+    const recordOrganizationId = (snap.data() as { organizationId?: unknown } | undefined)?.organizationId;
+    if (recordOrganizationId !== organizationId) {
+      throw new HttpError(409, 'The vendor link for this assessment is unavailable.');
+    }
     const prepared = await prepareMaterialAuditIntent(tx, db, {
       // Every issue is its own entry; the same administrator can take it twice.
       eventId: materialAuditEventId([organizationId, 'assessment.link_issued', assessmentId, entry.uid, entry.at]),
