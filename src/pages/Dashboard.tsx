@@ -5,6 +5,7 @@ import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/
 import { AlertTriangle, Building2, CheckCircle2, ChevronRight, ClipboardCheck, Loader2, Plus } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/src/components/ui/card';
 import { Button } from '@/src/components/ui/button';
+import { ScoreRing } from '@/src/components/ui/ScoreRing';
 import { SetupChecklist } from '../components/SetupChecklist';
 import { ClientRollupCard } from '../components/ClientRollupCard';
 import { db } from '../firebase';
@@ -345,6 +346,7 @@ export function Dashboard() {
             to="/audit-readiness"
             label="Audit readiness"
             value={readinessDisplay}
+            ring={countUnavailable ? null : stats.readinessScore}
             valueTestId="dashboard-readiness"
             caption={readinessMetricCaption(stats.readinessSample ? 'sample' : '')}
             captionTestId={stats.readinessSample ? 'dashboard-readiness-sample' : undefined}
@@ -588,6 +590,7 @@ function StatTile({
   valueTestId,
   captionTestId,
   tone,
+  ring,
 }: {
   to: string;
   label: string;
@@ -597,6 +600,8 @@ function StatTile({
   captionTestId?: string;
   /** "action" marks a number the team should act on. */
   tone?: 'action';
+  /** A percentage to draw as a ring next to the number; null draws an empty ring. */
+  ring?: number | null;
 }) {
   return (
     <Link
@@ -614,13 +619,16 @@ function StatTile({
             {label}
             <ChevronRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-white" aria-hidden="true" />
           </CardDescription>
-          <CardTitle
-            as="p"
-            className={cn('font-mono text-3xl', tone === 'action' ? 'text-amber-300' : 'text-white')}
-            data-testid={valueTestId}
-          >
-            {value}
-          </CardTitle>
+          <div className="flex items-center justify-between gap-3">
+            <CardTitle
+              as="p"
+              className={cn('font-mono text-3xl', tone === 'action' ? 'text-amber-300' : 'text-white')}
+              data-testid={valueTestId}
+            >
+              {value}
+            </CardTitle>
+            {ring !== undefined && <ScoreRing value={ring} size={44} className="text-primary-text" />}
+          </div>
         </CardHeader>
         <CardContent className="text-xs text-slate-400" data-testid={captionTestId}>
           {caption}

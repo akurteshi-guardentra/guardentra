@@ -1,5 +1,6 @@
 import { PAGE_TITLE_CLASS } from '../components/ui/typography';
 import { SelectMenu } from '../components/ui/SelectMenu';
+import { ScoreRing } from '../components/ui/ScoreRing';
 import React, { Suspense, useState, useEffect, useMemo } from 'react';
 import {
   collection,
@@ -679,18 +680,21 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                     <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
                       Readiness Score
                     </p>
-                    <p
+                    <ScoreRing
+                      value={nothingMeasured(selectedAudit) ? null : selectedAudit.readinessScore}
+                      size={104}
+                      stroke={8}
                       className={cn(
-                        'font-mono text-4xl font-bold',
+                        'mt-2',
                         nothingMeasured(selectedAudit)
                           ? 'text-amber-400'
                           : selectedAudit.readinessScore > 80
                             ? 'text-emerald-400'
-                            : 'text-rose-400'
+                            : 'text-rose-400',
                       )}
                     >
-                      {selectedAudit.readinessScore}%
-                    </p>
+                      <p className="font-mono text-2xl font-bold">{selectedAudit.readinessScore}%</p>
+                    </ScoreRing>
                     {nothingMeasured(selectedAudit) && (
                       <p className="text-xs text-amber-300" data-testid="score-controls-not-measured">
                         Controls not measured yet
