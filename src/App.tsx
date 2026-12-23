@@ -5,11 +5,21 @@ import { RouteErrorBoundary } from './components/spine/RouteErrorBoundary';
 import { hasPersistedFirebaseSession } from './lib/sessionRedirect';
 import { loadAppAuthenticated, preload, routesToPreload } from './lib/routePreload';
 import { isKnownAppPath } from './lib/appRoutes';
+import { LEGAL_PAGES_MODE, legalPageAt } from './lib/legal/legalIndex';
 
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
 const AppAuthenticated = lazy(loadAppAuthenticated);
 const PublicPricing = lazy(() => import('./pages/PublicPricing').then((m) => ({ default: m.PublicPricing })));
 const PublicNotFound = lazy(() => import('./pages/PublicNotFound').then((m) => ({ default: m.PublicNotFound })));
+// Privacy, Terms and Security pages (#119). The switch is read as a literal here so
+// that a build without it does not contain the page or the draft texts at all.
+const LEGAL_PAGES_BUILT =
+  import.meta.env.VITE_FEATURE_LEGAL_PAGES === 'true' ||
+  import.meta.env.VITE_FEATURE_LEGAL_PAGES === '1' ||
+  import.meta.env.VITE_FEATURE_LEGAL_PAGES === 'preview';
+const LegalPage = LEGAL_PAGES_BUILT
+  ? lazy(() => import('./pages/LegalPage').then((m) => ({ default: m.LegalPage })))
+  : null;
 
 // Start the downloads this visit needs before React renders (see routePreload.ts).
 if (typeof window !== 'undefined') {
@@ -27,6 +37,10 @@ if (typeof window !== 'undefined') {
 function AppOrPublicPage() {
   const { pathname } = useLocation();
   const isPricing = pathname === '/pricing' || pathname === '/pricing/';
+  // Legal pages are the same for everyone, signed in or not, and only exist once
+  // the switch is on and the text is approved (legalIndex.ts).
+  const legal = LegalPage ? legalPageAt(pathname, LEGAL_PAGES_MODE, window.location.hostname) : null;
+  if (LegalPage && legal) return <LegalPage meta={legal.meta} view={legal.view} />;
   if (!hasPersistedFirebaseSession()) {
     if (isPricing) return <PublicPricing />;
     if (!isKnownAppPath(pathname)) return <PublicNotFound />;
