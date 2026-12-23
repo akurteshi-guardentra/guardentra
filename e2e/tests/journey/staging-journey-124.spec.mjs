@@ -12,7 +12,7 @@ import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
 import { assertJourneyRun, journeyHoldMinutes, journeyUploadsRehearsal } from '../../lib/journeyGuard.mjs';
 import { makeJourneyEvidence, journeyStepName } from '../../lib/journeyEvidence.mjs';
 import {
-  BLOCKED_LABEL, PASSED_LABEL, TEST_VIRUS_FILE, cleanFile, cleanFileName, portalFileRow, testVirusFile, uploadAndExpect,
+  BLOCKED_LABEL, PASSED_LABEL, TEST_VIRUS_FILE, WRITTEN_ANSWERS_BASIS, cleanFile, cleanFileName, portalFileRow, testVirusFile, uploadAndExpect,
 } from '../../lib/journeyUploads.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
@@ -568,6 +568,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     phase = '9';
     let cleanFiles = 0;
+    let writtenOnly = 0;
     if (uploadsRehearsal) {
       // Uploads on (scanner rehearsal): the file picker is there and a clean synthetic
       // PDF passes the virus check. Step 9 is marked after the test virus file below.
@@ -601,8 +602,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if (!(await next.isVisible())) break;
       await next.click();
       await answerCurrent(vendorPage);
-      if (uploadsRehearsal) {
-        // With uploads on, Approve needs a clean file on every required question.
+      // One question (the second) keeps a written answer with no file: Approve may rest
+      // on written answers with uploads on as well (owner decision, 22 Dec 2026, #73).
+      // This needs a questionnaire of at least three questions (the staging pack has 35):
+      // the test virus file below must land on a later question that has a clean file.
+      if (uploadsRehearsal && i === 0) writtenOnly += 1;
+      else if (uploadsRehearsal) {
         phase = '9';
         cleanFiles += 1;
         await uploadAndExpect(vendorPage, cleanFile(cleanFiles), PASSED_LABEL);
@@ -619,7 +624,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await uploadAndExpect(vendorPage, testVirusFile(), BLOCKED_LABEL);
       await expect(portalFileRow(vendorPage, cleanFileName(cleanFiles))).toContainText(PASSED_LABEL);
       await saveDraft();
-      console.log(`STEP 9 detail: clean files passed=${cleanFiles}, test virus file blocked=1`);
+      console.log(`STEP 9 detail: clean files passed=${cleanFiles}, test virus file blocked=1, written answers without a file=${writtenOnly}`);
       mark('9', 'PASS');
 
       phase = '10';
@@ -743,6 +748,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await expect(page.getByText('Your decision', { exact: true })).toBeHidden({ timeout: 15_000 });
     await openReview(page, vendorName);
     await expectRecordedDecision(page, dueDate, outcome);
+    if (uploadsRehearsal) {
+      // The approval rested on a written answer for the question left without a file,
+      // and the record says so. Without that question the label would not be there.
+      if (writtenOnly !== 1) throw new Error('The rehearsal left no question without a file.');
+      await expect(page.getByText(WRITTEN_ANSWERS_BASIS, { exact: true })).toBeVisible();
+    }
     mark('12', 'PASS');
     phase = '13';
 

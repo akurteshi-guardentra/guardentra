@@ -18,10 +18,11 @@ export const JOURNEY_STEPS = Object.freeze({
   '15': 'Exact recorded decision survives admin re-login',
   '16': 'Pinned staging health after the journey',
 });
-// Scanner rehearsal (#73): steps 9 and 10 check the opposite state, so they get their own fixed labels.
+// Scanner rehearsal (#73): steps 9 and 10 check the opposite state and step 12 records an Approve, so they get their own fixed labels.
 export const JOURNEY_UPLOADS_STEPS = Object.freeze({
   '9': 'Uploads on: clean files pass the virus check and the test virus file is blocked in the portal',
   '10': 'Uploads on: reviewer opens only the clean file, and Approve is refused while the blocked file is stored',
+  '12': 'Approval recorded with every file clean and one written answer without a file',
 });
 export function journeyStepName(id, uploads = false) {
   return (uploads === true && JOURNEY_UPLOADS_STEPS[id]) || JOURNEY_STEPS[id];

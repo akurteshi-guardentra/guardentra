@@ -32,7 +32,7 @@ import {
   recoveryWrite,
   useUploadsSwitchState,
   ANSWERS_ONLY_APPROVAL_NOTICE,
-  UPLOADS_OFF_APPROVAL_BLOCKED,
+  UNTRUSTED_FILE_APPROVAL_BLOCKED,
 } from '../lib/uploadsSwitch';
 import { FRAMEWORK_CATALOG } from '../lib/vendor/constants';
 import { effectiveRiskLevel } from '../lib/vendor/risk';
@@ -142,10 +142,9 @@ function withRecoveredQuestions(
 
 export function Assessments() {
   const { user, profile, loading: authLoading } = useAuth();
-  // No-upload launch: with uploads off, Approve may rely on written answers alone.
-  // 'unknown' (loading/error) keeps the strict rule; the server decides either way.
+  // The Approve rule does not depend on this switch (22 Dec 2026, #73). It decides which
+  // no-file rows the exception list shows and how an empty questionnaire is rebuilt.
   const uploadsState = useUploadsSwitchState(profile?.organizationId ? db : null);
-  const uploadsOffForApproval = uploadsState === 'off';
   // Partner staff may be working in a client workspace (switched off by default). There they review
   // answers, open files and record the decision; mail, the vendor's private link, AI review and
   // rebuilding or archiving an empty assessment stay with the client's own team.
@@ -717,7 +716,6 @@ export function Assessments() {
     questions: (reviewAssessment?.questions || []) as { id?: string }[],
     evidenceByQuestion: reviewAssessment?.evidenceByQuestion,
     evidenceTrustByStoragePath: reviewAssessment?.evidenceTrustByStoragePath,
-    uploads: uploadsState,
   });
 
   const handleDecideAssessment = async (outcome: DecisionOutcome) => {
@@ -751,9 +749,7 @@ export function Assessments() {
                 ? APPROVAL_UNVERIFIED_EVIDENCE
                 : approval.block === 'unlinked_evidence'
                   ? APPROVAL_UNLINKED_EVIDENCE
-                  : uploadsOffForApproval
-                    ? UPLOADS_OFF_APPROVAL_BLOCKED
-                    : 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.',
+                  : UNTRUSTED_FILE_APPROVAL_BLOCKED,
       });
       return;
     }

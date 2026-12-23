@@ -10,6 +10,8 @@ export const VERDICT_TIMEOUT_MS = 3 * 60_000;
 export const PASSED_LABEL = 'Virus check passed';
 export const BLOCKED_LABEL = 'Blocked by the security check';
 export const TEST_VIRUS_FILE = 'e2e-journey-test-virus.pdf';
+/** "Approval basis" on a recorded approval that rested on a written answer without a file. */
+export const WRITTEN_ANSWERS_BASIS = 'Written answers accepted for questions without evidence files';
 
 export function cleanFileName(n) {
   return `e2e-journey-clean-${n}.pdf`;

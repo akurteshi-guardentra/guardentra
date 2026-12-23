@@ -14,10 +14,8 @@ import { PORTAL_LINK_COLLECTION, storedPortalLinkVersion } from './portalLink.ts
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
 import {
   readUploadsEnabled,
-  readUploadsSwitchState,
   UPLOADS_DISABLED_CODE,
   UPLOADS_DISABLED_MESSAGE,
-  type UploadsSwitchState,
 } from './uploadsSwitch.ts';
 import {
   classifyStorageMetadata,
@@ -122,11 +120,6 @@ export type EvidenceDeps = {
   signReadUrl: (storagePath: string, generation: string) => Promise<string>;
   /** No-upload launch switch (system/uploads). Must fail closed: false on any doubt. */
   uploadsEnabled: () => Promise<boolean>;
-  /**
-   * Three-state switch read for the answers-only Approve rule. Optional: when it
-   * is absent or returns 'unknown', the strict evidence rule applies.
-   */
-  uploadsSwitchState?: () => Promise<UploadsSwitchState>;
   runAssessmentTransaction: (
     assessmentId: string,
     updater: (current: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>,
@@ -621,10 +614,6 @@ export function liveEvidenceDeps(): EvidenceDeps {
     async uploadsEnabled() {
       ensureAdmin();
       return readUploadsEnabled(getAdminDb());
-    },
-    async uploadsSwitchState() {
-      ensureAdmin();
-      return readUploadsSwitchState(getAdminDb());
     },
     async runAssessmentTransaction(
       assessmentId,
@@ -1141,13 +1130,6 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       checkApproval,
       listAssessmentExceptions,
     } = await import('../../src/lib/vendor/assessmentExceptions.ts');
-    // No-upload launch: only an approval can use the answers-only rule, so the
-    // switch is read only for Approve. Only a successful read of "off" allows
-    // answers-only; a failed read or a missing reader keeps the strict rule.
-    // Files that exist but are untrusted block either way.
-    const switchState: UploadsSwitchState =
-      outcome === 'approved' && deps.uploadsSwitchState ? await deps.uploadsSwitchState() : 'unknown';
-    const uploadsOn = switchState !== 'off';
     let approvalBasis: 'answers_only' | undefined;
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
@@ -1196,7 +1178,6 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
               questions: questions as { id?: string }[],
               evidenceByQuestion,
               evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
-              uploads: switchState,
             })
           : undefined;
       if (approval?.block === 'no_questions') throw new HttpError(409, APPROVAL_NEEDS_QUESTIONS);
@@ -1206,9 +1187,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       if (approval?.block) {
         throw new HttpError(
           409,
-          uploadsOn
-            ? 'Required evidence is not trusted. Approval is blocked until an authoritative clean result exists.'
-            : 'A file on a required question is quarantined, failed its malware scan, is still waiting for one, or has an unreadable entry. Approval is blocked.'
+          'A file on a required question is quarantined, failed its malware scan, is still waiting for one, or has an unreadable entry. Approval is blocked.'
         );
       }
       approvalBasis = approval?.basis;

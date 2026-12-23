@@ -100,12 +100,30 @@ describe('Approve on the review page', () => {
     );
   });
 
-  it.each(['on', 'unknown'] as const)('uploads %s, absent map: blocked, no notice, nothing sent', async (uploads) => {
-    state.uploads = uploads;
-    const approve = await openReview({});
+  // Owner decision "Allow written answers" (22 Dec 2026, #73): the same with uploads on.
+  it.each(['on', 'unknown'] as const)(
+    'uploads %s, absent map: says the approval relies on written answers, then sends it',
+    async (uploads) => {
+      state.uploads = uploads;
+      const approve = await openReview({});
+      expect(screen.getByTestId(NOTICE)).toBeInTheDocument();
+      expect(screen.getByTestId(NOTICE).textContent).not.toMatch(/uploads are off/i);
+      fireEvent.click(approve);
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything()),
+      );
+    },
+  );
+
+  it('uploads on: a quarantined file on the question blocks, with no notice, and nothing is sent', async () => {
+    state.uploads = 'on';
+    const approve = await openReview({
+      evidenceByQuestion: { q1: [{ storagePath: 'portal/asm-1/bad.pdf', fileName: 'bad.pdf' }] },
+      evidenceTrustByStoragePath: { 'portal/asm-1/bad.pdf': 'quarantined' },
+    });
     expect(screen.queryByTestId(NOTICE)).toBeNull();
     fireEvent.click(approve);
-    expect(await screen.findByText(/Required evidence is not trusted/)).toBeInTheDocument();
+    expect(await screen.findByText(/quarantined, failed its malware scan/)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything());
   });
 

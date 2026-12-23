@@ -18,13 +18,13 @@ export const UPLOADS_OFF_STAFF_NOTICE =
   'File uploads are turned off for this release. Existing files can still be opened.';
 
 export const ANSWERS_ONLY_APPROVAL_NOTICE =
-  "File uploads are off. For required questions without files, this approval will be recorded as relying on the vendor's written answers.";
+  "For required questions without files, this approval will be recorded as relying on the vendor's written answers.";
 
-export const UPLOADS_OFF_APPROVAL_BLOCKED =
+export const UNTRUSTED_FILE_APPROVAL_BLOCKED =
   'A file on a required question is quarantined, failed its malware scan, is still waiting for one, or has an unreadable entry. Approval is blocked.';
 
 export const ANSWERS_ONLY_LABEL =
-  'Written answers accepted for questions without evidence (file uploads off)';
+  'Written answers accepted for questions without evidence files';
 
 /**
  * Portal draft save while uploads are off: leave evidenceByQuestion out of the
@@ -62,8 +62,9 @@ export type UploadsSwitchState = 'on' | 'off' | 'unknown';
 
 /**
  * Three states: 'unknown' while loading or after a read error. Use this where
- * "off" is the more permissive answer (the answers-only Approve rule), so the
- * strict rule stays in force until the switch is actually read.
+ * "off" is the more permissive answer, so the stricter behaviour stays in force
+ * until the switch is actually read. The Approve rule no longer reads it
+ * (22 Dec 2026, #73); the review page uses it for the exception list.
  */
 export function useUploadsSwitchState(firestore: Firestore | null | undefined): UploadsSwitchState {
   const [state, setState] = useState<UploadsSwitchState>('unknown');
