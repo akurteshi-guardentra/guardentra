@@ -24,9 +24,13 @@ import { authoritativeGeneration, fileAtGeneration, isPinnedGenerationMiss } fro
  * - A clean malware verdict does not make a file safe to parse: a small PDF can
  *   expand to gigabytes. The PDF is parsed in a separate operating-system
  *   process, never in the process that serves requests. That process gets no
- *   environment variables, a V8 heap limit, an address-space limit where the
- *   shell supports it, and is killed when its resident memory, its output or its
- *   run time passes a limit. If it dies, only that file is lost.
+ *   environment variables, a V8 heap limit and a kernel limit on its data
+ *   segment, and is killed when its resident memory, its output or its run time
+ *   passes a limit. If a limit cannot be set or checked, no file is parsed. If
+ *   the parser dies, only that file is lost.
+ * - This bounds resources; it is not a sandbox. The parser runs as the same
+ *   user with the same network as the server. A flaw in the PDF library that
+ *   let a file run code would not be contained by it.
  * - Nothing here writes anywhere. Bytes and text live only in memory for the
  *   length of the request.
  */
@@ -40,8 +44,15 @@ export const DOWNLOAD_TIMEOUT_MS = 15_000;
  * 512 MiB in total; an idle parser is around 100 MB.
  */
 export const PARSE_MAX_RSS_BYTES = 256 * 1024 * 1024;
-/** Backstop below the watchdog: Node does not start under much less than this. */
-export const PARSE_ADDRESS_SPACE_KB = 1024 * 1024;
+/**
+ * Kernel limit on the parser's data segment (`ulimit -d`), the first line of
+ * defence; the watchdog is the second. An address-space limit (`ulimit -v`)
+ * does not work here: Node reserves about 1 GB of address space before it runs
+ * anything, so a limit low enough to protect the instance leaves no room for
+ * ordinary reports. Measured 23 Dec 2026: a 400-page text PDF is read under
+ * this limit, and a 1 MB file that inflates to 1,000 MB is stopped.
+ */
+export const PARSE_DATA_LIMIT_KB = 200 * 1024;
 export const PARSE_MAX_HEAP_MB = 128;
 /** Parses waiting for their turn. One more is refused as busy. */
 export const PARSE_MAX_WAITING = 3;
@@ -58,7 +69,8 @@ export type PdfTextFailure =
 
 export type PdfTextResult =
   | { ok: true; pages: string[]; pagesTotal: number }
-  | { ok: false; reason: PdfTextFailure };
+  /** `detail` is an exit code or signal name for the log, never file content. */
+  | { ok: false; reason: PdfTextFailure; detail?: string };
 
 export type ReviewFileReaderDeps = {
   /** The bytes of exactly this generation, or null when it no longer exists. */
@@ -69,8 +81,14 @@ export type ReviewFileReaderDeps = {
   log?: (reason: string) => void;
 };
 
+/** Exit code of the wrapper shell when the kernel limit could not be set. */
+const LIMIT_NOT_SET_EXIT = 97;
+/** First line the parser prints, once the PDF library is loaded. */
+const READY_LINE = 'READY';
+
 /**
- * Runs in the parser process. Reads the PDF from stdin, writes one JSON line.
+ * Runs in the parser process. Reads the PDF from stdin, prints READY once the
+ * library is loaded, then one JSON line.
  * Text is capped per page and in total while it is collected, so one huge page
  * cannot be built up in memory or sent back.
  */
@@ -83,6 +101,7 @@ process.stdin.on('data', (c) => chunks.push(c));
 process.stdin.on('end', async () => {
   try {
     const { getDocumentProxy } = await import(moduleUrl);
+    process.stdout.write('READY\\n');
     const pdf = await getDocumentProxy(new Uint8Array(Buffer.concat(chunks)), {
       isEvalSupported: false,
       disableFontFace: true,
@@ -143,8 +162,8 @@ function residentBytes(pid: number): number {
 export type ParseOptions = {
   timeoutMs?: number;
   maxRssBytes?: number;
-  /** 0 turns the address-space limit off (tests of the watchdog). */
-  addressSpaceKb?: number;
+  /** Tests only: 0 runs without the kernel limit, to try the watchdog on its own. */
+  dataLimitKb?: number;
   maxPages?: number;
   maxPageChars?: number;
   maxChars?: number;
@@ -161,9 +180,13 @@ let waiting = 0;
 export function extractPdfTextInChild(bytes: Buffer, options: ParseOptions = {}): Promise<PdfTextResult> {
   if (waiting >= PARSE_MAX_WAITING) return Promise.resolve({ ok: false, reason: 'busy' });
   waiting += 1;
-  const run = parseQueue.then(() => {
+  // The time limit covers the wait for a turn as well as the parse itself.
+  const deadline = Date.now() + (options.timeoutMs ?? PARSE_TIMEOUT_MS);
+  const run = parseQueue.then((): Promise<PdfTextResult> => {
     waiting -= 1;
-    return parseInChild(bytes, options);
+    const left = deadline - Date.now();
+    if (left <= 0) return Promise.resolve({ ok: false, reason: 'busy' });
+    return parseInChild(bytes, { ...options, timeoutMs: left });
   });
   parseQueue = run.catch(() => null);
   return run.catch((): PdfTextResult => ({ ok: false, reason: 'start_failed' }));
@@ -192,17 +215,30 @@ function parseInChild(bytes: Buffer, options: ParseOptions): Promise<PdfTextResu
       String(maxPageChars),
       String(maxChars),
     ];
-    const addressSpaceKb = options.addressSpaceKb ?? PARSE_ADDRESS_SPACE_KB;
-    const useShell = addressSpaceKb > 0 && existsSync('/bin/sh');
+    const dataLimitKb = options.dataLimitKb ?? PARSE_DATA_LIMIT_KB;
+    const useShell = dataLimitKb !== 0;
+    if (useShell && !existsSync('/bin/sh')) {
+      // Without a shell the kernel limit cannot be set: parse nothing.
+      resolve({ ok: false, reason: 'start_failed', detail: 'no_shell' });
+      return;
+    }
     const command = useShell ? '/bin/sh' : process.execPath;
+    // The only values passed are the limit, this Node binary, the fixed source, the library
+    // path and three numbers. Nothing from the vendor is an argument; the PDF goes to stdin.
     const args = useShell
-      ? ['-c', 'ulimit -v "$0" 2>/dev/null; exec "$@"', String(addressSpaceKb), process.execPath, ...nodeArgs]
+      ? [
+          '-c',
+          `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`,
+          String(dataLimitKb),
+          process.execPath,
+          ...nodeArgs,
+        ]
       : nodeArgs;
 
     let settled = false;
-    let started = false;
     const out: Buffer[] = [];
     let outBytes = 0;
+    let blindPolls = 0;
     let child: ReturnType<typeof spawn>;
     const finish = (value: PdfTextResult) => {
       if (settled) return;
@@ -222,45 +258,63 @@ function parseInChild(bytes: Buffer, options: ParseOptions): Promise<PdfTextResu
     );
     const maxRss = options.maxRssBytes ?? PARSE_MAX_RSS_BYTES;
     const watchdog = setInterval(() => {
-      if (child?.pid && residentBytes(child.pid) > maxRss) finish({ ok: false, reason: 'limit' });
+      if (!child?.pid) return;
+      const rss = residentBytes(child.pid);
+      if (rss > maxRss) {
+        finish({ ok: false, reason: 'limit', detail: 'watchdog' });
+        return;
+      }
+      // A parser whose memory cannot be seen is not left running. A few polls of grace
+      // cover the moment between its exit and the close event.
+      blindPolls = rss > 0 ? 0 : blindPolls + 1;
+      if (blindPolls >= 5) finish({ ok: false, reason: 'start_failed', detail: 'memory_not_visible' });
     }, WATCHDOG_INTERVAL_MS);
 
     try {
       // No environment: the parser handles vendor bytes and needs no secret or setting.
       child = spawn(command, args, { env: {}, stdio: ['pipe', 'pipe', 'ignore'], cwd: process.cwd() });
     } catch {
-      finish({ ok: false, reason: 'start_failed' });
+      finish({ ok: false, reason: 'start_failed', detail: 'spawn' });
       return;
     }
-    child.once('spawn', () => {
-      started = true;
-    });
-    child.once('error', () => finish({ ok: false, reason: started ? 'parse_error' : 'start_failed' }));
+    child.once('error', () => finish({ ok: false, reason: 'start_failed', detail: 'spawn' }));
     child.stdout?.on('data', (chunk: Buffer) => {
       outBytes += chunk.length;
       if (outBytes > maxOutputBytes) {
-        finish({ ok: false, reason: 'limit' });
+        finish({ ok: false, reason: 'limit', detail: 'output' });
         return;
       }
       out.push(chunk);
     });
-    child.once('close', (code) => {
+    child.once('close', (code, signal) => {
       if (settled) return;
+      const how = signal ? `signal:${signal}` : `exit:${code}`;
+      const text = Buffer.concat(out).toString('utf8');
+      if (!text.startsWith(`${READY_LINE}\n`)) {
+        // It never loaded the PDF library: the limit could not be set, Node could not start,
+        // or the library is missing. Not this file's fault.
+        finish({ ok: false, reason: 'start_failed', detail: how });
+        return;
+      }
+      if (signal || code !== 0) {
+        // Died while parsing: the kernel limit, the V8 heap limit or a crash in the parser.
+        finish({ ok: false, reason: 'limit', detail: how });
+        return;
+      }
       try {
-        const message = JSON.parse(Buffer.concat(out).toString('utf8')) as {
+        const message = JSON.parse(text.slice(READY_LINE.length + 1)) as {
           pages?: unknown;
           pagesTotal?: unknown;
           failed?: boolean;
         };
-        if (code !== 0 || message.failed || !Array.isArray(message.pages)) {
+        if (message.failed || !Array.isArray(message.pages)) {
           finish({ ok: false, reason: 'parse_error' });
           return;
         }
         const pages = message.pages.map((p) => (typeof p === 'string' ? p : ''));
         finish({ ok: true, pages, pagesTotal: Number(message.pagesTotal) || pages.length });
       } catch {
-        // Killed by a limit, crashed, or never got as far as loading the library.
-        finish({ ok: false, reason: 'parse_error' });
+        finish({ ok: false, reason: 'parse_error', detail: 'output_not_json' });
       }
     });
     child.stdin?.on('error', () => undefined);
@@ -341,11 +395,18 @@ export async function readReviewFiles(
       skip(file, 'unreadable');
       continue;
     }
+    // The fetch used part of the review's time: measure again before parsing.
+    const leftForParse = PARSE_BUDGET_MS - (now() - startedAt);
+    if (leftForParse < 1000) {
+      log('review_time_budget');
+      skip(file, 'try_again');
+      continue;
+    }
     const parsed = await deps
-      .extractPdfText(bytes, { timeoutMs: Math.min(PARSE_TIMEOUT_MS, left) })
+      .extractPdfText(bytes, { timeoutMs: Math.min(PARSE_TIMEOUT_MS, leftForParse) })
       .catch((): PdfTextResult => ({ ok: false, reason: 'start_failed' }));
     if (!parsed.ok) {
-      log(parsed.reason);
+      log(parsed.detail ? `${parsed.reason} (${parsed.detail})` : parsed.reason);
       // A file the parser refuses stays refused. Anything else may work on another try.
       skip(file, parsed.reason === 'parse_error' || parsed.reason === 'limit' ? 'unreadable' : 'try_again');
       continue;

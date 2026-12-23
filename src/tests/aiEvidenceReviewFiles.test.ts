@@ -412,11 +412,42 @@ describe('parsing in a separate process', () => {
       ok: false,
       reason: 'parse_error',
     });
-    expect(await extractPdfTextInChild(await makePdf([PAGE_1]), { timeoutMs: 1 })).toEqual({
-      ok: false,
-      reason: 'timeout',
-    });
-  });
+    // A file that would run for seconds with both memory limits off is cut at the time limit.
+    expect(
+      await extractPdfTextInChild(inflatingPdf(400), { dataLimitKb: 0, maxRssBytes: 1e12, timeoutMs: 250 }),
+    ).toEqual({ ok: false, reason: 'timeout' });
+  }, 40_000);
+
+  // The first version of the memory limit refused every report over about 100 pages.
+  it.each([200, 400])('reads an ordinary %i-page report under the default limits', async (count) => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    for (let i = 0; i < count; i += 1) {
+      const page = doc.addPage([612, 792]);
+      for (let line = 0; line < 30; line += 1) {
+        page.drawText(`Page ${i + 1} line ${line + 1}: the control operated effectively; no exceptions noted.`, {
+          x: 40,
+          y: 740 - line * 20,
+          size: 9,
+          font,
+        });
+      }
+    }
+    const parsed = await extractPdfTextInChild(Buffer.from(await doc.save()));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.pagesTotal).toBe(count);
+    expect(parsed.pages.length).toBeGreaterThan(100);
+    expect(parsed.pages[99]).toContain('Page 100 line 1:');
+  }, 60_000);
+
+  it('counts the wait for a turn against the time limit', async () => {
+    const pdf = await makePdf([PAGE_1]);
+    const slow = extractPdfTextInChild(inflatingPdf(400), { dataLimitKb: 0, maxRssBytes: 1e12, timeoutMs: 600 });
+    const behind = extractPdfTextInChild(pdf, { timeoutMs: 100 });
+    expect(await slow).toEqual({ ok: false, reason: 'timeout' });
+    expect(await behind).toEqual({ ok: false, reason: 'busy' });
+  }, 40_000);
 
   it('respects the page limit and cuts a long page while collecting it', async () => {
     const parsed = await extractPdfTextInChild(await makePdf([PAGE_1, PAGE_2, PAGE_3]), {
@@ -429,11 +460,11 @@ describe('parsing in a separate process', () => {
   });
 
   // A 400 MB stream of spaces deflates to under 1 MB. Parsed in the server process this took
-  // about 700 MB of memory (measured, 23 Dec 2026). Both limits are tried on their own.
+  // about 700 MB of memory (measured, 23 Dec 2026). Each limit is tried with the other one off.
   it.each([
-    ['the address-space limit', {}],
-    ['the memory watchdog alone', { addressSpaceKb: 0, maxRssBytes: 200 * 1024 * 1024 }],
-  ] as const)('stops a small file that inflates to hundreds of megabytes: %s', async (_name, options) => {
+    ['the kernel data limit, watchdog off', { maxRssBytes: 1e12 }, /^(signal|exit):/],
+    ['the memory watchdog, kernel limit off', { dataLimitKb: 0, maxRssBytes: 200 * 1024 * 1024 }, /^watchdog$/],
+  ] as const)('stops a small file that inflates to hundreds of megabytes: %s', async (_name, options, how) => {
     const bomb = inflatingPdf(400);
     expect(bomb.length).toBeLessThan(1024 * 1024);
     const before = process.memoryUsage().rss;
@@ -443,12 +474,18 @@ describe('parsing in a separate process', () => {
     }, 20);
     const result = await extractPdfTextInChild(bomb, options);
     clearInterval(sampler);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(['limit', 'parse_error']).toContain(result.reason);
+    expect(result).toMatchObject({ ok: false, reason: 'limit' });
+    expect(!result.ok && result.detail).toMatch(how);
     // The memory was never spent in this process.
     expect(peak - before).toBeLessThan(80 * 1024 * 1024);
     // The parser still works afterwards.
     expect((await extractPdfTextInChild(await makePdf([PAGE_1]))).ok).toBe(true);
+  }, 40_000);
+
+  it('parses nothing when the kernel limit cannot be set', async () => {
+    // A value no shell accepts as a limit: the wrapper must stop instead of running unlimited.
+    const result = await extractPdfTextInChild(await makePdf([PAGE_1]), { dataLimitKb: Number.NaN });
+    expect(result).toEqual({ ok: false, reason: 'start_failed', detail: 'exit:97' });
   }, 40_000);
 
   it('refuses more waiting parses than the queue allows instead of piling them up', async () => {
@@ -477,7 +514,9 @@ describe('reading the bytes', () => {
     });
     const extractPdfText = vi.fn(async (bytes: Buffer): Promise<PdfTextResult> => {
       if (bytes === pdf) return { ok: true, pages: [PAGE_1], pagesTotal: 1 };
-      return { ok: false, reason: bytes.toString().includes('slow') ? 'timeout' : 'parse_error' };
+      return bytes.toString().includes('slow')
+        ? { ok: false, reason: 'timeout' }
+        : { ok: false, reason: 'limit', detail: 'signal:SIGABRT' };
     });
     const reasons: string[] = [];
     const make = (name: string, extra: Partial<EligibleReviewFile> = {}): EligibleReviewFile => ({
@@ -524,7 +563,7 @@ describe('reading the bytes', () => {
     // Bytes without a PDF header never reach the parser.
     expect(extractPdfText).toHaveBeenCalledTimes(3);
     // Failures are logged as reason codes only.
-    expect(reasons).toEqual(['fetch_failed', 'parse_error', 'timeout']);
+    expect(reasons).toEqual(['fetch_failed', 'limit (signal:SIGABRT)', 'timeout']);
     expect(reasons.join(' ')).not.toMatch(/pdf|portal/);
   });
 
@@ -572,6 +611,25 @@ describe('reading the bytes', () => {
     );
     expect(out.map((o) => o.status)).toEqual(['read', 'read', 'read', 'try_again']);
     expect(timeouts).toEqual([20_000, 20_000, 4_000]);
+  });
+
+  it('counts a slow fetch against the review time before parsing', async () => {
+    let clock = 0;
+    const extractPdfText = vi.fn(async (): Promise<PdfTextResult> => ({ ok: true, pages: ['text'], pagesTotal: 1 }));
+    const out = await readReviewFiles(
+      [{ ...file, storagePath: 'portal/a1/slowfetch.pdf' }],
+      {
+        download: async () => {
+          clock += 39_500;
+          return Buffer.from('%PDF-1.7');
+        },
+        extractPdfText,
+        now: () => clock,
+        ...quiet,
+      },
+    );
+    expect(out[0].status).toBe('try_again');
+    expect(extractPdfText).not.toHaveBeenCalled();
   });
 
   it('pins the Storage read to the generation string and treats a missing generation as gone', async () => {
@@ -858,6 +916,30 @@ describe('the review with the uploads switch on', () => {
     expect(second.body.reused).toBe(false);
     expect(second.body.review.canRetryFiles).toBe(false);
     expect(second.body.review.findings).toHaveLength(2);
+  });
+
+  it('ends the reruns: no model call when nothing new was read, and at most two tries', async () => {
+    const w = world({ read: 'try_again', modelText: '{"findings":[]}' });
+    await generate(w);
+    expect(w.prompts).toHaveLength(1);
+    const reviewId = w.reviews.a1.reviewId;
+
+    const retry1 = await generate(w);
+    expect(retry1.body.reused).toBe(true);
+    expect(retry1.body.review.canRetryFiles).toBe(true);
+    const retry2 = await generate(w);
+    expect(retry2.body.review.canRetryFiles).toBe(false);
+    // The file was tried three times in all; the model was paid for once.
+    expect(w.readCalls).toHaveLength(3);
+    expect(w.prompts).toHaveLength(1);
+    expect(w.reviews.a1.reviewId).toBe(reviewId);
+    expect(w.audits).toHaveLength(1);
+
+    // Further clicks read nothing and call nothing.
+    const after = await generate(w);
+    expect(after.body.reused).toBe(true);
+    expect(w.readCalls).toHaveLength(3);
+    expect(w.prompts).toHaveLength(1);
   });
 
   it('does not open any file before the caller is authorized', async () => {

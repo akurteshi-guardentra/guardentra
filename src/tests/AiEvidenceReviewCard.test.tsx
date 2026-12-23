@@ -397,3 +397,22 @@ describe('reviews that read uploaded files (#437)', () => {
     );
   });
 });
+
+describe('a review that could not start for a passing reason', () => {
+  it('shows the message and keeps the button for a 503 that is not "no AI here"', async () => {
+    mockFetch({ run: () => ({ status: 503, body: { error: 'The review could not start just now. Try again in a moment.' } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /review answers with ai/i }));
+    expect(await screen.findByText(/could not start just now/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /review answers with ai/i })).toBeTruthy();
+    expect(screen.queryByTestId('ai-evidence-review-unavailable')).toBeNull();
+  });
+
+  it('still switches to manual review when the server says there is no AI', async () => {
+    mockFetch({ run: () => ({ status: 503, body: { error: 'AI review is not available here.', code: 'manual_review' } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /review answers with ai/i }));
+    expect(await screen.findByTestId('ai-evidence-review-unavailable')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /review answers with ai/i })).toBeNull();
+  });
+});

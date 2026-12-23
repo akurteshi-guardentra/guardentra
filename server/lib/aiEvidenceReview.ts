@@ -93,6 +93,8 @@ export type StoredAiReview = {
   };
   /** One entry per clean uploaded file, read or not. Absent on reviews of answers alone. */
   files?: ReviewFileSummary[];
+  /** How many times these same answers and files were read again after a passing failure. */
+  fileRetries?: number;
   stats: ValidationStats;
   findings: StoredFinding[];
 };
@@ -165,8 +167,16 @@ function madeWithCurrentMethod(review: Pick<StoredAiReview, 'promptVersion'>): b
   return CURRENT_PROMPT_VERSIONS.includes(review.promptVersion);
 }
 
+/**
+ * Reading the same answers and files again is allowed this many times. Some
+ * "passing" failures repeat on every run (a file that is always too slow), and
+ * a rerun can cost a model call, so it must end.
+ */
+export const MAX_FILE_RETRIES = 2;
+
 /** A file could not be read for a passing reason when the review ran; running again may read it. */
-function hasRetryableFile(review: Pick<StoredAiReview, 'files'>): boolean {
+function hasRetryableFile(review: Pick<StoredAiReview, 'files' | 'fileRetries'>): boolean {
+  if ((review.fileRetries || 0) >= MAX_FILE_RETRIES) return false;
   return (review.files || []).some((f) => f.status === 'try_again');
 }
 
@@ -410,6 +420,24 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     const extracted =
       eligibleFiles.length > 0 && deps.readFiles ? await deps.readFiles(eligibleFiles) : [];
     const fileSet = buildFilePages(extracted);
+    const retryOf = existing && existing.sourceHash === hash && madeWithCurrentMethod(existing) ? existing : null;
+    const fileRetries = retryOf ? (retryOf.fileRetries || 0) + 1 : 0;
+    // A rerun that read no more pages than last time has nothing new for the model: keep the
+    // stored findings and their decisions, count the attempt, and make no model call.
+    if (retryOf && fileSet.pages.length <= (retryOf.coverage.filePagesRead || 0)) {
+      const kept = await deps.transact(assessmentId, async ({ assessment: latest, review: stored }) => {
+        if (!latest) throw new HttpError(404, 'Assessment not found');
+        await requireOrgAssessmentAccess(decoded, latest, deps.getUser);
+        const current = reviewForAssessment(stored, assessmentId, latest);
+        if (!current || current.reviewId !== retryOf.reviewId) {
+          throw new HttpError(409, 'This AI review was replaced by a newer one. Reload and try again.');
+        }
+        const next: StoredAiReview = { ...current, fileRetries };
+        return { result: { review: next, assessment: latest }, review: next };
+      });
+      res.json({ review: toReviewView(kept.review, kept.assessment, uploadsOn), reused: true });
+      return;
+    }
     const withFiles = fileSet.pages.length > 0;
     const promptVersion = withFiles ? AI_REVIEW_FILES_PROMPT_VERSION : AI_REVIEW_PROMPT_VERSION;
     const prompt = withFiles
@@ -457,6 +485,7 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
             : {}),
         },
         ...(eligibleFiles.length > 0 ? { files: fileSet.files } : {}),
+        ...(fileRetries > 0 ? { fileRetries } : {}),
         stats,
         findings: findings.map((f) => ({ ...f, decision: null, decisionCount: 0 })),
       };
