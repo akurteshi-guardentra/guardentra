@@ -497,12 +497,14 @@ async function runGenerate(
       });
       return;
     }
-    const fileRetries = retryOf ? (retryOf.fileRetries || 0) + 1 : 0;
+    let fileRetries = 0;
     if (retryOf) {
       // Count the attempt before anything is paid for, so a rerun whose model call fails or
       // times out is still counted. A rerun replaces the stored review only when it covers
       // everything that one covered and more; otherwise the findings and decisions stay.
       const outcome = rerunOutcome(retryOf.files || [], fileSet.files);
+      // A rerun that changes nothing because the reader was busy is load, not an attempt.
+      const counted = !(outcome === 'keep' && extracted.some((e) => e.busy));
       const kept = await deps.transact(assessmentId, async ({ assessment: latest, review: stored }) => {
         if (!latest) throw new HttpError(404, 'Assessment not found');
         await requireOrgAssessmentAccess(decoded, latest, deps.getUser);
@@ -513,9 +515,15 @@ async function runGenerate(
         if (!current || current.reviewId !== retryOf.reviewId) {
           throw new HttpError(409, 'This AI review was replaced by a newer one. Reload and try again.');
         }
+        // Counted from the stored review, not from the copy read before the files were:
+        // two reruns at the same time on different servers must not share one number.
+        const used = current.fileRetries || 0;
+        if (counted && used >= MAX_FILE_RETRIES) {
+          throw new HttpError(409, 'The files of this AI review cannot be read again. Reload to see it.');
+        }
         const next: StoredAiReview = {
           ...current,
-          fileRetries,
+          ...(counted ? { fileRetries: used + 1 } : {}),
           ...(outcome === 'keep' && current.files
             ? { files: settledFileStates(current.files, fileSet.files) }
             : {}),
@@ -526,6 +534,7 @@ async function runGenerate(
         res.json({ review: toReviewView(kept.review, kept.assessment, uploadsOn), reused: true });
         return;
       }
+      fileRetries = kept.review.fileRetries || 0;
     }
     const withFiles = fileSet.pages.length > 0;
     const promptVersion = withFiles ? AI_REVIEW_FILES_PROMPT_VERSION : AI_REVIEW_PROMPT_VERSION;
@@ -645,6 +654,11 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       return;
     }
     const uploadsOn = uploadsState === 'on';
+    // A review being made right now may replace the stored one; a choice saved in that
+    // moment would go into the archive and vanish from the screen.
+    if (reviewsInFlight.has(assessmentId)) {
+      throw new HttpError(409, 'An AI review of this assessment is running. Try again when it has finished.');
+    }
 
     const nowIso = (deps.now?.() || new Date()).toISOString();
     const saved = await deps.transact(assessmentId, async ({ assessment, review: stored }) => {

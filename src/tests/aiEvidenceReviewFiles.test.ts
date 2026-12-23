@@ -14,9 +14,12 @@ import {
 import zlib from 'node:zlib';
 import {
   MAX_CONCURRENT_FILE_REVIEWS,
+  PARSE_DATA_LIMIT_KB,
   PARSE_MAX_WAITING,
   extractPdfTextInChild,
   kernelLimitEnforced,
+  proveKernelLimit,
+  resetKernelLimitProofForTests,
   liveReviewFileDownload,
   readReviewFiles,
   type PdfTextResult,
@@ -487,14 +490,40 @@ describe('parsing in a separate process', () => {
   }, 40_000);
 
   it('proves the kernel limit is real before trusting it, and notices one that is not', async () => {
-    expect(await kernelLimitEnforced()).toBe(true);
-    // A limit far above what the canary allocates: it survives, so this "limit" protects nothing.
-    expect(await kernelLimitEnforced(8 * 1024 * 1024)).toBe(false);
-    expect(await extractPdfTextInChild(await makePdf([PAGE_1]), { dataLimitKb: 8 * 1024 * 1024 })).toEqual({
-      ok: false,
-      reason: 'start_failed',
-      detail: 'limit_not_enforced',
-    });
+    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB)).toBe(true);
+    // A platform that accepts the limit and does not apply it: the canary reserves everything.
+    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, ': "$0"; exec "$@"')).toBe(false);
+    // A limit that cannot be set at all.
+    expect(await proveKernelLimit(Number.NaN)).toBe(false);
+  }, 40_000);
+
+  it('does not take a killed or crashed canary as proof', async () => {
+    // Killed from outside (as an out-of-memory kill would) with no limit applied.
+    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'kill -9 $$')).toBe(false);
+    // Exits with an error without ever reporting.
+    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'exit 1')).toBe(false);
+    // Says the right word but was not stopped by the limit.
+    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'printf STOPPED; exit 0')).toBe(false);
+  }, 40_000);
+
+  it('reads no file while the limit is unproven, and tries the proof again after a minute', async () => {
+    const pdf = await makePdf([PAGE_1]);
+    try {
+      resetKernelLimitProofForTests({ at: Date.now(), enforced: false });
+      expect(await extractPdfTextInChild(pdf)).toEqual({
+        ok: false,
+        reason: 'start_failed',
+        detail: 'limit_not_enforced',
+      });
+      // Still inside the minute: the failed proof stands.
+      expect(await kernelLimitEnforced()).toBe(false);
+      // Older than a minute: proved afresh, and files are read again.
+      resetKernelLimitProofForTests({ at: Date.now() - 61_000, enforced: false });
+      expect((await extractPdfTextInChild(pdf)).ok).toBe(true);
+      expect(await kernelLimitEnforced()).toBe(true);
+    } finally {
+      resetKernelLimitProofForTests();
+    }
   }, 40_000);
 
   it('parses nothing when the kernel limit cannot be set', async () => {
@@ -642,16 +671,20 @@ describe('reading the bytes', () => {
     const held = Array.from({ length: MAX_CONCURRENT_FILE_REVIEWS }, () =>
       readReviewFiles(one, { download, extractPdfText, ...quiet }),
     );
-    const turnedAway = await readReviewFiles(
-      [...one, { ...file, storagePath: 'portal/a1/c.png', contentType: 'image/png' }],
-      { download, extractPdfText, ...quiet },
-    );
-    expect(turnedAway.map((o) => [o.status, o.busy === true])).toEqual([
-      ['try_again', true],
-      ['unsupported_type', false],
-    ]);
-    expect(download).toHaveBeenCalledTimes(MAX_CONCURRENT_FILE_REVIEWS);
-    release();
+    try {
+      const turnedAway = await readReviewFiles(
+        [...one, { ...file, storagePath: 'portal/a1/c.png', contentType: 'image/png' }],
+        { download, extractPdfText, ...quiet },
+      );
+      expect(turnedAway.map((o) => [o.status, o.busy === true])).toEqual([
+        ['try_again', true],
+        ['unsupported_type', false],
+      ]);
+      expect(download).toHaveBeenCalledTimes(MAX_CONCURRENT_FILE_REVIEWS);
+    } finally {
+      // Give the places back even when an expectation above fails.
+      release();
+    }
     expect((await Promise.all(held)).every((r) => r[0].status === 'read')).toBe(true);
     // The places are given back.
     expect((await readReviewFiles(one, { download, extractPdfText, ...quiet }))[0].status).toBe('read');
@@ -1114,15 +1147,79 @@ describe('reruns never cost more or cover less than they should', () => {
       },
     });
     const first = generate(w, slow);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const others = await Promise.all(Array.from({ length: 9 }, () => generate(w, slow)));
-    expect(others.every((r) => r.statusCode === 409)).toBe(true);
-    release();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const others = await Promise.all(Array.from({ length: 9 }, () => generate(w, slow)));
+      expect(others.every((r) => r.statusCode === 409)).toBe(true);
+    } finally {
+      release();
+    }
     expect((await first).statusCode).toBe(200);
     expect(w.prompts).toHaveLength(1);
     expect(w.audits).toHaveLength(1);
     // The place is free again afterwards, also after a failure.
     expect((await generate(w)).body.reused).toBe(true);
+  });
+
+  it('does not record a finding decision while a review of the same assessment is running', async () => {
+    const w = world({ read: 'try_again' });
+    await generate(w);
+    w.read = 'read';
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = deps(w, {
+      generate: async (prompt, options) => {
+        w.prompts.push({ prompt, withFiles: options?.withFiles === true });
+        await gate;
+        return { text: FILE_OUTPUT, model: 'gemini-test' };
+      },
+    });
+    const rerun = generate(w, slow);
+    let during: Awaited<ReturnType<typeof decide>>;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      during = await decide(w);
+    } finally {
+      release();
+    }
+    expect(during.statusCode).toBe(409);
+    expect(w.audits).toHaveLength(1);
+    expect((await rerun).body.reused).toBe(false);
+    // Afterwards the choice is recorded on the new review.
+    expect((await decide(w)).statusCode).toBe(200);
+    expect(w.reviews.a1.findings[0].decision?.decision).toBe('accepted');
+  });
+
+  it('counts reruns from the stored review, so stale copies cannot share one number', async () => {
+    const w = world({ read: 'try_again', modelText: '{"findings":[]}' });
+    await generate(w);
+    const stale = JSON.parse(JSON.stringify(w.reviews.a1));
+    w.read = 'read';
+    w.modelFails = true;
+    // Every request sees the review as it was before any rerun, as another server would.
+    const d = deps(w, { getReview: async () => JSON.parse(JSON.stringify(stale)) });
+    const results = [];
+    for (let i = 0; i < 6; i += 1) results.push(await generate(w, d));
+    expect(w.prompts).toHaveLength(3);
+    expect(w.reviews.a1.fileRetries).toBe(2);
+    expect(results.slice(2).every((r) => r.statusCode === 409)).toBe(true);
+  });
+
+  it('uses up no rerun when part of the files could not be read because the reader was busy', async () => {
+    const w = twoFiles();
+    w.readBy = { F1: { status: 'read' }, F2: { status: 'try_again' } };
+    await generate(w);
+    w.readBy = { F1: { status: 'read' }, F2: { status: 'try_again', busy: true } };
+    for (let i = 0; i < 4; i += 1) expect((await generate(w)).body.reused).toBe(true);
+    expect(w.reviews.a1.fileRetries).toBeUndefined();
+    expect(w.prompts).toHaveLength(1);
+    expect((await get(w)).body.review.canRetryFiles).toBe(true);
+    // A rerun that fails for another reason still counts.
+    w.readBy = { F1: { status: 'read' }, F2: { status: 'try_again' } };
+    await generate(w);
+    expect(w.reviews.a1.fileRetries).toBe(1);
   });
 
   it('does not record a finding decision while the switch cannot be read', async () => {

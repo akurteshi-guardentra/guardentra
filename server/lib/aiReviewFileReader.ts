@@ -77,32 +77,58 @@ export type PdfTextResult =
   | { ok: false; reason: PdfTextFailure; detail?: string };
 
 /**
- * Proves, once per server process, that the kernel really enforces the data
- * limit here. Some sandboxes accept `ulimit -d` and then do not apply it. A
- * small program that keeps allocating must die under the wrapper; if it
- * survives, or grows past the limit, the limit is not real and nothing is parsed.
+ * Proves that the kernel really enforces the data limit here. Some sandboxes
+ * accept `ulimit -d` and then do not apply it. A small program reserves memory
+ * in steps past the limit without ever writing to it, so it stays small whether
+ * or not the limit is real. Only its own report that a reservation was refused
+ * counts as proof: a signal, a crash or a timeout proves nothing.
  */
+/** Exit code of the wrapper shell when the kernel limit could not be set. */
+const LIMIT_NOT_SET_EXIT = 97;
+const CANARY_STOPPED_EXIT = 42;
+const CANARY_STEP_BYTES = 32 * 1024 * 1024;
 const CANARY_SOURCE = `
+try { require('node:fs').writeFileSync('/proc/self/oom_score_adj', '1000'); } catch {}
 const held = [];
-let n = 0;
-const step = () => {
-  held.push(Buffer.alloc(32 * 1024 * 1024, 1));
-  n += 1;
-  if (n >= 12) { process.stdout.write('SURVIVED'); process.exit(0); }
-  setTimeout(step, 60);
-};
-step();
+let stopped = false;
+try {
+  for (let n = 0; n < Number(process.argv[1]); n += 1) held.push(new ArrayBuffer(${CANARY_STEP_BYTES}));
+} catch {
+  stopped = true;
+}
+process.stdout.write(stopped ? 'STOPPED' : 'SURVIVED', () => process.exit(stopped ? ${CANARY_STOPPED_EXIT} : 0));
 `;
+/** A proof that failed is tried again after this long; one that passed is kept. */
+const LIMIT_PROOF_RETRY_MS = 60_000;
 
-let limitProof: Promise<boolean> | null = null;
+let limitProof: { at: number; result: Promise<boolean> } | null = null;
 
-export function kernelLimitEnforced(dataLimitKb: number = PARSE_DATA_LIMIT_KB): Promise<boolean> {
+export function kernelLimitEnforced(
+  dataLimitKb: number = PARSE_DATA_LIMIT_KB,
+  now: () => number = Date.now,
+): Promise<boolean> {
   if (dataLimitKb !== PARSE_DATA_LIMIT_KB) return proveKernelLimit(dataLimitKb);
-  if (!limitProof) limitProof = proveKernelLimit(dataLimitKb);
-  return limitProof;
+  if (limitProof) {
+    const cached = limitProof;
+    return cached.result.then((enforced) => {
+      if (enforced || now() - cached.at < LIMIT_PROOF_RETRY_MS) return enforced;
+      if (limitProof === cached) limitProof = { at: now(), result: proveKernelLimit(dataLimitKb) };
+      return limitProof!.result;
+    });
+  }
+  limitProof = { at: now(), result: proveKernelLimit(dataLimitKb) };
+  return limitProof.result;
 }
 
-function proveKernelLimit(dataLimitKb: number): Promise<boolean> {
+/** Tests only: forget the proof, or plant one made at a given time. */
+export function resetKernelLimitProofForTests(planted?: { at: number; enforced: boolean }): void {
+  limitProof = planted ? { at: planted.at, result: Promise.resolve(planted.enforced) } : null;
+}
+
+const LIMIT_WRAPPER = `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`;
+
+/** `wrapper` is for tests only: a shell line that stands in for a platform that ignores the limit. */
+export function proveKernelLimit(dataLimitKb: number, wrapper: string = LIMIT_WRAPPER): Promise<boolean> {
   return new Promise((resolve) => {
     if (!existsSync('/bin/sh')) {
       resolve(false);
@@ -124,22 +150,24 @@ function proveKernelLimit(dataLimitKb: number): Promise<boolean> {
       resolve(enforced);
     };
     const timer = setTimeout(() => finish(false), 10_000);
-    // The canary must never be allowed to fill the instance while proving the limit is missing.
-    const ceiling = dataLimitKb * 1024 + 64 * 1024 * 1024;
+    // The canary only reserves memory, so it should stay small. This is a second guard.
     const watchdog = setInterval(() => {
-      if (child?.pid && residentBytes(child.pid) > ceiling) finish(false);
+      if (child?.pid && residentBytes(child.pid) > PARSE_MAX_RSS_BYTES) finish(false);
     }, 20);
+    // Enough steps to pass the limit by two, whatever the process already holds.
+    const steps = Math.ceil((dataLimitKb * 1024) / CANARY_STEP_BYTES) + 2;
     try {
       child = spawn(
         '/bin/sh',
         [
           '-c',
-          `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`,
+          wrapper,
           String(dataLimitKb),
           process.execPath,
           `--max-old-space-size=${PARSE_MAX_HEAP_MB}`,
           '-e',
           CANARY_SOURCE,
+          String(steps),
         ],
         { env: {}, stdio: ['ignore', 'pipe', 'ignore'], cwd: process.cwd() },
       );
@@ -152,8 +180,7 @@ function proveKernelLimit(dataLimitKb: number): Promise<boolean> {
       output += chunk.toString('utf8');
     });
     child.once('close', (code, signal) => {
-      // Enforced means: it started, and it was stopped before it could finish allocating.
-      finish(code !== LIMIT_NOT_SET_EXIT && !output.includes('SURVIVED') && (Boolean(signal) || code !== 0));
+      finish(!signal && code === CANARY_STOPPED_EXIT && output === 'STOPPED');
     });
   });
 }
@@ -167,8 +194,6 @@ export type ReviewFileReaderDeps = {
   log?: (reason: string) => void;
 };
 
-/** Exit code of the wrapper shell when the kernel limit could not be set. */
-const LIMIT_NOT_SET_EXIT = 97;
 /** First line the parser prints, once the PDF library is loaded. */
 const READY_LINE = 'READY';
 
