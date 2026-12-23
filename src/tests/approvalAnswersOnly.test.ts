@@ -126,7 +126,6 @@ function deps(
     writeTrustRecord: vi.fn(),
     signReadUrl: vi.fn(),
     uploadsEnabled: vi.fn(async () => switchState === 'on'),
-    ...(switchState ? { uploadsSwitchState: vi.fn(async () => switchState) } : {}),
     runAssessmentTransaction: vi.fn(async (_id, updater, auditFactory) => {
       const patch = await updater(assessment);
       const audit = auditFactory?.(assessment, patch);
@@ -137,6 +136,11 @@ function deps(
   return { d, audits };
 }
 
+/**
+ * The decision no longer reads the upload switch (22 Dec 2026, #73), so `switchState`
+ * only sets the `uploadsEnabled` mock, which a decision must never call. The
+ * "uploads on" and "uploads off" cases below pin that both give the same result.
+ */
 async function decide(
   assessment: Record<string, unknown>,
   switchState: 'on' | 'off' | 'unknown' | undefined,
@@ -157,21 +161,19 @@ async function decide(
 }
 
 describe('answers-only approval rule (pure)', () => {
-  it('keeps the strict rule unless uploads are explicitly off', () => {
+  // Owner decision "Allow written answers" (22 Dec 2026, #73): the upload switch
+  // no longer changes the rule, so the helpers take no switch at all.
+  it('a required answer with no file does not block and counts as written answers', () => {
     const ex = exceptionsFor(noFiles);
     expect(ex.some((e) => e.reason === 'missing_evidence')).toBe(true);
-    expect(approvalBlockedByUntrustedEvidence(ex)).toBe(true);
-    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: true })).toBe(true);
-    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false })).toBe(false);
-    expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: false })).toBe(true);
-    expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: true })).toBe(false);
-    expect(approvalReliesOnAnswersOnly(ex)).toBe(false);
+    expect(approvalBlockedByUntrustedEvidence(ex)).toBe(false);
+    expect(approvalReliesOnAnswersOnly(ex)).toBe(true);
   });
 
   it('still blocks when a file is quarantined, failed its scan, or is waiting for one', () => {
     for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
       const ex = exceptionsFor(withFile(state));
-      expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false }), state).toBe(true);
+      expect(approvalBlockedByUntrustedEvidence(ex), state).toBe(true);
     }
   });
 
@@ -211,17 +213,17 @@ describe('written-answers exception applies only when a question truly has no fi
     expect(gap?.evidenceStatus).toBe('unreadable');
   });
 
-  it.each(BROKEN_EVIDENCE)('uploads off: %s blocks Approve and is never answers-only', (_label, value) => {
+  it.each(BROKEN_EVIDENCE)('%s blocks Approve and is never answers-only', (_label, value) => {
     const ex = exceptionsFor(withBrokenEvidence(value));
-    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false })).toBe(true);
-    expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: false })).toBe(false);
+    expect(approvalBlockedByUntrustedEvidence(ex)).toBe(true);
+    expect(approvalReliesOnAnswersOnly(ex)).toBe(false);
   });
 
   it('a gap with a missing or unrecognised status blocks (defensive)', () => {
     for (const evidenceStatus of [undefined, '', 'NONE', 'unknown', 'clean']) {
       const ex = [{ reason: 'missing_evidence', evidenceStatus }];
-      expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false }), String(evidenceStatus)).toBe(true);
-      expect(approvalReliesOnAnswersOnly(ex, { uploadsEnabled: false }), String(evidenceStatus)).toBe(false);
+      expect(approvalBlockedByUntrustedEvidence(ex), String(evidenceStatus)).toBe(true);
+      expect(approvalReliesOnAnswersOnly(ex), String(evidenceStatus)).toBe(false);
     }
   });
 
@@ -234,7 +236,7 @@ describe('written-answers exception applies only when a question truly has no fi
     };
     const ex = exceptionsFor(two);
     expect(ex.map((e) => e.evidenceStatus)).toEqual(['none', 'unreadable']);
-    expect(approvalBlockedByUntrustedEvidence(ex, { uploadsEnabled: false })).toBe(true);
+    expect(approvalBlockedByUntrustedEvidence(ex)).toBe(true);
   });
 });
 
@@ -247,19 +249,34 @@ describe('answers-only approval on the decision API', () => {
     expect(audits[0].payload.approvalBasis).toBe('answers_only');
   });
 
-  it('uploads on: Approve without files is still blocked', async () => {
-    const { res } = await decide(noFiles, 'on');
-    expect(res.statusCode).toBe(409);
+  it('uploads on: Approve without files succeeds and is stamped answers_only, without reading the switch', async () => {
+    const { res, d, audits } = await decide(noFiles, 'on');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBe('answers_only');
+    expect(audits[0].payload.approvalBasis).toBe('answers_only');
+    expect(d.uploadsEnabled).not.toHaveBeenCalled();
   });
 
-  it('switch read failed (unknown): the strict rule applies', async () => {
-    const { res } = await decide(noFiles, 'unknown');
-    expect(res.statusCode).toBe(409);
+  it('uploads on: a mixed record (written answers on q1, clean file on q2) approves as answers_only', async () => {
+    const { res, audits } = await decide(mixedRecord(), 'on');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBe('answers_only');
+    expect(audits[0].payload.approvalBasis).toBe('answers_only');
   });
 
-  it('no switch reader wired in: the strict rule applies', async () => {
-    const { res } = await decide(noFiles, undefined);
+  it('uploads on: a quarantined, failed, pending or unscanned file still blocks Approve', async () => {
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const { res, audits } = await decide(withFile(state), 'on');
+      expect(res.statusCode, state).toBe(409);
+      expect(String(res.body.error), state).toMatch(/quarantined|malware scan|waiting/i);
+      expect(audits, state).toHaveLength(0);
+    }
+  });
+
+  it.each(BROKEN_EVIDENCE)('uploads on: %s is rejected 409 and nothing is stamped', async (_label, value) => {
+    const { res, audits } = await decide(withBrokenEvidence(value), 'on');
     expect(res.statusCode).toBe(409);
+    expect(audits).toHaveLength(0);
   });
 
   it('uploads off: a quarantined, failed, pending or unscanned file still blocks Approve', async () => {
@@ -270,12 +287,12 @@ describe('answers-only approval on the decision API', () => {
     }
   });
 
-  it('uploads off: other outcomes are unchanged, carry no basis, and do not read the switch', async () => {
+  it('uploads off: other outcomes are unchanged and carry no basis', async () => {
     const { res, d, audits } = await decide(noFiles, 'off', 'conditional');
     expect(res.statusCode).toBe(200);
     expect(res.body.patch.approvalBasis).toBeUndefined();
     expect(audits[0].payload.approvalBasis).toBeNull();
-    expect(d.uploadsSwitchState).not.toHaveBeenCalled();
+    expect(d.uploadsEnabled).not.toHaveBeenCalled();
   });
 
   it.each(BROKEN_EVIDENCE)('uploads off: %s is rejected 409 and nothing is stamped', async (_label, value) => {
@@ -323,12 +340,11 @@ describe('Approve with no evidence map', () => {
     expect(audits[0].payload.approvalBasis).toBe('answers_only');
   });
 
-  it.each(ABSENT_OR_EMPTY)('%s: blocked when uploads are on, the read failed, or no reader is wired', async (_l, a) => {
-    for (const state of ['on', 'unknown', undefined] as const) {
-      const { res, audits } = await decide(a, state);
-      expect(res.statusCode, String(state)).toBe(409);
-      expect(audits, String(state)).toHaveLength(0);
-    }
+  it.each(ABSENT_OR_EMPTY)('%s, uploads on: approved and stamped answers_only (patch and audit)', async (_l, a) => {
+    const { res, audits } = await decide(a, 'on');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.patch.approvalBasis).toBe('answers_only');
+    expect(audits[0].payload.approvalBasis).toBe('answers_only');
   });
 
   it('a draft approved before submit follows the same rule', async () => {
@@ -343,7 +359,7 @@ describe('Approve with no evidence map', () => {
     expect(res.body.patch.decisionOutcome).toBe(outcome);
     expect(res.body.patch.approvalBasis).toBeUndefined();
     expect(audits[0].payload.approvalBasis).toBeNull();
-    expect(d.uploadsSwitchState).not.toHaveBeenCalled();
+    expect(d.uploadsEnabled).not.toHaveBeenCalled();
   });
 });
 
@@ -383,10 +399,19 @@ describe('Approve on written answers needs the required answers', () => {
     expect(res.body.patch.approvalBasis).toBe('answers_only');
   });
 
-  it('uploads on: a blank required answer is handled as before', async () => {
-    const { res } = await decide({ ...noFiles, answers: {} }, 'on');
-    expect(res.statusCode).toBe(200);
-    expect(res.body.patch.approvalBasis).toBeUndefined();
+  it('uploads on: a blank required answer blocks too', async () => {
+    const { res, audits } = await decide({ ...noFiles, answers: {} }, 'on');
+    expect(res.statusCode).toBe(409);
+    expect(String(res.body.error)).toMatch(/required question has no answer/i);
+    expect(audits).toHaveLength(0);
+  });
+
+  it('uploads on: blanking the answer does not lift the block from an untrusted file', async () => {
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const { res, audits } = await decide({ ...withFile(state), answers: {} }, 'on');
+      expect(res.statusCode, state).toBe(409);
+      expect(audits, state).toHaveLength(0);
+    }
   });
 });
 
@@ -528,11 +553,19 @@ describe('a clean file on a current question does not vouch for another one next
     }
   });
 
-  it('uploads on: one clean file still satisfies the question, as before', async () => {
+  it('uploads on: a clean file does not vouch for an untrusted one next to it either', async () => {
     for (const state of BAD_STATES) {
-      const { res } = await decide(currentQuestion(state), 'on');
-      expect(res.statusCode, state).toBe(200);
+      const { res, audits } = await decide(currentQuestion(state), 'on');
+      expect(res.statusCode, state).toBe(409);
+      expect(String(res.body.error), state).toMatch(/not verified clean/i);
+      expect(audits, state).toHaveLength(0);
     }
+  });
+
+  it.each(BAD_STATES)('uploads on: %s on an optional question blocks too', async (state) => {
+    const { res, audits } = await decide(currentQuestion(state, false), 'on');
+    expect(res.statusCode).toBe(409);
+    expect(audits).toHaveLength(0);
   });
 
   it('the other outcomes stay available', async () => {
@@ -624,9 +657,9 @@ describe('Approve after a correction was reopened with uploads off', () => {
     }
   });
 
-  it('before resubmit, uploads on or a failed switch read keep the strict rule', async () => {
-    for (const state of ['on', 'unknown'] as const) {
-      const { res } = await decide(reopenedRecord(), state);
+  it('before resubmit, uploads on: an untrusted file still blocks', async () => {
+    for (const state of ['quarantined', 'scan_failed', 'scan_pending', 'uploaded'] as const) {
+      const { res } = await decide(reopenedRecord(withFile(state)), 'on');
       expect(res.statusCode, state).toBe(409);
     }
   });
@@ -688,7 +721,11 @@ describe('answers-only approval in the decision PDF', () => {
       approvalBasis: 'answers_only',
       exceptions: [{ question: 'Do you encrypt data at rest?', reason: 'Missing evidence', answer: 'Yes' }],
     } as any);
-    expect(html).toContain('Written answers accepted for questions without evidence while uploads were off.');
+    expect(html).toContain('Written answers accepted for questions without evidence files.');
+    // The wording must also hold for an approval recorded with uploads on (22 Dec 2026, #73).
+    for (const text of [ANSWERS_ONLY_PACKET_LABEL, ANSWERS_ONLY_LABEL, ANSWERS_ONLY_APPROVAL_NOTICE]) {
+      expect(text).not.toMatch(/uploads? (are|were) off|uploads off/i);
+    }
     for (const text of [html, ANSWERS_ONLY_PACKET_LABEL, ANSWERS_ONLY_LABEL, ANSWERS_ONLY_APPROVAL_NOTICE]) {
       expect(text).not.toMatch(/no files were collected/i);
       expect(text).not.toMatch(/written answers only|answers from the vendor only/i);

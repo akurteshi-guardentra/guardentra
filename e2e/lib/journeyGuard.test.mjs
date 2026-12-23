@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertJourneyRun, journeyHoldMinutes, JOURNEY_REF } from './journeyGuard.mjs';
+import { assertJourneyRun, journeyHoldMinutes, journeyUploadsRehearsal, JOURNEY_REF } from './journeyGuard.mjs';
 
 const SHA = 'c'.repeat(40);
 import { cleanPdfBytes, eicarPdfBytes, EICAR_SIGNATURE } from './journeyFixtures.mjs';
@@ -55,5 +55,15 @@ test('hold minutes: blank is no pause, 0 to 10 accepted, anything else refused',
   assert.equal(journeyHoldMinutes('10'), 10);
   for (const bad of ['11', '-1', '1.5', 'six', '6m', '100']) {
     assert.throws(() => journeyHoldMinutes(bad), /hold_minutes/);
+  }
+});
+
+test('uploads rehearsal: blank or false is the normal journey, only true switches it on', () => {
+  assert.equal(journeyUploadsRehearsal(undefined), false);
+  assert.equal(journeyUploadsRehearsal(''), false);
+  assert.equal(journeyUploadsRehearsal('false'), false);
+  assert.equal(journeyUploadsRehearsal(' TRUE '), true);
+  for (const bad of ['1', 'yes', 'on', 'truee']) {
+    assert.throws(() => journeyUploadsRehearsal(bad), /uploads_rehearsal/);
   }
 });

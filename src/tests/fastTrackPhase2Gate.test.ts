@@ -17,7 +17,6 @@ import {
 import { buildDecisionPacketHtml } from '../lib/vendor/reportExport';
 import { canonicalize } from '../../server/lib/audit/canonicalize';
 import { GENESIS_HASH, sha256Hex } from '../../server/lib/audit/types';
-import { assertRegionIsolation } from '../../server/lib/regionRouter';
 import { recommendFromTriage, type TriageAnswers } from '../lib/vendor/fastTrackTriage';
 
 function hashLink(previous: string, record: Record<string, unknown>): string {
@@ -146,11 +145,7 @@ describe('E2E gate: tamper-evident hash chain (pure)', () => {
   });
 });
 
-describe('E2E gate: cross-tenant / cross-region forbidden', () => {
-  it('does not allow EU org to resolve US region', () => {
-    expect(assertRegionIsolation('eu', 'us').ok).toBe(false);
-  });
-
+describe('E2E gate: hash helper', () => {
   it('sha256 helper stays deterministic', () => {
     const a = createHash('sha256').update('x', 'utf8').digest('hex');
     expect(sha256Hex('x')).toBe(a);

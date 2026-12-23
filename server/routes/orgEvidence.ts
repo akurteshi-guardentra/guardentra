@@ -13,6 +13,7 @@ import {
   handleOrgVendorCreate,
   liveVendorMutationDeps,
 } from '../lib/vendorMutation.ts';
+import { handleOrgVendorContact, liveVendorContactDeps } from '../lib/vendorContact.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
 import { handleOrgPortalLink, handleOrgPortalLinkRecipient } from '../lib/portalLinkIssue.ts';
 import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts';
@@ -21,6 +22,7 @@ import { createOrgLogoRouter } from './orgLogo.ts';
 const router = Router();
 const deps = liveEvidenceDeps();
 const vendorDeps = liveVendorMutationDeps();
+const vendorContactDeps = liveVendorContactDeps();
 const limiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 
 router.get('/evidence-download', limiter, (req, res) =>
@@ -39,6 +41,7 @@ router.post('/vendor-archive', limiter, (req, res) =>
   handleOrgVendorArchive(req, res, vendorDeps)
 );
 
+router.post('/vendor-contact', limiter, (req, res) => handleOrgVendorContact(req, res, vendorContactDeps));
 router.post('/vendor-triage', limiter, (req, res) => handleOrgVendorTriage(req, res));
 
 router.post('/assessment-create', limiter, (req, res) => handleAssessmentCreate(req, res));

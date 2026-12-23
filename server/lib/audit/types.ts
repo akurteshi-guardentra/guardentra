@@ -4,6 +4,9 @@ export type AuditActorType = 'user' | 'portal' | 'system' | 'worker';
 
 export type AuditEventType =
   | 'vendor.created'
+  | 'vendor.archived'
+  | 'vendor.restored'
+  | 'vendor.contact_changed'
   | 'vendor.imported'
   | 'vendor.invite_queued'
   | 'triage.completed'

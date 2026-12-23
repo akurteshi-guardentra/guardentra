@@ -138,6 +138,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
     }))
     .filter((group) => group.items.length > 0);
 
+  const orgLogoUrl = orgBranding?.logoUrl && !orgLogoFailed ? orgBranding.logoUrl : null;
+  const showOrgLogo = orgLogoUrl !== null;
+
   return (
     <div className="flex min-h-screen bg-transparent">
       <UserGuide isOpen={isUserGuideOpen} onClose={() => setIsUserGuideOpen(false)} />
@@ -249,25 +252,32 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span className="sr-only">Open navigation</span>
             <Menu className="h-6 w-6" aria-hidden="true" />
           </Button>
-          <div className="flex flex-1 items-center justify-between gap-x-4 self-stretch lg:gap-x-6">
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-x-2 self-stretch sm:gap-x-4 lg:gap-x-6">
             {/* The signed-in company's own name and logo (#359). */}
-            <div className="flex min-w-0 items-center gap-x-3" data-testid="org-brand">
-              {orgBranding?.logoUrl && !orgLogoFailed ? (
+            {/* On a phone the brand is centred in the room between the menu button and the
+                account buttons (the true centre of the bar has only about 30 px free on the
+                smallest phones). From sm up the brand is at the left. A long name is cut with
+                an ellipsis at every width. */}
+            <div
+              className="flex min-w-0 flex-1 items-center justify-center gap-x-2 sm:flex-initial sm:justify-start sm:gap-x-3"
+              data-testid="org-brand"
+            >
+              {showOrgLogo ? (
                 <img
-                  src={orgBranding.logoUrl}
+                  src={orgLogoUrl ?? undefined}
                   alt=""
                   data-testid="org-brand-logo"
-                  className="h-8 max-w-[8rem] shrink-0 rounded object-contain"
+                  className="h-8 max-w-[5rem] shrink-0 rounded object-contain sm:max-w-[8rem]"
                   onError={() => setOrgLogoFailed(true)}
                 />
               ) : null}
               {orgBranding?.name ? (
-                <span className="hidden truncate text-sm font-medium text-slate-200 sm:block">
+                <span className="min-w-0 truncate text-sm font-medium text-slate-200">
                   {orgBranding.name}
                 </span>
               ) : null}
             </div>
-            <div className="flex items-center gap-x-4 lg:gap-x-6">
+            <div className="ml-auto flex shrink-0 items-center gap-x-2 sm:gap-x-4 lg:gap-x-6">
               <Button
                 variant="ghost"
                 size="icon"

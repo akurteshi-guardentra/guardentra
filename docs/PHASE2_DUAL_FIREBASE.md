@@ -1,9 +1,8 @@
 # Dual Firebase EU / US — GATED ROADMAP CAPABILITY
 
-> Proposed direction since 20 Dec 2026: [one deployment per region](./adr/one-deployment-per-region.md). `server/lib/regionRouter.ts` is not imported by any server code. The gates below (inventory first, no reuse of credentials, separately approved provisioning) still apply.
+> Accepted direction since 23 Dec 2026: [one deployment per region](./adr/one-deployment-per-region.md). The per-request router (`server/lib/regionRouter.ts`) was removed on 23 Dec 2026. The gates below (inventory first, no reuse of credentials, separately approved provisioning) still apply.
 
-Prep code exists for regional routing (`organizations.dataRegion`,
-`server/lib/regionRouter.ts`), but repository code is not proof that separate residency
+The `organizations.dataRegion` field exists, but repository code is not proof that separate residency
 projects exist or are ready for customer traffic.
 
 ## Current environment truth

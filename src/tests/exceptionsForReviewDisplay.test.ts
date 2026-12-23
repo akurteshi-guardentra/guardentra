@@ -80,7 +80,7 @@ describe('exceptions shown to the reviewer', () => {
       answers: { q1: 'Yes' },
       evidenceByQuestion: {},
     });
-    const input = { questions: questions.slice(0, 1), evidenceByQuestion: {}, uploads: 'off' as const };
+    const input = { questions: questions.slice(0, 1), evidenceByQuestion: {} };
     // Full list: the approval is recorded as resting on answers only.
     expect(checkApproval({ ...input, exceptions: clean })).toEqual({ block: null, basis: 'answers_only' });
     // Filtered list: that basis would be lost.
@@ -96,10 +96,10 @@ describe('note for rows left out', () => {
 
   it('says how many answers have no file, in singular and plural', () => {
     expect(noFileEvidenceNote(1)).toBe(
-      'File uploads are off: 1 answered question has no evidence file and is not listed as an exception. This review rests on written answers.',
+      '1 answered question has no evidence file and is not listed as an exception. This review rests on written answers.',
     );
     expect(noFileEvidenceNote(35)).toBe(
-      'File uploads are off: 35 answered questions have no evidence file and are not listed as exceptions. This review rests on written answers.',
+      '35 answered questions have no evidence file and are not listed as exceptions. This review rests on written answers.',
     );
   });
 });
@@ -115,14 +115,14 @@ describe('exports say when no-file rows were left out', () => {
   const note = noFileEvidenceNote(35);
 
   it('prints the note on the decision summary only when given', () => {
-    expect(buildDecisionPacketHtml({ ...packet } as never)).not.toContain('File uploads are off');
+    expect(buildDecisionPacketHtml({ ...packet } as never)).not.toContain('no evidence file');
     expect(buildDecisionPacketHtml({ ...packet, exceptionsNote: note } as never)).toContain(note);
   });
 
   it('prints the note on the PDF report above the exception list', () => {
     const input = { ...packet, answers: [], generatedAt: '2026-12-20T10:00:00.000Z' };
     const plain = buildVendorReportModel(input as never);
-    expect(JSON.stringify(plain)).not.toContain('File uploads are off');
+    expect(JSON.stringify(plain)).not.toContain('no evidence file');
     const blocks = buildVendorReportModel({ ...input, exceptionsNote: note } as never);
     const heading = blocks.findIndex((b) => b.kind === 'heading' && b.text.startsWith('Exceptions'));
     expect(blocks[heading + 1]).toEqual({ kind: 'notice', tone: 'info', text: note });

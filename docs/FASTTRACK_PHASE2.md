@@ -84,11 +84,10 @@ Preparatory work is in-repo; dual Firebase projects are still required before li
 |-------|--------|
 | `organizations.dataRegion` (`eu`\|`us`) | Set on org create (`us` default); immutable in Firestore rules |
 | Settings data region | [`DataRegionCard`](../src/components/DataRegionCard.tsx) is read-only since 20 Dec 2026: it says no choice of region is offered (see [ADR](./adr/one-deployment-per-region.md)); the one-time pin was removed from the screen because it recorded a value without moving data |
-| Server registry | [`server/lib/regionRouter.ts`](../server/lib/regionRouter.ts) — trusted org region only |
-| Isolation tests | `assertRegionIsolation('eu','us')` fails (vitest) |
+| Deployment label | [`server/lib/deploymentRegion.ts`](../server/lib/deploymentRegion.ts): optional `DEPLOYMENT_DATA_REGION`, set by the operator. The per-request router (`regionRouter.ts`) and its tests were removed on 23 Dec 2026 under the accepted ADR |
 | Live dual projects | Blocked until paid `guardentra-eu` / `guardentra-us` (or equivalent) exist |
 
-Env (when dual projects exist): `FIREBASE_PROJECT_ID_EU`, `FIREBASE_PROJECT_ID_US`, `FIREBASE_STORAGE_BUCKET_EU`, `FIREBASE_STORAGE_BUCKET_US`.
+Env: each regional deployment has its own Firebase project and configuration; `DEPLOYMENT_DATA_REGION` (`us`\|`eu`) labels it. No code reads per-region project variables.
 
 ## Retention & CMEK (Track B notes)
 
@@ -103,7 +102,7 @@ Automated (local):
 npm run test:e2e-gate
 ```
 
-Covers Lite vs Enhanced depth, attestations/proposals, decision packet HTML, hash-chain tamper (pure), idempotent event id, EU↛US isolation.
+Covers Lite vs Enhanced depth, attestations/proposals, decision packet HTML, hash-chain tamper (pure), idempotent event id.
 
 Staging (manual after automated green):
 

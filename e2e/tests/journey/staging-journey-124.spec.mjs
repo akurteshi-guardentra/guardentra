@@ -9,8 +9,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { expectFinalDecisionPacket } from '../../lib/decisionPacket.mjs';
-import { assertJourneyRun, journeyHoldMinutes } from '../../lib/journeyGuard.mjs';
-import { makeJourneyEvidence, JOURNEY_STEPS } from '../../lib/journeyEvidence.mjs';
+import { assertJourneyRun, journeyHoldMinutes, journeyUploadsRehearsal } from '../../lib/journeyGuard.mjs';
+import { makeJourneyEvidence, journeyStepName } from '../../lib/journeyEvidence.mjs';
+import {
+  BLOCKED_LABEL, PASSED_LABEL, TEST_VIRUS_FILE, WRITTEN_ANSWERS_BASIS, cleanFile, cleanFileName, portalFileRow, testVirusFile, uploadAndExpect,
+} from '../../lib/journeyUploads.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
 
@@ -20,9 +23,9 @@ const decisionNotes = 'Synthetic journey residual risk. No customer data.';
 const decisionOwner = 'E2E Journey';
 const questionCounter = /Question [1-9]\d* of [1-9]\d*/;
 
-function record(steps, id, status) {
+function record(steps, id, status, uploads = false) {
   steps.push({ id, status });
-  console.log(`STEP ${id} ${status} ${JOURNEY_STEPS[id]}`);
+  console.log(`STEP ${id} ${status} ${journeyStepName(id, uploads)}`);
   if (status === 'FAIL') throw new Error('Journey assertion failed.');
 }
 
@@ -49,13 +52,15 @@ async function openReview(page, vendorName) {
   await page.getByRole('row').filter({ hasText: vendorName }).click();
 }
 
-async function expectRecordedDecision(page, dueDate) {
+async function expectRecordedDecision(page, dueDate, outcome = 'conditional') {
   await expect(page.getByRole('heading', { name: 'Decision recorded', exact: true })).toBeVisible();
   const review = page.getByRole('heading', { name: 'Decision recorded', exact: true }).locator('..');
-  await expect(review.getByText('Conditionally approved', { exact: true })).toBeVisible();
+  await expect(review.getByText(outcome === 'approved' ? 'Approved' : 'Conditionally approved', { exact: true })).toBeVisible();
   await expect(review.getByText(decisionNotes, { exact: true })).toBeVisible();
-  await expect(review.getByText(decisionOwner, { exact: true })).toBeVisible();
   await expect(review.getByText('Medium', { exact: true })).toBeVisible();
+  // Only a conditional decision carries a remediation owner and due date.
+  if (outcome !== 'conditional') return;
+  await expect(review.getByText(decisionOwner, { exact: true })).toBeVisible();
   await expect(review.getByText(dueDate, { exact: true })).toBeVisible();
 }
 
@@ -277,7 +282,8 @@ async function answerCurrent(page) {
 test('J1 #124 staging journey on the commit staging serves', async ({ page, browser, target }) => {
   test.setTimeout(20 * 60 * 1000);
   const steps = [];
-  const mark = (id, status) => record(steps, id, status);
+  let uploadsRehearsal = false;
+  const mark = (id, status) => record(steps, id, status, uploadsRehearsal);
   let phase = '16a';
   let observedSha = null;
   let expectedSha = null;
@@ -296,6 +302,9 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       mailTo: process.env.E2E_MAIL_TO,
     }));
     holdMinutes = journeyHoldMinutes(process.env.E2E_JOURNEY_HOLD_MINUTES);
+    uploadsRehearsal = journeyUploadsRehearsal(process.env.E2E_JOURNEY_UPLOADS);
+    // One scan per question: allow for a slow scanner.
+    if (uploadsRehearsal) test.setTimeout(40 * 60 * 1000);
     if (!email || !password) {
       mark('1', 'FAIL');
     }
@@ -558,10 +567,24 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     if (await saveFailed.isVisible()) mark('8', 'FAIL');
 
     phase = '9';
-    // Uploads off: the portal shows the notice and no file picker.
-    await expect(vendorPage.getByTestId('portal-uploads-off')).toBeVisible({ timeout: 30_000 });
-    if ((await vendorPage.locator('input[type="file"]').count()) === 0) mark('9', 'PASS');
-    else mark('9', 'FAIL');
+    let cleanFiles = 0;
+    let writtenOnly = 0;
+    if (uploadsRehearsal) {
+      // Uploads on (scanner rehearsal): the file picker is there and a clean synthetic
+      // PDF passes the virus check. Step 9 is marked after the test virus file below.
+      await expect(vendorPage.getByTestId('portal-upload-drop')).toBeVisible({ timeout: 30_000 });
+      if ((await vendorPage.getByTestId('portal-uploads-off').count()) !== 0) mark('9', 'FAIL');
+      cleanFiles += 1;
+      await uploadAndExpect(vendorPage, cleanFile(cleanFiles), PASSED_LABEL);
+      // The file reaches the draft through a delayed autosave; save before the reload below.
+      await vendorPage.getByRole('button', { name: 'Save Draft', exact: true }).click();
+      await expect(vendorPage.getByText('Saved', { exact: true })).toBeVisible({ timeout: 30_000 });
+    } else {
+      // Uploads off: the portal shows the notice and no file picker.
+      await expect(vendorPage.getByTestId('portal-uploads-off')).toBeVisible({ timeout: 30_000 });
+      if ((await vendorPage.locator('input[type="file"]').count()) === 0) mark('9', 'PASS');
+      else mark('9', 'FAIL');
+    }
 
     phase = '8';
     await vendorPage.reload();
@@ -579,6 +602,78 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if (!(await next.isVisible())) break;
       await next.click();
       await answerCurrent(vendorPage);
+      // One question (the second) keeps a written answer with no file: Approve may rest
+      // on written answers with uploads on as well (owner decision, 22 Dec 2026, #73).
+      // This needs a questionnaire of at least three questions (the staging pack has 35):
+      // the test virus file below must land on a later question that has a clean file.
+      if (uploadsRehearsal && i === 0) writtenOnly += 1;
+      else if (uploadsRehearsal) {
+        phase = '9';
+        cleanFiles += 1;
+        await uploadAndExpect(vendorPage, cleanFile(cleanFiles), PASSED_LABEL);
+        phase = '11';
+      }
+    }
+    if (uploadsRehearsal) {
+      const saveDraft = async () => {
+        await vendorPage.getByRole('button', { name: 'Save Draft', exact: true }).click();
+        await expect(vendorPage.getByText('Saved', { exact: true })).toBeVisible({ timeout: 30_000 });
+      };
+      phase = '9';
+      // The test virus file goes next to the clean file on the last question.
+      await uploadAndExpect(vendorPage, testVirusFile(), BLOCKED_LABEL);
+      await expect(portalFileRow(vendorPage, cleanFileName(cleanFiles))).toContainText(PASSED_LABEL);
+      await saveDraft();
+      console.log(`STEP 9 detail: clean files passed=${cleanFiles}, test virus file blocked=1, written answers without a file=${writtenOnly}`);
+      mark('9', 'PASS');
+
+      phase = '10';
+      // Reviewer side, while the blocked file is stored.
+      await openReview(page, vendorName);
+      // The file rows of every question are on the "All answers" tab.
+      await page.locator('#review-tab-answers').click();
+      const files = page.getByTestId('review-evidence-list').locator('> div');
+      const blockedRow = files.filter({ hasText: TEST_VIRUS_FILE });
+      const cleanRow = files.filter({ hasText: cleanFileName(cleanFiles) });
+      await expect(blockedRow).toHaveCount(1, { timeout: 45_000 });
+      await expect(blockedRow).toContainText(BLOCKED_LABEL);
+      if ((await blockedRow.getByRole('button', { name: 'Open' }).count()) !== 0) mark('10', 'FAIL');
+      await expect(cleanRow).toHaveCount(1);
+      await expect(cleanRow).toContainText(PASSED_LABEL);
+      page.once('popup', (popup) => { void popup.close().catch(() => {}); });
+      // The Open button asks for the link with a GET and a query string.
+      const [opened] = await Promise.all([
+        page.waitForResponse(
+          (response) => response.request().method() === 'GET' &&
+            new URL(response.url()).pathname === '/api/org/evidence-download' &&
+            new URL(response.url()).origin === new URL(target.baseURL).origin,
+          { timeout: 45_000 },
+        ),
+        cleanRow.getByRole('button', { name: 'Open' }).click(),
+      ]);
+      if (opened.status() !== 200) {
+        console.log(`STEP 10 detail: clean file open returned ${opened.status()}`);
+        mark('10', 'FAIL');
+      }
+      // The server refuses Approve while the blocked file is stored. A refusal records nothing.
+      const refusedApprove = await page.request.post('/api/org/assessment-decision', {
+        data: { assessmentId, outcome: 'approved', residualRiskLevel: 'Medium' },
+        headers: { Authorization: adminAuth },
+        failOnStatusCode: false,
+      });
+      const refusedApproveBody = await refusedApprove.json().catch(() => ({}));
+      if (refusedApprove.status() === 409 && /not verified clean/i.test(String(refusedApproveBody.error || ''))) {
+        mark('10', 'PASS');
+      } else {
+        console.log(`STEP 10 detail: Approve with a blocked file returned ${refusedApprove.status()}`);
+        mark('10', 'FAIL');
+      }
+
+      phase = '11';
+      // The vendor removes the blocked file; the remaining files are all clean.
+      await vendorPage.getByRole('button', { name: `Remove ${TEST_VIRUS_FILE}`, exact: true }).click();
+      await expect(portalFileRow(vendorPage, TEST_VIRUS_FILE)).toHaveCount(0);
+      await saveDraft();
     }
     // The last question leads to the "Review and submit" step, which holds the
     // attestations and Submit.
@@ -595,20 +690,22 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     else mark('11', 'FAIL');
     const submittedAt = new Date().toISOString();
 
-    phase = '10';
-    // The server refuses evidence validation while uploads are off. The submit request
-    // above is the portal's first Bearer call, so its token is used here.
-    if (!portalAuth) mark('10', 'FAIL');
-    const refused = await vendorPage.request.post('/api/portal/evidence-validate', {
-      data: { assessmentId, storagePath: `portal/${assessmentId}/e2e-not-uploaded.pdf` },
-      headers: { Authorization: portalAuth },
-      failOnStatusCode: false,
-    });
-    const refusedBody = await refused.json().catch(() => ({}));
-    if (refused.status() === 403 && refusedBody.code === 'UPLOADS_DISABLED') {
-      mark('10', 'PASS');
-    } else {
-      mark('10', 'FAIL');
+    if (!uploadsRehearsal) {
+      phase = '10';
+      // The server refuses evidence validation while uploads are off. The submit request
+      // above is the portal's first Bearer call, so its token is used here.
+      if (!portalAuth) mark('10', 'FAIL');
+      const refused = await vendorPage.request.post('/api/portal/evidence-validate', {
+        data: { assessmentId, storagePath: `portal/${assessmentId}/e2e-not-uploaded.pdf` },
+        headers: { Authorization: portalAuth },
+        failOnStatusCode: false,
+      });
+      const refusedBody = await refused.json().catch(() => ({}));
+      if (refused.status() === 403 && refusedBody.code === 'UPLOADS_DISABLED') {
+        mark('10', 'PASS');
+      } else {
+        mark('10', 'FAIL');
+      }
     }
 
     // Optional pause (workflow input hold_minutes): leave the submission undecided long
@@ -624,11 +721,19 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await openReview(page, vendorName);
     await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
     await probeAiReview(page, target.baseURL);
-    await page.getByRole('button', { name: 'Conditional', exact: true }).click();
-    await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
-    await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
+    // Scanner rehearsal: every stored file is clean now, so the decision is a plain
+    // Approve; that is the proof that Approve works once the blocked file is gone.
+    const outcome = uploadsRehearsal ? 'approved' : 'conditional';
     const dueDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
-    await page.getByLabel('Due date').fill(dueDate);
+    if (uploadsRehearsal) {
+      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await page.getByLabel('Notes (optional)').fill(decisionNotes);
+    } else {
+      await page.getByRole('button', { name: 'Conditional', exact: true }).click();
+      await page.getByPlaceholder(/Required: conditions/).fill(decisionNotes);
+      await page.getByPlaceholder('Accountable owner').fill(decisionOwner);
+      await page.getByLabel('Due date').fill(dueDate);
+    }
     const residual = page.getByRole('combobox', { name: 'Residual risk' });
     if ((await residual.getAttribute('data-value')) !== 'Medium') {
       await residual.click();
@@ -637,17 +742,23 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await expect(residual).toHaveAttribute('data-value', 'Medium');
     const [decided] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-decision'),
-      page.getByRole('button', { name: 'Conditional approve', exact: true }).click(),
+      page.getByRole('button', { name: uploadsRehearsal ? 'Approve & close' : 'Conditional approve', exact: true }).click(),
     ]);
     if (decided.status() !== 200) throw new Error('Decision request did not succeed.');
     await expect(page.getByText('Your decision', { exact: true })).toBeHidden({ timeout: 15_000 });
     await openReview(page, vendorName);
-    await expectRecordedDecision(page, dueDate);
+    await expectRecordedDecision(page, dueDate, outcome);
+    if (uploadsRehearsal) {
+      // The approval rested on a written answer for the question left without a file,
+      // and the record says so. Without that question the label would not be there.
+      if (writtenOnly !== 1) throw new Error('The rehearsal left no question without a file.');
+      await expect(page.getByText(WRITTEN_ANSWERS_BASIS, { exact: true })).toBeVisible();
+    }
     mark('12', 'PASS');
     phase = '13';
 
     await expectFinalDecisionPacket(page, {
-      vendorName, notes: decisionNotes, owner: decisionOwner, dueDate,
+      vendorName, notes: decisionNotes, owner: decisionOwner, dueDate, outcome,
     });
     mark('13', 'PASS');
 
@@ -664,7 +775,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     reloginPage = await reloginContext.newPage();
     await signIn(reloginPage);
     await openReview(reloginPage, vendorName);
-    await expectRecordedDecision(reloginPage, dueDate);
+    await expectRecordedDecision(reloginPage, dueDate, outcome);
     mark('15', 'PASS');
 
     phase = '16';
@@ -696,7 +807,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     }
   }
 
-  const evidence = makeJourneyEvidence({ observedSha, expectedSha, workflowSha: process.env.GITHUB_SHA, steps, aborted });
+  const evidence = makeJourneyEvidence({ observedSha, expectedSha, workflowSha: process.env.GITHUB_SHA, steps, aborted, uploads: uploadsRehearsal });
   writeEvidence(evidence);
   // No raw Playwright error or URL should be printed from a signed-in journey.
   if (evidence.automatedChecks !== 'COMPLETE') {

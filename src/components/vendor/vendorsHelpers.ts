@@ -12,11 +12,8 @@ export function deriveAssessmentStatus(
     if (fromAsm) return fromAsm;
   }
   if (vendor.assessmentStatus) return vendor.assessmentStatus;
-  if (vendor.nextReviewAt) {
-    const due = new Date(vendor.nextReviewAt).getTime();
-    const soon = Date.now() + 14 * 24 * 60 * 60 * 1000;
-    if (due < Date.now()) return 'Overdue';
-    if (due < soon) return 'Due Soon';
-  }
+  // The next review date is not an assessment stage: a vendor with no
+  // questionnaire out is "Not Started" here, and reviewDueState (#431) says
+  // separately whether its review is due.
   return 'Not Started';
 }

@@ -194,7 +194,7 @@ export type DecisionPacketInput = {
   remediationOwner?: string;
   remediationDueAt?: string;
   residualRiskLevel?: string;
-  /** No-upload launch: 'answers_only' when the approval relied on written answers alone. */
+  /** 'answers_only' when the approval relied on a written answer for a question without files. */
   approvalBasis?: string;
   nextReviewAt?: string;
   exceptions: { question: string; reason: string; answer?: string }[];
@@ -211,7 +211,7 @@ export const NO_DECISION_RECORDED_LABEL = 'No decision recorded';
  * were collected. It describes only the questions that had none.
  */
 export const ANSWERS_ONLY_PACKET_LABEL =
-  'Written answers accepted for questions without evidence while uploads were off.';
+  'Written answers accepted for questions without evidence files.';
 
 /**
  * Packet date formatting (#124 acceptance finding 2: raw ISO timestamps were

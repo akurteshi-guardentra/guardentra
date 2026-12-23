@@ -1034,3 +1034,66 @@ audit database option, acceptance of the ADR.
   production evidence is smoke only. Rollback (unused): rules `edcbb999` /
   `21e5f158`, then `build-2026-12-19-002`. Remaining owner decisions: own look at
   production, #340 phone sign-in tap on staging, optional required check.
+
+## 2026-12-23 — Release 4 deployed to production
+
+- 22 Dec 2026 08:42Z: staging Firestore rules moved to the d2ba729 rules (#415)
+  (`251aa072-0ec1-46c4-b2bc-ea229242435b` to
+  `8a02b2a9-dad1-4c51-b7f0-75aa513dd99a`) on the owner's typed approval; journey
+  run 51013581043 passed. Earlier staging rules steps of 20 and 21 Dec (3d306ba,
+  then 3768639 as `251aa072`) preceded it.
+- 22 Dec 2026 10:13Z to 10:22Z: staging smoke, regression (run 51031226405) and
+  journey (run 51032688219) passed on `01e2955`.
+- 23 Dec 2026 00:07Z to 00:16Z: keep policy `keep-rollback-f65d189` added; `main`
+  fast-forwarded `f65d189` to `01e2955` (no force); production app
+  `build-2026-12-23-001` serving from 00:15:51Z; rules Firestore
+  `775ea652-0b6f-4d70-b3dc-e80bf453bd30`, Storage
+  `66a2d06e-c230-4a3c-bd1d-c6eb18b0350b`; smoke run 51206495401 12/12. Owner
+  approval typed 22 Dec 15:08Z, time chosen by card. #124 comment 7973234381.
+- Impact: the #360 security items, vendor-only answers through a private link and
+  automatic vendor emails are in production; emails switched on. Limitation:
+  production evidence is smoke only; no automatic email has been sent yet.
+  Rollback (unused): rules `d52701b2` / `dbea0827`, then `build-2026-12-20-001`.
+  Remaining owner decisions: A4 upload rollout, two-step sign-in switch-on,
+  partner workspaces switch-on, data region ADR.
+
+## 2026-12-23 — Data region ADR accepted
+
+- `docs/adr/one-deployment-per-region.md` moved from proposed to accepted (#347).
+  Accepted by Claude under the owner's general delegation of routine choices
+  (project chat, 19 Dec 2026 20:10Z); the owner was told on 22 Dec 2026 and can
+  still object.
+- Impact: documentation only. No code, rules, data, configuration or spend
+  change, and no residency statement. Limitation: nothing of a regional
+  deployment exists; the ADR lists what it still needs. Rollback: revert the
+  commit. Remaining owner decisions: any regional deployment (spend, IAM, DNS)
+  and any customer-facing residency wording. Follow-up, separate change: remove
+  the unused `server/lib/regionRouter.ts`, `src/lib/orgRegion.ts` and their tests
+  (`src/tests/fastTrackPhase2Gate.test.ts` also imports from the router).
+
+## 2026-12-23 — Written-answer approval rule (#425) merged and proven on staging
+
+- 23 Dec 2026 00:23Z: #425 merged into the release candidate as `c817bbf` (#73,
+  owner decision #73 comment 7967050762); staging smoke and regression run
+  51208280896 and journey run 51210278300 passed.
+- 23 Dec 2026 09:50Z to 09:59Z: staging scanner rehearsal on the owner's approval
+  of 09:49Z; journey run 51302745967 passed on `1823718` with uploads on; scanner
+  VM stopped and staging uploads off again by 09:58:41Z. #73 comment 7988158940.
+- Impact: none in production today (`01e2955` does not hold this change; with
+  uploads off the approval rule is the same, only a note is reworded). Limitation: staging evidence only. Rollback: revert #425 on the
+  release candidate. Remaining owner decisions: the A4 upload rollout; #425 must
+  ship to production before uploads are switched on.
+
+## 2026-12-23 — Unused per-request region router removed
+
+- Follow-up to the data region ADR (#347): removed `server/lib/regionRouter.ts`,
+  `src/lib/orgRegion.ts` and `src/tests/orgRegion.test.ts`. No server or screen
+  code imported them. `src/tests/fastTrackPhase2Gate.test.ts` and
+  `scripts/e2e-fasttrack-gate.mjs` no longer reference them, and the unused
+  per-region project variables left `.env.example`.
+- Impact: no behaviour change in the app; fewer tests (the removed ones tested
+  only the removed code). `organizations.dataRegion`, its rules and
+  `server/lib/deploymentRegion.ts` are unchanged. Limitation: nothing of a
+  regional deployment exists. Rollback: revert the commit. Remaining owner
+  decisions: any regional deployment (spend, IAM, DNS) and any customer-facing
+  residency wording.

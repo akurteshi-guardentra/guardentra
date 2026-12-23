@@ -2,9 +2,10 @@ import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography'
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
-import { AlertTriangle, Building2, CheckCircle2, ChevronRight, ClipboardCheck, Loader2, Plus } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCircle2, ChevronRight, ClipboardCheck, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/src/components/ui/card';
 import { Button } from '@/src/components/ui/button';
+import { ScoreRing } from '@/src/components/ui/ScoreRing';
 import { SetupChecklist } from '../components/SetupChecklist';
 import { ClientRollupCard } from '../components/ClientRollupCard';
 import { db } from '../firebase';
@@ -26,6 +27,7 @@ import {
   type SinceLastVisit,
 } from '../lib/dashboardOverview';
 import { formatWaiting } from '../lib/dashboardAttention';
+import { REVIEW_DUE_LIST_PATH } from '../lib/vendor/reviewDue';
 import { readAndMarkOverviewVisit } from '../lib/overviewVisit';
 import { assessmentStatusClasses, riskBandClasses } from '../lib/vendor/risk';
 import { cn } from '../lib/utils';
@@ -52,6 +54,7 @@ const EMPTY_OVERVIEW: DashboardOverview = {
   attention: [],
   reviewCount: 0,
   overdueCount: 0,
+  reassessCount: 0,
   pipeline: [],
   pipelineTotal: 0,
   risk: [],
@@ -144,6 +147,8 @@ export function Dashboard() {
           rowsOf(assessSnap.docs),
           rowsOf(vendorsSnap.docs),
           new Date().toISOString().slice(0, 10),
+          Date.now(),
+          assessSnap.size < READ_LIMIT && vendorsSnap.size < READ_LIMIT,
         );
 
         if (!cancelled) {
@@ -210,7 +215,8 @@ export function Dashboard() {
     ? 'Completed count unavailable'
     : `${stats.completedAssessments} completed`;
   const overview = stats.overview;
-  const hasWork = !countUnavailable && stats.assessmentCount > 0;
+  // A review that has come due is work too, even before the workspace has sent an assessment.
+  const hasWork = !countUnavailable && (stats.assessmentCount > 0 || overview.reassessCount > 0);
   const baseHeadline = overviewHeadline(overview);
   // Never say "all clear" over a read that may have been cut off at the row limit.
   const headline =
@@ -345,6 +351,7 @@ export function Dashboard() {
             to="/audit-readiness"
             label="Audit readiness"
             value={readinessDisplay}
+            ring={countUnavailable ? null : stats.readinessScore}
             valueTestId="dashboard-readiness"
             caption={readinessMetricCaption(stats.readinessSample ? 'sample' : '')}
             captionTestId={stats.readinessSample ? 'dashboard-readiness-sample' : undefined}
@@ -354,11 +361,11 @@ export function Dashboard() {
 
       {hasWork && (
         <div className="grid gap-4 lg:grid-cols-3">
-          <div className="space-y-4 lg:col-span-2 lg:self-start">
+          <div className="min-w-0 space-y-4 lg:col-span-2 lg:self-start">
           <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-attention">
             <CardHeader>
               <CardTitle className="text-base text-white">Needs your attention</CardTitle>
-              <CardDescription>Answers waiting for your review and questionnaires past their due date.</CardDescription>
+              <CardDescription>Answers waiting for your review, questionnaires past their due date, and vendors due for a new review.</CardDescription>
             </CardHeader>
             <CardContent>
               {overview.attention.length === 0 ? (
@@ -377,6 +384,8 @@ export function Dashboard() {
                         >
                           {item.kind === 'review' ? (
                             <ClipboardCheck className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+                          ) : item.kind === 'reassess' ? (
+                            <RefreshCw className="h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
                           ) : (
                             <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
                           )}
@@ -388,7 +397,7 @@ export function Dashboard() {
                             <span
                               className={cn(
                                 'hidden shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:inline-flex',
-                                item.kind === 'overdue'
+                                item.kind === 'overdue' || item.kind === 'reassess'
                                   ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
                                   : 'border-white/10 bg-white/5 text-slate-200',
                               )}
@@ -405,9 +414,16 @@ export function Dashboard() {
                     ))}
                   </ul>
                   {overview.attention.length > ATTENTION_LIMIT && (
-                    <Link to="/assessments" className="mt-3 inline-block text-sm text-primary-text hover:underline">
-                      Open Assessments to see the rest
-                    </Link>
+                    <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                      <Link to="/assessments" className="text-primary-text hover:underline">
+                        Open Assessments to see the rest
+                      </Link>
+                      {overview.attention.some((item) => item.kind === 'reassess') && (
+                        <Link to={REVIEW_DUE_LIST_PATH} className="text-primary-text hover:underline">
+                          Vendors with a review due
+                        </Link>
+                      )}
+                    </p>
                   )}
                 </>
               )}
@@ -416,7 +432,7 @@ export function Dashboard() {
           {overview.matrix.rows.length > 0 && <RiskMatrixCard matrix={overview.matrix} />}
           </div>
 
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <BreakdownCard
               title="Assessment progress"
               testId="dashboard-pipeline"
@@ -588,6 +604,7 @@ function StatTile({
   valueTestId,
   captionTestId,
   tone,
+  ring,
 }: {
   to: string;
   label: string;
@@ -597,6 +614,8 @@ function StatTile({
   captionTestId?: string;
   /** "action" marks a number the team should act on. */
   tone?: 'action';
+  /** A percentage to draw as a ring next to the number; null draws an empty ring. */
+  ring?: number | null;
 }) {
   return (
     <Link
@@ -614,13 +633,19 @@ function StatTile({
             {label}
             <ChevronRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-white" aria-hidden="true" />
           </CardDescription>
-          <CardTitle
-            as="p"
-            className={cn('font-mono text-3xl', tone === 'action' ? 'text-amber-300' : 'text-white')}
-            data-testid={valueTestId}
-          >
-            {value}
-          </CardTitle>
+          <div className="flex items-center justify-between gap-3">
+            <CardTitle
+              as="p"
+              className={cn('font-mono text-3xl', tone === 'action' ? 'text-amber-300' : 'text-white')}
+              data-testid={valueTestId}
+            >
+              {value}
+            </CardTitle>
+            {/* Hidden from lg to xl, where five tiles share the row and the ring would not fit. */}
+            {ring !== undefined && (
+              <ScoreRing value={ring} size={40} className="text-primary-text lg:hidden xl:inline-flex" />
+            )}
+          </div>
         </CardHeader>
         <CardContent className="text-xs text-slate-400" data-testid={captionTestId}>
           {caption}

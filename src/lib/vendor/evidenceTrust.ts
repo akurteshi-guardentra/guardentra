@@ -480,40 +480,34 @@ export function mergeTrustMapEntry(
 }
 
 /**
- * Approve is blocked while a required, answered question lacks trusted evidence.
+ * Approve is blocked while a required, answered question has files and none of
+ * them is trusted.
  *
- * No-upload launch (Atdhe, Dec 14): while uploads are off, a question with no
- * file at all (evidenceStatus exactly 'none': the file list is absent or empty)
- * does not block Approve; the approval is then recorded as relying on written
- * answers for those questions. Anything else blocks: a file that is
- * quarantined, failed its scan, or is still waiting for one; an unreadable
- * (missing or malformed) entry; a missing or unrecognised status.
- * Callers that do not pass `uploadsEnabled: false` keep the strict rule.
+ * A question with no file at all (evidenceStatus exactly 'none': the file list
+ * is absent or empty) does not block Approve; the approval is then recorded as
+ * relying on written answers for those questions. This held while uploads were
+ * off (Atdhe, Dec 14) and, by the owner's decision of 22 Dec 2026 (#73), holds
+ * with uploads on as well. Anything else blocks: a file that is quarantined,
+ * failed its scan, or is still waiting for one; an unreadable (missing or
+ * malformed) entry; a missing or unrecognised status.
  */
 export function approvalBlockedByUntrustedEvidence(
-  exceptions: Array<{ reason: string; evidenceStatus?: string }>,
-  options: { uploadsEnabled?: boolean } = {}
+  exceptions: Array<{ reason: string; evidenceStatus?: string }>
 ): boolean {
-  const missing = exceptions.filter((e) => e.reason === 'missing_evidence');
-  if (options.uploadsEnabled !== false) return missing.length > 0;
-  return missing.some((e) => e.evidenceStatus !== 'none');
+  return exceptions.some((e) => e.reason === 'missing_evidence' && e.evidenceStatus !== 'none');
 }
 
-/** Stamped on an approval that relied on the no-upload answers-only rule. */
+/** Stamped on an approval that relied on written answers for a question without files. */
 export const APPROVAL_BASIS_ANSWERS_ONLY = 'answers_only' as const;
 export type ApprovalBasis = typeof APPROVAL_BASIS_ANSWERS_ONLY;
 
 /**
- * True when an approval would rely on written answers only: uploads are off
- * and at least one required, answered question has no trusted evidence.
+ * True when an approval would rely on written answers: at least one required,
+ * answered question has no file at all. The same in every upload state.
  * Only meaningful once approvalBlockedByUntrustedEvidence() is false.
  */
 export function approvalReliesOnAnswersOnly(
-  exceptions: Array<{ reason: string; evidenceStatus?: string }>,
-  options: { uploadsEnabled?: boolean } = {}
+  exceptions: Array<{ reason: string; evidenceStatus?: string }>
 ): boolean {
-  return (
-    options.uploadsEnabled === false &&
-    exceptions.some((e) => e.reason === 'missing_evidence' && e.evidenceStatus === 'none')
-  );
+  return exceptions.some((e) => e.reason === 'missing_evidence' && e.evidenceStatus === 'none');
 }

@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   MoreVertical,
@@ -6,6 +7,7 @@ import {
   Clock,
   Circle,
   Loader2,
+  RefreshCw,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -13,7 +15,7 @@ import {
 import type { SortDir, VendorSortKey } from '../../lib/vendor/vendorListView';
 import { pageSelectionState } from '../../lib/vendor/vendorSelection';
 import { Button } from '../ui/button';
-import { cn } from '../../lib/utils';
+import { cn, PINNED_ACTION_CELL } from '../../lib/utils';
 import type { AssessmentStatus, Vendor } from '../../lib/vendor/types';
 import {
   assessmentStatusClasses,
@@ -23,6 +25,25 @@ import {
   riskBandClasses,
 } from '../../lib/vendor/risk';
 import { deriveAssessmentStatus } from './vendorsHelpers';
+import { reviewDueState, startReviewHref, type ReviewDueState } from '../../lib/vendor/reviewDue';
+
+/**
+ * "Review due" once a vendor's next review date has arrived and no assessment
+ * is under way (#431). It sits beside the assessment stage, which stays on
+ * screen at every width; the Next Review column can be scrolled out of view.
+ */
+function ReviewDueChip({ state }: { state: ReviewDueState }) {
+  if (state !== 'due') return null;
+  return (
+    <span
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200"
+      title="The next review date has arrived. Start review sends a new questionnaire."
+    >
+      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+      Review due
+    </span>
+  );
+}
 
 function assessmentStatusIcon(status: AssessmentStatus) {
   if (status === 'Completed') return <CheckCircle2 className="h-3.5 w-3.5" />;
@@ -89,6 +110,22 @@ function formatDate(iso?: string) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/** Where the row menu goes: under its button, or above it when there is no room below. */
+export function rowMenuPlacement(
+  rect: { top: number; bottom: number; right: number },
+  viewportWidth: number,
+  viewportHeight: number,
+  menuHeight = 200,
+): React.CSSProperties {
+  const below = viewportHeight - rect.bottom - 8;
+  const openUp = below < menuHeight && rect.top - 8 > below;
+  return {
+    position: 'fixed',
+    right: Math.max(8, viewportWidth - rect.right),
+    ...(openUp ? { bottom: viewportHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+  };
+}
+
 /** A column heading that sorts the list when pressed; plain text when no handler is given. */
 function SortableHeader({
   label,
@@ -150,8 +187,12 @@ type VendorTableProps = {
   menuVendorId: string | null;
   setMenuVendorId: (value: string | null | ((prev: string | null) => string | null)) => void;
   assessmentsByVendor: Map<string, AssessmentLike[]>;
+  /** False while assessments are loading or could not be read: no vendor is marked "Review due" then. */
+  assessmentsKnown?: boolean;
   onNavigate: (path: string) => void;
   onArchiveVendor?: (vendor: Vendor) => void;
+  /** Administrators only: opens the recorded "change contact" dialog. */
+  onEditContact?: (vendor: Vendor) => void;
   canArchiveVendor?: boolean;
   archivingVendorId?: string | null;
   sort?: VendorSortKey | null;
@@ -175,8 +216,10 @@ export function VendorTable({
   menuVendorId,
   setMenuVendorId,
   assessmentsByVendor,
+  assessmentsKnown = true,
   onNavigate,
   onArchiveVendor,
+  onEditContact,
   canArchiveVendor = false,
   archivingVendorId = null,
   sort = null,
@@ -194,11 +237,69 @@ export function VendorTable({
   React.useEffect(() => {
     if (!menuVendorId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuVendorId(null);
+      if (e.key !== 'Escape') return;
+      setMenuVendorId(null);
+      menuButtonRef.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [menuVendorId, setMenuVendorId]);
+  // The row menu is drawn on top of the page, not inside the scrolling table,
+  // so a short list (one or two vendors) cannot cut it off.
+  const [menuBox, setMenuBox] = React.useState<React.CSSProperties | null>(null);
+  const menuRef = React.useRef<HTMLDivElement>(null);
+  const menuButtonRef = React.useRef<HTMLElement | null>(null);
+  const placeRowMenu = React.useCallback(() => {
+    const button = menuButtonRef.current;
+    const rect = button?.isConnected ? button.getBoundingClientRect() : null;
+    // The row left the page (filter, paging, archive) or the table is hidden: close.
+    if (!rect || rect.width === 0) {
+      setMenuVendorId(null);
+      return;
+    }
+    const next = rowMenuPlacement(rect, window.innerWidth, window.innerHeight);
+    setMenuBox((prev) =>
+      prev && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom ? prev : next,
+    );
+  }, [setMenuVendorId]);
+  const openRowMenu = (vendorId: string, button: HTMLElement) => {
+    if (menuVendorId === vendorId) {
+      setMenuVendorId(null);
+      return;
+    }
+    menuButtonRef.current = button;
+    setMenuBox(rowMenuPlacement(button.getBoundingClientRect(), window.innerWidth, window.innerHeight));
+    setMenuVendorId(vendorId);
+  };
+  const closeRowMenu = (returnFocus: boolean) => {
+    setMenuVendorId(null);
+    if (returnFocus) menuButtonRef.current?.focus();
+  };
+  // The menu sits at the end of the page, so focus moves into it when it opens
+  // and the rows re-rendering (sort, live update) re-check where its button is.
+  React.useEffect(() => {
+    if (menuVendorId) menuRef.current?.querySelector('button')?.focus();
+  }, [menuVendorId]);
+  React.useEffect(() => {
+    if (menuVendorId) placeRowMenu();
+  }, [menuVendorId, pageRows, placeRowMenu]);
+  React.useEffect(() => {
+    if (!menuVendorId) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target && (menuRef.current?.contains(target) || target.closest('[data-row-menu-button]'))) return;
+      setMenuVendorId(null);
+    };
+    // The menu follows its button while the page or the table scrolls.
+    window.addEventListener('scroll', placeRowMenu, true);
+    window.addEventListener('resize', placeRowMenu);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('scroll', placeRowMenu, true);
+      window.removeEventListener('resize', placeRowMenu);
+      document.removeEventListener('pointerdown', onDown);
+    };
+  }, [menuVendorId, setMenuVendorId, placeRowMenu]);
 
   return (
     <>
@@ -217,8 +318,9 @@ export function VendorTable({
           pageRows.map((v) => {
             const linked = assessmentsByVendor.get(v.id) || [];
             const aStatus = deriveAssessmentStatus(v, linked);
+            const review = assessmentsKnown ? reviewDueState(v, linked, Date.now()) : null;
             return (
-              <li key={v.id} className="space-y-3 px-4 py-4">
+              <li key={v.id} className="space-y-3 px-4 py-4" data-review-state={review ?? 'none'}>
                 <div className="min-w-0">
                   <Link
                     to={`/vendors/${v.id}/impact`}
@@ -233,15 +335,16 @@ export function VendorTable({
                 <div className="flex flex-wrap items-center gap-2">
                   <RiskBadge v={v} />
                   <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
+                  <ReviewDueChip state={review} />
                   <span className="text-xs text-slate-400">Next review: {formatDate(v.nextReviewAt)}</span>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Link
-                    to={`/assessments/triage?vendorId=${v.id}`}
+                    to={review === 'due' ? startReviewHref(v.id) : `/assessments/triage?vendorId=${v.id}`}
                     className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-                    aria-label={`Assess ${v.name}`}
+                    aria-label={review === 'due' ? `Start the review of ${v.name}` : `Assess ${v.name}`}
                   >
-                    Assess
+                    {review === 'due' ? 'Start review' : 'Assess'}
                   </Link>
                   <Link
                     to={`/vendors/${v.id}/impact`}
@@ -250,6 +353,16 @@ export function VendorTable({
                   >
                     Impact
                   </Link>
+                  {onEditContact && (
+                    <button
+                      type="button"
+                      className="inline-flex h-9 items-center rounded-md border border-white/15 px-3 text-xs font-medium text-slate-200 hover:bg-white/5"
+                      onClick={() => onEditContact(v)}
+                      aria-label={`Change contact for ${v.name}`}
+                    >
+                      Contact
+                    </button>
+                  )}
                   {canArchiveVendor && onArchiveVendor && (
                     <button
                       type="button"
@@ -293,7 +406,7 @@ export function VendorTable({
               <SortableHeader label="Assessment" sortKey="assessment" sort={sort} dir={sortDir} onSort={onSort} />
               <SortableHeader label="Owner" sortKey="owner" sort={sort} dir={sortDir} onSort={onSort} />
               <SortableHeader label="Next Review" sortKey="nextReview" sort={sort} dir={sortDir} onSort={onSort} />
-              <th scope="col" className="px-4 py-3 font-medium">
+              <th scope="col" className="sticky right-0 border-l border-white/5 bg-background px-4 py-3 font-medium">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
@@ -318,11 +431,13 @@ export function VendorTable({
             {pageRows.map((v) => {
               const linked = assessmentsByVendor.get(v.id) || [];
               const aStatus = deriveAssessmentStatus(v, linked);
+              const review = assessmentsKnown ? reviewDueState(v, linked, Date.now()) : null;
               return (
                 <tr
                   key={v.id}
+                  data-review-state={review ?? 'none'}
                   className={cn(
-                    'border-t border-white/5 hover:bg-white/[0.03]',
+                    'group border-t border-white/5 hover:bg-white/[0.03]',
                     selectable && selectedIds?.has(v.id) && 'bg-primary/10',
                   )}
                 >
@@ -370,15 +485,29 @@ export function VendorTable({
                     <RiskBadge v={v} />
                   </td>
                   <td className="px-4 py-3">
-                    <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
+                    <span className="flex flex-col items-start gap-1">
+                      <AssessmentStatusLink vendorId={v.id} status={aStatus} count={linked.length} />
+                      <ReviewDueChip state={review} />
+                    </span>
                   </td>
                   <td className="max-w-[9rem] truncate px-4 py-3 text-slate-400" title={v.ownerName || undefined}>
                     {v.ownerName || '—'}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-400">
+                  <td
+                    className={cn(
+                      'whitespace-nowrap px-4 py-3 tabular-nums',
+                      review === 'due' ? 'font-medium text-amber-200' : 'text-slate-400',
+                    )}
+                  >
                     {formatDate(v.nextReviewAt)}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right">
+                  <td
+                    className={cn(
+                      PINNED_ACTION_CELL,
+                      'whitespace-nowrap',
+                      selectable && selectedIds?.has(v.id) && 'after:bg-primary/10',
+                    )}
+                  >
                     <Link
                       to={`/vendors/${v.id}/impact`}
                       className="mr-2 text-xs font-medium text-slate-300 hover:text-white hover:underline"
@@ -386,11 +515,11 @@ export function VendorTable({
                       Impact
                     </Link>
                     <Link
-                      to={`/assessments/triage?vendorId=${v.id}`}
+                      to={review === 'due' ? startReviewHref(v.id) : `/assessments/triage?vendorId=${v.id}`}
                       className="mr-2 text-xs font-medium text-primary-text hover:underline"
-                      aria-label={`Assess ${v.name}`}
+                      aria-label={review === 'due' ? `Start the review of ${v.name}` : `Assess ${v.name}`}
                     >
-                      Assess
+                      {review === 'due' ? 'Start review' : 'Assess'}
                     </Link>
                     <div className="relative inline-block">
                       <button
@@ -398,14 +527,24 @@ export function VendorTable({
                         className="rounded p-1 text-slate-400 hover:text-white"
                         aria-label={`More actions for ${v.name}`}
                         aria-expanded={menuVendorId === v.id}
-                        onClick={() =>
-                          setMenuVendorId((id) => (id === v.id ? null : v.id))
-                        }
+                        aria-haspopup="true"
+                        data-row-menu-button
+                        onClick={(e) => openRowMenu(v.id, e.currentTarget)}
                       >
                         <MoreVertical className="h-4 w-4" />
                       </button>
-                      {menuVendorId === v.id && (
-                        <div className="absolute right-0 z-20 mt-1 w-48 rounded-lg border border-white/10 bg-slate-950 py-1 shadow-xl">
+                      {menuVendorId === v.id && menuBox && createPortal(
+                        <div
+                          ref={menuRef}
+                          style={menuBox}
+                          onKeyDown={(e) => {
+                            // Tab leaves the menu and lands on its button, not at the end of the page.
+                            if (e.key !== 'Tab') return;
+                            e.preventDefault();
+                            closeRowMenu(true);
+                          }}
+                          className="z-50 w-48 rounded-lg border border-white/10 bg-slate-950 py-1 shadow-xl"
+                        >
                           <button
                             type="button"
                             className="block w-full px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/5"
@@ -436,6 +575,18 @@ export function VendorTable({
                           >
                             View assessments ({linked.length})
                           </button>
+                          {onEditContact && (
+                            <button
+                              type="button"
+                              className="block w-full px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/5"
+                              onClick={() => {
+                                setMenuVendorId(null);
+                                onEditContact(v);
+                              }}
+                            >
+                              Change contact
+                            </button>
+                          )}
                           {canArchiveVendor && onArchiveVendor && (
                             <button
                               type="button"
@@ -449,7 +600,8 @@ export function VendorTable({
                               {archivingVendorId === v.id ? 'Archiving…' : 'Archive vendor'}
                             </button>
                           )}
-                        </div>
+                        </div>,
+                        document.body,
                       )}
                     </div>
                   </td>

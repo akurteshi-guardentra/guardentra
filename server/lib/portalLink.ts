@@ -27,8 +27,8 @@ export type PortalLinkRecord = {
   createdBy: string | null;
   /**
    * The vendor contact the link may be emailed to, fixed on the server when
-   * the assessment is created. The vendor document's contact email can be
-   * edited from an organization browser, so it is not trusted on its own:
+   * the assessment is created. The vendor's contact can change afterwards
+   * (a recorded administrator change), so it is not trusted on its own:
    * see `portalLinkMailDecision`.
    */
   recipientEmail: string | null;

@@ -1,6 +1,6 @@
 import { SelectMenu } from '../components/ui/SelectMenu';
 import { safeOrgLogoPath } from '../lib/orgLogo';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { Check, ChevronDown, ChevronRight, Eye, Search, Sparkles } from 'lucide-react';
@@ -52,7 +52,12 @@ import {
 import { buildCreateAssessmentFields } from '../lib/vendor/assessmentLifecycle';
 import { isFeatureEnabled } from '../lib/featureFlags';
 import { sendNotificationIntent } from '../lib/notifications';
-import { isTriageTier, parseFrameworksParam } from '../lib/vendor/fastTrackTriage';
+import {
+  DEFAULT_WIZARD_FRAMEWORKS,
+  isTriageTier,
+  parseFrameworksParam,
+  startingFrameworksForVendor,
+} from '../lib/vendor/fastTrackTriage';
 import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
 import { emitAuditBestEffort } from '../lib/auditClient';
 import {
@@ -124,8 +129,9 @@ export function AssessmentWizard() {
   const [search, setSearch] = useState('');
   const [vendorId, setVendorId] = useState(presetVendorId);
   const [frameworks, setFrameworks] = useState<FrameworkId[]>(
-    presetFrameworks.length ? presetFrameworks : ['nist_csf_2', 'soc2']
+    presetFrameworks.length ? presetFrameworks : [...DEFAULT_WIZARD_FRAMEWORKS]
   );
+  const frameworksTouched = useRef(false);
   const [frameworkTab, setFrameworkTab] = useState<'recommended' | 'all' | 'industry' | 'custom'>(
     'recommended'
   );
@@ -133,19 +139,40 @@ export function AssessmentWizard() {
   const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
+  // True while the chosen vendor's stored triage is being read: the selection
+  // may still change, so the step's "Preview questionnaire" waits for it.
+  const [triageLoading, setTriageLoading] = useState(false);
   useEffect(() => {
     if (!orgId || !vendorId || vendorId.startsWith('local_')) return;
     let cancelled = false;
-    void loadVendorTriage(vendorId, orgId).then((triage) => {
-      if (cancelled || !triage) return;
-      if (!isTriageTier(presetTier)) setActiveTier(triage.tier);
-      setReviewCadence(triage.reviewCadence);
-      if (!presetFrameworks.length && triage.frameworks?.length) {
-        setFrameworks((prev) => (prev.length ? prev : triage.frameworks));
-      }
-    });
+    setTriageLoading(true);
+    const applyFrameworks = (stored: unknown) => {
+      const next = startingFrameworksForVendor({
+        presetCount: presetFrameworks.length,
+        touched: frameworksTouched.current,
+        stored,
+      });
+      if (next) setFrameworks(next);
+    };
+    void loadVendorTriage(vendorId, orgId)
+      .then((triage) => {
+        if (cancelled) return;
+        if (triage) {
+          if (!isTriageTier(presetTier)) setActiveTier(triage.tier);
+          setReviewCadence(triage.reviewCadence);
+        }
+        applyFrameworks(triage?.frameworks);
+      })
+      .catch(() => {
+        // No stored triage to read (a vendor that was never triaged).
+        if (!cancelled) applyFrameworks(null);
+      })
+      .finally(() => {
+        if (!cancelled) setTriageLoading(false);
+      });
     return () => {
       cancelled = true;
+      setTriageLoading(false);
     };
   }, [orgId, vendorId, presetTier, presetFrameworks.length]);
 
@@ -206,6 +233,7 @@ export function AssessmentWizard() {
 
   const toggleFramework = (id: FrameworkId) => {
     if (id === 'custom') return;
+    frameworksTouched.current = true;
     setFrameworks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
@@ -633,7 +661,10 @@ export function AssessmentWizard() {
                           key={pack.id}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => setFrameworks([...pack.frameworks])}
+                          onClick={() => {
+                            frameworksTouched.current = true;
+                            setFrameworks([...pack.frameworks]);
+                          }}
                           className={cn(
                             'rounded-xl border p-3 text-left',
                             active
@@ -746,7 +777,11 @@ export function AssessmentWizard() {
                 </p>
               </div>
             </div>
-            <Button className="bg-primary text-white hover:bg-primary/90" onClick={continueToPreview}>
+            <Button
+              className="bg-primary text-white hover:bg-primary/90"
+              onClick={continueToPreview}
+              disabled={triageLoading}
+            >
               <Eye className="mr-2 h-4 w-4" />
               Preview questionnaire
             </Button>
@@ -859,11 +894,11 @@ export function AssessmentWizard() {
                 value={selected.primaryContactEmail || ''}
                 readOnly
                 aria-readonly="true"
-                placeholder="Add a primary contact email on the vendor first"
+                placeholder="No contact email yet: an administrator adds it from the vendor list"
                 className="mt-2 border-white/10 bg-black/20 text-slate-300"
               />
               <span className="mt-1 block text-xs text-slate-400">
-                Recipient is controlled by the vendor record. Edit the vendor to change it.
+                Recipient is the vendor&apos;s contact. An administrator can change it from the vendor list (Change contact).
               </span>
             </label>
             <label className="block text-sm">

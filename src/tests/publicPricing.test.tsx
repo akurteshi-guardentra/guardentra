@@ -23,7 +23,14 @@ describe('public pricing page', () => {
     const free = screen.getByTestId('pricing-free-plan');
     expect(free).toHaveTextContent('$0');
     expect(free).toHaveTextContent(`Up to ${FREE_PLAN.vendorCap} vendors`);
-    expect(screen.getByRole('link', { name: 'Start free' })).toHaveAttribute('href', '/login?signup=1');
+    // The header button and the Free plan card both open sign-up.
+    const startFree = screen.getAllByRole('link', { name: 'Start free' });
+    expect(startFree).toHaveLength(2);
+    for (const link of startFree) expect(link).toHaveAttribute('href', '/login?signup=1');
+    // The header never opens an email program: a demo request stays on the home page.
+    expect(screen.queryByRole('link', { name: 'Request a demo' })).toBeNull();
+    // Phone visitors get a Pricing link in the header (the main links are hidden below lg).
+    expect(screen.getAllByRole('link', { name: 'Pricing' }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('$149')).toBeInTheDocument();
     expect(screen.getByText('$399')).toBeInTheDocument();
     expect(screen.getByText(`Up to ${PLANS.starter.vendorCap} vendors`)).toBeInTheDocument();
