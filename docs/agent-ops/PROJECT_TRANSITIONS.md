@@ -1070,3 +1070,16 @@ audit database option, acceptance of the ADR.
   and any customer-facing residency wording. Follow-up, separate change: remove
   the unused `server/lib/regionRouter.ts`, `src/lib/orgRegion.ts` and their tests
   (`src/tests/fastTrackPhase2Gate.test.ts` also imports from the router).
+
+## 2026-12-23 — Written-answer approval rule (#425) merged and proven on staging
+
+- 23 Dec 2026 00:23Z: #425 merged into the release candidate as `c817bbf` (#73,
+  owner decision #73 comment 7967050762); staging smoke and regression run
+  51208280896 and journey run 51210278300 passed.
+- 23 Dec 2026 09:50Z to 09:59Z: staging scanner rehearsal on the owner's approval
+  of 09:49Z; journey run 51302745967 passed on `1823718` with uploads on; scanner
+  VM stopped and staging uploads off again by 09:58:41Z. #73 comment 7988158940.
+- Impact: none in production (uploads are off there and `01e2955` does not hold
+  this change). Limitation: staging evidence only. Rollback: revert #425 on the
+  release candidate. Remaining owner decisions: the A4 upload rollout; #425 must
+  ship to production before uploads are switched on.

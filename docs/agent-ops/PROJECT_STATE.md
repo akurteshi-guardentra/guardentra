@@ -1,5 +1,26 @@
 # GuardEntra Project State
 
+## 2026-12-23 — After Release 4: release candidate ahead of production (#425, #427)
+
+**Source and staging only, not in production (production stays on `01e2955`, see
+the next section).** Verified 23 Dec 2026 on staging at
+`1823718d6e77dcc6894b4f3cfa825a644a464515`:
+
+- #425 (`c817bbf`, #73): with uploads on, Approve may rest on a written answer
+  for a question that has no evidence file; every stored file must still be
+  clean. Owner decision of 22 Dec (#73 comment 7967050762). Staging evidence:
+  smoke and regression run 51208280896 and normal journey run 51210278300 on
+  `c817bbf`; scanner rehearsal journey run 51302745967 on `1823718` with uploads
+  on (34 clean files passed, the test virus file blocked, one written answer
+  without a file, Approve recorded with the basis shown). #73 comment 7988158940.
+  The staging scanner VM ran 09:51Z to 09:58Z and is stopped again; staging
+  uploads are off.
+- #427 (`1823718`): the one-deployment-per-region ADR (#347) is accepted (docs).
+
+Release 5 prerequisite: #425 must be in production before uploads are ever
+switched on there (#325 stays held; the A4 rollout remains an owner decision).
+With uploads off, production behaviour is the same with and without #425.
+
 ## 2026-12-23 — Release 4 deployed to production (01e2955)
 
 **Production (`guardentra-prod`), Verified 23 Dec 2026 00:16Z:** guardentra.com
