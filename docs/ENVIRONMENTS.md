@@ -98,6 +98,8 @@ review due" email to the customer's admins (up to 5, verified sign-in address
 only) with a link to the vendor list filtered to the vendors that are due.
 It is **off unless** `VENDOR_REVIEW_REMINDER_ENABLED=true` (optional
 `VENDOR_REVIEW_REMINDER_POLL_MS`, default 15 minutes). It also needs `PUBLIC_APP_URL`.
+It is switched on for **staging only** (`apphosting.staging.yaml`); production is not set
+and needs the owner's approval, because it is a new kind of customer email.
 
 - One email per admin per workspace per UTC day, listing every vendor that came
   due. A vendor that comes due after that day's email waits for the next day's.
