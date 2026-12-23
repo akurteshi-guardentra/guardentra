@@ -150,16 +150,16 @@ Week 0 runbook + Terraform: [`docs/PHASE2_WEEK0_START_HERE.md`](./PHASE2_WEEK0_S
 
 ## Dual Firebase residency (Phase 2 Week 1 — not live yet)
 
-> Accepted direction since 23 Dec 2026: [one deployment per region](./adr/one-deployment-per-region.md). The per-request routing described below is not wired into any server code.
+> Accepted direction since 23 Dec 2026: [one deployment per region](./adr/one-deployment-per-region.md). The per-request routing prep code was removed on 23 Dec 2026.
 
-`organizations.dataRegion` (`eu`|`us`) and [`server/lib/regionRouter.ts`](../server/lib/regionRouter.ts) exist as prep code (the router is not imported by the server). Optional server variable `DEPLOYMENT_DATA_REGION` (`us`|`eu`; anything else stops start-up; not set anywhere today) labels a deployment and, when set, is reported as `deploymentRegionLabel` in `/api/health`. Live isolation still needs two Firebase projects, e.g.:
+`organizations.dataRegion` (`eu`|`us`) exists as a recorded field only; nothing is routed by it. Optional server variable `DEPLOYMENT_DATA_REGION` (`us`|`eu`; anything else stops start-up; not set anywhere today) labels a deployment and, when set, is reported as `deploymentRegionLabel` in `/api/health`. Live isolation still needs two Firebase projects, e.g.:
 
-| Region | Suggested project | Storage bucket env |
-|--------|-------------------|--------------------|
-| US | `guardentra-us` (or staging/prod aliases) | `FIREBASE_PROJECT_ID_US`, `FIREBASE_STORAGE_BUCKET_US` |
-| EU | `guardentra-eu` | `FIREBASE_PROJECT_ID_EU`, `FIREBASE_STORAGE_BUCKET_EU` |
+| Region | Suggested project | Deployment label |
+|--------|-------------------|------------------|
+| US | `guardentra-us` (or staging/prod aliases) | `DEPLOYMENT_DATA_REGION=us` |
+| EU | `guardentra-eu` | `DEPLOYMENT_DATA_REGION=eu` |
 
-Until both projects exist, keep a single demo/staging project and treat dual routing as prep-only.
+Each would be its own complete deployment with its own configuration. No code reads per-region project variables, and no regional deployment exists today.
 
 ## Deploying the app (Firebase App Hosting)
 

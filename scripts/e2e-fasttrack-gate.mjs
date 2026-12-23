@@ -13,7 +13,6 @@ const vitest = spawnSync(
     'test:vitest',
     '--',
     'src/tests/fastTrackPhase2Gate.test.ts',
-    'src/tests/orgRegion.test.ts',
     'src/tests/portalProposals.test.ts',
     'src/tests/auditCanonicalize.test.ts',
     'src/tests/frameworkPacks.test.ts',
@@ -35,7 +34,7 @@ Staging checklist (manual — see docs/FASTTRACK_PHASE2.md):
   3. Repeat Enhanced path; question count > Lite
   4. Tamper one hash with migrator role → verify fails
   5. Duplicate event_id → no double chain link
-  6. Cross-tenant verify forbidden / EU↛US region assert (unit covered)
+  6. Cross-tenant verify forbidden
 
 Only then: enable AUDIT_SPINE_ENABLED on staging; prod after staging sign-off.
 `);

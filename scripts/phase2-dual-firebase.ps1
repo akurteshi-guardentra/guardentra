@@ -26,11 +26,11 @@ before any creation/configuration work. This helper prints planning guidance onl
    npx firebase-tools deploy --only firestore:rules,storage --project guardentra-eu
    npx firebase-tools deploy --only firestore:rules,storage --project guardentra-us
 
-4. Set App Hosting / server env:
-   FIREBASE_PROJECT_ID_EU / _US
-   FIREBASE_STORAGE_BUCKET_EU / _US
+4. Each region is its own complete deployment (docs/adr/one-deployment-per-region.md).
+   Label each one with DEPLOYMENT_DATA_REGION (us or eu). There is no per-request
+   routing between regions.
 
-5. Prove: npm run test:e2e-gate
+5. Prove each deployment separately with its own release checks.
 
 See docs/PHASE2_DUAL_FIREBASE.md
 "@

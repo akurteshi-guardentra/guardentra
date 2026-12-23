@@ -21,9 +21,9 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
   staging Firestore databases and file buckets. Those need an owner read-only
   readback before anything is said about where data is stored.
 - `organizations.dataRegion` (`us`|`eu`) exists and is immutable in the rules once
-  set, and `server/lib/regionRouter.ts` sketches per-request routing to a regional
-  Firebase project. No server code imports that module: nothing is routed by
-  region.
+  set. At the time of this decision `server/lib/regionRouter.ts` sketched
+  per-request routing to a regional Firebase project, and no server code imported
+  it: nothing is routed by region. (That module was removed on 23 Dec 2026.)
 - Until this change, Settings let an administrator "pin" the organization to a
   region once. The card did say "Region-specific hosting is not available yet;
   this records your preference for when it is", but after pinning it showed
@@ -50,10 +50,9 @@ residency wording stays subject to `docs/trust/DATA_HANDLING_AND_SERVICES.md`
    organization that has EU recorded that the record moved no data.
    (`us` is the default written at creation, so it proves no selection and gets no
    note.) It does not state where data is stored.
-5. **Per-request routing (`regionRouter.ts`) is not built on.** It stays in the
-   repository, marked as not wired. Now that this ADR is accepted, it, the
-   client helper `src/lib/orgRegion.ts` (now used only by tests) and their tests
-   can be removed in a separate change.
+5. **Per-request routing (`regionRouter.ts`) is not built on.** After this ADR
+   was accepted, the module, the client helper `src/lib/orgRegion.ts` and their
+   tests were removed on 23 Dec 2026.
 
 ## Why not per-request routing inside one backend
 
