@@ -1286,6 +1286,31 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(never).not.toHaveBeenCalled();
   });
 
+  it('uses up no rerun when the daily allowance refuses it or its counter fails', async () => {
+    const w = world({ read: 'try_again', modelText: '{"findings":[]}' });
+    await generate(w);
+    w.read = 'read';
+    const refused = await generate(w, deps(w, { reserveFileReview: async () => false }));
+    expect(refused.statusCode).toBe(429);
+    const broken = await generate(
+      w,
+      deps(w, {
+        reserveFileReview: async () => {
+          throw new Error('counter unavailable');
+        },
+      }),
+    );
+    expect(broken.statusCode).toBe(500);
+    expect(w.reviews.a1.fileRetries).toBeUndefined();
+    expect(w.prompts).toHaveLength(1);
+    expect((await get(w)).body.review.canRetryFiles).toBe(true);
+    // The next day the rerun goes through and is counted once.
+    const asked = vi.fn(async () => true);
+    expect((await generate(w, deps(w, { reserveFileReview: asked }))).body.reused).toBe(false);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(w.reviews.a1.fileRetries).toBe(1);
+  });
+
   it('reads the daily allowance from the environment and falls back on anything odd', () => {
     expect(aiFileReviewsPerDay({})).toBe(DEFAULT_AI_FILE_REVIEWS_PER_DAY);
     expect(aiFileReviewsPerDay({ AI_FILE_REVIEWS_PER_DAY: '5' })).toBe(5);

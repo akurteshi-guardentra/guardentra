@@ -506,6 +506,17 @@ async function runGenerate(
       });
       return;
     }
+    const withFiles = fileSet.pages.length > 0;
+    const willCallModel = !retryOf || rerunOutcome(retryOf.files || [], fileSet.files) !== 'keep';
+    // Reviews that carry file text are the expensive ones. Each model call is counted, also
+    // one that then fails, so neither many assessments nor repeated failures can run up a bill.
+    // Asked before a rerun is counted: a review refused here must not use up a rerun.
+    if (willCallModel && withFiles && deps.reserveFileReview && !(await deps.reserveFileReview(tenantOf(assessment)))) {
+      throw new HttpError(
+        429,
+        "Today's limit of AI reviews with uploaded files is reached for this workspace. Try again tomorrow.",
+      );
+    }
     let fileRetries = 0;
     if (retryOf) {
       // Count the attempt before anything is paid for, so a rerun whose model call fails or
@@ -545,20 +556,11 @@ async function runGenerate(
       }
       fileRetries = kept.review.fileRetries || 0;
     }
-    const withFiles = fileSet.pages.length > 0;
     const promptVersion = withFiles ? AI_REVIEW_FILES_PROMPT_VERSION : AI_REVIEW_PROMPT_VERSION;
     const prompt = withFiles
       ? buildEvidenceReviewFilesPrompt(sourceSet.sources, fileSet.pages)
       : buildEvidenceReviewPrompt(sourceSet.sources);
 
-    // Reviews that carry file text are the expensive ones. Each model call is counted, also
-    // one that then fails, so neither many assessments nor repeated failures can run up a bill.
-    if (withFiles && deps.reserveFileReview && !(await deps.reserveFileReview(tenantOf(assessment)))) {
-      throw new HttpError(
-        429,
-        "Today's limit of AI reviews with uploaded files is reached for this workspace. Try again tomorrow.",
-      );
-    }
     const generated = await deps.generate(prompt, { withFiles }).catch((err: unknown) => {
       throw new UpstreamAiError(err);
     });
