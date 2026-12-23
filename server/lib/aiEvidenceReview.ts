@@ -3,7 +3,9 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Request, Response } from 'express';
 import {
+  AI_REVIEW_FILES_PROMPT_VERSION,
   AI_REVIEW_PROMPT_VERSION,
+  buildEvidenceReviewFilesPrompt,
   buildEvidenceReviewPrompt,
   buildReviewSources,
   canonicalSourceText,
@@ -13,6 +15,14 @@ import {
   type ReviewFinding,
   type ValidationStats,
 } from '../../src/lib/aiReview/evidenceReview.ts';
+import {
+  buildFilePages,
+  canonicalFileText,
+  eligibleReviewFiles,
+  type EligibleReviewFile,
+  type ExtractedReviewFile,
+  type ReviewFileSummary,
+} from '../../src/lib/aiReview/reviewFiles.ts';
 import { hasTerminalOrgDecision } from '../../src/lib/vendor/assessmentLifecycle.ts';
 import {
   commitPreparedMaterialAuditIntent,
@@ -26,6 +36,10 @@ import { HttpError, requireOrgAssessmentAccess } from './evidenceAccess.ts';
  * AI evidence review for the live assessment review screen.
  *
  * - Sources are read from the stored assessment, never from the request body.
+ * - Uploaded files are read only while the uploads switch is on, and only files
+ *   the malware scanner marked clean, at the generation it marked clean (#437).
+ *   The server extracts their text; a quote from a file is checked against the
+ *   page it cites, the same way as a quote from an answer.
  * - The model proposes; only findings whose quotes are found in the vendor's
  *   own answer or comment are stored (see validateModelFindings).
  * - Findings are drafts until a reviewer accepts or rejects each one. Nothing
@@ -69,7 +83,16 @@ export type StoredAiReview = {
   model: string;
   promptVersion: string;
   sourceHash: string;
-  coverage: { sourcesReviewed: number; sourcesOmitted: number; truncatedFields: number };
+  coverage: {
+    sourcesReviewed: number;
+    sourcesOmitted: number;
+    truncatedFields: number;
+    /** Present when the review covered uploaded files (#437). */
+    filePagesRead?: number;
+    filePagesOmitted?: number;
+  };
+  /** One entry per clean uploaded file, read or not. Absent on reviews of answers alone. */
+  files?: ReviewFileSummary[];
   stats: ValidationStats;
   findings: StoredFinding[];
 };
@@ -99,20 +122,70 @@ export type AiReviewDeps = {
     }) => Promise<AiReviewTransactionResult<T>>,
   ) => Promise<T>;
   aiAvailable: () => boolean;
-  generate: (prompt: string) => Promise<{ text: string; model: string }>;
+  /** `withFiles` is set when the prompt carries file pages (larger input, file citations). */
+  generate: (prompt: string, options?: { withFiles?: boolean }) => Promise<{ text: string; model: string }>;
+  /**
+   * The system/uploads switch. Must fail closed: false on any doubt. Absent
+   * means off, so no file is ever read.
+   */
+  uploadsEnabled?: () => Promise<boolean>;
+  /** Fetches and parses eligible files. Absent means no file is read. */
+  readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
   /** Maps an upstream model failure to a response (shared with the other AI routes). */
   sendUpstreamError: (res: Response, err: unknown) => unknown;
   now?: () => Date;
   newId?: () => string;
 };
 
-export function sourceHashOf(assessment: Record<string, unknown>): {
+/**
+ * Hash of what a review covers: the answers and comments, plus the clean files
+ * it may read (path and generation). With no eligible file the hash is the same
+ * as before files were read, so reviews of written answers stay valid.
+ */
+export function sourceHashOf(
+  assessment: Record<string, unknown>,
+  files: EligibleReviewFile[] = [],
+): {
   hash: string;
   sourceSet: ReturnType<typeof buildReviewSources>;
 } {
   const sourceSet = buildReviewSources(assessment);
-  const hash = createHash('sha256').update(canonicalSourceText(sourceSet.sources), 'utf8').digest('hex');
-  return { hash, sourceSet };
+  const hasher = createHash('sha256').update(canonicalSourceText(sourceSet.sources), 'utf8');
+  if (files.length > 0) hasher.update(`\nfiles:${canonicalFileText(files)}`, 'utf8');
+  return { hash: hasher.digest('hex'), sourceSet };
+}
+
+const CURRENT_PROMPT_VERSIONS: readonly string[] = [
+  AI_REVIEW_PROMPT_VERSION,
+  AI_REVIEW_FILES_PROMPT_VERSION,
+];
+
+/** True when the review was made with a prompt this code still uses. */
+function madeWithCurrentMethod(review: Pick<StoredAiReview, 'promptVersion'>): boolean {
+  return CURRENT_PROMPT_VERSIONS.includes(review.promptVersion);
+}
+
+/** A file could not be fetched when the review ran; running again may read it. */
+function hasRetryableFile(review: Pick<StoredAiReview, 'files'>): boolean {
+  return (review.files || []).some((f) => f.status === 'fetch_failed');
+}
+
+async function uploadsOnFor(deps: Pick<AiReviewDeps, 'uploadsEnabled' | 'readFiles'>): Promise<boolean> {
+  if (!deps.uploadsEnabled || !deps.readFiles) return false;
+  try {
+    return (await deps.uploadsEnabled()) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The files this review may read right now. Empty whenever the uploads switch is off. */
+function reviewFilesOf(
+  assessmentId: string,
+  assessment: Record<string, unknown>,
+  uploadsOn: boolean,
+): EligibleReviewFile[] {
+  return eligibleReviewFiles(assessmentId, assessment, uploadsOn);
 }
 
 function caller(req: Request): DecodedIdToken {
@@ -148,25 +221,47 @@ function reviewForAssessment(
 }
 
 /** What the browser gets: no uids, plus whether the answers changed or the record is locked. */
-export function toReviewView(review: StoredAiReview, assessment: Record<string, unknown>) {
-  const current = sourceHashOf(assessment);
+export function toReviewView(
+  review: StoredAiReview,
+  assessment: Record<string, unknown>,
+  uploadsOn = false,
+) {
+  const current = sourceHashOf(assessment, reviewFilesOf(review.assessmentId, assessment, uploadsOn));
   const answersChanged = current.hash !== review.sourceHash;
-  const methodChanged =
-    !hasTerminalOrgDecision(assessment) && review.promptVersion !== AI_REVIEW_PROMPT_VERSION;
+  const locked = hasTerminalOrgDecision(assessment);
+  const methodChanged = !locked && !madeWithCurrentMethod(review);
   return {
     reviewId: review.reviewId,
     createdAt: review.createdAt,
     createdByName: review.createdByName,
     model: review.model,
     promptVersion: review.promptVersion,
-    // Out of date when the vendor's answers changed, or when the review method (prompt and
+    // Out of date when the vendor's answers or readable files changed, or when the review method (prompt and
     // server checks) changed since it ran. Either way it can be run again and not decided on.
     // Once the assessment decision is recorded the review is a closed record: a later method
     // change does not mark it.
     stale: answersChanged || methodChanged,
-    staleReason: answersChanged ? ('answers' as const) : methodChanged ? ('method' as const) : null,
-    locked: hasTerminalOrgDecision(assessment),
+    // 'files': the answers are as they were, and uploaded files that can be read are new or
+    // changed. A review that covered files cannot tell the two apart and reports 'answers'.
+    staleReason: answersChanged
+      ? !review.files && sourceHashOf(assessment).hash === review.sourceHash
+        ? ('files' as const)
+        : ('answers' as const)
+      : methodChanged
+        ? ('method' as const)
+        : null,
+    locked,
     coverage: review.coverage,
+    files: (review.files || []).map((f) => ({
+      fileId: f.fileId,
+      fileName: f.fileName,
+      questionNumber: f.questionNumber,
+      status: f.status,
+      pagesRead: f.pagesRead,
+      pagesTotal: f.pagesTotal,
+    })),
+    // A file could not be fetched when this ran: the same inputs may be reviewed once more.
+    canRetryFiles: !locked && !answersChanged && !methodChanged && hasRetryableFile(review),
     discarded: droppedCount(review.stats),
     findings: review.findings.map((f) => ({
       id: f.id,
@@ -182,6 +277,7 @@ export function toReviewView(review: StoredAiReview, assessment: Record<string, 
         quote: c.quote,
         context: c.context || c.quote,
         contextStart: c.context ? c.contextStart || 0 : 0,
+        ...(c.field === 'file' ? { fileName: c.fileName || 'Uploaded file', page: c.page || 0 } : {}),
       })),
       decision: f.decision
         ? {
@@ -252,7 +348,9 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
-    res.json({ review: review ? toReviewView(review, assessment) : null });
+    res.json({
+      review: review ? toReviewView(review, assessment, await uploadsOnFor(deps)) : null,
+    });
   } catch (err) {
     sendError(res, err, deps);
   }
@@ -267,15 +365,23 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     if (hasTerminalOrgDecision(assessment)) {
       throw new HttpError(409, 'This assessment already has a recorded decision.');
     }
-    const { hash, sourceSet } = sourceHashOf(assessment);
+    const uploadsOn = await uploadsOnFor(deps);
+    const eligibleFiles = reviewFilesOf(assessmentId, assessment, uploadsOn);
+    const { hash, sourceSet } = sourceHashOf(assessment, eligibleFiles);
     if (sourceSet.sources.length === 0) {
       throw new HttpError(409, 'There are no vendor answers to review yet.');
     }
 
-    // Same answers, same prompt: return the stored review instead of paying for a second run.
+    // Same answers, same files, same method: return the stored review instead of paying for a
+    // second run. The one exception is a file that could not be fetched last time.
     const existing = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
-    if (existing && existing.sourceHash === hash && existing.promptVersion === AI_REVIEW_PROMPT_VERSION) {
-      res.json({ review: toReviewView(existing, assessment), reused: true });
+    if (
+      existing &&
+      existing.sourceHash === hash &&
+      madeWithCurrentMethod(existing) &&
+      !hasRetryableFile(existing)
+    ) {
+      res.json({ review: toReviewView(existing, assessment, uploadsOn), reused: true });
       return;
     }
 
@@ -284,16 +390,25 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
       return;
     }
 
-    const generated = await deps
-      .generate(buildEvidenceReviewPrompt(sourceSet.sources))
-      .catch((err: unknown) => {
-        throw new UpstreamAiError(err);
-      });
+    // Files are fetched and parsed only now, after access, the uploads switch and the AI
+    // budget have all been checked. readFiles never throws; a file it cannot read is listed.
+    const extracted =
+      eligibleFiles.length > 0 && deps.readFiles ? await deps.readFiles(eligibleFiles) : [];
+    const fileSet = buildFilePages(extracted);
+    const withFiles = fileSet.pages.length > 0;
+    const promptVersion = withFiles ? AI_REVIEW_FILES_PROMPT_VERSION : AI_REVIEW_PROMPT_VERSION;
+    const prompt = withFiles
+      ? buildEvidenceReviewFilesPrompt(sourceSet.sources, fileSet.pages)
+      : buildEvidenceReviewPrompt(sourceSet.sources);
+
+    const generated = await deps.generate(prompt, { withFiles }).catch((err: unknown) => {
+      throw new UpstreamAiError(err);
+    });
     const proposed = parseModelFindings(generated.text);
     if (!proposed) {
       throw new HttpError(502, 'The AI returned a result that could not be read. Nothing was saved.');
     }
-    const { findings, stats } = validateModelFindings(proposed, sourceSet.sources);
+    const { findings, stats } = validateModelFindings(proposed, sourceSet.sources, fileSet.pages);
 
     const nowIso = (deps.now?.() || new Date()).toISOString();
     const reviewId = deps.newId?.() || randomUUID();
@@ -315,14 +430,18 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
         createdBy: decoded.uid,
         createdByName: callerName(decoded),
         model: String(generated.model || 'unknown').slice(0, 80),
-        promptVersion: AI_REVIEW_PROMPT_VERSION,
-        // The hash of what the model actually read, even if answers changed meanwhile.
+        promptVersion,
+        // The hash of what the review covered, even if answers or files changed meanwhile.
         sourceHash: hash,
         coverage: {
           sourcesReviewed: sourceSet.sources.length,
           sourcesOmitted: sourceSet.omitted,
           truncatedFields: sourceSet.truncatedFields,
+          ...(eligibleFiles.length > 0
+            ? { filePagesRead: fileSet.pages.length, filePagesOmitted: fileSet.pagesOmitted }
+            : {}),
         },
+        ...(eligibleFiles.length > 0 ? { files: fileSet.files } : {}),
         stats,
         findings: findings.map((f) => ({ ...f, decision: null, decisionCount: 0 })),
       };
@@ -348,6 +467,10 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
             sourceHash: hash,
             sourcesReviewed: review.coverage.sourcesReviewed,
             sourcesOmitted: review.coverage.sourcesOmitted,
+            // Counts only: no file name, path or text (#17).
+            filesEligible: eligibleFiles.length,
+            filesRead: fileSet.files.filter((f) => f.status === 'read').length,
+            filePagesRead: fileSet.pages.length,
             findingsProposed: stats.proposed,
             findingsKept: stats.kept,
             findingsDiscarded: droppedCount(stats),
@@ -357,7 +480,7 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
       };
     });
 
-    res.json({ review: toReviewView(saved.review, saved.assessment), reused: false });
+    res.json({ review: toReviewView(saved.review, saved.assessment, uploadsOn), reused: false });
   } catch (err) {
     sendError(res, err, deps);
   }
@@ -384,6 +507,7 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
     }
     // Refuse a foreign or missing assessment before opening a transaction.
     await loadAuthorizedAssessment(decoded, assessmentId, deps);
+    const uploadsOn = await uploadsOnFor(deps);
 
     const nowIso = (deps.now?.() || new Date()).toISOString();
     const saved = await deps.transact(assessmentId, async ({ assessment, review: stored }) => {
@@ -399,13 +523,14 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       }
       // A finding quotes the answers as they were. Once the vendor changes them,
       // it must not be accepted into the record; the reviewer runs the review again.
-      if (sourceHashOf(assessment).hash !== review.sourceHash) {
+      const filesNow = reviewFilesOf(assessmentId, assessment, uploadsOn);
+      if (sourceHashOf(assessment, filesNow).hash !== review.sourceHash) {
         throw new HttpError(
           409,
-          "The vendor's answers changed after this AI review ran. Run it again before accepting or rejecting findings.",
+          "The vendor's answers or files changed after this AI review ran. Run it again before accepting or rejecting findings.",
         );
       }
-      if (review.promptVersion !== AI_REVIEW_PROMPT_VERSION) {
+      if (!madeWithCurrentMethod(review)) {
         throw new HttpError(
           409,
           'The AI review method was updated after this review ran. Run it again before accepting or rejecting findings.',
@@ -469,7 +594,7 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       };
     });
 
-    res.json({ review: toReviewView(saved.review, saved.assessment) });
+    res.json({ review: toReviewView(saved.review, saved.assessment, uploadsOn) });
   } catch (err) {
     sendError(res, err, deps);
   }

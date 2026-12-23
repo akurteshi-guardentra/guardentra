@@ -5,6 +5,8 @@ import type { GenerateContentConfig, GenerateContentParameters } from '@google/g
  * The same deadline is applied as an HTTP client timeout and as an abort signal.
  */
 export const GEMINI_TIMEOUT_MS = 30_000;
+/** An evidence review that also reads uploaded files sends up to ~300,000 characters (#437). */
+export const GEMINI_FILE_REVIEW_TIMEOUT_MS = 90_000;
 
 export function geminiCallConfig(
   config?: GenerateContentConfig,
@@ -21,11 +23,13 @@ export function geminiGenerateRequest(params: {
   model: string;
   contents: GenerateContentParameters['contents'];
   config?: GenerateContentConfig;
+  /** Only for calls with a much larger input than usual; the default applies otherwise. */
+  timeoutMs?: number;
 }): GenerateContentParameters {
   return {
     model: params.model,
     contents: params.contents,
-    config: geminiCallConfig(params.config),
+    config: geminiCallConfig(params.config, params.timeoutMs),
   };
 }
 
