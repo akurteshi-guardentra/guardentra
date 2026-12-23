@@ -1,6 +1,6 @@
 import { SelectMenu } from '../components/ui/SelectMenu';
 import { safeOrgLogoPath } from '../lib/orgLogo';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { Check, ChevronDown, ChevronRight, Eye, Search, Sparkles } from 'lucide-react';
@@ -126,6 +126,7 @@ export function AssessmentWizard() {
   const [frameworks, setFrameworks] = useState<FrameworkId[]>(
     presetFrameworks.length ? presetFrameworks : ['nist_csf_2', 'soc2']
   );
+  const frameworksTouched = useRef(false);
   const [frameworkTab, setFrameworkTab] = useState<'recommended' | 'all' | 'industry' | 'custom'>(
     'recommended'
   );
@@ -140,9 +141,13 @@ export function AssessmentWizard() {
       if (cancelled || !triage) return;
       if (!isTriageTier(presetTier)) setActiveTier(triage.tier);
       setReviewCadence(triage.reviewCadence);
-      if (!presetFrameworks.length && triage.frameworks?.length) {
-        setFrameworks((prev) => (prev.length ? prev : triage.frameworks));
+      // The stored choice replaces the form's starting selection, unless the
+      // address named frameworks or the person has already picked some.
+      if (!presetFrameworks.length && !frameworksTouched.current && triage.frameworks?.length) {
+        setFrameworks(triage.frameworks);
       }
+    }).catch(() => {
+      // No stored triage to read (a vendor that was never triaged): the form keeps its defaults.
     });
     return () => {
       cancelled = true;
@@ -206,6 +211,7 @@ export function AssessmentWizard() {
 
   const toggleFramework = (id: FrameworkId) => {
     if (id === 'custom') return;
+    frameworksTouched.current = true;
     setFrameworks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
@@ -633,7 +639,10 @@ export function AssessmentWizard() {
                           key={pack.id}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => setFrameworks([...pack.frameworks])}
+                          onClick={() => {
+                            frameworksTouched.current = true;
+                            setFrameworks([...pack.frameworks]);
+                          }}
                           className={cn(
                             'rounded-xl border p-3 text-left',
                             active

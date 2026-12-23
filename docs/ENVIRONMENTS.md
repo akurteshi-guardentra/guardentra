@@ -90,6 +90,33 @@ public address there is no questionnaire link, and nothing is queued.
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging first.
   Production needs the owner's approval because it starts sending email to vendors.
 
+## Vendor review reminder (#431)
+
+`server/lib/reminders/reviewDue.ts` runs inside the app server next to the two
+workers above. When a vendor's `nextReviewAt` arrives it queues one "Vendor
+review due" email to the customer's admins (up to 5, verified sign-in address
+only) with a link to the vendor list filtered to the vendors that are due.
+It is **off unless** `VENDOR_REVIEW_REMINDER_ENABLED=true` (optional
+`VENDOR_REVIEW_REMINDER_POLL_MS`, default 15 minutes). It also needs `PUBLIC_APP_URL`.
+
+- One email per admin per workspace per UTC day, listing every vendor that came
+  due. A vendor that comes due after that day's email waits for the next day's.
+- Only review dates that arrived in the last 7 days are announced, so switching
+  it on does not mail about old dates. Older ones show "Review due" in the app only.
+- No email for a vendor that is archived or terminated, or that has an
+  assessment under way.
+- The marker `reviewReminderFor` on the vendor holds the review date that was
+  announced; a new review date is announced again. The emails and the markers
+  of one workspace are written in one atomic batch.
+- Not retried by email: a vendor whose assessment was under way when its date
+  arrived, a workspace with no verified admin at that moment, and vendors beyond
+  100 per workspace per day that leave the 7-day window. All of them still show
+  "Review due" in the app.
+- The app shows "Review due", the "Review due" quick view and the
+  overview item without this switch; the switch only controls the email.
+- Switching it on is an `apphosting.<env>.yaml` change (release lane), staging
+  first. Production needs the owner's approval: it is a new kind of email to customers.
+
 ## Assessment status emails (#372)
 
 `server/lib/reminders/statusMail.ts` runs inside the app server next to the
