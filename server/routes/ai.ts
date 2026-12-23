@@ -26,11 +26,11 @@ import { evidenceReviewConfig } from '../lib/aiEvidenceReviewSchema';
 import { getStorage } from 'firebase-admin/storage';
 import { getConfiguredStorageBucket } from '../lib/adminConfig.ts';
 import {
-  extractPdfTextInWorker,
+  extractPdfTextInChild,
   liveReviewFileDownload,
   readReviewFiles,
 } from '../lib/aiReviewFileReader.ts';
-import { readUploadsEnabled } from '../lib/uploadsSwitch.ts';
+import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
 
 const router = Router();
 
@@ -1404,15 +1404,15 @@ const aiReviewDeps: AiReviewDeps = {
     });
     return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
   },
-  // Files are read only while system/uploads is on (#437). A failed read of the switch means off.
-  uploadsEnabled: () => readUploadsEnabled(adminDbForAiReview()),
+  // Files are read only while system/uploads is on (#437).
+  uploadsState: () => readUploadsSwitchState(adminDbForAiReview()),
   readFiles: (files) =>
     readReviewFiles(files, {
       download: liveReviewFileDownload(() => {
         adminDbForAiReview();
         return getConfiguredStorageBucket(getStorage());
       }),
-      extractPdfText: (bytes) => extractPdfTextInWorker(bytes),
+      extractPdfText: (bytes, options) => extractPdfTextInChild(bytes, options),
     }),
   sendUpstreamError: (res, err) => {
     console.warn('[ai] evidence review failed:', err);

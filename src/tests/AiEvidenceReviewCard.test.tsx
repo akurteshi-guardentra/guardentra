@@ -371,7 +371,7 @@ describe('reviews that read uploaded files (#437)', () => {
         body: {
           review: withFiles({
             canRetryFiles: true,
-            files: [{ fileId: 'F1', fileName: 'soc2.pdf', questionNumber: 1, status: 'fetch_failed', pagesRead: 0, pagesTotal: 0 }],
+            files: [{ fileId: 'F1', fileName: 'soc2.pdf', questionNumber: 1, status: 'try_again', pagesRead: 0, pagesTotal: 0 }],
           }),
         },
       }),

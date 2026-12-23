@@ -125,10 +125,10 @@ export type AiReviewDeps = {
   /** `withFiles` is set when the prompt carries file pages (larger input, file citations). */
   generate: (prompt: string, options?: { withFiles?: boolean }) => Promise<{ text: string; model: string }>;
   /**
-   * The system/uploads switch. Must fail closed: false on any doubt. Absent
+   * The system/uploads switch. 'unknown' means it could not be read. Absent
    * means off, so no file is ever read.
    */
-  uploadsEnabled?: () => Promise<boolean>;
+  uploadsState?: () => Promise<'on' | 'off' | 'unknown'>;
   /** Fetches and parses eligible files. Absent means no file is read. */
   readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
   /** Maps an upstream model failure to a response (shared with the other AI routes). */
@@ -165,18 +165,26 @@ function madeWithCurrentMethod(review: Pick<StoredAiReview, 'promptVersion'>): b
   return CURRENT_PROMPT_VERSIONS.includes(review.promptVersion);
 }
 
-/** A file could not be fetched when the review ran; running again may read it. */
+/** A file could not be read for a passing reason when the review ran; running again may read it. */
 function hasRetryableFile(review: Pick<StoredAiReview, 'files'>): boolean {
-  return (review.files || []).some((f) => f.status === 'fetch_failed');
+  return (review.files || []).some((f) => f.status === 'try_again');
 }
 
-async function uploadsOnFor(deps: Pick<AiReviewDeps, 'uploadsEnabled' | 'readFiles'>): Promise<boolean> {
-  if (!deps.uploadsEnabled || !deps.readFiles) return false;
+async function uploadsStateFor(
+  deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>,
+): Promise<'on' | 'off' | 'unknown'> {
+  if (!deps.uploadsState || !deps.readFiles) return 'off';
   try {
-    return (await deps.uploadsEnabled()) === true;
+    const state = await deps.uploadsState();
+    return state === 'on' || state === 'off' ? state : 'unknown';
   } catch {
-    return false;
+    return 'unknown';
   }
+}
+
+/** For reading a stored review or deciding a finding: only a clear 'on' counts as on. */
+async function uploadsOnFor(deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>): Promise<boolean> {
+  return (await uploadsStateFor(deps)) === 'on';
 }
 
 /** The files this review may read right now. Empty whenever the uploads switch is off. */
@@ -260,7 +268,7 @@ export function toReviewView(
       pagesRead: f.pagesRead,
       pagesTotal: f.pagesTotal,
     })),
-    // A file could not be fetched when this ran: the same inputs may be reviewed once more.
+    // A file could not be read for a passing reason: the same inputs may be reviewed once more.
     canRetryFiles: !locked && !answersChanged && !methodChanged && hasRetryableFile(review),
     discarded: droppedCount(review.stats),
     findings: review.findings.map((f) => ({
@@ -365,7 +373,14 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     if (hasTerminalOrgDecision(assessment)) {
       throw new HttpError(409, 'This assessment already has a recorded decision.');
     }
-    const uploadsOn = await uploadsOnFor(deps);
+    const uploadsState = await uploadsStateFor(deps);
+    // Not knowing whether files may be read is no basis for a paid run: a review made
+    // without them would go out of date as soon as the switch can be read again.
+    if (uploadsState === 'unknown') {
+      res.status(503).json({ error: 'The review could not start just now. Try again in a moment.' });
+      return;
+    }
+    const uploadsOn = uploadsState === 'on';
     const eligibleFiles = reviewFilesOf(assessmentId, assessment, uploadsOn);
     const { hash, sourceSet } = sourceHashOf(assessment, eligibleFiles);
     if (sourceSet.sources.length === 0) {
@@ -373,7 +388,7 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     }
 
     // Same answers, same files, same method: return the stored review instead of paying for a
-    // second run. The one exception is a file that could not be fetched last time.
+    // second run. The one exception is a file that could not be read for a passing reason last time.
     const existing = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
     if (
       existing &&

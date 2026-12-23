@@ -58,10 +58,13 @@ export type ReviewFileStatus =
   /** Not a PDF. */
   | 'unsupported_type'
   | 'too_large'
-  /** The parser refused the file or ran out of time or memory. */
+  /** The parser refused the file, it broke a limit, or the clean version is gone. */
   | 'unreadable'
-  /** The file could not be fetched just now; running the review again may read it. */
-  | 'fetch_failed'
+  /**
+   * Not the file's fault: it could not be fetched, or the reader was busy, too
+   * slow or could not start. Running the review again may read it.
+   */
+  | 'try_again'
   /** The review's text budget or file count was used up before this file. */
   | 'over_budget';
 
@@ -81,6 +84,7 @@ export type ReviewFileSummary = {
   fileName: string;
   questionNumber: number;
   status: ReviewFileStatus;
+  /** Pages covered from the start of the file, counting pages without text. */
   pagesRead: number;
   pagesTotal: number;
 };
@@ -166,15 +170,15 @@ export function canonicalFileText(files: EligibleReviewFile[]): string {
 /** Checks that need no bytes. Returns the status that stops the file from being fetched, if any. */
 export function preReadStatus(
   file: EligibleReviewFile,
-  index: number,
-): Extract<ReviewFileStatus, 'unsupported_type' | 'too_large' | 'over_budget'> | null {
+): Extract<ReviewFileStatus, 'unsupported_type' | 'too_large'> | null {
   if (!READABLE_CONTENT_TYPES.includes(file.contentType)) return 'unsupported_type';
   if (!file.sizeBytes || file.sizeBytes > MAX_REVIEW_FILE_BYTES) return 'too_large';
-  if (index >= MAX_REVIEW_FILES) return 'over_budget';
   return null;
 }
 
-function tidyPageText(text: string): string {
+function tidyPageText(raw: string): string {
+  // Bound the work first: the result is cut to MAX_FILE_PAGE_CHARS anyway.
+  const text = raw.length > MAX_FILE_PAGE_CHARS * 4 ? raw.slice(0, MAX_FILE_PAGE_CHARS * 4) : raw;
   return (
     text
       // eslint-disable-next-line no-control-regex
@@ -215,16 +219,19 @@ export function buildFilePages(
         summary.status = 'no_text';
       } else {
         let full = false;
+        let sent = 0;
         texts.forEach((raw, i) => {
-          if (!raw) return;
           const text = raw.length > MAX_FILE_PAGE_CHARS ? raw.slice(0, MAX_FILE_PAGE_CHARS) : raw;
           if (full || used + text.length > maxChars) {
             full = true;
             pagesOmitted += 1;
             return;
           }
-          used += text.length;
+          // A page without text (a picture, a blank page) was still covered.
           summary.pagesRead += 1;
+          if (!text) return;
+          used += text.length;
+          sent += 1;
           pages.push({
             sourceId: `${file.fileId}P${i + 1}`,
             fileId: file.fileId,
@@ -237,7 +244,10 @@ export function buildFilePages(
         });
         // Pages the parser never reached (past MAX_REVIEW_FILE_PAGES) were not read either.
         pagesOmitted += Math.max(0, summary.pagesTotal - texts.length);
-        if (summary.pagesRead === 0) summary.status = 'over_budget';
+        if (sent === 0) {
+          summary.status = 'over_budget';
+          summary.pagesRead = 0;
+        }
       }
     }
     files.push(summary);

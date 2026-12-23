@@ -65,7 +65,7 @@ export type AiReviewViewModel = {
   };
   /** Clean uploaded files the review covered, read or not (#437). */
   files?: AiReviewFileView[];
-  /** A file could not be fetched when the review ran; it can be run once more. */
+  /** A file could not be read for a passing reason; the review can be run once more. */
   canRetryFiles?: boolean;
   discarded: number;
   findings: AiReviewFindingView[];
@@ -81,7 +81,7 @@ export type AiReviewFileView = {
     | 'unsupported_type'
     | 'too_large'
     | 'unreadable'
-    | 'fetch_failed'
+    | 'try_again'
     | 'over_budget';
   pagesRead: number;
   pagesTotal: number;
@@ -93,7 +93,7 @@ const FILE_NOT_READ: Record<Exclude<AiReviewFileView['status'], 'read'>, string>
   unsupported_type: 'not read: only PDF files are read',
   too_large: 'not read: the file is larger than 10 MB',
   unreadable: 'not read: the file could not be opened',
-  fetch_failed: 'not read: the file could not be fetched just now',
+  try_again: 'not read: the file could not be read just now',
   over_budget: 'not read: the review had already reached its reading limit',
 };
 
@@ -102,6 +102,7 @@ export function fileCoverageText(file: AiReviewFileView): string {
   if (file.pagesTotal > file.pagesRead) {
     return `first ${file.pagesRead} of ${file.pagesTotal} pages read`;
   }
+  // Pages without text (pictures, blank pages) count as read; there was nothing to take from them.
   return `${file.pagesRead} page${file.pagesRead === 1 ? '' : 's'} read`;
 }
 
@@ -277,7 +278,11 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
       });
       if (current.current !== assessmentId) return;
       if (response.status === 503) {
-        setUnavailable(true);
+        const body = (await response.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
+        // 'manual_review' means there is no AI here at all. Any other 503 is a passing
+        // problem: say so and leave the button.
+        if (body.code === 'manual_review' || typeof body.error !== 'string') setUnavailable(true);
+        else setError(body.error);
         return;
       }
       if (!response.ok) {
@@ -466,7 +471,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
               </ul>
               {retryFiles && (
                 <p className="mt-2 text-xs text-amber-100">
-                  A file could not be fetched when this review ran. Reading the files again replaces
+                  A file could not be read when this review ran. Reading the files again replaces
                   the draft below.
                 </p>
               )}
