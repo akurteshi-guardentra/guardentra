@@ -157,3 +157,26 @@ describe('overview headline with vendors to review again', () => {
     );
   });
 });
+
+describe('new-assessment step: which frameworks a vendor starts with', () => {
+  it('uses the stored set, checked like the address parameter', async () => {
+    const { startingFrameworksForVendor } = await import('../lib/vendor/fastTrackTriage');
+    expect(startingFrameworksForVendor({ presetCount: 0, touched: false, stored: ['iso27001', 'hipaa'] })).toEqual(['iso27001', 'hipaa']);
+    expect(
+      startingFrameworksForVendor({ presetCount: 0, touched: false, stored: ['iso27001', 'made_up', 7, 'iso27001', 'custom'] }),
+    ).toEqual(['iso27001']);
+  });
+
+  it('falls back to the defaults for a vendor with nothing stored, so another vendor\'s set does not stay', async () => {
+    const { startingFrameworksForVendor, DEFAULT_WIZARD_FRAMEWORKS } = await import('../lib/vendor/fastTrackTriage');
+    for (const stored of [undefined, null, [], ['made_up'], 'iso27001']) {
+      expect(startingFrameworksForVendor({ presetCount: 0, touched: false, stored })).toEqual([...DEFAULT_WIZARD_FRAMEWORKS]);
+    }
+  });
+
+  it('leaves the selection alone when the address named frameworks or the person already chose', async () => {
+    const { startingFrameworksForVendor } = await import('../lib/vendor/fastTrackTriage');
+    expect(startingFrameworksForVendor({ presetCount: 2, touched: false, stored: ['iso27001'] })).toBeNull();
+    expect(startingFrameworksForVendor({ presetCount: 0, touched: true, stored: ['iso27001'] })).toBeNull();
+  });
+});

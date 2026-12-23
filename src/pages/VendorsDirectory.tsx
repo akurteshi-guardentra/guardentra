@@ -795,6 +795,17 @@ export function VendorsDirectory() {
             }
       }
     >
+      {reviewFilter === 'due' && !assessmentsKnown && !assessmentsLoading && (
+        <p
+          role="status"
+          data-testid="review-due-unknown"
+          className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+        >
+          Reviews that are due cannot be shown right now because the assessments could not be loaded. A vendor is
+          only marked "Review due" when it is certain that no assessment for it is under way. Reload the page to try
+          again.
+        </p>
+      )}
       {dataError && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
           <p className="font-medium text-amber-200">
