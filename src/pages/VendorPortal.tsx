@@ -225,6 +225,7 @@ export function VendorPortal() {
     setAnswers({});
     setComments({});
     setEvidence({});
+    setGapExempt(new Set());
     setTrustMap({});
     setTrustHints({});
     setProposals({});
@@ -1216,8 +1217,12 @@ export function VendorPortal() {
                 )}
                 <span className="min-w-0 flex-1 leading-snug max-lg:flex-none">
                   {cat}
-                  <span className="ml-1.5 text-xs tabular-nums text-slate-400 lg:hidden" aria-hidden="true">
+                  <span
+                    className={cn('ml-1.5 text-xs tabular-nums lg:hidden', needsNote ? 'text-amber-200' : 'text-slate-400')}
+                    aria-hidden="true"
+                  >
                     {stats.answered}/{stats.total}
+                    {needsNote && ' · explain'}
                   </span>
                   <span
                     className={cn(
@@ -1500,6 +1505,7 @@ export function VendorPortal() {
                       onChange={(e) => setComment(currentQuestion.id, e.target.value)}
                       maxLength={2000}
                       aria-required={explanationRequired || undefined}
+                      aria-invalid={explanationOpen || undefined}
                       aria-describedby={gapAnswer ? 'portal-comment-hint' : undefined}
                       placeholder={
                         gapAnswer

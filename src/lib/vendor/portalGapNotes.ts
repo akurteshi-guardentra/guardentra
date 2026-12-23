@@ -83,7 +83,12 @@ export function exemptGapAnswers(
   try {
     const stored = storage.getItem(key);
     if (stored !== null) {
-      const parsed: unknown = JSON.parse(stored);
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(stored);
+      } catch {
+        // Unreadable list: replaced below.
+      }
       if (Array.isArray(parsed)) return new Set(parsed.filter((id): id is string => typeof id === 'string'));
     }
     storage.setItem(key, JSON.stringify(current));

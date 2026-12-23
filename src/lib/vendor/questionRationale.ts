@@ -11,7 +11,7 @@ const WHY_WE_ASK: Record<string, string> = {
   do_you_maintain_current_soc_2_iso_27001_or_equivalent_third_:
     'An independent audit lets the reviewer rely on checks that someone else has already done.',
   does_a_formal_onboarding_offboarding_process_revoke_system_a:
-    'An account that stays active after someone leaves is a way in that nobody is watching.',
+    'An account that stays active after someone leaves is a way in that may go unwatched.',
   are_subprocessors_and_vendors_risk_assessed_before_being_onb:
     'Data shared with you may reach your own suppliers, so the reviewer wants to know how you choose them.',
   does_your_organization_enforce_multi_factor_authentication_f:
@@ -21,11 +21,11 @@ const WHY_WE_ASK: Record<string, string> = {
   is_least_privilege_access_enforced_for_customer_data_environ:
     'The fewer people who can reach customer data, the less a single compromised account can expose.',
   is_a_unique_user_id_assigned_to_every_individual_with_system:
-    'With shared logins, nobody can tell afterwards who did what.',
+    'With shared logins, it is hard to tell afterwards who did what.',
   is_customer_data_encrypted_at_rest_using_industry_standard_a:
-    'Encryption at rest keeps stored data unreadable if a disk, backup or storage account falls into the wrong hands.',
+    'Encryption at rest helps keep stored data unreadable if a disk or other storage media is lost or stolen.',
   is_data_encrypted_in_transit_tls_1_2_for_all_customer_facing:
-    'Encryption in transit keeps data from being read or changed on its way between systems.',
+    'Encryption in transit helps keep data from being read or changed on its way between systems.',
   do_you_maintain_documented_data_retention_and_secure_deletio:
     'The reviewer wants to know what happens to their data when it is no longer needed or the contract ends.',
   are_backups_tested_for_restore_capability_at_least_annually:
@@ -39,11 +39,11 @@ const WHY_WE_ASK: Record<string, string> = {
   is_there_24_7_monitoring_or_an_on_call_rotation_for_critical:
     'The reviewer wants to know who would notice and respond to an alert outside office hours.',
   do_you_maintain_a_business_continuity_disaster_recovery_plan:
-    'The requesting organization depends on your service, so it needs to know how long an outage could last and how much data could be lost.',
+    'The requesting organization may depend on your service, so it wants to know how long an outage could last and how much data could be lost.',
   have_you_tested_failover_or_recovery_procedures_in_the_last_:
-    'A recovery plan that has been tested recently is one the reviewer can rely on.',
+    'A recent test shows whether the recovery plan works in practice.',
   how_frequently_does_your_organization_perform_third_party_pe:
-    'An outside test looks for weaknesses the way an attacker would, so the reviewer wants to know how recent the last one is.',
+    'An outside test looks for weaknesses the way an attacker would, so the reviewer wants to know how often one is done.',
 };
 
 /** The line for a question, or null when there is none for it. */

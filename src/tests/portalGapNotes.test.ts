@@ -75,8 +75,10 @@ describe('vendor questionnaire: "No" and "Partially" need an explanation', () =>
       setItem: () => { throw new Error('denied'); },
     };
     expect([...exemptGapAnswers('asm1', qs, answers, {}, {}, broken)]).toEqual(['a', 'b']);
+    // An unreadable saved list is replaced, so the next visit works normally.
     const unreadable = memoryStorage({ guardentra_portal_gap_exempt_asm1: '{not json' });
     expect([...exemptGapAnswers('asm1', qs, answers, {}, {}, unreadable)]).toEqual(['a', 'b']);
+    expect(unreadable.data.get('guardentra_portal_gap_exempt_asm1')).toBe('["a","b"]');
   });
 });
 
@@ -94,6 +96,7 @@ describe('vendor questionnaire: "Why we ask" lines', () => {
     expect(whyWeAsk(undefined)).toBeNull();
     expect(whyWeAsk('toString')).toBeNull();
     expect(whyWeAsk('is_a_unique_user_id_assigned_to_every_individual_with_system')).toContain('who did what');
+    expect(whyWeAsk('how_frequently_does_your_organization_perform_third_party_pe')).toContain('how often');
   });
 
   it('the lines state no figures, no legal duty, no scoring and no promise', () => {
@@ -101,7 +104,7 @@ describe('vendor questionnaire: "Why we ask" lines', () => {
       /\d/, /%/, /\bpercent/i, /\bmost\b/i, /\bstud(y|ies)\b/i, /\bresearch\b/i,
       /\brequired by\b/i, /\blaw\b/i, /\blegal/i, /\bregulat/i, /\bcomplian/i, /\bmust\b/i,
       /\bscor/i, /\bapprov/i, /\breject/i, /\bfail/i, /\bpass\b/i,
-      /\bguarantee/i, /\bprevent/i, /\bensure/i, /\balways\b/i, /\bnever\b/i,
+      /\bguarantee/i, /\bprevent/i, /\bensure/i, /\balways\b/i, /\bnever\b/i, /\bnobody\b/i,
       /Guardentra/i, /\bAI\b/, /—/,
     ];
     for (const line of lines) {
