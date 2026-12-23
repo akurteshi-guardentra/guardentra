@@ -1,5 +1,5 @@
 /**
- * Operator label for the region THIS deployment serves (proposed ADR: one
+ * Operator label for the region THIS deployment serves (accepted ADR: one
  * deployment per region, docs/adr/one-deployment-per-region.md).
  *
  * Under that ADR a deployment serves exactly one region with its own Firebase

@@ -1068,4 +1068,5 @@ audit database option, acceptance of the ADR.
   deployment exists; the ADR lists what it still needs. Rollback: revert the
   commit. Remaining owner decisions: any regional deployment (spend, IAM, DNS)
   and any customer-facing residency wording. Follow-up, separate change: remove
-  the unused `server/lib/regionRouter.ts`, `src/lib/orgRegion.ts` and their tests.
+  the unused `server/lib/regionRouter.ts`, `src/lib/orgRegion.ts` and their tests
+  (`src/tests/fastTrackPhase2Gate.test.ts` also imports from the router).
