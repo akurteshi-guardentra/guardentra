@@ -13,6 +13,11 @@ import {
 } from '../../server/lib/aiEvidenceReview';
 import zlib from 'node:zlib';
 import {
+  DEFAULT_AI_FILE_REVIEWS_PER_DAY,
+  aiFileReviewsPerDay,
+  reserveAiFileReview,
+} from '../../server/lib/aiFileReviewQuota';
+import {
   MAX_CONCURRENT_FILE_REVIEWS,
   PARSE_DATA_LIMIT_KB,
   PARSE_MAX_WAITING,
@@ -502,6 +507,9 @@ describe('parsing in a separate process', () => {
     expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'kill -9 $$')).toBe(false);
     // Exits with an error without ever reporting.
     expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'exit 1')).toBe(false);
+    // Stopped by something other than the data limit (here an address-space limit): the
+    // control run under a higher data limit is stopped as well, so this proves nothing.
+    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'ulimit -v 1200000; exec "$@"')).toBe(false);
     // Says the right word but was not stopped by the limit.
     expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'printf STOPPED; exit 0')).toBe(false);
   }, 40_000);
@@ -1220,6 +1228,93 @@ describe('reruns never cost more or cover less than they should', () => {
     w.readBy = { F1: { status: 'read' }, F2: { status: 'try_again' } };
     await generate(w);
     expect(w.reviews.a1.fileRetries).toBe(1);
+  });
+
+  it('keeps the old review when a choice was recorded elsewhere while its files were read again', async () => {
+    const w = world({ read: 'try_again' });
+    await generate(w);
+    const reviewId = w.reviews.a1.reviewId;
+    w.read = 'read';
+    // Another server records a choice between this request's first read and its save.
+    const d = deps(w, {
+      generate: async (prompt, options) => {
+        w.prompts.push({ prompt, withFiles: options?.withFiles === true });
+        w.reviews.a1 = {
+          ...w.reviews.a1,
+          findings: w.reviews.a1.findings.map((f, i) =>
+            i === 0
+              ? { ...f, decision: { decision: 'accepted', note: '', by: 'u-b', byName: 'B', at: 'x' } as any, decisionCount: 1 }
+              : f,
+          ),
+        };
+        return { text: FILE_OUTPUT, model: 'gemini-test' };
+      },
+    });
+    const res = await generate(w, d);
+    expect(res.statusCode).toBe(409);
+    expect(w.reviews.a1.reviewId).toBe(reviewId);
+    expect(w.reviews.a1.findings[0].decision?.decision).toBe('accepted');
+    expect(w.audits).toHaveLength(1);
+  });
+
+  it('stops reviews with files at the daily allowance of the organization, before the model call', async () => {
+    const w = world();
+    const asked: string[] = [];
+    let left = 1;
+    const d = deps(w, {
+      reserveFileReview: async (organizationId) => {
+        asked.push(organizationId);
+        if (left <= 0) return false;
+        left -= 1;
+        return true;
+      },
+    });
+    w.modelFails = true;
+    expect((await generate(w, d)).statusCode).toBe(502);
+    // The failed call was counted; the next one is refused without a model call or a stored review.
+    const refused = await generate(w, d);
+    expect(refused.statusCode).toBe(429);
+    expect(refused.body.error).toMatch(/limit of AI reviews with uploaded files/);
+    expect(w.prompts).toHaveLength(1);
+    expect(w.reviews.a1).toBeUndefined();
+    expect(asked).toEqual(['org-a', 'org-a']);
+
+    // A review of written answers only is not counted against it.
+    const off = world({ uploadsOn: false, modelText: '{"findings":[]}' });
+    const never = vi.fn(async () => false);
+    expect((await generate(off, deps(off, { reserveFileReview: never }))).statusCode).toBe(200);
+    expect(never).not.toHaveBeenCalled();
+  });
+
+  it('reads the daily allowance from the environment and falls back on anything odd', () => {
+    expect(aiFileReviewsPerDay({})).toBe(DEFAULT_AI_FILE_REVIEWS_PER_DAY);
+    expect(aiFileReviewsPerDay({ AI_FILE_REVIEWS_PER_DAY: '5' })).toBe(5);
+    expect(aiFileReviewsPerDay({ AI_FILE_REVIEWS_PER_DAY: '0' })).toBe(0);
+    for (const odd of ['', ' ', '-1', '2.5', 'many', '999999']) {
+      expect(aiFileReviewsPerDay({ AI_FILE_REVIEWS_PER_DAY: odd })).toBe(DEFAULT_AI_FILE_REVIEWS_PER_DAY);
+    }
+  });
+
+  it('counts a file review per organization and day, and refuses at the allowance', async () => {
+    const docs = new Map<string, any>();
+    const db: any = {
+      collection: (name: string) => ({ doc: (id: string) => ({ key: `${name}/${id}` }) }),
+      runTransaction: async (fn: any) =>
+        fn({
+          get: async (ref: any) => ({ exists: docs.has(ref.key), data: () => docs.get(ref.key) }),
+          set: (ref: any, data: any) => docs.set(ref.key, { ...(docs.get(ref.key) || {}), ...data }),
+        }),
+    };
+    const day1 = new Date('2026-12-23T23:59:00Z');
+    expect(await reserveAiFileReview(db, 'org-a', day1, 2)).toBe(true);
+    expect(await reserveAiFileReview(db, 'org-a', day1, 2)).toBe(true);
+    expect(await reserveAiFileReview(db, 'org-a', day1, 2)).toBe(false);
+    expect(docs.get('ai_file_review_quota/org-a_20261223')).toEqual({ organizationId: 'org-a', day: '2026-12-23', count: 2 });
+    // Another organization and the next day each have their own count.
+    expect(await reserveAiFileReview(db, 'org-b', day1, 2)).toBe(true);
+    expect(await reserveAiFileReview(db, 'org-a', new Date('2026-12-24T00:00:00Z'), 2)).toBe(true);
+    expect(await reserveAiFileReview(db, '', day1, 2)).toBe(false);
+    expect(await reserveAiFileReview(db, 'org-a', day1, 0)).toBe(false);
   });
 
   it('does not record a finding decision while the switch cannot be read', async () => {

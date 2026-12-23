@@ -128,16 +128,27 @@ export function resetKernelLimitProofForTests(planted?: { at: number; enforced: 
 const LIMIT_WRAPPER = `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`;
 
 /** `wrapper` is for tests only: a shell line that stands in for a platform that ignores the limit. */
-export function proveKernelLimit(dataLimitKb: number, wrapper: string = LIMIT_WRAPPER): Promise<boolean> {
+export async function proveKernelLimit(dataLimitKb: number, wrapper: string = LIMIT_WRAPPER): Promise<boolean> {
+  // The same reservations must be refused under the limit and allowed under a much higher
+  // one. Otherwise something else refused them (an address-space or memory limit of the
+  // platform), which says nothing about this limit.
+  const steps = Math.ceil((dataLimitKb * 1024) / CANARY_STEP_BYTES) + 2;
+  if ((await runCanary(dataLimitKb, steps, wrapper)) !== 'stopped') return false;
+  return (await runCanary(dataLimitKb * CANARY_CONTROL_FACTOR, steps, wrapper)) === 'survived';
+}
+
+const CANARY_CONTROL_FACTOR = 4;
+
+function runCanary(dataLimitKb: number, steps: number, wrapper: string): Promise<'stopped' | 'survived' | 'unknown'> {
   return new Promise((resolve) => {
     if (!existsSync('/bin/sh')) {
-      resolve(false);
+      resolve('unknown');
       return;
     }
     let settled = false;
     let output = '';
     let child: ReturnType<typeof spawn>;
-    const finish = (enforced: boolean) => {
+    const finish = (seen: 'stopped' | 'survived' | 'unknown') => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -147,15 +158,13 @@ export function proveKernelLimit(dataLimitKb: number, wrapper: string = LIMIT_WR
       } catch {
         /* already gone */
       }
-      resolve(enforced);
+      resolve(seen);
     };
-    const timer = setTimeout(() => finish(false), 10_000);
+    const timer = setTimeout(() => finish('unknown'), 10_000);
     // The canary only reserves memory, so it should stay small. This is a second guard.
     const watchdog = setInterval(() => {
-      if (child?.pid && residentBytes(child.pid) > PARSE_MAX_RSS_BYTES) finish(false);
+      if (child?.pid && residentBytes(child.pid) > PARSE_MAX_RSS_BYTES) finish('unknown');
     }, 20);
-    // Enough steps to pass the limit by two, whatever the process already holds.
-    const steps = Math.ceil((dataLimitKb * 1024) / CANARY_STEP_BYTES) + 2;
     try {
       child = spawn(
         '/bin/sh',
@@ -172,15 +181,17 @@ export function proveKernelLimit(dataLimitKb: number, wrapper: string = LIMIT_WR
         { env: {}, stdio: ['ignore', 'pipe', 'ignore'], cwd: process.cwd() },
       );
     } catch {
-      finish(false);
+      finish('unknown');
       return;
     }
-    child.once('error', () => finish(false));
+    child.once('error', () => finish('unknown'));
     child.stdout?.on('data', (chunk: Buffer) => {
       output += chunk.toString('utf8');
     });
     child.once('close', (code, signal) => {
-      finish(!signal && code === CANARY_STOPPED_EXIT && output === 'STOPPED');
+      if (!signal && code === CANARY_STOPPED_EXIT && output === 'STOPPED') finish('stopped');
+      else if (!signal && code === 0 && output === 'SURVIVED') finish('survived');
+      else finish('unknown');
     });
   });
 }

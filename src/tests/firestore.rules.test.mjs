@@ -506,6 +506,28 @@ async function main() {
     );
   }
 
+  console.log('\nAI file review allowance counter is server-only (#437):');
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `ai_file_review_quota/${ORG}_20261223`), {
+      organizationId: ORG,
+      day: '2026-12-23',
+      count: 25,
+    });
+  });
+  for (const [who, fs] of [
+    ['org admin', db],
+    ['vendor portal session', aiReviewPortalDb],
+    ['signed-out visitor', testEnv.unauthenticatedContext().firestore()],
+  ]) {
+    await check(`${who} CANNOT read the AI file review counter`, () =>
+      assertFails(getDoc(doc(fs, `ai_file_review_quota/${ORG}_20261223`))),
+    );
+    await check(`${who} CANNOT reset the AI file review counter`, () =>
+      assertFails(setDoc(doc(fs, `ai_file_review_quota/${ORG}_20261223`), { count: 0 }, { merge: true })),
+    );
+  }
+
   console.log('\nP0-1 portal assessment lock (issue #10):');
 
   const ASSESS = 'asm-portal-p0';

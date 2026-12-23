@@ -133,6 +133,11 @@ export type AiReviewDeps = {
   uploadsState?: () => Promise<'on' | 'off' | 'unknown'>;
   /** Fetches and parses eligible files. Absent means no file is read. */
   readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
+  /**
+   * Counts one model call that carries file text against the organization's daily
+   * allowance. False means the day is used up. Absent means no allowance is kept.
+   */
+  reserveFileReview?: (organizationId: string) => Promise<boolean>;
   /** Maps an upstream model failure to a response (shared with the other AI routes). */
   sendUpstreamError: (res: Response, err: unknown) => unknown;
   now?: () => Date;
@@ -353,6 +358,10 @@ export function toReviewView(
 
 export type AiReviewView = ReturnType<typeof toReviewView>;
 
+function decisionsOf(review: StoredAiReview): string {
+  return JSON.stringify(review.findings.map((f) => [f.id, f.decision || null, f.decisionCount || 0]));
+}
+
 /** A failure of the model call itself, as opposed to our own storage or code. */
 class UpstreamAiError extends Error {
   constructor(readonly original: unknown) {
@@ -542,6 +551,14 @@ async function runGenerate(
       ? buildEvidenceReviewFilesPrompt(sourceSet.sources, fileSet.pages)
       : buildEvidenceReviewPrompt(sourceSet.sources);
 
+    // Reviews that carry file text are the expensive ones. Each model call is counted, also
+    // one that then fails, so neither many assessments nor repeated failures can run up a bill.
+    if (withFiles && deps.reserveFileReview && !(await deps.reserveFileReview(tenantOf(assessment)))) {
+      throw new HttpError(
+        429,
+        "Today's limit of AI reviews with uploaded files is reached for this workspace. Try again tomorrow.",
+      );
+    }
     const generated = await deps.generate(prompt, { withFiles }).catch((err: unknown) => {
       throw new UpstreamAiError(err);
     });
@@ -588,6 +605,14 @@ async function runGenerate(
         findings: findings.map((f) => ({ ...f, decision: null, decisionCount: 0 })),
       };
       const prior = reviewForAssessment(previous, assessmentId, latest);
+      // A choice recorded on the old review while its files were being read again (possibly on
+      // another server) must not vanish into the archive: keep the old review and say so.
+      if (retryOf && prior && prior.reviewId === retryOf.reviewId && decisionsOf(prior) !== decisionsOf(retryOf)) {
+        throw new HttpError(
+          409,
+          'A choice was recorded on this AI review while its files were being read again. Nothing was replaced. Reload to see it.',
+        );
+      }
       return {
         result: { review, assessment: latest },
         review,

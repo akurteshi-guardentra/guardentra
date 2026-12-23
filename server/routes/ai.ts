@@ -30,6 +30,7 @@ import {
   liveReviewFileDownload,
   readReviewFiles,
 } from '../lib/aiReviewFileReader.ts';
+import { aiFileReviewsPerDay, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
 
 const router = Router();
@@ -1414,6 +1415,8 @@ const aiReviewDeps: AiReviewDeps = {
       }),
       extractPdfText: (bytes, options) => extractPdfTextInChild(bytes, options),
     }),
+  reserveFileReview: (organizationId) =>
+    reserveAiFileReview(adminDbForAiReview(), organizationId, new Date(), aiFileReviewsPerDay()),
   sendUpstreamError: (res, err) => {
     console.warn('[ai] evidence review failed:', err);
     return sendAIError(res, err);
