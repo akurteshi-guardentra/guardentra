@@ -1079,7 +1079,7 @@ audit database option, acceptance of the ADR.
 - 23 Dec 2026 09:50Z to 09:59Z: staging scanner rehearsal on the owner's approval
   of 09:49Z; journey run 51302745967 passed on `1823718` with uploads on; scanner
   VM stopped and staging uploads off again by 09:58:41Z. #73 comment 7988158940.
-- Impact: none in production (uploads are off there and `01e2955` does not hold
-  this change). Limitation: staging evidence only. Rollback: revert #425 on the
+- Impact: none in production today (`01e2955` does not hold this change; with
+  uploads off the approval rule is the same, only a note is reworded). Limitation: staging evidence only. Rollback: revert #425 on the
   release candidate. Remaining owner decisions: the A4 upload rollout; #425 must
   ship to production before uploads are switched on.

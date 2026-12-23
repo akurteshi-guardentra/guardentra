@@ -19,7 +19,8 @@ the next section).** Verified 23 Dec 2026 on staging at
 
 Release 5 prerequisite: #425 must be in production before uploads are ever
 switched on there (#325 stays held; the A4 rollout remains an owner decision).
-With uploads off, production behaviour is the same with and without #425.
+With uploads off, the approval rule is the same with and without #425; #425 also
+rewords the note shown where an answer has no file.
 
 ## 2026-12-23 — Release 4 deployed to production (01e2955)
 
