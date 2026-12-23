@@ -108,6 +108,13 @@ It is **off unless** `VENDOR_REVIEW_REMINDER_ENABLED=true` (optional
 - The marker `reviewReminderFor` on the vendor holds the review date that was
   announced; a new review date is announced again. The emails and the markers
   of one workspace are written in one atomic batch.
+- The scan reads every vendor whose review date arrived in the window, newest
+  first, up to 100 pages of 200 or 60 seconds per pass; hitting either limit is
+  logged.
+- `nextReviewAt` and `reviewReminderFor` can be written from a browser by a
+  member of the vendor's own workspace (the vendor rules do not fix them). A
+  member can so hold back the email for a vendor, or cause one email a day to
+  their own admins. Nothing crosses a workspace.
 - Not retried by email: a vendor whose assessment was under way when its date
   arrived, a workspace with no verified admin at that moment, and vendors beyond
   100 per workspace per day that leave the 7-day window. All of them still show

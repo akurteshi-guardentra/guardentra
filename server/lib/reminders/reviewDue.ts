@@ -30,7 +30,14 @@ import { cleanLabel, isAlreadyExistsError, productionLike, type Db } from './wor
 let timer: ReturnType<typeof setInterval> | null = null;
 
 const PAGE_SIZE = 200;
-const MAX_PAGES = 5;
+/**
+ * The scan reads every vendor whose review date arrived in the window, page by
+ * page, until the query is exhausted. Two limits keep one pass bounded; both
+ * are far above today's volume and are logged when hit, because the vendors
+ * not reached then (the oldest in the window) may leave it without an email.
+ */
+export const MAX_SCAN_PAGES = 100;
+export const SCAN_BUDGET_MS = 60_000;
 /** A review date that arrived longer ago than this is not announced by email. */
 export const REVIEW_DUE_WINDOW_DAYS = 7;
 /** Vendor names written out in one email; the rest are counted. */
@@ -207,6 +214,8 @@ async function announceOrganization(
 export async function processVendorReviewReminders(
   nowMs: number = Date.now(),
   lookup: AdminLookup = authLookup,
+  /** Wall clock for the scan's time budget; injected in tests. */
+  clock: () => number = Date.now,
 ): Promise<number> {
   if (!enabled()) return 0;
   try {
@@ -219,14 +228,15 @@ export async function processVendorReviewReminders(
 
     const byOrg = new Map<string, Candidate[]>();
     let cursor: unknown = null;
-    for (let page = 0; page < MAX_PAGES; page += 1) {
+    const startedMs = clock();
+    for (let page = 0; ; page += 1) {
       let query = db
         .collection('vendors')
         .where('nextReviewAt', '>=', oldest)
         .where('nextReviewAt', '<=', newest)
-        // Newest first: a vendor is handled in the pass after its date arrives,
-        // so when a week holds more review dates than one pass reads, the ones
-        // cut off are old and already handled, not the ones that just came due.
+        // Newest first: when a pass is cut short by a limit below, the vendors
+        // that just came due are still read, and the ones left out are the
+        // oldest in the window, which earlier passes have had their turn at.
         .orderBy('nextReviewAt', 'desc')
         .limit(PAGE_SIZE);
       if (cursor) query = query.startAfter(cursor);
@@ -248,10 +258,11 @@ export async function processVendorReviewReminders(
       }
       if (snap.docs.length < PAGE_SIZE) break;
       cursor = snap.docs[snap.docs.length - 1];
-      if (page === MAX_PAGES - 1) {
+      if (page + 1 >= MAX_SCAN_PAGES || clock() - startedMs >= SCAN_BUDGET_MS) {
         console.warn(
-          `[review-reminder] scan stopped at ${PAGE_SIZE * MAX_PAGES} vendors; older review dates in the window were not checked this pass`,
+          `[review-reminder] scan stopped after ${(page + 1) * PAGE_SIZE} vendors; older review dates in the window were not checked this pass`,
         );
+        break;
       }
     }
 

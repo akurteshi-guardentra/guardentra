@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   batch: vi.fn(),
   batchCommit: vi.fn(),
   precondition: vi.fn(),
+  orderBy: vi.fn(),
+  startAfter: vi.fn(),
 }));
 
 vi.mock('../../server/lib/adminDb.ts', () => ({
@@ -26,6 +28,8 @@ vi.mock('firebase-admin/auth', () => ({
 import {
   buildReviewDueMail,
   MAX_LISTED_VENDORS,
+  MAX_SCAN_PAGES,
+  SCAN_BUDGET_MS,
   processVendorReviewReminders,
   reviewDueMailQueueId,
   REVIEW_DUE_WINDOW_DAYS,
@@ -73,9 +77,15 @@ function buildDb() {
         h.where(f, op, v);
         return q;
       };
-      q.orderBy = () => q;
+      q.orderBy = (f: string, dir?: string) => {
+        h.orderBy(f, dir);
+        return q;
+      };
       q.limit = () => q;
-      q.startAfter = () => q;
+      q.startAfter = (cursor: { id: string }) => {
+        h.startAfter(cursor.id);
+        return q;
+      };
       q.get = () => h.vendorsGet();
       return q;
     }
@@ -355,7 +365,38 @@ describe('review due worker', () => {
     h.vendorsGet.mockResolvedValueOnce(full).mockResolvedValueOnce({ docs: [vendor('late', { name: 'Late Co' })] });
     expect(await processVendorReviewReminders(NOW, lookup)).toBe(1);
     expect(h.vendorsGet).toHaveBeenCalledTimes(2);
+    // Newest first, and the second page starts after the last vendor of the first.
+    expect(h.orderBy).toHaveBeenCalledWith('nextReviewAt', 'desc');
+    expect(h.startAfter).toHaveBeenCalledWith('a199');
     expect(mailOf(reviewDueMailQueueId('org_1', '2026-12-23', 'u_admin')).message.subject).toBe('Vendor review due: Late Co');
+  });
+
+  it('reads every page until the vendors run out, far past the old 1,000 limit', async () => {
+    const full = () => ({ docs: Array.from({ length: 200 }, (_, i) => vendor(`a${i}`, { reviewReminderFor: at(-1) })) });
+    for (let i = 0; i < 12; i += 1) h.vendorsGet.mockResolvedValueOnce(full());
+    h.vendorsGet.mockResolvedValueOnce({ docs: [vendor('oldest', { name: 'Oldest Co', nextReviewAt: at(-6) })] });
+    expect(await processVendorReviewReminders(NOW, lookup)).toBe(1);
+    expect(h.vendorsGet).toHaveBeenCalledTimes(13);
+    expect(marked()).toEqual(['oldest']);
+  });
+
+  it('stops at the page limit or the time budget, says so, and still announces what it read', async () => {
+    const full = () => ({ docs: Array.from({ length: 200 }, (_, i) => vendor(`a${i}`, { reviewReminderFor: at(-1) })) });
+    h.vendorsGet.mockImplementation(async () => full());
+    h.vendorsGet.mockResolvedValueOnce({
+      docs: [vendor('newest', { nextReviewAt: at(0) }), ...full().docs.slice(1)],
+    });
+    expect(await processVendorReviewReminders(NOW, lookup)).toBe(1);
+    expect(h.vendorsGet).toHaveBeenCalledTimes(MAX_SCAN_PAGES);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('scan stopped after'));
+    expect(marked()).toEqual(['newest']);
+
+    h.vendorsGet.mockClear();
+    let t = 0;
+    const clock = () => (t += SCAN_BUDGET_MS / 2);
+    await processVendorReviewReminders(NOW + DAY, lookup, clock);
+    // Start, then one reading after each page: the budget is spent after the second page.
+    expect(h.vendorsGet).toHaveBeenCalledTimes(2);
   });
 
   it('marks the vendors handled when no admin has a verified address, without mail', async () => {
