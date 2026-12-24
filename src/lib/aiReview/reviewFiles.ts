@@ -186,7 +186,9 @@ function tidyPageText(raw: string): string {
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, ' ')
       .replace(/[ \t]+/g, ' ')
-      .replace(/\s*\n\s*/g, '\n')
+      // One pass over each run of white space. `\s*\n\s*` did the same but took quadratic time
+      // on long runs of white space without a line break (a page of U+2003, for example).
+      .replace(/\s+/g, (run) => (run.includes('\n') ? '\n' : run))
       .trim()
   );
 }
