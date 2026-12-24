@@ -12,9 +12,13 @@ import {
   type StoredAiReview,
 } from '../../server/lib/aiEvidenceReview';
 import zlib from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import {
   DEFAULT_AI_FILE_REVIEWS_PER_DAY,
   aiFileReviewsPerDay,
+  aiReviewFilesEnabled,
+  aiReviewUploadsState,
   reserveAiFileReview,
 } from '../../server/lib/aiFileReviewQuota';
 import {
@@ -1365,6 +1369,49 @@ describe('reruns never cost more or cover less than they should', () => {
     expect((await generate(w, deps(w, { reserveFileReview: asked }))).body.reused).toBe(false);
     expect(asked).toHaveBeenCalledTimes(1);
     expect(w.reviews.a1.fileRetries).toBe(1);
+  });
+
+  it('keeps file reading off unless its own switch is set, whatever the uploads switch says', async () => {
+    const readSwitch = vi.fn(async () => 'on' as const);
+    for (const value of [undefined, '', 'false', '0', 'yes', 'on', 'TRUE ', ' true']) {
+      const env = { AI_REVIEW_FILES_ENABLED: value };
+      const expected = ['TRUE ', ' true'].includes(String(value));
+      expect(aiReviewFilesEnabled(env), String(value)).toBe(expected);
+    }
+    expect(aiReviewFilesEnabled({ AI_REVIEW_FILES_ENABLED: '1' })).toBe(true);
+    // Off: the answer is 'off' and system/uploads is not even read.
+    expect(await aiReviewUploadsState(readSwitch, {})).toBe('off');
+    expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'false' })).toBe('off');
+    expect(readSwitch).not.toHaveBeenCalled();
+    // On: the uploads switch decides, including when it cannot be read.
+    expect(await aiReviewUploadsState(readSwitch, { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('on');
+    expect(await aiReviewUploadsState(async () => 'off', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('off');
+    expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('unknown');
+
+    // End to end through the handler: uploads on, file reading off. No file is read and the
+    // review is the written-answers review with the hash it had before files existed.
+    const w = world({ modelText: '{"findings":[]}' });
+    const d = deps(w, { uploadsState: () => aiReviewUploadsState(async () => 'on', {}) });
+    const res = await generate(w, d);
+    expect(res.statusCode).toBe(200);
+    expect(w.readCalls).toEqual([]);
+    expect(w.prompts[0].withFiles).toBe(false);
+    expect(w.reviews.a1.promptVersion).toBe(AI_REVIEW_PROMPT_VERSION);
+    expect(w.reviews.a1.sourceHash).toBe(sourceHashOf(w.assessment).hash);
+    expect(w.reviews.a1.files).toBeUndefined();
+  });
+
+  it('sets the file reading switch for staging only', () => {
+    const read = (name: string) => readFileSync(path.join(process.cwd(), name), 'utf8');
+    expect(read('apphosting.staging.yaml')).toMatch(/variable: AI_REVIEW_FILES_ENABLED\n\s+value: "true"/);
+    for (const name of ['apphosting.yaml', 'apphosting.prod.yaml', 'apphosting.production.yaml']) {
+      // Mentioned nowhere outside comments in the files production is built from.
+      const live = read(name)
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('#'))
+        .join('\n');
+      expect(live, name).not.toContain('AI_REVIEW_FILES_ENABLED');
+    }
   });
 
   it('reads the daily allowance from the environment and falls back on anything odd', () => {

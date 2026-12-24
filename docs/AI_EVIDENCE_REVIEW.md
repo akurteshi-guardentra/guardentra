@@ -35,6 +35,9 @@ A reviewer presses **Review answers with AI**. The server reads the vendor's sto
 
 ## Uploaded files (#437)
 
+**Two switches.** File reading needs both: the environment variable `AI_REVIEW_FILES_ENABLED=true` (its own switch, `aiReviewFilesEnabled`) and `system/uploads` on. With the variable unset the review reads written answers only and `system/uploads` is not even consulted, so switching uploads on does not send any document text to the AI provider. The variable is set for **staging only** (`apphosting.staging.yaml`). Production is not set: text from vendors' documents would go to the AI provider, so it waits for the owner's approval of the privacy wording. Rollback: unset it; stored reviews stay, and reviews that read files are shown as out of date.
+
+
 Off wherever uploads are off (`docs/release/NO_UPLOAD_LAUNCH.md`). With the switch off nothing below runs and the review is exactly the written-answers review: same prompt, same prompt version, same source hash.
 
 1. **Which files.** The files listed under `evidenceByQuestion` whose backend trust record is `clean`, belongs to this assessment's `portal/{assessmentId}/` path and carries a Storage generation. Type, size and generation come from the trust record, never from what the vendor's browser saved. Pending, failed and quarantined files, and files without a record, are never fetched.

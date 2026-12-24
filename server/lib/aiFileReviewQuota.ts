@@ -42,3 +42,25 @@ export async function reserveAiFileReview(
     return true;
   });
 }
+
+/**
+ * The switch for AI file reading itself, separate from the uploads switch. Off unless
+ * `AI_REVIEW_FILES_ENABLED` is exactly "true" or "1". While it is off the AI review reads
+ * written answers only, whatever system/uploads says: switching uploads on must not, by
+ * itself, send text from uploaded documents to the AI provider.
+ */
+export function aiReviewFilesEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = String(env.AI_REVIEW_FILES_ENABLED ?? '').trim().toLowerCase();
+  return raw === 'true' || raw === '1';
+}
+
+/**
+ * What the AI review is told about uploads. With file reading switched off it is always
+ * 'off' and system/uploads is not even read, so the review behaves as it did before files.
+ */
+export async function aiReviewUploadsState(
+  readSwitch: () => Promise<'on' | 'off' | 'unknown'>,
+  env: Record<string, string | undefined> = process.env,
+): Promise<'on' | 'off' | 'unknown'> {
+  return aiReviewFilesEnabled(env) ? readSwitch() : 'off';
+}

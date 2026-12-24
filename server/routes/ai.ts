@@ -30,7 +30,7 @@ import {
   liveReviewFileDownload,
   readReviewFiles,
 } from '../lib/aiReviewFileReader.ts';
-import { aiFileReviewsPerDay, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
+import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
 
 const router = Router();
@@ -1405,8 +1405,8 @@ const aiReviewDeps: AiReviewDeps = {
     });
     return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
   },
-  // Files are read only while system/uploads is on (#437).
-  uploadsState: () => readUploadsSwitchState(adminDbForAiReview()),
+  // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on (#437).
+  uploadsState: () => aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview())),
   readFiles: (files) =>
     readReviewFiles(files, {
       download: liveReviewFileDownload(() => {
