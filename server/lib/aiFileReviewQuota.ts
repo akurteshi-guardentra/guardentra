@@ -45,7 +45,7 @@ export async function reserveAiFileReview(
 
 /**
  * The switch for AI file reading itself, separate from the uploads switch. Off unless
- * `AI_REVIEW_FILES_ENABLED` is exactly "true" or "1". While it is off the AI review reads
+ * `AI_REVIEW_FILES_ENABLED` is "true" or "1" (case and surrounding spaces ignored). While it is off the AI review reads
  * written answers only, whatever system/uploads says: switching uploads on must not, by
  * itself, send text from uploaded documents to the AI provider.
  */
