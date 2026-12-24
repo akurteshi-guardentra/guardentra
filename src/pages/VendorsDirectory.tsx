@@ -769,6 +769,8 @@ export function VendorsDirectory() {
             source: 'import',
           });
           imported += 1;
+          // Saved after all: a further repeat of the same row is a duplicate again.
+          if (repeatsFailedRow && duplicate) failedNames.delete(duplicate.matchName.toLowerCase());
         } catch (rowErr: any) {
           failures.push(`${name}: ${rowErr?.message || 'failed'}`);
           failedNames.add(name.toLowerCase());
