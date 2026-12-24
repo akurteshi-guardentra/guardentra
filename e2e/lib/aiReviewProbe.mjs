@@ -4,6 +4,21 @@
 
 const count = (n) => (Number.isInteger(n) && n >= 0 && n <= 999 ? n : 0);
 
+const big = (n) => (Number.isInteger(n) && n >= 0 && n <= 99_999 ? n : 0);
+const FILE_STATES = ['read', 'no_text', 'unsupported_type', 'too_large', 'unreadable', 'try_again', 'over_budget'];
+
+/**
+ * Only when the review lists uploaded files (#437): how many files ended in each state, pages
+ * read, and how many findings quote a file. Counts and fixed labels only, never a file name.
+ */
+function fileCounts(review, findings) {
+  if (!Array.isArray(review.files) || review.files.length === 0) return '';
+  const states = FILE_STATES.map((state) => `${state}=${count(review.files.filter((f) => f?.status === state).length)}`);
+  const pages = review.files.reduce((sum, f) => sum + (Number.isInteger(f?.pagesRead) && f.pagesRead > 0 ? f.pagesRead : 0), 0);
+  const fromFiles = findings.filter((f) => Array.isArray(f?.citations) && f.citations.some((c) => c?.field === 'file')).length;
+  return ` files=${count(review.files.length)} ${states.join(' ')} pages_read=${big(pages)} file_findings=${count(fromFiles)} can_retry_files=${review.canRetryFiles === true}`;
+}
+
 /**
  * @param {number} status HTTP status of the review request (0 when no response arrived).
  * @param {unknown} body Parsed JSON body, if any.
@@ -21,7 +36,7 @@ export function classifyAiReviewResponse(status, body) {
     const result = uncited === 0 && review.stale !== true ? 'PASS' : 'FAIL';
     return {
       result,
-      line: `AI_REVIEW ${result} status=200 findings=${count(findings.length)} uncited=${count(uncited)} discarded=${count(review.discarded)} decided=${count(decided)} reused=${body.reused === true} stale=${review.stale === true} locked=${review.locked === true}`,
+      line: `AI_REVIEW ${result} status=200 findings=${count(findings.length)} uncited=${count(uncited)} discarded=${count(review.discarded)} decided=${count(decided)} reused=${body.reused === true} stale=${review.stale === true} locked=${review.locked === true}${fileCounts(review, findings)}`,
     };
   }
   // 429 = the organisation's AI budget, 503 = the model or its key is not available here,
