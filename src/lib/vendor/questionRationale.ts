@@ -8,6 +8,18 @@
  * vendor's outcome. A question without a line simply shows none.
  */
 const WHY_WE_ASK: Record<string, string> = {
+  do_you_keep_an_inventory_of_where_your_products_and_services:
+    'A move to new cryptography starts with knowing where the current kind is used.',
+  is_post_quantum_or_hybrid_key_exchange_for_example_ml_kem_en:
+    'Traffic recorded today could be read later, once the encryption that protects it can be broken.',
+  have_you_identified_customer_data_that_must_stay_confidentia:
+    'Data that stays sensitive for many years could still matter once current encryption can be broken.',
+  is_customer_data_kept_out_of_ai_model_training_and_tuning_un:
+    'Data used to train a model can be hard to remove afterwards.',
+  does_each_ai_agent_or_automated_integration_have_its_own_ide:
+    'When an agent shares a person\'s account, it is hard to tell afterwards who did what.',
+  must_a_person_approve_actions_with_real_effect_payments_dele:
+    'An agent can be steered by text it reads, so a person checking the final step limits the damage.',
   do_you_maintain_current_soc_2_iso_27001_or_equivalent_third_:
     'An independent audit lets the reviewer rely on checks that someone else has already done.',
   does_a_formal_onboarding_offboarding_process_revoke_system_a:
