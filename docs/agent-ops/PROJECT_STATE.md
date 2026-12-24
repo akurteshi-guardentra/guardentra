@@ -39,7 +39,8 @@ Revision `guardentra-prod-build-2026-12-24-003`, rollout created 24 Dec 2026
   call during the two test uploads; the audit database is not enabled in
   production and the same was seen on the previous revision, so it is a
   follow-up, not a regression. The release scripts' uploads check now expects
-  uploads on.
+  uploads on. Two more synthetic test files from this release remain on the
+  synthetic assessment.
 - Rollback (not used): the kept build `build-2026-12-24-002` at `9e20b48`
   (keep policy `keep-rollback-9e20b48`); rules need no change. Uploads can be
   switched off independently.
