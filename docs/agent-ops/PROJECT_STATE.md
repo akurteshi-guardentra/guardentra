@@ -10,8 +10,9 @@ step. The release candidate is ahead of production again. Owner approval typed
 in the release thread on 24 Dec 21:18Z. Evidence: #73 comment 8046997621 and
 #124 comment 8046997962.
 
-- Steps: scan queue `evidence-malware-scan` limited to 1 scan at a time and 1
-  per second; connectivity test from the live revision to the scanner
+- Steps: scan queue `evidence-malware-scan` already limited to 1 scan at a
+  time and 1 per second (set in the first attempt, between 18:38Z and
+  18:48Z); connectivity test from the live revision to the scanner
   REACHABLE at 21:22:38Z; queue resumed; scanner probes (clean and the
   standard test file) and six pre-switch checks PASS; switch set at 21:25:30Z.
 - Proof with synthetic files on a synthetic assessment: clean PDF recorded
@@ -23,7 +24,8 @@ in the release thread on 24 Dec 21:18Z. Evidence: #73 comment 8046997621 and
 - First attempt the same evening: uploads were on from 18:50:44Z to 18:55:00Z
   and were switched off because the infected-case test file was recorded
   clean. Cause: a wrong test fixture (the test string inside a 189-byte PDF,
-  which a scanner correctly does not flag), not a scanner fault. Exactly two
+  which the scanner did not flag, as expected for the test string inside
+  another file), not a scanner fault. Exactly two
   files, both test files, were uploaded in that window. Before that, the
   connectivity step failed once on a command argument the installed gcloud
   refused (nothing was created); the operator script was corrected.

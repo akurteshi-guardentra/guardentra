@@ -1153,10 +1153,11 @@ audit database option, acceptance of the ADR.
 - 21:18Z: fresh owner approval typed for the repeat. 21:22:38Z connectivity
   REACHABLE; queue resumed; 21:25:30Z `system/uploads` enabled = true. Clean
   test file recorded clean at 21:26:19Z; the standard antivirus test file
-  recorded quarantined at 21:26:34Z. Production smoke run 51669923438 passed.
+  recorded quarantined and infected at 21:26:34Z. Production smoke run 51669923438 passed.
   #73 comment 8046997621, #124 comment 8046997962.
-- Impact: vendors can upload evidence files in production and every file is
-  virus-checked before a reviewer can open it (#73). Limitation: small scanner
+- Impact: vendors can upload evidence files in production and uploaded files
+  go through the virus scan before a reviewer can open them (#73; proven with
+  two synthetic files). Limitation: small scanner
   VM, engine one patch version behind, only small files scanned in production
   so far. Rollback: operator step sets the switch off and pauses the queue.
   Remaining owner decisions: scanner VM size and engine update; removal of the
