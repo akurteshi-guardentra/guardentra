@@ -92,7 +92,8 @@ export async function saveVendorImpactWithDurableAudit(input: {
     const [userSnap, vendorSnap] = await Promise.all([tx.get(userRef), tx.get(vendorRef)]);
     const currentUser = userSnap.data();
     // Read again inside the transaction: a member removed a moment ago saves nothing.
-    const role = text(currentUser?.role);
+    // A profile without a role is a member, as elsewhere on the server.
+    const role = text(currentUser?.role) || 'member';
     if (
       !userSnap.exists ||
       String(currentUser?.organizationId || '') !== organizationId ||
@@ -207,7 +208,7 @@ export async function handleOrgVendorImpact(req: Request, res: Response, deps: V
     } catch {
       throw new VendorImpactError(401, 'invalid_token', 'Invalid or expired token.');
     }
-    if (!decoded.uid || decoded.portalAssessmentId) {
+    if (!decoded.uid || decoded.portalAssessmentId !== undefined) {
       throw new VendorImpactError(403, 'org_session_required', 'Organization session required.');
     }
 
@@ -231,7 +232,7 @@ export async function handleOrgVendorImpact(req: Request, res: Response, deps: V
     if (requested && requested !== organizationId) {
       throw new VendorImpactError(403, 'home_workspace_only', 'The impact assessment is saved by the organization itself.');
     }
-    if (!MEMBER_ROLES.includes(text(user.role))) {
+    if (!MEMBER_ROLES.includes(text(user.role) || 'member')) {
       throw new VendorImpactError(403, 'membership_required', 'Organization membership required.');
     }
     if (inviteSeatUnclaimed(user)) {

@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Request, Response } from 'express';
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { handleOrgVendorImpact, saveVendorImpactWithDurableAudit } from '../../server/lib/vendorImpact';
 import { MATERIAL_AUDIT_COLLECTION } from '../../server/lib/audit/materialIntent';
 
@@ -124,6 +124,12 @@ describe.skipIf(!host)('#436 B4: saving a vendor impact, real Firestore transact
     expect((await vendor(other.vendorId)).criticality).toBe('Low');
     expect(await journal(other.org)).toHaveLength(0);
     expect(await journal(mine.org)).toHaveLength(0);
+  });
+
+  it('a profile without a role saves as a member, as on the other server routes', async () => {
+    const noRole = await seed();
+    await db.doc(`users/${noRole.uid}`).update({ role: FieldValue.delete() });
+    await expect(save(noRole, 'High')).resolves.toMatchObject({ changed: true });
   });
 
   it('refuses an archived vendor, a removed member, a viewer and an unseated member', async () => {

@@ -10,7 +10,7 @@ import { cn } from '../lib/utils';
 import { RISK_LEVELS } from '../lib/vendor/constants';
 import type { RiskLevel, Vendor } from '../lib/vendor/types';
 import { riskBandClasses } from '../lib/vendor/risk';
-import { combineImpactAndSecurity, securityLevelFromScore, vendorRatingLabel } from '../lib/vendor/vendorRating';
+import { securityLevelFromScore, vendorRatingLabel } from '../lib/vendor/vendorRating';
 import { uploadVendorAttachment, fetchOrgAttachmentDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
 import { openVendorReportForPrint } from '../lib/vendor/reportExport';
 import { useUploadsEnabled, UPLOADS_OFF_STAFF_NOTICE } from '../lib/uploadsSwitch';
@@ -235,16 +235,21 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
       // While uploads are off the rules refuse a rewritten list, and the list
       // cannot have grown: removals are saved straight away.
       if (uploadsOn) {
-        await updateDoc(doc(db, 'vendors', vendor.id), {
-          attachments: attachments.map((a) => ({
-            fileName: a.fileName,
-            contentType: a.contentType,
-            sizeBytes: a.sizeBytes,
-            storagePath: a.storagePath,
-            uploadedAt: a.uploadedAt,
-            uploadedBy: profile.displayName || profile.email || user?.uid,
-          })),
-        });
+        try {
+          await updateDoc(doc(db, 'vendors', vendor.id), {
+            attachments: attachments.map((a) => ({
+              fileName: a.fileName,
+              contentType: a.contentType,
+              sizeBytes: a.sizeBytes,
+              storagePath: a.storagePath,
+              uploadedAt: a.uploadedAt,
+              uploadedBy: profile.displayName || profile.email || user?.uid,
+            })),
+          });
+        } catch {
+          // The impact assessment itself is saved and recorded at this point.
+          throw new Error('The impact assessment was saved, but the attachment list could not be updated. Save again to retry.');
+        }
       }
       navigate('/vendors');
     } catch (e) {
