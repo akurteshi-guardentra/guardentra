@@ -66,23 +66,24 @@ async function expectRecordedDecision(page, dueDate, outcome = 'conditional') {
   await expect(review.getByText(dueDate, { exact: true })).toBeVisible();
 }
 
-function waitForPost(page, baseURL, path) {
+function waitForPost(page, baseURL, path, timeout = 45_000) {
   const expected = new URL(path, baseURL).href;
   return page.waitForResponse(
     (response) => response.url() === expected && response.request().method() === 'POST',
-    { timeout: 45_000 },
+    { timeout },
   );
 }
 
 // AI evidence review (#335): press the button once on the submitted assessment and print one
 // redacted line (fixed label and counts). It is a note, not one of the numbered journey steps: the
 // model being busy or switched off must not decide the release journey, so nothing here throws.
-async function probeAiReview(page, baseURL) {
+// With uploads on (#437) the review also reads the uploaded files, which may take a few minutes.
+async function probeAiReview(page, baseURL, timeout = 45_000) {
   try {
     const button = page.getByTestId('ai-evidence-review').getByRole('button', { name: /^(Review answers with AI|Run again)$/ });
     await button.waitFor({ timeout: 20_000 });
     const [response] = await Promise.all([
-      waitForPost(page, baseURL, '/api/ai/assessment-review'),
+      waitForPost(page, baseURL, '/api/ai/assessment-review', timeout),
       button.click({ timeout: 15_000 }),
     ]);
     const body = await response.json().catch(() => null);
@@ -783,7 +784,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     phase = '12';
     await openReview(page, vendorName);
     await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
-    await probeAiReview(page, target.baseURL);
+    await probeAiReview(page, target.baseURL, uploadsRehearsal ? 4 * 60_000 : undefined);
     // Scanner rehearsal: every stored file is clean now, so the decision is a plain
     // Approve; that is the proof that Approve works once the blocked file is gone.
     const outcome = uploadsRehearsal ? 'approved' : 'conditional';
