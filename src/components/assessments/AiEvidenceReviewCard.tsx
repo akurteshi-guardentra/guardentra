@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Loader2, Quote, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Check, FileText, Loader2, Quote, Sparkles, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/utils';
 import { authHeaders } from '../../lib/authHeaders';
@@ -20,7 +20,10 @@ type Citation = {
   sourceId: string;
   questionId: string;
   questionNumber: number;
-  field: 'answer' | 'comment';
+  field: 'answer' | 'comment' | 'file';
+  /** File citations only (#437): where the words were found. */
+  fileName?: string;
+  page?: number;
   quote: string;
   /** The full sentence around the quote; `contextStart` is where the quote begins in it. */
   context?: string;
@@ -51,12 +54,95 @@ export type AiReviewViewModel = {
   model: string;
   promptVersion: string;
   stale: boolean;
-  staleReason?: 'answers' | 'method' | null;
+  staleReason?: 'answers' | 'files' | 'method' | null;
   locked: boolean;
-  coverage: { sourcesReviewed: number; sourcesOmitted: number; truncatedFields: number };
+  coverage: {
+    sourcesReviewed: number;
+    sourcesOmitted: number;
+    truncatedFields: number;
+    filePagesRead?: number;
+    filePagesOmitted?: number;
+  };
+  /** Clean uploaded files the review covered, read or not (#437). */
+  files?: AiReviewFileView[];
+  /** A file could not be read for a passing reason; the review can be run once more. */
+  canRetryFiles?: boolean;
   discarded: number;
   findings: AiReviewFindingView[];
 };
+
+export type AiReviewFileView = {
+  fileId: string;
+  fileName: string;
+  questionNumber: number;
+  status:
+    | 'read'
+    | 'no_text'
+    | 'unsupported_type'
+    | 'too_large'
+    | 'unreadable'
+    | 'try_again'
+    | 'over_budget';
+  pagesRead: number;
+  pagesTotal: number;
+};
+
+/** Why a file was not read, in the reviewer's words. */
+const FILE_NOT_READ: Record<Exclude<AiReviewFileView['status'], 'read'>, string> = {
+  no_text: 'not read: it has no text the AI can read (a scan or a picture)',
+  unsupported_type: 'not read: only PDF files are read',
+  too_large: 'not read: the file is larger than 10 MB',
+  unreadable: 'not read: the file could not be opened',
+  try_again: 'not read: the file could not be read just now',
+  over_budget: 'not read: the review had already reached its reading limit',
+};
+
+export function fileCoverageText(file: AiReviewFileView): string {
+  if (file.status !== 'read') return FILE_NOT_READ[file.status];
+  if (file.pagesTotal > file.pagesRead) {
+    return `first ${file.pagesRead} of ${file.pagesTotal} pages read`;
+  }
+  // Pages without text (pictures, blank pages) count as read; there was nothing to take from them.
+  return `${file.pagesRead} page${file.pagesRead === 1 ? '' : 's'} read`;
+}
+
+function citationSource(c: Citation): string {
+  if (c.field === 'file') return `${c.fileName || 'Uploaded file'}, page ${c.page || '?'}`;
+  return `Question ${c.questionNumber}, vendor ${c.field}`;
+}
+
+const MAP_LABEL: Record<AiReviewFindingView['type'], string> = {
+  strength: 'Supported by',
+  contradiction: 'Conflicts with',
+  risk: 'Weakness noted in',
+  gap: 'Not covered by',
+};
+
+export type FileMapRow = { questionNumber: number; label: string; where: string; findingId: string };
+
+/**
+ * The uploaded documents mapped to the questions: one row for each finding that
+ * cites both a question's answer and a page of a file. Derived from the findings,
+ * so every row is still a draft the reviewer accepts or rejects below.
+ */
+export function fileMapRows(findings: AiReviewFindingView[]): FileMapRow[] {
+  const rows: FileMapRow[] = [];
+  const seen = new Set<string>();
+  for (const f of findings) {
+    if (f.decision?.decision === 'rejected') continue;
+    const pages = f.citations.filter((c) => c.field === 'file');
+    if (pages.length === 0) continue;
+    const where = [...new Set(pages.map((c) => `${c.fileName || 'Uploaded file'}, page ${c.page || '?'}`))].join('; ');
+    const questions = [...new Set(f.citations.filter((c) => c.field !== 'file').map((c) => c.questionNumber))];
+    for (const questionNumber of questions) {
+      const key = `${questionNumber}|${f.type}|${where}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ questionNumber, label: MAP_LABEL[f.type], where, findingId: f.id });
+    }
+  }
+  return rows.sort((a, b) => a.questionNumber - b.questionNumber);
+}
 
 const TYPE_LABEL: Record<AiReviewFindingView['type'], string> = {
   gap: 'Gap',
@@ -94,6 +180,9 @@ export function acceptedFindingsAsNotes(findings: AiReviewFindingView[]): string
         .map((c) => {
           // The whole sentence when it fits; otherwise the cited words themselves.
           const text = c.context && c.context.length <= 240 ? c.context : shortQuote(c.quote, 240);
+          if (c.field === 'file') {
+            return `${c.fileName || 'Uploaded file'} p. ${c.page || '?'}: "${text}"`;
+          }
           return `Q${c.questionNumber} ${c.field}: "${text}"`;
         })
         .join('; ');
@@ -189,7 +278,11 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
       });
       if (current.current !== assessmentId) return;
       if (response.status === 503) {
-        setUnavailable(true);
+        const body = (await response.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
+        // 'manual_review' means there is no AI here at all. Any other 503 is a passing
+        // problem: say so and leave the button.
+        if (body.code === 'manual_review' || typeof body.error !== 'string') setUnavailable(true);
+        else setError(body.error);
         return;
       }
       if (!response.ok) {
@@ -263,6 +356,9 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
   const rejected = findings.filter((f) => f.decision?.decision === 'rejected').length;
   const open = findings.length - accepted - rejected;
   const canRun = !locked && hasAnswers && !unavailable;
+  const files = review?.files || [];
+  const mapRows = fileMapRows(findings);
+  const retryFiles = Boolean(review?.canRetryFiles) && !review?.stale;
 
   return (
     <section
@@ -280,12 +376,13 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
             AI evidence review
           </h3>
           <p className="mt-1 text-xs text-slate-400">
-            Drafted by AI from the vendor&apos;s answers and comments. Each finding quotes the
-            vendor&apos;s own words. Nothing counts until you accept it, and you still record the
-            decision yourself.
+            {files.length > 0
+              ? 'Drafted by AI from the vendor\u2019s answers, comments and uploaded files that passed the malware scan. Each finding quotes the vendor\u2019s own words or the page of the file it comes from.'
+              : 'Drafted by AI from the vendor\u2019s answers and comments. Each finding quotes the vendor\u2019s own words.'}{' '}
+            Nothing counts until you accept it, and you still record the decision yourself.
           </p>
         </div>
-        {canRun && (!review || review.stale) && (
+        {canRun && (!review || review.stale || retryFiles) && (
           <Button
             size="sm"
             className="shrink-0 bg-primary text-white hover:bg-primary/90"
@@ -297,7 +394,13 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
             ) : (
               <Sparkles className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {running ? 'Reviewing…' : review ? 'Run again' : 'Review answers with AI'}
+            {running
+              ? 'Reviewing…'
+              : retryFiles
+                ? 'Read the files again'
+                : review
+                  ? 'Run again'
+                  : 'Review answers with AI'}
           </Button>
         )}
       </div>
@@ -323,7 +426,11 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
               {review.staleReason === 'method'
                 ? 'The AI review method was updated after this review ran, so these findings can no longer be accepted or rejected. Findings already accepted can still be added to the decision notes; do that before running again.'
-                : 'The vendor\u2019s answers changed after this review ran, so these findings can no longer be accepted or rejected.'}
+                : review.staleReason === 'files'
+                  ? 'The vendor uploaded files that can now be read, and this review did not cover them, so these findings can no longer be accepted or rejected.'
+                  : files.length > 0
+                    ? 'The vendor\u2019s answers or files changed after this review ran, so these findings can no longer be accepted or rejected.'
+                    : 'The vendor\u2019s answers changed after this review ran, so these findings can no longer be accepted or rejected.'}
               {canRun ? ' Run it again to review the current answers. This replaces the draft below.' : ''}
             </p>
           )}
@@ -344,6 +451,52 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
                 } discarded by the checks (for example, a quote that is not in the vendor's answers)`
               : ''}
           </p>
+
+          {files.length > 0 && (
+            <div data-testid="ai-review-files" className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+              <p className="text-xs font-semibold text-slate-200">Uploaded files</p>
+              <ul className="mt-1.5 space-y-1">
+                {files.map((file) => (
+                  <li key={file.fileId} className="flex items-start gap-2 text-xs text-slate-300">
+                    <FileText className="mt-0.5 h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
+                    <span className="min-w-0 break-words">
+                      <span className="text-slate-100">{file.fileName}</span>
+                      <span className="text-slate-400">
+                        {' '}
+                        (question {file.questionNumber}): {fileCoverageText(file)}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {retryFiles && (
+                <p className="mt-2 text-xs text-amber-100">
+                  A file could not be read when this review ran. You can read the files again; if
+                  more can be read, the draft below is replaced.
+                </p>
+              )}
+            </div>
+          )}
+
+          {mapRows.length > 0 && (
+            <div data-testid="ai-review-file-map" className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+              <p className="text-xs font-semibold text-slate-200">Files mapped to the questions</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                AI draft from the findings below. Open the page to check it before you rely on it.
+              </p>
+              <ul className="mt-1.5 space-y-1">
+                {mapRows.map((row) => (
+                  <li
+                    key={`${row.findingId}-${row.questionNumber}`}
+                    className="text-xs text-slate-300"
+                  >
+                    <span className="font-medium text-slate-100">Question {row.questionNumber}:</span>{' '}
+                    {row.label} {row.where}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <ul className="space-y-3">
             {findings.map((finding) => {
@@ -390,7 +543,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
                           <CitedText citation={c} />
                           <span className="text-slate-400">
                             {' '}
-                            Question {c.questionNumber}, vendor {c.field}
+                            {citationSource(c)}
                           </span>
                         </span>
                       </li>
