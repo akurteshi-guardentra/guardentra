@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel', string>
   >;
   sealed: boolean;
 }
@@ -73,6 +73,10 @@ export function activityAction(item: ActivityItem): string {
     case 'vendor.contact_changed':
       if (d.contactChange === 'name') return `changed the contact name for ${vendor(item)}`;
       return `changed the contact for ${vendor(item)}${d.contactEmail ? ` to ${d.contactEmail}` : ''}`;
+    case 'vendor.impact_assessed': {
+      const impact = words(d.impactLevel);
+      return `set the business impact of ${vendor(item)}${impact ? ` to ${impact}` : ''}`;
+    }
     case 'vendor.restored':
       return `restored ${vendor(item)} from the archive`;
     case 'triage.completed': {
