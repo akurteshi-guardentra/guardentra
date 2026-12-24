@@ -1779,6 +1779,88 @@ describe('empty assessment archive', () => {
   });
 });
 
+describe('#436 B4: archiving an empty assessment is recorded with the change', () => {
+  function archiveWith(current: Record<string, unknown>) {
+    let intent: any = null;
+    const d = deps({
+      runAssessmentTransaction: vi.fn(async (_id, updater, auditIntentFactory) => {
+        const patch = await updater(current);
+        intent = auditIntentFactory?.(current, patch) ?? null;
+        return patch;
+      }),
+    });
+    return { d, getIntent: () => intent };
+  }
+  const emptyAssessment = { organizationId: 'org1', vendorId: 'vendor-1', status: 'Sent', questions: [] };
+
+  it('hands the transaction one assessment.archived entry with who, why and the earlier status', async () => {
+    const { d, getIntent } = archiveWith(emptyAssessment);
+    const res = mockRes();
+    await handleArchiveEmptyAssessment(
+      req({ token: 'org', body: { assessmentId: 'asmA', reason: 'Legacy empty snapshot' } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBe(200);
+    const intent = getIntent();
+    expect(intent.eventId).toMatch(/^mat_[0-9a-f]{64}$/);
+    expect(intent).toMatchObject({
+      tenantId: 'org1',
+      eventType: 'assessment.archived',
+      actorType: 'user',
+      objectType: 'assessment',
+      objectId: 'asmA',
+      payload: {
+        vendorId: 'vendor-1',
+        previousStatus: 'Sent',
+        hasReason: true,
+        emptyQuestionSnapshot: true,
+      },
+    });
+    expect(JSON.stringify(intent)).not.toContain('Legacy empty snapshot');
+    expect(typeof intent.actorId).toBe('string');
+    expect(intent.createdAt).toBe((res.body as any).patch.archivedAt);
+  });
+
+  it('uses the same entry id for a retry of the same archive', async () => {
+    const ids: string[] = [];
+    for (const reason of ['first try', 'second try']) {
+      const { d, getIntent } = archiveWith(emptyAssessment);
+      await handleArchiveEmptyAssessment(
+        req({ token: 'org', body: { assessmentId: 'asmA', reason } }),
+        mockRes() as any,
+        d,
+      );
+      ids.push(getIntent().eventId);
+    }
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it('refuses to archive, and records nothing, when the assessment has no organization', async () => {
+    const { d, getIntent } = archiveWith({ ...emptyAssessment, organizationId: '' });
+    const res = mockRes();
+    await handleArchiveEmptyAssessment(
+      req({ token: 'org', body: { assessmentId: 'asmA', reason: 'x' } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(getIntent()).toBeNull();
+  });
+
+  it('records nothing for an assessment that already has questions', async () => {
+    const { d, getIntent } = archiveWith({ ...emptyAssessment, questions: [{ id: 'q1' }] });
+    const res = mockRes();
+    await handleArchiveEmptyAssessment(
+      req({ token: 'org', body: { assessmentId: 'asmA', reason: 'x' } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBe(409);
+    expect(getIntent()).toBeNull();
+  });
+});
+
 describe('decision vendor projection (#124 findings 7–8)', () => {
   function vendorTx(vendor: Record<string, unknown> | null) {
     const writes: Array<{ path: string; data: Record<string, unknown>; opts: unknown }> = [];
