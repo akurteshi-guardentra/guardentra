@@ -557,10 +557,18 @@ service cloud.firestore {
     // assessment link and the name is shown in the vendor's emails, so a change
     // from a browser would leave no record. No screen edits them today; a
     // future edit goes through a recorded server route.
+    // Review result: the residual risk a reviewer recorded, the review dates,
+    // the assessment status and the review reminder stamp are written by the
+    // server together with the decision, triage, send or submit they belong
+    // to. Lists, the dashboard, the readiness count and reports show them as
+    // the latest review result, so a browser can never change, add or remove
+    // them. Impact, criticality and notes stay editable: they are staff input.
     function vendorArchiveFieldsUnchanged() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return !affected.hasAny(['status', 'archivedAt', 'archivedBy', 'archiveReason',
-                               'name', 'primaryContactEmail', 'primaryContactName']);
+                               'name', 'primaryContactEmail', 'primaryContactName',
+                               'residualRiskLevel', 'nextReviewAt', 'lastAssessmentAt',
+                               'assessmentStatus', 'reviewReminderFor']);
     }
 
     // Seat-cap helper. Hosted vendor create/delete are not client writes: the vendors
@@ -722,10 +730,16 @@ service cloud.firestore {
     // creation (framework, vendor name, invited address). An org browser cannot
     // relabel an assessment afterwards. The due date stays editable: extending
     // a deadline is ordinary work and changes nothing the vendor stated.
+    // The reminder plan is fixed by the server at creation and the reminder
+    // worker keeps its own progress notes next to it. The worker trusts those
+    // fields when it decides whether to email the vendor, so an org browser
+    // cannot switch reminders off, rewrite the plan or reset what was sent.
     function orgDeniesClientMaterialTransitionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion',
-                 'frameworkName', 'vendorName', 'inviteEmail']);
+                 'frameworkName', 'vendorName', 'inviteEmail',
+                 'reminderSchedule', 'reminderScheduleId', 'lastReminderKind', 'lastReminderAt',
+                 'vendorMailHeld']);
     }
 
     // The vendor's statement belongs to the vendor. An org browser can never

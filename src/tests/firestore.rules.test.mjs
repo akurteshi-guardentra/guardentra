@@ -3075,6 +3075,71 @@ async function main() {
       assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }
 
+  {
+    // The result of a review lives on the vendor record: the residual risk the
+    // reviewer recorded, the review dates and the assessment status. The server
+    // stamps them with the decision, triage, send and submit; the vendor list,
+    // dashboard, readiness count and reports read them. A browser cannot change
+    // them. The reminder controls of an assessment are server-held the same way.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'vendors', 'v-posture'), {
+        organizationId: ORG, name: 'Posture Vendor', riskScore: 0, criticality: 'High',
+        residualRiskLevel: 'Critical', assessmentStatus: 'Under Review',
+        nextReviewAt: '2026-11-01T00:00:00.000Z', lastAssessmentAt: '2026-10-01T00:00:00.000Z',
+        reviewReminderFor: '2026-11-01T00:00:00.000Z',
+      });
+      await setDoc(doc(ctx.firestore(), 'vendors', 'v-unreviewed'), {
+        organizationId: ORG, name: 'Unreviewed Vendor', riskScore: 0, criticality: 'High', assessmentStatus: 'Not Started',
+      });
+      await setDoc(doc(ctx.firestore(), 'assessments', 'asm-reminders'), {
+        organizationId: ORG, vendorId: 'v-posture', vendorName: 'Posture Vendor', frameworkName: 'SOC 2',
+        status: 'Sent', sentAt: 't', inviteEmail: 'real@vendor.test', dueAt: '2027-01-01T00:00:00.000Z',
+        reminderScheduleId: 'standard', reminderSchedule: { daysBeforeDue: [7, 1], onDue: true, daysAfterDue: [3] },
+        lastReminderKind: 'before-7', lastReminderAt: '2026-12-20T00:00:00.000Z',
+      });
+    });
+    const vendorForgeries = [
+      ['lower the recorded residual risk', { residualRiskLevel: 'Low' }],
+      ['remove the recorded residual risk', { residualRiskLevel: deleteField() }],
+      ['mark the vendor assessment Completed', { assessmentStatus: 'Completed' }],
+      ['move the next review date', { nextReviewAt: '2031-01-01T00:00:00.000Z' }],
+      ['remove the next review date', { nextReviewAt: deleteField() }],
+      ['change the last assessment date', { lastAssessmentAt: '2026-12-24T00:00:00.000Z' }],
+      ['change the review reminder stamp', { reviewReminderFor: deleteField() }],
+      ['hide a forged field behind an allowed one', { impactNotes: 'ok', residualRiskLevel: 'Low' }],
+    ];
+    const reminderForgeries = [
+      ['switch reminders off', { reminderScheduleId: 'none' }],
+      ['rewrite the reminder schedule', { reminderSchedule: { daysBeforeDue: [], onDue: false, daysAfterDue: [] } }],
+      ['mark a reminder as already sent', { lastReminderKind: 'on-due' }],
+      ['clear the last reminder so it is sent again', { lastReminderKind: deleteField(), lastReminderAt: deleteField() }],
+      ['set the mail hold note', { vendorMailHeld: true }],
+    ];
+    for (const [who, fs] of [['member', memberDb], ['admin', db]]) {
+      for (const [what, patch] of vendorForgeries) {
+        await check(`org ${who} CANNOT ${what} on a vendor from a browser`, () =>
+          assertFails(updateDoc(doc(fs, 'vendors', 'v-posture'), patch)));
+      }
+      for (const [what, patch] of reminderForgeries) {
+        await check(`org ${who} CANNOT ${what} on a sent assessment from a browser`, () =>
+          assertFails(updateDoc(doc(fs, 'assessments', 'asm-reminders'), patch)));
+      }
+    }
+    await check('org member CANNOT add a residual risk to a vendor that was never reviewed', () =>
+      assertFails(updateDoc(doc(memberDb, 'vendors', 'v-unreviewed'), { residualRiskLevel: 'Low' })));
+    await check('org member CANNOT add a next review date to a vendor that has none', () =>
+      assertFails(updateDoc(doc(memberDb, 'vendors', 'v-unreviewed'), { nextReviewAt: '2031-01-01T00:00:00.000Z' })));
+    await check('org member CAN still save an impact assessment on a reviewed vendor', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), {
+        impactLevel: 'High', impactNotes: 'Core workflow', impactCompletedAt: 't', impactCompletedBy: 'm',
+        finalRating: 'High', criticality: 'High',
+      })));
+    await check('org member CAN still save a vendor with the server fields sent back unchanged', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), { impactNotes: 'again', residualRiskLevel: 'Critical', assessmentStatus: 'Under Review' })));
+    await check('org member CAN still extend the due date of an assessment with reminders', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reminders'), { dueAt: '2027-02-01T00:00:00.000Z' })));
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
