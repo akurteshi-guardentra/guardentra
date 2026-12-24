@@ -78,6 +78,9 @@ describe('activity wording', () => {
     expect(
       activitySentence(item({ eventType: 'member.invite_revoked', objectName: null, detail: { memberEmail: 'new@example.test' } })),
     ).toBe('Ada Admin withdrew the invitation for new@example.test.');
+    expect(activitySentence(item({ eventType: 'vendor.impact_assessed', detail: { impactLevel: 'High' } as any }))).toBe(
+      'Ada Admin set the business impact of Acme Hosting to high.',
+    );
     expect(activitySentence(item({ eventType: 'member.invited', objectName: null }))).toBe(
       'Ada Admin invited a teammate as member.',
     );

@@ -7,6 +7,7 @@ export type AuditEventType =
   | 'vendor.archived'
   | 'vendor.restored'
   | 'vendor.contact_changed'
+  | 'vendor.impact_assessed'
   | 'vendor.imported'
   | 'vendor.invite_queued'
   | 'triage.completed'

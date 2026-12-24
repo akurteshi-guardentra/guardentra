@@ -15,7 +15,17 @@ vi.mock('../lib/uploadsSwitch', async (original) => ({
   ...(await original<typeof import('../lib/uploadsSwitch')>()),
   useUploadsEnabled: () => state.uploadsOn,
 }));
+vi.mock('../lib/authHeaders', () => ({
+  authHeaders: async (extra: Record<string, string> = {}) => ({ ...extra, Authorization: 'Bearer t' }),
+}));
 import { ImpactAssessment } from '../pages/ImpactAssessment';
+
+const impactFetch = vi.fn();
+/** What the Save button sent to POST /api/org/vendor-impact. */
+const sentImpact = () => {
+  const call = impactFetch.mock.calls.find((c) => c[0] === '/api/org/vendor-impact');
+  return call ? { init: call[1] as RequestInit, body: JSON.parse(String((call[1] as RequestInit).body)) } : null;
+};
 
 const row = (name: string) => ({
   fileName: name,
@@ -37,6 +47,8 @@ beforeEach(() => {
     exists: () => true, id: 'v1', data: () => state.vendor,
   })) as any);
   vi.mocked(updateDoc).mockResolvedValue(undefined as any);
+  impactFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true, changed: true }), { status: 200 }));
+  vi.stubGlobal('fetch', impactFetch);
 });
 
 async function openPage() {
@@ -49,13 +61,27 @@ async function openPage() {
 const payload = () => vi.mocked(updateDoc).mock.calls[0]?.[1] as unknown as Record<string, unknown>;
 
 describe('impact page with stored attachments while uploads are off (#304)', () => {
-  it('saves notes without sending the attachment list', async () => {
+  it('saves level and notes through the server, without writing the vendor from the browser', async () => {
     await openPage();
     fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Core workflow' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
-    await waitFor(() => expect(payload()).toBeTruthy());
-    expect(payload()).not.toHaveProperty('attachments');
-    expect(payload().impactNotes).toBe('Core workflow');
+    await screen.findByText('Vendor list');
+    expect(sentImpact()?.init.method).toBe('POST');
+    expect((sentImpact()?.init.headers as Record<string, string>).Authorization).toBe('Bearer t');
+    // Only the three inputs: the server works out the rating and the organization.
+    expect(sentImpact()?.body).toEqual({ vendorId: 'v1', impactLevel: 'Medium', impactNotes: 'Core workflow' });
+    expect(updateDoc).not.toHaveBeenCalled();
+  });
+
+  it('stays on the page and shows the reason when the server refuses the save', async () => {
+    impactFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'This vendor is archived. Restore it before changing its impact.' }), { status: 409 }),
+    );
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await screen.findByText('This vendor is archived. Restore it before changing its impact.');
+    expect(screen.queryByText('Vendor list')).toBeNull();
+    expect(updateDoc).not.toHaveBeenCalled();
   });
 
   it('removes one attachment and sends the other stored row unchanged', async () => {
@@ -74,11 +100,22 @@ describe('impact page with stored attachments while uploads are off (#304)', () 
     expect(screen.getByText('a.pdf')).toBeTruthy();
   });
 
-  it('uploads on: saving still sends the attachment list', async () => {
+  it('uploads on: saving still sends the attachment list, after the server save', async () => {
     state.uploadsOn = true;
     await openPage();
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(payload()).toBeTruthy());
+    expect(sentImpact()?.body.impactLevel).toBe('Medium');
+    expect(Object.keys(payload())).toEqual(['attachments']);
     expect((payload().attachments as unknown[]).length).toBe(2);
+  });
+
+  it('uploads on: the attachment list is not written when the server refuses the save', async () => {
+    state.uploadsOn = true;
+    impactFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Vendor not found.' }), { status: 404 }));
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await screen.findByText('Vendor not found.');
+    expect(updateDoc).not.toHaveBeenCalled();
   });
 });
