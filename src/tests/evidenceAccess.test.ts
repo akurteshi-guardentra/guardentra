@@ -1813,21 +1813,30 @@ describe('#436 B4: the decision entry records the flagged answers as the server 
     return intent;
   }
 
-  it('counts them per reason, without question or answer text', async () => {
+  it('counts each flagged question once and keeps "no file" apart, without question or answer text', async () => {
     const intent = await decideOver({ q1: 'No', q2: 'Partially', q3: 'Yes' });
     expect(intent.eventType).toBe('decision.finalized');
-    expect(intent.payload.flaggedAnswerCount).toBeGreaterThanOrEqual(2);
-    const total = Object.values(intent.payload.flaggedAnswerReasons as Record<string, number>).reduce((a, b) => a + b, 0);
-    expect(total).toBe(intent.payload.flaggedAnswerCount);
+    expect(intent.payload.flaggedQuestionCount).toBe(2);
+    expect(intent.payload.noFileQuestionCount).toBe(3);
+    expect(intent.payload.flagCounts).toEqual({ negative: 2, no_file: 3 });
     const text = JSON.stringify(intent);
     expect(text).not.toContain('SECRET QUESTION TEXT');
     expect(text).not.toContain('Partially');
+    expect(text).not.toContain('"q1"');
   });
 
-  it('records fewer when fewer answers are flagged', async () => {
-    const many = await decideOver({ q1: 'No', q2: 'No', q3: 'No' });
-    const few = await decideOver({ q1: 'No', q2: 'Yes', q3: 'Yes' });
-    expect(few.payload.flaggedAnswerCount).toBeLessThan(many.payload.flaggedAnswerCount);
+  it('records no flagged question when every answer is Yes and no file was asked for', async () => {
+    const intent = await decideOver({ q1: 'Yes', q2: 'Yes', q3: 'Yes' });
+    expect(intent.payload.flaggedQuestionCount).toBe(0);
+    expect(intent.payload.noFileQuestionCount).toBe(3);
+    expect(intent.payload.flagCounts).toEqual({ no_file: 3 });
+  });
+
+  it('counts an unanswered required question', async () => {
+    const intent = await decideOver({ q1: 'Yes', q2: 'Yes' });
+    expect(intent.payload.flaggedQuestionCount).toBe(1);
+    expect(intent.payload.noFileQuestionCount).toBe(2);
+    expect(intent.payload.flagCounts).toEqual({ unanswered: 1, no_file: 2 });
   });
 
   it('keeps the same entry id whatever is flagged, so a retry adds nothing', async () => {

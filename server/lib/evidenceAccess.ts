@@ -1134,7 +1134,11 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
     // The answers that were flagged when the decision was taken, as the server
     // sees them. They go into the decision's audit entry, so the record of
     // what the reviewer decided over does not depend on the browser.
-    let flaggedAnswers: { count: number; reasons: Record<string, number> } = { count: 0, reasons: {} };
+    let flagged: { questions: number; noFileQuestions: number; flags: Record<string, number> } = {
+      questions: 0,
+      noFileQuestions: 0,
+      flags: {},
+    };
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
@@ -1175,11 +1179,20 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         evidenceByQuestion,
         evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
       });
-      flaggedAnswers = { count: exceptions.length, reasons: {} };
+      // One question can carry two flags (a negative answer and no evidence),
+      // so questions are counted once. "No file at all" is kept apart from an
+      // answer or a file that needs a look: with uploads off every answered
+      // question has no file, and that is not a finding.
+      const flaggedIds = new Set<string>();
+      const noFileIds = new Set<string>();
+      const flags: Record<string, number> = {};
       for (const exception of exceptions) {
-        const reason = String(exception.reason);
-        flaggedAnswers.reasons[reason] = (flaggedAnswers.reasons[reason] || 0) + 1;
+        const noFile = exception.reason === 'missing_evidence' && exception.evidenceStatus === 'none';
+        const key = exception.reason !== 'missing_evidence' ? exception.reason : noFile ? 'no_file' : 'untrusted_file';
+        flags[key] = (flags[key] || 0) + 1;
+        (noFile ? noFileIds : flaggedIds).add(exception.id);
       }
+      flagged = { questions: flaggedIds.size, noFileQuestions: noFileIds.size, flags };
       const approval =
         outcome === 'approved'
           ? checkApproval({
@@ -1292,9 +1305,10 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             remediationDueAt: remediationDueAt || null,
             hasNotes: Boolean(decisionNotes.trim()),
             approvalBasis: decisionPatch.approvalBasis === 'answers_only' ? 'answers_only' : null,
-            // Counts per reason only: question and answer text stay on the assessment.
-            flaggedAnswerCount: flaggedAnswers.count,
-            flaggedAnswerReasons: flaggedAnswers.reasons,
+            // Counts only: question ids, question text and answers stay on the assessment.
+            flaggedQuestionCount: flagged.questions,
+            noFileQuestionCount: flagged.noFileQuestions,
+            flagCounts: flagged.flags,
             ...(acting ? actingAuditFields(acting) : {}),
           },
         };
