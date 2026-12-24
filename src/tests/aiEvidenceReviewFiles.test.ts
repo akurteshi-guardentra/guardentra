@@ -599,6 +599,12 @@ describe('parsing in a separate process', () => {
     // Stopped by a fixed limit of the platform, whatever limit is asked for: the control run is stopped too.
     const fixed = `ulimit -v ${idleKb + 100 * 1024}; exec "$@"`;
     expect(await proveAddressLimit(fixed)).toBeNull();
+    // A limit that lands exactly on a whole number of canary steps leaves the canary no room to
+    // report (it aborts). The proof then runs once more a quarter step higher and still holds.
+    const stepKb = 32 * 1024;
+    const onTheEdge = async () => idleKb - (PARSE_ADDRESS_HEADROOM_KB % stepKb);
+    const edge = await proveAddressLimit(undefined, onTheEdge);
+    expect(edge).toEqual({ kind: 'address', limitKb: (await onTheEdge()) + PARSE_ADDRESS_HEADROOM_KB });
     // A measurement far too small: Node cannot even start under the limit, which proves nothing.
     expect(await proveAddressLimit(undefined, async () => 1024)).toBeNull();
   }, 60_000);

@@ -220,7 +220,14 @@ async function addressProof(
   const limitKb = idleKb + PARSE_ADDRESS_HEADROOM_KB;
   const controlKb = idleKb + PARSE_ADDRESS_HEADROOM_KB * CANARY_CONTROL_FACTOR;
   const steps = Math.ceil((PARSE_ADDRESS_HEADROOM_KB * 1024) / CANARY_STEP_BYTES) + 2;
-  const seen = await runProof(limitKb, controlKb, steps, wrapper, ADDRESS_LIMIT_ENV);
+  let seen = await runProof(limitKb, controlKb, steps, wrapper, ADDRESS_LIMIT_ENV);
+  if (seen.under === 'unknown') {
+    // Where the limit happens to fall within a MB or two of a whole number of canary steps,
+    // the canary has no room left to report and V8 aborts instead. Where that is depends on
+    // the machine. One more run with the canary's limit moved by a quarter step tells the two
+    // apart; the limit the parser gets stays the same.
+    seen = await runProof(limitKb + CANARY_NUDGE_KB, controlKb, steps, wrapper, ADDRESS_LIMIT_ENV);
+  }
   return { limit: proofHolds(seen) ? { kind: 'address', limitKb } : null, idleKb, seen };
 }
 
@@ -304,6 +311,7 @@ export function measureIdleAddressKb(): Promise<number> {
 }
 
 const CANARY_CONTROL_FACTOR = 4;
+const CANARY_NUDGE_KB = CANARY_STEP_BYTES / 4 / 1024;
 
 function runCanary(
   dataLimitKb: number,
@@ -598,7 +606,11 @@ function spawnParser(bytes: Buffer, options: ParseOptions, limit: ParserLimit | 
       return;
     }
     child.once('error', () => finish({ ok: false, reason: 'start_failed', detail: 'spawn' }));
-    if (child.pid) options.onSpawn?.(child.pid);
+    try {
+      if (child.pid) options.onSpawn?.(child.pid);
+    } catch {
+      /* tests only: never part of the parse */
+    }
     child.stdout?.on('data', (chunk: Buffer) => {
       outBytes += chunk.length;
       if (outBytes > maxOutputBytes) {
