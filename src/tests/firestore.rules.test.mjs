@@ -3114,6 +3114,9 @@ async function main() {
       ['mark a reminder as already sent', { lastReminderKind: 'on-due' }],
       ['clear the last reminder so it is sent again', { lastReminderKind: deleteField(), lastReminderAt: deleteField() }],
       ['set the mail hold note', { vendorMailHeld: true }],
+      ['stamp a submitted time that stops reminders', { submittedAt: '2026-12-24T00:00:00.000Z' }],
+      ['mark the submitted email as already sent', { submittedNoticeFor: 'x' }],
+      ['mark the decision email as already sent', { decisionNoticeFor: 'x' }],
     ];
     for (const [who, fs] of [['member', memberDb], ['admin', db]]) {
       for (const [what, patch] of vendorForgeries) {

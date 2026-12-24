@@ -734,12 +734,15 @@ service cloud.firestore {
     // worker keeps its own progress notes next to it. The worker trusts those
     // fields when it decides whether to email the vendor, so an org browser
     // cannot switch reminders off, rewrite the plan or reset what was sent.
+    // The same holds for the notes that say which "submitted" and "decision"
+    // emails already went out, and for a top-level submittedAt, which the
+    // worker reads as "the vendor has answered".
     function orgDeniesClientMaterialTransitionWrites() {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion',
                  'frameworkName', 'vendorName', 'inviteEmail',
                  'reminderSchedule', 'reminderScheduleId', 'lastReminderKind', 'lastReminderAt',
-                 'vendorMailHeld']);
+                 'vendorMailHeld', 'submittedAt', 'submittedNoticeFor', 'decisionNoticeFor']);
     }
 
     // The vendor's statement belongs to the vendor. An org browser can never

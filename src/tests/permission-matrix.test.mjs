@@ -96,6 +96,7 @@ await row('I9f', 'DENY', 'admin lowers the recorded residual risk from a browser
 await row('I9g', 'ALLOW', 'member saves an impact assessment (impact level, notes)', () => updateDoc(doc(member(), 'vendors/v1'), { impactLevel: 'High', impactNotes: 'Core workflow' }));
 await row('I4b', 'DENY', 'member switches off or rewrites the reminders of a sent assessment', () => updateDoc(doc(member(), 'assessments/sent'), { reminderScheduleId: 'none' }));
 await row('I4c', 'DENY', 'member marks a reminder as already sent', () => updateDoc(doc(member(), 'assessments/sent'), { lastReminderKind: 'on-due' }));
+await row('I4d', 'DENY', 'member stamps the notes that say which status emails were sent', () => updateDoc(doc(member(), 'assessments/sent'), { submittedAt: 'now', submittedNoticeFor: 'x', decisionNoticeFor: 'x' }));
 await row('I10', 'DENY', 'member archives vendor via status field', () => updateDoc(doc(member(), 'vendors/v1'), { status: 'archived' }));
 await row('I11', 'DENY', 'member writes decision fields', () => updateDoc(doc(member(), 'assessments/sub'), { decisionOutcome: 'approved', decidedAt: 'now' }));
 await row('I12', 'DENY', 'member writes evidence trust map', () => updateDoc(doc(member(), 'assessments/sub'), { evidenceTrustByStoragePath: { a: { state: 'clean' } } }));
@@ -137,6 +138,7 @@ await row('P7', 'DENY', 'portal session writes after submit (closed)', () => upd
 await row('P8', 'ALLOW', 'portal session reads receipt after submit', () => getDoc(doc(portal('sub'), 'assessments/sub')));
 await row('P9', 'DENY', 'portal session creates an org / user profile for itself', () => setDoc(doc(portal('sent'), 'users/portal_sent'), { organizationId: 'org1', role: 'admin' }));
 await row('P10', 'DENY', 'portal session writes evidence trust / decision', () => updateDoc(doc(portal('sent'), 'assessments/sent'), { evidenceTrustByStoragePath: {}, decisionOutcome: 'approved' }));
+await row('P10b', 'DENY', 'portal session switches off its own reminders', () => updateDoc(doc(portal('sent'), 'assessments/sent'), { reminderScheduleId: 'none' }));
 await row('P11', 'DENY', 'portal session reads private reviewer record', () => getDoc(doc(portal('done'), 'assessment_reviews/done')));
 await row('P13', 'DENY', 'portal session reads the private key of its own link', () => getDoc(doc(portal('sent'), 'assessment_portal_links/sent')));
 await row('X9', 'DENY', 'other-org admin reads the private key of an org1 vendor link', () => getDoc(doc(other(), 'assessment_portal_links/sent')));
@@ -169,6 +171,7 @@ await row('W17', 'DENY', 'client ADMIN writes a membership from the browser', ()
 await row('W18', 'DENY', 'other-org admin reads the org1 partner link', () => getDoc(doc(other(), 'partner_links/org3_org1')));
 await row('W20', 'ALLOW', 'switch on: assigned partner staff edits a client vendor (works like a member)', () => updateDoc(doc(partner(), 'vendors/v1'), { name: 'Vendor' }));
 await row('W20b', 'DENY', 'switch on: assigned partner staff lowers the recorded residual risk of a client vendor', () => updateDoc(doc(partner(), 'vendors/v1'), { residualRiskLevel: 'Low' }));
+await row('W20c', 'DENY', 'switch on: assigned partner staff switches off the reminders of a client assessment', () => updateDoc(doc(partner(), 'assessments/sent'), { reminderScheduleId: 'none' }));
 await row('W21', 'DENY', 'switch on: assigned partner staff (an admin at home) changes the client organization record', () => updateDoc(doc(partner(), 'organizations/org1'), { name: 'Renamed' }));
 await row('W22', 'DENY', 'switch on: assigned partner staff (an admin at home) invites a person into the client team', () => setDoc(doc(partner(), 'org_invites/byPartner'), { organizationId: 'org1', email: 'friend@org3.test', role: 'admin', status: 'pending' }));
 await row('W23', 'DENY', 'switch on: assigned partner staff (an admin at home) deletes a client assessment', () => deleteDoc(doc(partner(), 'assessments/sent')));
