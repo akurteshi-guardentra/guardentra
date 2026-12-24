@@ -334,7 +334,7 @@ Owner, publisher, or counsel must answer — **do not infer in code or docs**:
 
 ## Addendum, 24 Dec 2026: add-on topic packs (#442)
 
-The register above is the baseline. #442 added two packs (`quantum_readiness@2026`, `ai_agent_use@2026`) and 18 `controlKey` rows; see the addendum in [`FRAMEWORK_INVENTORY.md`](./FRAMEWORK_INVENTORY.md).
+The register above is the baseline. #442 added two packs (`quantum_readiness@2026`, `ai_agent_use@2026`) and 18 `controlKey` rows; see the addendum in [`FRAMEWORK_INVENTORY.md`](./FRAMEWORK_INVENTORY.md). `QUESTION_BANK_VERSION` is `2026.2` from that change; the baseline text above keeps `2026.1`.
 
 | Field | Evidence |
 |---|---|
