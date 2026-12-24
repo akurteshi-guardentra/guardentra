@@ -633,6 +633,19 @@ describe('reminders after the due date was moved (#436 B1)', () => {
     });
   });
 
+  it('records the reminder for a moved date under its own mail id', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2 })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    const moved = h.auditCreate.mock.calls[0]?.[0] as { eventId: string; envelope: { payload: { mailId: string } } };
+    expect(moved.envelope.payload.mailId).toBe('assessment-reminder_asm_123_on_due_d2');
+    // A different entry from the one for the same reminder before the date moved.
+    h.auditCreate.mockClear();
+    h.assessmentGet.mockResolvedValue({ docs: [assessment()] });
+    await processAssessmentReminders(NOW);
+    const original = h.auditCreate.mock.calls[0]?.[0] as { eventId: string };
+    expect(original.eventId).not.toBe(moved.eventId);
+  });
+
   it('a marker written for the old date does not hide the same reminder for the new date', async () => {
     // What a pass that overlapped the change leaves behind: the old kind, no (or an older) revision.
     h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due' })] });

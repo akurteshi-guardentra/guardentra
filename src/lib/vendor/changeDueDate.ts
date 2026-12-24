@@ -50,9 +50,10 @@ export function canChangeDueDate(a: {
   completedAt?: unknown;
   decidedAt?: unknown;
   decisionOutcome?: unknown;
+  archivedAt?: unknown;
 }): boolean {
-  if (a.status === 'Completed' || a.status === 'Under Review') return false;
-  return !(a.submittedAt || a.completedAt || a.decidedAt || a.decisionOutcome);
+  if (a.status === 'Completed' || a.status === 'Under Review' || a.status === 'Archived') return false;
+  return !(a.submittedAt || a.completedAt || a.decidedAt || a.decisionOutcome || a.archivedAt);
 }
 
 export type DueDateChangeResult = {

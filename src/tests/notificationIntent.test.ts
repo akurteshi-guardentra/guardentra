@@ -412,6 +412,12 @@ describe('new due date email (#436 B1)', () => {
     }
   });
 
+  it('is refused for an archived assessment, like the due date change itself', async () => {
+    for (const extra of [{ status: 'Archived' }, { archivedAt: '2026-12-20T00:00:00.000Z' }]) {
+      await expectIntentError(resolve(changed(extra)), 409, 'assessment_archived');
+    }
+  });
+
   it('is never the first email: refused while the invitation has not gone out', async () => {
     for (const extra of [{ status: 'Not Started' }, { sentAt: undefined }, { sentAt: '' }, { status: 'Not Started', sentAt: undefined }]) {
       await expectIntentError(resolve(changed(extra)), 409, 'assessment_not_sent');

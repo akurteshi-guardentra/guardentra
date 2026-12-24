@@ -30,6 +30,8 @@ describe('change due date: what the dialog accepts', () => {
     expect(canChangeDueDate({ status: 'In Progress' })).toBe(true);
     expect(canChangeDueDate({ status: 'Not Started' })).toBe(true);
     expect(canChangeDueDate({ status: 'Under Review' })).toBe(false);
+    expect(canChangeDueDate({ status: 'Archived' })).toBe(false);
+    expect(canChangeDueDate({ status: 'Sent', archivedAt: '2026-12-20T00:00:00.000Z' })).toBe(false);
     expect(canChangeDueDate({ status: 'Completed' })).toBe(false);
     expect(canChangeDueDate({ status: 'In Progress', submittedAt: 'x' })).toBe(false);
     expect(canChangeDueDate({ status: 'Sent', decisionOutcome: 'approved' })).toBe(false);
