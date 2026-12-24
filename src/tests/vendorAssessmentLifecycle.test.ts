@@ -577,4 +577,13 @@ describe('residual risk label (owner decision 2026-10-31: no invented score)', (
     expect(hasRealRiskScore(v)).toBe(false);
     expect(hasAssessedRiskLevel({ riskScore: 0 })).toBe(false);
   });
+
+  it('keeps the reviewer-recorded level ahead of a rating or score saved from a browser', async () => {
+    const { effectiveRiskLevel } = await import('../lib/vendor/risk');
+    const reviewed = { criticality: 'Low' as const, riskScore: 10, residualRiskLevel: 'Critical' as const };
+    expect(effectiveRiskLevel({ ...reviewed, finalRating: 'Low' })).toBe('Critical');
+    expect(effectiveRiskLevel({ ...reviewed, impactLevel: 'Low' })).toBe('Critical');
+    // Before any review the impact rating still decides.
+    expect(effectiveRiskLevel({ criticality: 'Low', riskScore: 0, finalRating: 'High' })).toBe('High');
+  });
 });

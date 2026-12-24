@@ -249,13 +249,73 @@ records; production still requires a separate owner-authorized live workstream.
 | Staging automatic scanner | **LIVE VERIFIED** |
 | Durable Cloud Tasks delivery | **LIVE VERIFIED** |
 | Eventarc | **NOT CONFIGURED** (optional; not required for the proven Cloud Tasks path) |
-| Production scanner | **NOT DEPLOYED** |
+| Production scanner | **INFRA BUILT, CONFIG IN REPO, NOT ROLLED OUT** |
 
 ### Production
 
-**Out of scope.** Do not add Direct VPC, ClamAV, scanner secrets, or scanner
-enablement to `apphosting.prod.yaml` / `apphosting.production.yaml` until a
-separate owner-authorized production workstream.
+Owner-authorized workstream #73. State on 2026-12-19:
+
+| Item | Value / status |
+|------|----------------|
+| ClamAV VM | `guardentra-prod-clamav-01`, us-central1-a, internal IP `10.128.0.2`, no external IP; clamd on tcp:3310 via a `clamav-daemon.socket` drop-in |
+| Firewall | allow tcp:3310 (p800) only from the us-central1 `default` subnet (10.128.0.0/20, shared by the VM and the app's Direct VPC egress); deny tcp:3310 (p900) from the rest of the VPC. clamd has no authentication, so any VM placed in that subnet could reach it: residual risk, a dedicated subnet is a later option |
+| Cloud Tasks | queue `evidence-malware-scan` (us-central1), created **PAUSED** |
+| Task SA | `evidence-scan-task@guardentra-prod.iam.gserviceaccount.com`, no project roles |
+| Secret | `EVIDENCE_SCANNER_SECRET` (Secret Manager reference only) |
+| Read-only verify | ops `04-VERIFY` passed: clean file passes, EICAR caught, 25 MB scan 19.2 s (the verify script's own bar is 20 s; the app waits up to 60 s for the scanner, `server/lib/malwareScanner/engine.ts`) |
+| App config | `apphosting.prod.yaml` / `apphosting.production.yaml`: Direct VPC egress + scanner variables; static gate `config_ready` |
+| Rollout | **NOT DONE.** Owner-gated (scanner A4, with the uploads decision): roll out, read back revision/env/vpcAccess, run a connectivity test from the app subnet to `10.128.0.2:3310`, then resume the queue |
+
+Before the A4 rollout, read back:
+
+- the runtime SA's grants from ops `03` (enqueuer on the queue, actAs on the task SA,
+  accessor on the secret), and that the secret value is at least 16 characters
+  (otherwise the startup assertion fails and the revision crash-loops);
+- free IPs in the us-central1 `default` subnet for Direct VPC egress;
+- queue dispatch limits. The queue was created with 5 concurrent dispatches, but a
+  25 MB scan took 19.2 s on the e2-micro, so lower `maxConcurrentDispatches` to 1-2
+  (or size the VM up with a spend OK) before resuming;
+- on the VM: `ss -ltnp 'sport = :3310'` shows one listener and clamd answers `PING`.
+
+`config_ready` is not live proof. Record LIVE VERIFIED only after the A4 rollout,
+readback and a hosted clean/EICAR run.
+
+Rollback: pause the queue (uploads stay `scan_pending`, fail-closed), or roll
+traffic back to the previous prod build.
+
+A4 run order (prepared 20 Dec 2026, updated 23 Dec 2026, **not run**; scripts in the project's ops
+folder `ops/73-prod-scanner/2026-12-27/`, run sheet `RUN-A4.md`). Release order agreed on 23 Dec:
+the release without this configuration first (it carries the written-answers Approve rule, PR #425),
+then this configuration alone as its own production release, then the steps below:
+
+1. `A4-0-READBACK.ps1` (read-only): the readbacks above, the live revision and the uploads switch.
+2. `A4-1-QUEUE-LIMITS.ps1`: one scan at a time; the queue stays paused.
+3. The production release that carries this configuration. The release pre-check
+   `ops/prod-release-acceptance/01-readonly-prechecks.ps1` must be run with `-ScannerRollout`
+   for that release; without the flag, check E7 fails any release that would switch the scanner on.
+   Since Release 4 the production files also carry the automatic email switches, so that run needs
+   `-AutomaticEmailRollout` as well (E7 passes only with both flags).
+4. `A4-2-CONNECTIVITY-AND-RESUME.ps1`: connectivity test from the live revision to the VM on
+   tcp:3310; resumes the queue only if the result is REACHABLE.
+5. `A4-3-UPLOADS-SWITCH.ps1 -On`: sets `system/uploads`; refused unless the VM, queue, live
+   scanner configuration and connectivity test all pass, and a live probe over IAP ssh shows that
+   clamd answers on tcp:3310 now (a clean sample passes, the EICAR string is detected). A started
+   service is not enough: the staging scanner reported "started" about 20 s before its signatures
+   were loaded (23 Dec 2026 rehearsal). Then one clean and one EICAR test upload.
+6. `A4-9-ROLLBACK.ps1`: uploads off and, optionally, pause the queue.
+
+Owner decisions: 20 Dec 2026, uploads may go on with the scanner alone
+(`docs/release/NO_UPLOAD_LAUNCH.md`); 22 Dec 2026, Approve may rest on written answers with
+uploads on (PR #425, must be in production before step 5); 23 Dec 2026, connect the scanner
+before January (#73). Each production release still needs the owner's typed line for its exact
+commit, and step 5 the owner's "uploads on".
+
+Staging rehearsals with real uploads (journey input `uploads_rehearsal=true`): vendor and reviewer
+side passed on 21 Dec 2026 (runs 50848840836, 50901688894) and with the written-answers rule on
+23 Dec 2026 (run 51302745967). The staging VM is larger than the production e2-micro, so these runs
+say nothing about production scan times. Before A4, check the ClamAV engine version on the
+production VM (`04-VERIFY` prints it); the staging VM reported 1.4.6 as outdated. The secret was created by ops `03` from 32 random bytes (44 characters
+as text), which satisfies the 16-character minimum; its value is never read back.
 
 ## Staging secrets / IAM
 
