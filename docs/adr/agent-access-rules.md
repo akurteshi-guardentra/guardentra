@@ -1,8 +1,10 @@
 # ADR: rules for AI agents that touch Guardentra
 
-Status: **accepted** (24 Dec 2026), issue #442. The owner chose "Start steps 1 to 4"
-on the plan's decision card in the project thread on 24 Dec 2026 12:56Z; step 4 of
-that plan is this record. It sets rules for design and review. It does not
+Status: **accepted** (24 Dec 2026), issue #442. The plan the owner read listed these
+seven rules, and its step 4 was to record them as a design decision; the owner chose
+"Start steps 1 to 4" on the plan's decision card in the project thread on
+24 Dec 2026 12:56Z. The owner can still object to any rule; an objection returns
+this record to proposed. It sets rules for design and review. It does not
 authorize building a public API or an MCP server, creating credentials, or any
 change to production, IAM or secrets.
 

@@ -432,6 +432,7 @@ const BANK: BankItem[] = [
       'By the end of 2028',
       'By the end of 2030',
       'By the end of 2035',
+      'After 2035',
       'No date set',
     ],
   },
@@ -454,9 +455,9 @@ const BANK: BankItem[] = [
     frameworks: ['quantum_readiness'],
   },
   {
-    controlKey: 'do_you_have_a_planned_move_to_post_quantum_signatures_for_ex',
+    controlKey: 'do_you_plan_to_move_the_signing_of_your_software_updates_and',
     category: 'Data Protection',
-    text: 'Do you have a planned move to post-quantum signatures (for example ML-DSA) for the keys that sign your software updates or documents?',
+    text: 'Do you plan to move the signing of your software updates and documents to post-quantum signatures (for example ML-DSA or hash-based signatures)?',
     frameworks: ['quantum_readiness'],
   },
   // ---- Add-on topic: AI and agent use ----

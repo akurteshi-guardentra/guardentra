@@ -446,7 +446,7 @@ The sections above describe the baseline. This addendum records what #442 added.
 | 59 | `can_you_change_the_cryptographic_algorithms_in_your_products` | Data Protection | yesno | quantum_readiness |
 | 60 | `have_you_identified_customer_data_that_must_stay_confidentia` | Data Protection | yesno | quantum_readiness |
 | 61 | `do_you_ask_your_own_critical_suppliers_cloud_key_management_` | Company Profile | yesno | quantum_readiness |
-| 62 | `do_you_have_a_planned_move_to_post_quantum_signatures_for_ex` | Data Protection | yesno | quantum_readiness |
+| 62 | `do_you_plan_to_move_the_signing_of_your_software_updates_and` | Data Protection | yesno | quantum_readiness |
 | 63 | `how_is_ai_used_in_the_service_you_provide` | Company Profile | multiple_choice | ai_agent_use |
 | 64 | `do_you_maintain_an_inventory_of_the_ai_models_ai_providers_a` | Company Profile | yesno | ai_agent_use |
 | 65 | `is_customer_data_kept_out_of_ai_model_training_and_tuning_un` | Data Protection | yesno | ai_agent_use |

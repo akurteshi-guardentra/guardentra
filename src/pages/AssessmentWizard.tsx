@@ -594,7 +594,7 @@ export function AssessmentWizard() {
                         <p className="mt-2 text-xs text-emerald-300/90">
                           Recommended <span className="font-semibold">{activeTier}</span> scope
                           (max {activeTier === 'Lite' ? 20 : activeTier === 'Standard' ? 50 : 100}{' '}
-                          unique questions)
+                          unique questions, plus any add-on topics you pick)
                           {' · '}
                           <Link to={`/assessments/triage?vendorId=${encodeURIComponent(vendorId)}`} className="underline">
                             Retake triage
