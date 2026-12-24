@@ -12,7 +12,7 @@ const full = () => ({
   observedSha: 'c'.repeat(40),
   expectedSha: 'c'.repeat(40),
   workflowSha: 'c'.repeat(40),
-  steps: ['16a', ...Array.from({ length: 16 }, (_, i) => String(i + 1))]
+  steps: ['16a', ...Array.from({ length: 16 }, (_, i) => String(i + 1)), '5a']
     .map((id) => ({ id, status: external.has(id) ? 'EXTERNAL' : 'PASS' })),
 });
 

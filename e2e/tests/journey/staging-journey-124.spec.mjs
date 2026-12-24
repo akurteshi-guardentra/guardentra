@@ -22,6 +22,8 @@ const password = process.env.E2E_ADMIN_PASSWORD;
 const decisionNotes = 'Synthetic journey residual risk. No customer data.';
 const decisionOwner = 'E2E Journey';
 const questionCounter = /Question [1-9]\d* of [1-9]\d*/;
+// One question of the "Quantum readiness" add-on topic (#442), as the wizard preview and the portal print it.
+const TOPIC_QUESTION = 'Can you change the cryptographic algorithms in your products without a redesign (crypto-agility)?';
 
 function record(steps, id, status, uploads = false) {
   steps.push({ id, status });
@@ -499,7 +501,20 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     await page.getByPlaceholder('Search vendors...').fill(vendorName);
     await page.getByRole('button', { name: new RegExp(vendorName) }).click();
     await expect(page.getByText('Selected vendor')).toBeVisible();
+    // #442: one add-on topic rides on top of the default selection. The scanner
+    // rehearsal leaves it out (one scan per question).
+    if (!uploadsRehearsal) {
+      await page.getByRole('button', { name: 'Add-on topics', exact: true }).click();
+      const topic = page.getByRole('button', { name: /^Quantum readiness/ });
+      await expect(topic).toContainText('8 questions');
+      await topic.click();
+    }
     await page.getByRole('button', { name: 'Preview questionnaire' }).click();
+    if (!uploadsRehearsal && !(await page.getByText(TOPIC_QUESTION).isVisible())) {
+      console.log('STEP 4 detail: the add-on topic question is missing from the preview');
+      mark('4', 'FAIL');
+    }
+    if (!uploadsRehearsal) console.log('STEP 4 note: one add-on topic (8 questions) is part of this questionnaire');
     await page.getByRole('button', { name: 'Continue to Send' }).click();
     const locked = page.getByText(/questions locked on send/);
     await expect(locked).toBeVisible();
@@ -523,6 +538,34 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     } else {
       mark('5', 'FAIL');
     }
+
+    // #440: the due date of the sent assessment changes from the list, before the
+    // vendor answers, and without a second email to the vendor.
+    phase = '5a';
+    const createdFrameworks = created.request().postDataJSON()?.frameworks;
+    if (!uploadsRehearsal && !(Array.isArray(createdFrameworks) && createdFrameworks.includes('quantum_readiness'))) {
+      console.log('STEP 5a detail: the add-on topic is missing from the create request');
+      mark('5a', 'FAIL');
+    }
+    const newDueDay = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    await page.goto('/assessments');
+    await page.getByPlaceholder('Search assessments...').fill(vendorName);
+    await page.getByRole('button', { name: `Change due date for ${vendorName}` }).click();
+    const dueDialog = page.getByTestId('change-due-date-dialog');
+    await dueDialog.getByLabel('New due date').fill(newDueDay);
+    await dueDialog.getByRole('checkbox', { name: /Email the new date and the link to the vendor/ }).uncheck();
+    const [dueSaved] = await Promise.all([
+      waitForPost(page, target.baseURL, '/api/org/assessment-due-date'),
+      dueDialog.getByRole('button', { name: 'Save due date' }).click(),
+    ]);
+    if (dueSaved.status() !== 200) {
+      console.log(`STEP 5a detail: the due date save returned ${dueSaved.status()}`);
+      mark('5a', 'FAIL');
+    }
+    await expect(dueDialog).toBeHidden();
+    await expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: vendorName })).toContainText(`Due ${newDueDay}`);
+    mark('5a', 'PASS');
 
     phase = '7';
     vendorContext = await browser.newContext({ baseURL: target.baseURL });
@@ -597,11 +640,14 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     mark('8', 'PASS');
 
     phase = '11';
+    let topicReachedVendor = false;
     for (let i = 0; i < 200; i++) {
       const next = vendorPage.getByRole('button', { name: 'Next Question' });
       if (!(await next.isVisible())) break;
       await next.click();
       await answerCurrent(vendorPage);
+      // Read after the answer click, when the new question is certainly on screen.
+      topicReachedVendor ||= await questionPanel(vendorPage).getByText(TOPIC_QUESTION).isVisible();
       // One question (the second) keeps a written answer with no file: Approve may rest
       // on written answers with uploads on as well (owner decision, 22 Dec 2026, #73).
       // This needs a questionnaire of at least three questions (the staging pack has 35):
@@ -674,6 +720,10 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await vendorPage.getByRole('button', { name: `Remove ${TEST_VIRUS_FILE}`, exact: true }).click();
       await expect(portalFileRow(vendorPage, TEST_VIRUS_FILE)).toHaveCount(0);
       await saveDraft();
+    }
+    if (!uploadsRehearsal && !topicReachedVendor) {
+      console.log('STEP 11 detail: the vendor was never shown the add-on topic question');
+      mark('11', 'FAIL');
     }
     // The last question leads to the "Review and submit" step, which holds the
     // attestations and Submit.

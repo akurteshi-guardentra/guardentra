@@ -82,7 +82,16 @@ test('F2 the first assessment goes out with a US buyer pack', async ({ page }) =
   await expect(baseline).toHaveAttribute('aria-pressed', 'false');
   await expect(healthcare).toContainText(/\d+ unique questions/);
 
+  // #442: an add-on topic is picked on its own tab and rides on top of the buyer pack.
+  await page.getByRole('button', { name: 'Add-on topics', exact: true }).click();
+  const topic = page.getByRole('button', { name: /^Quantum readiness/ });
+  await expect(topic).toContainText('8 questions');
+  await topic.click();
+
   await page.getByRole('button', { name: 'Preview questionnaire' }).click();
+  await expect(
+    page.getByText('Can you change the cryptographic algorithms in your products without a redesign (crypto-agility)?'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Continue to Send' }).click();
   const [created] = await Promise.all([
     page.waitForResponse(
@@ -99,7 +108,30 @@ test('F2 the first assessment goes out with a US buyer pack', async ({ page }) =
   expect(assessment.organizationId).toBe(orgId);
   // getDocFields leaves arrays in Firestore's REST shape.
   const frameworks = (assessment.frameworks?.arrayValue?.values || []).map((v) => v.stringValue);
-  expect(frameworks.sort()).toEqual(['hipaa', 'nist_csf_2', 'soc2']);
+  expect(frameworks.sort()).toEqual(['hipaa', 'nist_csf_2', 'quantum_readiness', 'soc2']);
+  // The topic's first and last question are both stored for the vendor, so the
+  // question limit of the plan did not cut the topic.
+  const texts = (assessment.questions?.arrayValue?.values || [])
+    .map((v) => v.mapValue?.fields?.question?.stringValue || '');
+  expect(texts.some((text) => text.startsWith('Do you keep an inventory of where your products and services use public-key cryptography'))).toBe(true);
+  expect(texts.some((text) => text.startsWith('Do you plan to move the signing of your software updates and documents to post-quantum signatures'))).toBe(true);
+
+  // #440 on the same assessment, the way the staging journey does it: a new due date
+  // from the list, with the email to the vendor switched off.
+  const newDay = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  await page.getByPlaceholder('Search assessments...').fill(vendorName);
+  await page.getByRole('button', { name: `Change due date for ${vendorName}` }).click();
+  const dueDialog = page.getByTestId('change-due-date-dialog');
+  await dueDialog.getByLabel('New due date').fill(newDay);
+  await dueDialog.getByRole('checkbox', { name: /Email the new date and the link to the vendor/ }).uncheck();
+  const [saved] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/org/assessment-due-date')),
+    dueDialog.getByRole('button', { name: 'Save due date' }).click(),
+  ]);
+  expect(saved.status(), await saved.text()).toBe(200);
+  await expect(dueDialog).toBeHidden();
+  await expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: vendorName })).toContainText(`Due ${newDay}`);
 
   const seconds = Math.round((Date.now() - startedAt) / 1000);
   console.log(`FIRST-ASSESSMENT signup to sent in ${seconds}s (scripted, emulator)`);
