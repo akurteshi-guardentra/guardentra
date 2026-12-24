@@ -44,7 +44,8 @@ export const DOWNLOAD_TIMEOUT_MS = 15_000;
 /**
  * The parser process is killed above this resident size. The app instance has
  * 512 MiB in total. An ordinary report peaks at 75 to 140 MB in the parser;
- * the kernel limit below stops it at about 165 MB. The watchdog polls, so the
+ * the kernel limit below stops it at about 165 MB (data limit) or about
+ * 180 MB (address-space limit). The watchdog polls, so the
  * parser can overshoot this number before it is killed.
  */
 export const PARSE_MAX_RSS_BYTES = 200 * 1024 * 1024;
@@ -64,10 +65,14 @@ export const PARSE_DATA_LIMIT_KB = 200 * 1024;
  * reserves several hundred MB of address space before it runs anything. So the
  * address space of an idle parser is measured on this machine first, and the
  * limit is that size plus this much room. Measured 24 Dec 2026 in the build
- * container, with one malloc arena: idle 668 MB, peak 748 MB for a dense
- * 400-page text PDF; a 1 MB file that inflates to 1,000 MB is stopped.
+ * container, with one malloc arena: idle 668 MB of address space (37 MB
+ * resident); a dense 400-page text PDF needs about 80 MB more and is read with
+ * any room from 100 MB up; with this room and the watchdog switched off, a file
+ * that inflates to 1,000 MB is stopped at about 180 MB resident. Deliberately
+ * not a multiple of the canary's 32 MB step: the canary needs a few MB of room
+ * left to report that it was stopped (with none left, V8 aborts instead).
  */
-export const PARSE_ADDRESS_HEADROOM_KB = 280 * 1024;
+export const PARSE_ADDRESS_HEADROOM_KB = 168 * 1024;
 /** An idle parser larger than this is not a measurement to build a limit on. */
 const MAX_IDLE_ADDRESS_KB = 16 * 1024 * 1024;
 /**
@@ -219,12 +224,15 @@ async function addressProof(
   return { limit: proofHolds(seen) ? { kind: 'address', limitKb } : null, idleKb, seen };
 }
 
-/** One line per proof, with fixed words and numbers only, so the server log says which limit holds here. */
 function findParserLimit(): Promise<ParserLimit | null> {
   return chooseParserLimit(LIMIT_WRAPPER, ADDRESS_LIMIT_WRAPPER);
 }
 
-/** The wrappers are parameters for tests only. */
+/**
+ * Writes one line per proof, with fixed words and numbers only, so the server log says which
+ * limit holds here. "unknown" in it means a run gave no answer (for example it timed out),
+ * not that the limit failed. The wrappers are parameters for tests only.
+ */
 export async function chooseParserLimit(
   dataWrapper: string,
   addressWrapper: string,
@@ -451,6 +459,8 @@ export type ParseOptions = {
   dataLimitKb?: number;
   /** Tests only: run under this limit without proving it first. */
   limit?: ParserLimit;
+  /** Tests only: the process id of the parser, to watch its memory from outside. */
+  onSpawn?: (pid: number) => void;
   maxPages?: number;
   maxPageChars?: number;
   maxChars?: number;
@@ -588,6 +598,7 @@ function spawnParser(bytes: Buffer, options: ParseOptions, limit: ParserLimit | 
       return;
     }
     child.once('error', () => finish({ ok: false, reason: 'start_failed', detail: 'spawn' }));
+    if (child.pid) options.onSpawn?.(child.pid);
     child.stdout?.on('data', (chunk: Buffer) => {
       outBytes += chunk.length;
       if (outBytes > maxOutputBytes) {

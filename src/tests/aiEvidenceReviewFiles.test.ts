@@ -574,7 +574,7 @@ describe('parsing in a separate process', () => {
     expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'exit 1')).toBe(false);
     // Stopped by something other than the data limit (here an address-space limit): the
     // control run under a higher data limit is stopped as well, so this proves nothing.
-    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'ulimit -v 1200000; exec "$@"')).toBe(false);
+    expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'ulimit -v 850000; exec "$@"')).toBe(false);
     // Says the right word but was not stopped by the limit.
     expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'printf STOPPED; exit 0')).toBe(false);
   }, 40_000);
@@ -631,7 +631,23 @@ describe('parsing in a separate process', () => {
     const limit = await proveAddressLimit();
     expect(limit).not.toBeNull();
     // The watchdog is switched off here, so only the kernel limit can stop the file.
-    const options = { limit: limit!, maxRssBytes: 1e12 };
+    let childPeak = 0;
+    let childSampler: ReturnType<typeof setInterval> | undefined;
+    const options = {
+      limit: limit!,
+      maxRssBytes: 1e12,
+      onSpawn: (pid: number) => {
+        clearInterval(childSampler);
+        childSampler = setInterval(() => {
+          try {
+            const pages = Number(readFileSync(`/proc/${pid}/statm`, 'utf8').split(' ')[1]);
+            if (Number.isFinite(pages)) childPeak = Math.max(childPeak, pages * 4096);
+          } catch {
+            /* gone */
+          }
+        }, 5);
+      },
+    };
     const long = await makePdf(Array.from({ length: 200 }, (_, n) => `${PAGE_1} Page ${n + 1}.`));
     const read = await extractPdfTextInChild(long, options);
     expect(read.ok && read.pages.length).toBe(200);
@@ -641,10 +657,15 @@ describe('parsing in a separate process', () => {
     const sampler = setInterval(() => {
       peak = Math.max(peak, process.memoryUsage().rss);
     }, 20);
+    childPeak = 0;
     const result = await extractPdfTextInChild(bomb, options);
     clearInterval(sampler);
+    clearInterval(childSampler);
     expect(result).toMatchObject({ ok: false, reason: 'limit' });
     expect(peak - before).toBeLessThan(80 * 1024 * 1024);
+    // The kernel limit alone kept the parser itself small: it was seen growing, and never large.
+    expect(childPeak).toBeGreaterThan(20 * 1024 * 1024);
+    expect(childPeak).toBeLessThan(200 * 1024 * 1024);
     // With that limit as the proven one, the normal path reads files as well.
     try {
       resetKernelLimitProofForTests({ at: Date.now(), enforced: true, limit: limit! });
