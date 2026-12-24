@@ -609,7 +609,12 @@ async function runGenerate(
       const prior = reviewForAssessment(previous, assessmentId, latest);
       // A choice recorded on the old review while its files were being read again (possibly on
       // another server) must not vanish into the archive: keep the old review and say so.
-      if (retryOf && prior && prior.reviewId === retryOf.reviewId && decisionsOf(prior) !== decisionsOf(retryOf)) {
+      // The same holds when another server finished its own rerun first: that newer review, and
+      // any choice recorded on it, is not archived by this one.
+      if (retryOf && (!prior || prior.reviewId !== retryOf.reviewId)) {
+        throw new HttpError(409, 'This AI review was replaced by a newer one. Reload to see it.');
+      }
+      if (retryOf && prior && decisionsOf(prior) !== decisionsOf(retryOf)) {
         throw new HttpError(
           409,
           'A choice was recorded on this AI review while its files were being read again. Nothing was replaced. Reload to see it.',

@@ -9,6 +9,7 @@ import {
   MAX_REVIEW_FILE_BYTES,
   MAX_REVIEW_FILE_PAGES,
   MAX_REVIEW_FILES,
+  fileBudgetChars,
   preReadStatus,
   type EligibleReviewFile,
   type ExtractedReviewFile,
@@ -316,10 +317,14 @@ export function extractPdfTextInChild(bytes: Buffer, options: ParseOptions = {})
 
 async function parseInChild(bytes: Buffer, options: ParseOptions): Promise<PdfTextResult> {
   const dataLimitKb = options.dataLimitKb ?? PARSE_DATA_LIMIT_KB;
+  const startedAt = Date.now();
   if (dataLimitKb !== 0 && Number.isFinite(dataLimitKb) && !(await kernelLimitEnforced(dataLimitKb))) {
     return { ok: false, reason: 'start_failed', detail: 'limit_not_enforced' };
   }
-  return spawnParser(bytes, options);
+  // The first parse of a process also waits for the limit proof: that time is part of its limit.
+  const left = (options.timeoutMs ?? PARSE_TIMEOUT_MS) - (Date.now() - startedAt);
+  if (left <= 0) return { ok: false, reason: 'timeout' };
+  return spawnParser(bytes, { ...options, timeoutMs: left });
 }
 
 function spawnParser(bytes: Buffer, options: ParseOptions): Promise<PdfTextResult> {
@@ -569,7 +574,8 @@ async function readAdmitted(
       else out.push({ file, status: 'try_again', pages: [], pagesTotal: 0, ...(parsed.reason === 'busy' ? { busy: true } : {}) });
       continue;
     }
-    chars += parsed.pages.reduce((sum, p) => sum + p.length, 0);
+    // Counted as the review will count it, so a later file is not skipped while room is left.
+    chars += fileBudgetChars(parsed.pages);
     out.push({ file, status: 'read', pages: parsed.pages, pagesTotal: parsed.pagesTotal });
   }
   return out;

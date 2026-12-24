@@ -192,6 +192,14 @@ function tidyPageText(raw: string): string {
 }
 
 /**
+ * How much of the review's text budget these pages would use, counted the way
+ * `buildFilePages` counts it: tidied, and each page capped.
+ */
+export function fileBudgetChars(pages: string[]): number {
+  return pages.reduce((sum, page) => sum + Math.min(tidyPageText(page).length, MAX_FILE_PAGE_CHARS), 0);
+}
+
+/**
  * Apply the text budget. Whole pages are sent in order until the budget is
  * used up; a page is never cut in the middle except at MAX_FILE_PAGE_CHARS.
  */

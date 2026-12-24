@@ -46,6 +46,7 @@ import {
 } from '../lib/aiReview/evidenceReview';
 import {
   MAX_FILE_PAGE_CHARS,
+  fileBudgetChars,
   MAX_REVIEW_FILE_BYTES,
   MAX_REVIEW_FILES,
   buildFilePages,
@@ -758,6 +759,24 @@ describe('reading the bytes', () => {
     expect((await readReviewFiles(one, { download, extractPdfText, ...quiet }))[0].status).toBe('read');
   });
 
+  it('counts text against the budget as the review does, so a later file is still opened', async () => {
+    // 100 pages of 20,000 characters: capped to 8,000 a page, well under a 1,000,000 budget.
+    const big = Array.from({ length: 100 }, () => 'word '.repeat(4000));
+    const download = vi.fn(async () => Buffer.from('%PDF-1.7'));
+    let call = 0;
+    const extractPdfText = async (): Promise<PdfTextResult> => {
+      call += 1;
+      return call === 1 ? { ok: true, pages: big, pagesTotal: 100 } : { ok: true, pages: ['second file text'], pagesTotal: 1 };
+    };
+    const out = await readReviewFiles(
+      [file, { ...file, fileId: 'F2', storagePath: 'portal/a1/second.pdf' }],
+      { download, extractPdfText, ...quiet },
+      1_000_000,
+    );
+    expect(out.map((o) => o.status)).toEqual(['read', 'read']);
+    expect(fileBudgetChars(big)).toBeLessThanOrEqual(100 * MAX_FILE_PAGE_CHARS);
+  });
+
   it('counts a slow fetch against the review time before parsing', async () => {
     let clock = 0;
     const extractPdfText = vi.fn(async (): Promise<PdfTextResult> => ({ ok: true, pages: ['text'], pagesTotal: 1 }));
@@ -1314,6 +1333,24 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(res.statusCode).toBe(409);
     expect(w.reviews.a1.reviewId).toBe(reviewId);
     expect(w.reviews.a1.findings[0].decision?.decision).toBe('accepted');
+    expect(w.audits).toHaveLength(1);
+  });
+
+  it('does not archive a newer review that another server stored while this rerun was at the model', async () => {
+    const w = world({ read: 'try_again' });
+    await generate(w);
+    w.read = 'read';
+    const d = deps(w, {
+      generate: async (prompt, options) => {
+        w.prompts.push({ prompt, withFiles: options?.withFiles === true });
+        // Another server's rerun finished first, and a choice was recorded on its review.
+        w.reviews.a1 = { ...w.reviews.a1, reviewId: 'rev-other', fileRetries: 1 };
+        return { text: FILE_OUTPUT, model: 'gemini-test' };
+      },
+    });
+    const res = await generate(w, d);
+    expect(res.statusCode).toBe(409);
+    expect(w.reviews.a1.reviewId).toBe('rev-other');
     expect(w.audits).toHaveLength(1);
   });
 
