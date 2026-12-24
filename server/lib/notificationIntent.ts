@@ -6,6 +6,7 @@ export type NotificationIntentType =
   | 'vendor_welcome'
   | 'assessment_invite'
   | 'assessment_reminder'
+  | 'assessment_due_changed'
   | 'team_invite';
 
 export type NotificationAuthorityInvite = {
@@ -42,6 +43,11 @@ export type NotificationAuthorityAssessment = {
   status?: unknown;
   inviteEmail?: unknown;
   portalLinkProtected?: unknown;
+  /** Raised each time the due date is moved (assessmentDueDate.ts). */
+  dueRevision?: unknown;
+  submittedAt?: unknown;
+  completedAt?: unknown;
+  sentAt?: unknown;
 };
 
 export type NotificationAuthorityOrganization = {
@@ -144,6 +150,7 @@ export function parseNotificationIntentRequest(body: unknown): NotificationInten
     intentType !== 'vendor_welcome' &&
     intentType !== 'assessment_invite' &&
     intentType !== 'assessment_reminder' &&
+    intentType !== 'assessment_due_changed' &&
     intentType !== 'team_invite'
   ) {
     throw new NotificationIntentError(400, 'invalid_intent_type', 'Unsupported notification intent');
@@ -374,6 +381,36 @@ export async function resolveNotificationIntent(input: {
         `${greeting},\n\nThis is a reminder from ${organizationName} that ${frameworkName} is still awaiting your response.\n\n` +
         `Complete it here: ${portalUrl}\n${dueLine}\nYour progress saves automatically.`,
       queueId: `notify_assessment_reminder_${intent.objectId}_${reminderDay(input.now || new Date())}${retargetSuffix}`,
+    };
+  }
+
+  if (intent.intentType === 'assessment_due_changed') {
+    // Tells the vendor the new date and carries the link again. Only after a
+    // recorded change (dueRevision), only while the vendor still owes the
+    // answer, and once per change: the revision is part of the queue id.
+    const revision = typeof assessment.dueRevision === 'number' ? assessment.dueRevision : 0;
+    if (!Number.isInteger(revision) || revision < 1 || !due) {
+      throw new NotificationIntentError(409, 'due_date_unchanged', 'The due date of this assessment has not been changed');
+    }
+    const status = typeof assessment.status === 'string' ? assessment.status.toLowerCase() : '';
+    if (status === 'completed' || status === 'under review' || assessment.submittedAt || assessment.completedAt) {
+      throw new NotificationIntentError(409, 'assessment_complete', 'The vendor has already answered this assessment');
+    }
+    // Never the first email a vendor gets: the invitation is what marks the
+    // assessment as sent and opens the portal for answers.
+    if (status === 'not started' || typeof assessment.sentAt !== 'string' || !assessment.sentAt) {
+      throw new NotificationIntentError(409, 'assessment_not_sent', 'This assessment has not been sent to the vendor yet');
+    }
+    return {
+      intentType: intent.intentType,
+      objectId: intent.objectId,
+      organizationId,
+      recipient,
+      subject: `New due date for your security assessment — ${vendorName}`,
+      text:
+        `${greeting},\n\n${organizationName} has changed the due date of ${frameworkName}.\n\n` +
+        `New due date: ${due}\n\nComplete it here: ${portalUrl}\n\nYour progress saves automatically.`,
+      queueId: `notify_assessment_due_changed_${intent.objectId}_d${revision}${retargetSuffix}`,
     };
   }
 

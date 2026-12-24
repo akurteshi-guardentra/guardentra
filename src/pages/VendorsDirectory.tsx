@@ -14,6 +14,9 @@ import {
   type VendorSortKey,
 } from '../lib/vendor/vendorListView';
 import { pruneSelection, setPageSelected, toggleSelected } from '../lib/vendor/vendorSelection';
+import { BulkSendDialog } from '../components/vendor/BulkSendDialog';
+import { toApiReply } from '../lib/vendor/bulkSend';
+import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
 import { Button } from '../components/ui/button';
 import {
   collection,
@@ -348,6 +351,31 @@ export function VendorsDirectory() {
   useEffect(() => {
     setSelectedIds((current) => pruneSelection(current, sorted.map((v) => v.id)));
   }, [sorted]);
+  const [showBulkSend, setShowBulkSend] = useState(false);
+  const bulkSendDeps = useMemo(
+    () => ({
+      createAssessment: async (body: Record<string, unknown>) =>
+        toApiReply(
+          await fetch('/api/org/assessment-create', {
+            method: 'POST',
+            headers: await authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify(body),
+          }),
+        ),
+      sendInvite: async (assessmentId: string) =>
+        toApiReply(
+          await fetch('/api/notify/mail', {
+            method: 'POST',
+            headers: await authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ intentType: 'assessment_invite', objectId: assessmentId }),
+          }),
+        ),
+      loadTriage: (vendorId: string) => loadVendorTriage(vendorId, orgId || ''),
+      wait: (seconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, seconds * 1000)),
+      now: () => new Date(),
+    }),
+    [orgId],
+  );
   const selectedVendors = useMemo(
     () => sorted.filter((v) => selectedIds.has(v.id)),
     [sorted, selectedIds],
@@ -956,6 +984,18 @@ export function VendorsDirectory() {
               >
                 Export selected
               </Button>
+              {/* Vendor mail stays with the client's own team. Offered only when the list and its assessments were read from the server. */}
+              {!workspace.acting && dataMode === 'firestore' && assessmentsKnown && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="border-white/15 text-slate-100"
+                  onClick={() => setShowBulkSend(true)}
+                >
+                  Send questionnaire
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -966,6 +1006,15 @@ export function VendorsDirectory() {
                 Clear selection
               </Button>
             </div>
+          )}
+          {showBulkSend && (
+            <BulkSendDialog
+              vendors={selectedVendors}
+              assessmentsByVendor={assessmentsByVendor}
+              deps={bulkSendDeps}
+              onClose={() => setShowBulkSend(false)}
+              onSent={() => setSelectedIds(new Set())}
+            />
           )}
           <VendorTable
             selectedIds={selectedIds}

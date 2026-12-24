@@ -620,6 +620,57 @@ describe('#360 private vendor link in reminders', () => {
   });
 });
 
+describe('reminders after the due date was moved (#436 B1)', () => {
+  it('queues under an id that carries the due revision and stamps the revision on the marker', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2 })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due_d2');
+    expect(h.markerSet).toHaveBeenCalledWith({
+      lastReminderKind: 'on_due',
+      lastReminderAt: new Date(NOW).toISOString(),
+      lastReminderRevision: 2,
+      vendorMailHeld: FieldValue.delete(),
+    });
+  });
+
+  it('a marker written for the old date does not hide the same reminder for the new date', async () => {
+    // What a pass that overlapped the change leaves behind: the old kind, no (or an older) revision.
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due' })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    h.mailCreate.mockClear();
+    h.assessmentGet.mockResolvedValue({
+      docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due', lastReminderRevision: 1 })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+  });
+
+  it('a marker for the current date still stops a second reminder of the same kind', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due', lastReminderRevision: 2 })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+  });
+
+  it('holds back "due in 3 days" for a day after the new date was announced, then sends it', async () => {
+    const dueAt = new Date(NOW + 3 * DAY - 3_600_000).toISOString();
+    const moved = (agoMs: number) =>
+      assessment({
+        dueAt,
+        dueDate: dueAt.slice(0, 10),
+        dueRevision: 1,
+        sentAt: new Date(NOW - 20 * DAY).toISOString(),
+        dueDateChangedAt: new Date(NOW - agoMs).toISOString(),
+      });
+    h.assessmentGet.mockResolvedValue({ docs: [moved(10 * 60_000)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    h.assessmentGet.mockResolvedValue({ docs: [moved(DAY + 60_000)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_before_3_d1');
+  });
+});
+
 describe('#436 B4: an automatic reminder is recorded with its email', () => {
   const auditEntry = (call = 0) =>
     h.auditCreate.mock.calls[call]?.[0] as {
