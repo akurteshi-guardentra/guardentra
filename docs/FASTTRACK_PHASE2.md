@@ -24,7 +24,7 @@ Security boundary: client never chooses region, never computes hashes, never dec
 | Stage | Product today | Phase 2 today |
 |-------|---------------|---------------|
 | S1 Add vendor | Mostly OK | Emit wired when spine enabled |
-| S2 Triage | Persist + Lite/Standard/Enhanced cap (max 20/50/100) | `triage.completed` emit |
+| S2 Triage | Persist + Lite/Standard/Enhanced cap (max 20/50/100, add-on topic questions not counted, #442) | `triage.completed` emit |
 | S3 Build & send | Wizard + portal link; created/sent emits on create | Reminder schedule + sent-version lock still thin |
 | S4 Portal | Q&A + evidence; no AI proposals/attestations | submit/evidence emit; attestations TBD |
 | S5 Review | Exceptions + 4 decisions | decision.finalized emit TBD |
@@ -106,7 +106,7 @@ Covers Lite vs Enhanced depth, attestations/proposals, decision packet HTML, has
 
 Staging (manual after automated green):
 
-1. Add vendor → triage Lite → wizard shows ≤20 questions → send with due + reminders → portal evidence + attest + submit → exceptions review → decision → decision PDF → Settings verify chain.
+1. Add vendor → triage Lite → wizard shows ≤20 questions (more only when an add-on topic is picked) → send with due + reminders → portal evidence + attest + submit → exceptions review → decision → decision PDF → Settings verify chain.
 2. Repeat Enhanced path; question count differs.
 3. Tamper one hash with migrator role → verify fails.
 4. Duplicate `event_id` → no double chain link.

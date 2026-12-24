@@ -188,3 +188,14 @@ env:
     value: "true"
     availability:
       - RUNTIME
+
+  # AI evidence review reads uploaded files (#437), staging only. It still needs system/uploads
+  # to be on and reads only files the scan marked clean, so with staging uploads off nothing
+  # changes. Rollback: set this to "false" or remove it (stored reviews stay; reviews that read
+  # files are then shown as out of date).
+  # Production: not set. Text from uploaded documents goes to the AI provider, so switching it
+  # on there needs the owner's approval of the privacy wording first (docs/AI_EVIDENCE_REVIEW.md).
+  - variable: AI_REVIEW_FILES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME

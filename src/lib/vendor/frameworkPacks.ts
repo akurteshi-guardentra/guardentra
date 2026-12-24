@@ -7,8 +7,10 @@ import {
   buildQuestionsForFrameworks,
   buildQuestionsFromControlKeys,
   getBankItemByControlKey,
+  isTopicOnlyControlKey,
   listBankItems,
   type PortalQuestion,
+  TOPIC_FRAMEWORK_IDS,
   QUESTION_BANK_VERSION,
 } from './questionBank';
 
@@ -134,6 +136,26 @@ export const FRAMEWORK_PACKS: FrameworkPack[] = [
     changelog: 'Guardentra-authored assessment pack (CIS Controls-labelled).',
     status: 'current',
   },
+  {
+    packId: 'quantum_readiness@2026',
+    frameworkId: 'quantum_readiness',
+    version: '2026',
+    displayName: 'Quantum readiness',
+    releasedAt: '2026-12-24',
+    changelog:
+      'Guardentra-authored assessment pack (add-on topic): the vendor\'s plan and progress for moving to post-quantum cryptography.',
+    status: 'current',
+  },
+  {
+    packId: 'ai_agent_use@2026',
+    frameworkId: 'ai_agent_use',
+    version: '2026',
+    displayName: 'AI and agent use',
+    releasedAt: '2026-12-24',
+    changelog:
+      'Guardentra-authored assessment pack (add-on topic): how the vendor uses AI and AI agents, and the controls around them.',
+    status: 'current',
+  },
 ];
 
 const PACK_BY_ID = new Map(FRAMEWORK_PACKS.map((p) => [p.packId, p]));
@@ -150,8 +172,11 @@ export function getCurrentPack(frameworkId: FrameworkId): FrameworkPack | undefi
   return FRAMEWORK_PACKS.find((p) => p.frameworkId === frameworkId && p.status === 'current');
 }
 
+/** Framework-family labels for public pages and the Audit Lab. Add-on topics are not listed there. */
 export function currentPackDisplayNames(): string[] {
-  return FRAMEWORK_PACKS.filter((p) => p.status === 'current').map((p) => p.displayName);
+  return FRAMEWORK_PACKS.filter(
+    (p) => p.status === 'current' && !TOPIC_FRAMEWORK_IDS.includes(p.frameworkId),
+  ).map((p) => p.displayName);
 }
 
 /** Default packId for a framework family (`{id}@current` semantic via status). */
@@ -209,8 +234,16 @@ export function applyTierQuestionCap(
   if (!tier) return questions;
   const max = maxByTier[tier];
   if (typeof max !== 'number' || max < 1) return questions;
-  if (questions.length <= max) return questions;
-  return questions.slice(0, max);
+  // Add-on topic questions are sent only because the sender picked that topic, so the
+  // size limit applies to the rest and never drops them.
+  const isTopic = (q: PortalQuestion) => isTopicOnlyControlKey(q.controlKey);
+  const cappedCount = questions.filter((q) => !isTopic(q)).length;
+  if (cappedCount <= max) return questions;
+  if (cappedCount === questions.length) return questions.slice(0, max);
+  let kept = 0;
+  return questions
+    .filter((q) => isTopic(q) || kept++ < max)
+    .map((q, index) => ({ ...q, id: `q_${index + 1}` }));
 }
 
 export interface PackControlDiff {
