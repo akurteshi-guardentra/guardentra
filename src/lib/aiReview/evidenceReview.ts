@@ -411,6 +411,9 @@ const DECISION_LANGUAGE = [
   // "approve this vendor", not "approves the vendor's subprocessors".
   /\b(approve|reject|onboard|approving|rejecting|onboarding)\s+(this|the|that)\s+(vendor|assessment|supplier)\b(?!['\u2019]s)/i,
   /\b(vendor|supplier|assessment)\s+(should|can|must|may|cannot)\s+(not\s+)?be\s+(approved|rejected|onboarded)\b/i,
+  // "This vendor is approved." and the bare title "Vendor approved.", not "the vendor approved the change".
+  /\b(this|the|that)\s+(vendor|supplier|assessment)\s+(is|has\s+been)\s+(hereby\s+)?(approved|rejected|cleared)\s*([.!,;]|and\b|$)/i,
+  /(^|[.!?:]\s+)(vendor|supplier|assessment)\s+(approved|rejected|cleared)\s*([.!]|$)/i,
   /\b(safe|ok|okay|fine|ready|clear|cleared)\s+to\s+(approve|onboard|proceed|sign)\b/i,
   // "I would approve on this evidence", not "we will reject passwords under 12 characters".
   /\b(i|we)\s+(would|will|can|should)\s+(not\s+)?(approve|reject)(\s+(this|the|that|it|them|on)\b|\s*[.!]|\s*$)/i,
