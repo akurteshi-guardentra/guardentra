@@ -64,8 +64,27 @@ export function linkVersionSuffix(version: number): string {
   return Number.isInteger(version) && version > 0 ? `_v${version}` : '';
 }
 
-export function assessmentReminderQueueId(assessmentId: string, kind: string, linkVersion = 0): string {
-  return `assessment-reminder_${assessmentId}_${kind}${linkVersionSuffix(linkVersion)}`;
+/**
+ * Suffix for a queue id after the due date was moved (assessmentDueDate.ts
+ * raises `dueRevision`). A "due in 3 days" sent for the old date must not
+ * count as already sent for the new one.
+ */
+export function dueRevisionNumber(revision: unknown): number {
+  return typeof revision === 'number' && Number.isInteger(revision) && revision > 0 ? revision : 0;
+}
+
+export function dueRevisionSuffix(revision: unknown): string {
+  const n = dueRevisionNumber(revision);
+  return n > 0 ? `_d${n}` : '';
+}
+
+export function assessmentReminderQueueId(
+  assessmentId: string,
+  kind: string,
+  linkVersion = 0,
+  dueRevision: unknown = 0,
+): string {
+  return `assessment-reminder_${assessmentId}_${kind}${dueRevisionSuffix(dueRevision)}${linkVersionSuffix(linkVersion)}`;
 }
 
 export function isAlreadyExistsError(err: unknown): boolean {
@@ -154,6 +173,11 @@ type AssessmentData = {
   reminderSchedule?: { daysBeforeDue?: unknown; onDue?: unknown; daysAfterDue?: unknown } | null;
   reminderScheduleId?: unknown;
   lastReminderKind?: unknown;
+  /** Raised each time the due date is moved; part of the queue id. */
+  dueRevision?: unknown;
+  /** The due revision `lastReminderKind` was written for (absent = never moved). */
+  lastReminderRevision?: unknown;
+  dueDateChangedAt?: unknown;
 };
 
 function dueDayOf(data: AssessmentData, dueMs: number): string {
@@ -340,9 +364,22 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const dueMs = Date.parse(data.dueAt);
   if (!Number.isFinite(dueMs)) return false;
 
-  const sentMs = typeof data.sentAt === 'string' ? Date.parse(data.sentAt) : Number.NaN;
+  const invitedMs = typeof data.sentAt === 'string' ? Date.parse(data.sentAt) : Number.NaN;
+  // A moved due date is announced by its own email; like the invitation, it
+  // already says when the assessment is due, so a "due in N days" right after
+  // it would only be a second email.
+  const movedMs = typeof data.dueDateChangedAt === 'string' ? Date.parse(data.dueDateChangedAt) : Number.NaN;
+  const sentMs = Number.isFinite(movedMs) && !(invitedMs > movedMs) ? movedMs : invitedMs;
   const planned = planReminder({ nowMs, dueMs, schedule: data.reminderSchedule, sentMs });
-  if (!planned || data.lastReminderKind === planned.kind) return false;
+  if (!planned) return false;
+  // The marker counts only for the due date it was written for. A pass that
+  // read the assessment before the date was moved may stamp its old kind back
+  // afterwards; with the revision beside it, that cannot hide the same kind
+  // of reminder for the new date.
+  const dueRevision = dueRevisionNumber(data.dueRevision);
+  if (data.lastReminderKind === planned.kind && dueRevisionNumber(data.lastReminderRevision) === dueRevision) {
+    return false;
+  }
 
   const organizationId = typeof data.organizationId === 'string' ? data.organizationId : '';
   if (!organizationId) return false;
@@ -382,7 +419,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   const input = { to: recipient, subject: mail.subject, text: mail.text };
   if (validateMailInput(input)) return false;
 
-  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version));
+  const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version, dueRevision));
   // The reminder and its audit entry are queued in one transaction, so a vendor
   // is never chased without a record of it. Each is created only when missing:
   // a retry or a second server instance adds nothing, a reminder queued before
@@ -436,6 +473,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
   await docSnap.ref.update({
     lastReminderKind: planned.kind,
     lastReminderAt: new Date(nowMs).toISOString(),
+    ...(dueRevision > 0 ? { lastReminderRevision: dueRevision } : {}),
     // Always cleared, not only when this pass read a hold: the other worker
     // may have noted one since the document was read.
     vendorMailHeld: FieldValue.delete(),
