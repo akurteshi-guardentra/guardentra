@@ -202,7 +202,7 @@ export function findExistingDuplicates(
 const LEGAL_SUFFIXES = new Set([
   'inc', 'incorporated', 'llc', 'llp', 'lp', 'ltd', 'limited', 'corp', 'corporation', 'co', 'company',
   'plc', 'gmbh', 'ag', 'kg', 'ug', 'sa', 'sas', 'sarl', 'srl', 'spa', 'bv', 'nv', 'ab', 'as', 'oy', 'pty', 'pte',
-  'doo', 'dooel', 'shpk', 'kft', 'sro',
+  'doo', 'dooel', 'shpk', 'kft', 'sro', 'доо', 'дооел',
 ]);
 
 /**
@@ -217,7 +217,11 @@ export function vendorNameKey(name: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    // Dotted abbreviations read as one word: "d.o.o." is "doo", "S.A." is "sa".
+    .replace(/(?<![\p{L}\p{N}])(?:\p{L}\.){2,}/gu, (abbr) => abbr.replace(/\./g, '') + ' ')
+    // Letters and digits of every script are kept: dropping non-Latin letters
+    // would leave two different names with the same leftover ("24", a city).
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .split(' ')
     .filter(Boolean);

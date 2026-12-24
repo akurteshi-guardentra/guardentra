@@ -133,3 +133,19 @@ describe('duplicate vendor warning on import (#436 B10)', () => {
   });
 });
 
+describe('vendor names in other scripts', () => {
+  it('keeps non-Latin letters, so different names that share a number or a city are not matched', () => {
+    expect(vendorNameKey('Банка 24')).toBe('банка 24');
+    expect(vendorNameKey('Банка 24')).not.toBe(vendorNameKey('Аптека 24'));
+    expect(vendorNameKey('Đuro Đaković d.o.o.')).toBe('đuro đakovic');
+    expect(vendorNameKey('Acme S.A.')).toBe('acme');
+    expect(vendorNameKey('St. Gallen Bank')).toBe(vendorNameKey('St.Gallen Bank'));
+    const rows = [
+      { name: 'Аптека 24', category: 'Other' },
+      { name: 'Телеком Skopje', category: 'Other' },
+      { name: 'БАНКА 24 ДООЕЛ', category: 'Other' },
+    ] as Parameters<typeof findLikelyDuplicates>[0];
+    const found = findLikelyDuplicates(rows, [{ name: 'Банка 24' }, { name: 'Пошта Skopje' }]);
+    expect(found.map((d) => d.rowIndex)).toEqual([2]);
+  });
+});

@@ -139,7 +139,6 @@ export function VendorsDirectory() {
   const [bulkErrors, setBulkErrors] = useState<string[]>([]);
   const [bulkDupes, setBulkDupes] = useState<string[]>([]);
   const [bulkExisting, setBulkExisting] = useState<string[]>([]);
-  const [bulkLikely, setBulkLikely] = useState<LikelyDuplicate[]>([]);
   const [bulkImporting, setBulkImporting] = useState(false);
   const [bulkMessage, setBulkMessage] = useState('');
   const [bulkFileName, setBulkFileName] = useState('');
@@ -673,7 +672,6 @@ export function VendorsDirectory() {
     setBulkErrors([]);
     setBulkDupes([]);
     setBulkExisting([]);
-    setBulkLikely([]);
     setBulkImporting(false);
     setBulkMessage('');
     setBulkFileName('');
@@ -704,7 +702,6 @@ export function VendorsDirectory() {
       setBulkRows([]);
       setBulkDupes([]);
       setBulkExisting([]);
-    setBulkLikely([]);
       setBulkMessage('');
       return;
     }
@@ -716,7 +713,6 @@ export function VendorsDirectory() {
     setBulkDupes(parsed.duplicatesInFile);
     setBulkRows(parsed.rows);
     setBulkExisting(findExistingDuplicates(parsed.rows, activeVendors.map((v) => v.name)));
-    setBulkLikely(findLikelyDuplicates(parsed.rows, activeVendors));
     setBulkMessage(
       parsed.rows.length
         ? ''
@@ -726,6 +722,13 @@ export function VendorsDirectory() {
     );
   };
 
+  // Worked out from the rows and the list as they are now, so the warning on
+  // screen and the rows the import leaves out are always the same ones.
+  const bulkLikely = useMemo<LikelyDuplicate[]>(
+    () => findLikelyDuplicates(bulkRows, activeVendors),
+    [bulkRows, activeVendors],
+  );
+
   const importBulkRows = async (skipExisting: boolean) => {
     if (!orgId) {
       setBulkMessage('No organization on your profile — cannot import.');
@@ -734,9 +737,11 @@ export function VendorsDirectory() {
     if (!bulkRows.length || bulkImporting) return;
     setBulkImporting(true);
     setBulkMessage('');
-    // Decided again at import time against the list as it is now: a vendor
-    // added since the file was read counts too.
-    const duplicateRows = new Set(findLikelyDuplicates(bulkRows, activeVendors).map((d) => d.rowIndex));
+    // Exactly the rows the warning lists (fixed here: the list grows while we import).
+    const duplicateRows = new Map(bulkLikely.map((d) => [d.rowIndex, d]));
+    // Rows of this file that could not be saved. A later row that was only a
+    // repeat of one of them is imported after all, or the vendor would be lost.
+    const failedNames = new Set<string>();
     let imported = 0;
     let skipped = 0;
     const failures: string[] = [];
@@ -744,7 +749,9 @@ export function VendorsDirectory() {
     try {
       for (const [rowIndex, row] of pending.entries()) {
         const name = row.name!.trim();
-        if (skipExisting && duplicateRows.has(rowIndex)) {
+        const duplicate = duplicateRows.get(rowIndex);
+        const repeatsFailedRow = duplicate?.matchIn === 'file' && failedNames.has(duplicate.matchName.toLowerCase());
+        if (skipExisting && duplicate && !repeatsFailedRow) {
           skipped += 1;
           continue;
         }
@@ -764,6 +771,7 @@ export function VendorsDirectory() {
           imported += 1;
         } catch (rowErr: any) {
           failures.push(`${name}: ${rowErr?.message || 'failed'}`);
+          failedNames.add(name.toLowerCase());
         }
       }
       const failNote = failures.length ? ` ${failures.length} failed.` : '';
@@ -775,7 +783,6 @@ export function VendorsDirectory() {
         setBulkRows([]);
         setBulkDupes([]);
         setBulkExisting([]);
-    setBulkLikely([]);
       }
     } catch (ex: any) {
       setBulkMessage(ex?.message || 'Import failed.');
@@ -1131,7 +1138,7 @@ export function VendorsDirectory() {
             bulkErrors={bulkErrors}
             bulkDupes={bulkDupes}
             bulkExisting={bulkExisting}
-          bulkLikely={bulkLikely}
+            bulkLikely={bulkLikely}
             bulkMessage={bulkMessage}
             bulkSuccess={bulkSuccess}
             bulkImporting={bulkImporting}
