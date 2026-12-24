@@ -759,6 +759,33 @@ describe('reading the bytes', () => {
     expect((await readReviewFiles(one, { download, extractPdfText, ...quiet }))[0].status).toBe('read');
   });
 
+  it('tidies a page of unusual white space in linear time, with the same result as before', () => {
+    // The earlier pattern, kept here only to compare results on small inputs.
+    const before = (raw: string) =>
+      raw.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+    const samples = [
+      'a  b\t\tc',
+      'line one \n\n  line two\r\nline three',
+      '\u2003\u2003lead\u00A0\u00A0mid \n \u2003tail\u2003',
+      'no break\u2003\u2003\u2003here',
+      '\n\n\n',
+      '',
+    ];
+    for (const raw of samples) {
+      const tidied = buildFilePages(
+        [{ file, status: 'read', pages: [`${raw} ${'x'.repeat(300)}`], pagesTotal: 1 }],
+        1_000_000,
+      ).pages[0].text;
+      expect(tidied, JSON.stringify(raw)).toBe(before(`${raw} ${'x'.repeat(300)}`));
+    }
+    // 37 pages of 16,000 em spaces took about 12 seconds with the earlier pattern.
+    const hostile = Array.from({ length: 37 }, () => `${'\u2003'.repeat(16_000)}x`);
+    const startedAt = Date.now();
+    expect(fileBudgetChars(hostile)).toBe(37);
+    buildFilePages([{ file, status: 'read', pages: hostile, pagesTotal: 37 }]);
+    expect(Date.now() - startedAt).toBeLessThan(1500);
+  });
+
   it('counts text against the budget as the review does, so a later file is still opened', async () => {
     // 100 pages of 20,000 characters: capped to 8,000 a page, well under a 1,000,000 budget.
     const big = Array.from({ length: 100 }, () => 'word '.repeat(4000));
@@ -774,7 +801,7 @@ describe('reading the bytes', () => {
       1_000_000,
     );
     expect(out.map((o) => o.status)).toEqual(['read', 'read']);
-    expect(fileBudgetChars(big)).toBeLessThanOrEqual(100 * MAX_FILE_PAGE_CHARS);
+    expect(fileBudgetChars(big)).toBe(100 * MAX_FILE_PAGE_CHARS);
   });
 
   it('counts a slow fetch against the review time before parsing', async () => {
@@ -1343,7 +1370,7 @@ describe('reruns never cost more or cover less than they should', () => {
     const d = deps(w, {
       generate: async (prompt, options) => {
         w.prompts.push({ prompt, withFiles: options?.withFiles === true });
-        // Another server's rerun finished first, and a choice was recorded on its review.
+        // Another server's rerun finished first and stored its own review.
         w.reviews.a1 = { ...w.reviews.a1, reviewId: 'rev-other', fileRetries: 1 };
         return { text: FILE_OUTPUT, model: 'gemini-test' };
       },

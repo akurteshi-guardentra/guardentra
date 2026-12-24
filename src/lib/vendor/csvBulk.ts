@@ -197,3 +197,101 @@ export function findExistingDuplicates(
   }
   return [...new Set(hits)];
 }
+
+/** Company-form words that do not tell two vendors apart ("Acme Inc." and "ACME" are one company). */
+const LEGAL_SUFFIXES = new Set([
+  'inc', 'incorporated', 'llc', 'llp', 'lp', 'ltd', 'limited', 'corp', 'corporation', 'co', 'company',
+  'plc', 'gmbh', 'ag', 'kg', 'ug', 'sa', 'sas', 'sarl', 'srl', 'spa', 'bv', 'nv', 'ab', 'as', 'oy', 'pty', 'pte',
+  'doo', 'dooel', 'shpk', 'kft', 'sro', 'доо', 'дооел',
+]);
+
+/**
+ * A vendor name reduced to what identifies the company: lower case, accents
+ * and punctuation removed, "&" read as "and", a leading "the" and trailing
+ * company-form words dropped. Two names with the same key are very likely the
+ * same vendor. Empty when nothing is left to compare.
+ */
+export function vendorNameKey(name: string): string {
+  const words = (name || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    // Dotted abbreviations read as one word: "d.o.o." is "doo", "S.A." is "sa".
+    .replace(/(?<![\p{L}\p{N}])(?:\p{L}\.){2,}/gu, (abbr) => abbr.replace(/\./g, '') + ' ')
+    // Letters and digits of every script are kept: dropping non-Latin letters
+    // would leave two different names with the same leftover ("24", a city).
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+  if (words.length > 1 && words[0] === 'the') words.shift();
+  while (words.length > 1 && LEGAL_SUFFIXES.has(words[words.length - 1])) words.pop();
+  return words.join(' ');
+}
+
+export type DuplicateReason = 'same_name' | 'similar_name' | 'same_email';
+
+export interface LikelyDuplicate {
+  /** Position of the row in the parsed rows. */
+  rowIndex: number;
+  rowName: string;
+  /** The vendor on the list, or the earlier row of the file, it resembles. */
+  matchName: string;
+  matchIn: 'register' | 'file';
+  reason: DuplicateReason;
+}
+
+export const DUPLICATE_REASON_TEXT: Record<DuplicateReason, string> = {
+  same_name: 'same name',
+  similar_name: 'almost the same name',
+  same_email: 'same contact email',
+};
+
+const emailKey = (value: unknown): string => (typeof value === 'string' ? value.trim().toLowerCase() : '');
+
+/**
+ * Rows that look like a vendor already on the list, or like an earlier row of
+ * the same file: the same name, the same name apart from spelling details
+ * (case, punctuation, "Inc"/"Ltd"/"GmbH"), or the same contact email.
+ * One finding per row, the strongest first. A warning, not a verdict: two
+ * different companies can share a contact address, so the person decides.
+ */
+export function findLikelyDuplicates(
+  rows: readonly ParsedBulkVendor[],
+  existing: readonly { name: string; primaryContactEmail?: string }[],
+): LikelyDuplicate[] {
+  const exact = new Map<string, { name: string; in: 'register' | 'file' }>();
+  const similar = new Map<string, { name: string; in: 'register' | 'file' }>();
+  const emails = new Map<string, { name: string; in: 'register' | 'file' }>();
+  const remember = (name: string, email: unknown, where: 'register' | 'file') => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const entry = { name: trimmed, in: where };
+    if (!exact.has(trimmed.toLowerCase())) exact.set(trimmed.toLowerCase(), entry);
+    const key = vendorNameKey(trimmed);
+    if (key && !similar.has(key)) similar.set(key, entry);
+    const mail = emailKey(email);
+    if (mail && !emails.has(mail)) emails.set(mail, entry);
+  };
+  for (const vendor of existing) remember(vendor.name || '', vendor.primaryContactEmail, 'register');
+
+  const found: LikelyDuplicate[] = [];
+  rows.forEach((row, rowIndex) => {
+    const rowName = (row.name || '').trim();
+    if (!rowName) return;
+    const key = vendorNameKey(rowName);
+    const mail = emailKey(row.primaryContactEmail);
+    const hit =
+      (exact.get(rowName.toLowerCase()) && { m: exact.get(rowName.toLowerCase())!, reason: 'same_name' as const }) ||
+      (key && similar.get(key) && { m: similar.get(key)!, reason: 'similar_name' as const }) ||
+      (mail && emails.get(mail) && { m: emails.get(mail)!, reason: 'same_email' as const }) ||
+      null;
+    if (hit) {
+      found.push({ rowIndex, rowName, matchName: hit.m.name, matchIn: hit.m.in, reason: hit.reason });
+    }
+    // Later rows are compared with this one too, also when it is itself a duplicate.
+    remember(rowName, row.primaryContactEmail, 'file');
+  });
+  return found;
+}

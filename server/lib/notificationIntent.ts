@@ -48,6 +48,7 @@ export type NotificationAuthorityAssessment = {
   submittedAt?: unknown;
   completedAt?: unknown;
   sentAt?: unknown;
+  archivedAt?: unknown;
 };
 
 export type NotificationAuthorityOrganization = {
@@ -395,6 +396,10 @@ export async function resolveNotificationIntent(input: {
     const status = typeof assessment.status === 'string' ? assessment.status.toLowerCase() : '';
     if (status === 'completed' || status === 'under review' || assessment.submittedAt || assessment.completedAt) {
       throw new NotificationIntentError(409, 'assessment_complete', 'The vendor has already answered this assessment');
+    }
+    // The due-date route refuses an archived assessment; so does its email.
+    if (status === 'archived' || assessment.archivedAt) {
+      throw new NotificationIntentError(409, 'assessment_archived', 'This assessment is archived');
     }
     // Never the first email a vendor gets: the invitation is what marks the
     // assessment as sent and opens the portal for answers.
