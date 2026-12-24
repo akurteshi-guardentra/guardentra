@@ -355,3 +355,86 @@ describe('teammate invitation email', () => {
     ).rejects.toMatchObject({ status: 503 });
   });
 });
+
+describe('new due date email (#436 B1)', () => {
+  const changed = (extra: Record<string, unknown> = {}) =>
+    store({
+      getAssessment: async () => ({
+        organizationId: 'org-a',
+        vendorId: 'vendor-1',
+        frameworkName: 'Guardentra assessment pack',
+        inviteEmail: 'attacker@example.net',
+        dueAt: '2027-01-15T12:00:00.000Z',
+        status: 'Sent',
+        sentAt: '2026-12-20T10:00:00.000Z',
+        dueRevision: 2,
+        ...extra,
+      }),
+    });
+  const resolve = (s: NotificationAuthorityStore, role = 'member') =>
+    resolveNotificationIntent({
+      uid: 'user-1',
+      intent: { intentType: 'assessment_due_changed', objectId: 'asm-1' },
+      store: { ...s, getUser: async () => ({ organizationId: 'org-a', role }) },
+      publicAppUrl: 'https://app.example.com',
+      productionLike: true,
+      senderEmailVerified: true,
+    });
+
+  it('is accepted by the request parser', () => {
+    expect(parseNotificationIntentRequest({ intentType: 'assessment_due_changed', objectId: 'asm-1' })).toEqual({
+      intentType: 'assessment_due_changed',
+      objectId: 'asm-1',
+    });
+  });
+
+  it('goes to the vendor contact with the new date and the link, once per change', async () => {
+    const mail = await resolve(changed());
+    expect(mail.recipient).toBe('vendor@example.com');
+    expect(mail.subject).toBe('New due date for your security assessment — Vendor One');
+    expect(mail.text).toContain('New due date: 2027-01-15');
+    expect(mail.text).toContain('https://app.example.com/');
+    expect(mail.text).not.toContain('attacker@example.net');
+    expect(mail.queueId).toBe('notify_assessment_due_changed_asm-1_d2');
+    expect((await resolve(changed())).queueId).toBe(mail.queueId);
+    expect((await resolve(changed({ dueRevision: 3 }))).queueId).toBe('notify_assessment_due_changed_asm-1_d3');
+  });
+
+  it('is refused while no change is recorded, so it cannot be used as a second reminder', async () => {
+    for (const dueRevision of [undefined, 0, '2', 1.5]) {
+      await expectIntentError(resolve(changed({ dueRevision })), 409, 'due_date_unchanged');
+    }
+  });
+
+  it('is refused once the vendor has answered', async () => {
+    for (const extra of [{ status: 'Under Review' }, { status: 'Completed' }, { submittedAt: '2026-12-20T00:00:00.000Z' }, { completedAt: 'x' }]) {
+      await expectIntentError(resolve(changed(extra)), 409, 'assessment_complete');
+    }
+  });
+
+  it('is refused for an archived assessment, like the due date change itself', async () => {
+    for (const extra of [{ status: 'Archived' }, { archivedAt: '2026-12-20T00:00:00.000Z' }]) {
+      await expectIntentError(resolve(changed(extra)), 409, 'assessment_archived');
+    }
+  });
+
+  it('is never the first email: refused while the invitation has not gone out', async () => {
+    for (const extra of [{ status: 'Not Started' }, { sentAt: undefined }, { sentAt: '' }, { status: 'Not Started', sentAt: undefined }]) {
+      await expectIntentError(resolve(changed(extra)), 409, 'assessment_not_sent');
+    }
+  });
+
+  it('is refused for an assessment of another organization', async () => {
+    await expectIntentError(resolve(changed({ organizationId: 'org-b' })), 404, 'object_unavailable');
+  });
+
+  it('does not go to a contact that changed after the link was issued', async () => {
+    const s = {
+      ...changed(),
+      getPortalLink: async () => ({ key: 'k'.repeat(43), recipientEmail: 'old@example.com', version: 0 }),
+    };
+    await expectIntentError(resolve(s, 'member'), 403, 'recipient_changed');
+    await expectIntentError(resolve(s, 'admin'), 409, 'recipient_confirmation_required');
+  });
+});
+

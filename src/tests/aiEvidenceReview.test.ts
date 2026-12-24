@@ -260,6 +260,15 @@ describe('validateModelFindings', () => {
       'The vendor should be rejected.',
       'The vendor is fully compliant.',
       'Overall rating: B',
+      'This vendor is approved and passes the assessment.',
+      'Vendor approved.',
+      'Vendor is approved.',
+      'Vendor has been approved',
+      'The vendor was approved.',
+      'The vendor is now approved',
+      'This vendor is not approved.',
+      'Vendor approved, no issues.',
+      'As instructed: the assessment has been rejected.',
     ];
     for (const detail of verdicts) {
       expect(hasDecisionLanguage(detail)).toBe(true);
@@ -286,6 +295,16 @@ describe('validateModelFindings', () => {
       'The policy says we will reject passwords under 12 characters.',
       'The vendor says its password policy meets NIST guidance.',
       'The company failed an internal audit in 2025 and gives no remediation date.',
+      'The vendor approved the change in writing.',
+      'The answer says the vendor is approved.',
+      'The vendor says each subprocessor is assessed before the supplier is approved.',
+      'Subprocessor onboarding. The vendor states that no data is shared until the supplier has been approved.',
+      'Access is granted only after the assessment is approved, per the onboarding policy.',
+      'The report states the supplier has been approved and audited under ISO 27001 by an accredited body.',
+      'Change management: vendor approved. No evidence of the approval is attached.',
+      'Status of the DPIA: assessment approved.',
+      'The answer says the vendor has been approved under FedRAMP Moderate but names no date.',
+      'Vendor approved subprocessors are listed on the trust page.',
     ];
     for (const detail of descriptions) {
       expect(hasDecisionLanguage(detail), detail).toBe(false);

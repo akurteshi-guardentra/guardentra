@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel', string>
   >;
   sealed: boolean;
 }
@@ -73,6 +73,10 @@ export function activityAction(item: ActivityItem): string {
     case 'vendor.contact_changed':
       if (d.contactChange === 'name') return `changed the contact name for ${vendor(item)}`;
       return `changed the contact for ${vendor(item)}${d.contactEmail ? ` to ${d.contactEmail}` : ''}`;
+    case 'vendor.impact_assessed': {
+      const impact = words(d.impactLevel);
+      return `set the business impact of ${vendor(item)}${impact ? ` to ${impact}` : ''}`;
+    }
     case 'vendor.restored':
       return `restored ${vendor(item)} from the archive`;
     case 'triage.completed': {
@@ -83,8 +87,20 @@ export function activityAction(item: ActivityItem): string {
       return `created an assessment${forVendor(item)}`;
     case 'assessment.sent':
       return `sent the assessment${item.objectName ? ` to ${item.objectName}` : ''}`;
+    case 'assessment.due_date_changed':
+      return `changed the due date${forVendor(item)}`;
     case 'assessment.link_recipient_changed':
       return `confirmed a new contact address for the vendor link${forVendor(item)}`;
+    case 'assessment.link_issued':
+      return `took a copy of the vendor link${forVendor(item)}`;
+    case 'assessment.reminder_queued':
+      return `queued a reminder email${forVendor(item)}`;
+    case 'assessment.archived':
+      return `archived an empty assessment${forVendor(item)}`;
+    case 'member.invited':
+      return `invited ${d.memberEmail || 'a teammate'} as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
+    case 'member.invite_revoked':
+      return `withdrew the invitation for ${d.memberEmail || 'a teammate'}`;
     case 'member.role_changed':
       return `changed ${d.memberEmail || 'a member'} to ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.removed':

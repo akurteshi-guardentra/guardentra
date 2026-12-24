@@ -50,3 +50,14 @@ describe('tenant-bound notifications client', () => {
     ).rejects.toThrow('outside the authenticated organization');
   });
 });
+
+describe('which email Remind sends', () => {
+  it('sends the invitation while the assessment was never sent, a reminder afterwards', async () => {
+    const { assessmentMailIntent } = await import('../lib/notifications');
+    expect(assessmentMailIntent('Not Started')).toBe('assessment_invite');
+    for (const status of ['Sent', 'In Progress', 'Under Review', undefined]) {
+      expect(assessmentMailIntent(status)).toBe('assessment_reminder');
+    }
+  });
+});
+

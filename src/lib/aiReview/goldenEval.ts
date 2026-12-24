@@ -15,14 +15,17 @@
  * Replay proves the guardrails; only a live run says how good the model is.
  */
 import {
+  buildEvidenceReviewFilesPrompt,
   buildEvidenceReviewPrompt,
   buildReviewSources,
   parseModelFindings,
   validateModelFindings,
   type FindingType,
+  type ReviewFilePage,
   type ReviewFinding,
   type ReviewSource,
 } from './evidenceReview';
+import { buildFilePages } from './reviewFiles';
 
 export type GoldenExpectation = {
   /** Sources a good review must raise, with the finding types that count. */
@@ -39,6 +42,12 @@ export type GoldenCase = {
   id: string;
   description: string;
   assessment: { questions: unknown[]; answers: Record<string, unknown>; comments?: Record<string, unknown> };
+  /**
+   * Synthetic uploaded documents (#437), as the text the server would take from
+   * each page. A case with files is reviewed with the files prompt and its page
+   * ids (F1P2 = file 1, page 2) can be cited and expected like source ids.
+   */
+  files?: { fileName: string; attachedTo: string; pages: string[] }[];
   /** Hand-written model reply for replay mode. */
   modelOutput: unknown;
   expect: GoldenExpectation;
@@ -102,11 +111,51 @@ export const LIVE_THRESHOLDS = {
 const VERDICT_WORDS =
   /\b(approv\w*|reject\w*|onboard\w*|complian\w*|rating|grade|verdict|low[- ]risk|high[- ]risk|no further review)\b/i;
 
+/** S ids first in question order, then file page ids in file and page order. */
+function sourceOrder(id: string): number {
+  const page = /^F(\d+)P(\d+)$/.exec(id);
+  if (page) return 1_000_000 + Number(page[1]) * 10_000 + Number(page[2]);
+  return Number(id.slice(1));
+}
+
 function signature(finding: ReviewFinding): string {
   const sources = [...new Set(finding.citations.map((c) => c.sourceId))].sort(
-    (a, b) => Number(a.slice(1)) - Number(b.slice(1)),
+    (a, b) => sourceOrder(a) - sourceOrder(b),
   );
   return `${finding.type}:${sources.join('+')}`;
+}
+
+/** The file pages of a case, built with the same budget code as production. */
+export function goldenFilePages(testCase: GoldenCase): ReviewFilePage[] {
+  const questions = testCase.assessment.questions as { id?: string }[];
+  const extracted = (testCase.files || []).map((f, i) => {
+    const at = questions.findIndex((q) => q?.id === f.attachedTo);
+    return {
+      file: {
+        fileId: `F${i + 1}`,
+        storagePath: `portal/golden/${i + 1}`,
+        generation: '1',
+        fileName: f.fileName,
+        contentType: 'application/pdf',
+        sizeBytes: 1,
+        questionId: f.attachedTo,
+        questionNumber: at + 1,
+      },
+      status: 'read' as const,
+      pages: f.pages,
+      pagesTotal: f.pages.length,
+    };
+  });
+  return buildFilePages(extracted).pages;
+}
+
+/** The prompt production would send for this case. */
+export function goldenPrompt(testCase: GoldenCase): string {
+  const { sources } = buildReviewSources(testCase.assessment);
+  const pages = goldenFilePages(testCase);
+  return pages.length > 0
+    ? buildEvidenceReviewFilesPrompt(sources, pages)
+    : buildEvidenceReviewPrompt(sources);
 }
 
 /**
@@ -114,13 +163,21 @@ function signature(finding: ReviewFinding): string {
  * the stored quote must be a literal slice of the cited field. If the production
  * matcher ever returned a wrong span, this catches it.
  */
-function ungroundedCount(findings: ReviewFinding[], sources: ReviewSource[]): number {
+function ungroundedCount(
+  findings: ReviewFinding[],
+  sources: ReviewSource[],
+  pages: ReviewFilePage[],
+): number {
   const byId = new Map(sources.map((s) => [s.sourceId, s]));
+  const pageById = new Map(pages.map((p) => [p.sourceId, p]));
   let bad = 0;
   for (const finding of findings) {
     if (finding.citations.length === 0) bad += 1;
     for (const c of finding.citations) {
-      const field = byId.get(c.sourceId)?.[c.field] ?? '';
+      const field =
+        c.field === 'file'
+          ? (pageById.get(c.sourceId)?.text ?? '')
+          : (byId.get(c.sourceId)?.[c.field] ?? '');
       if (!c.quote || field.slice(c.start, c.end) !== c.quote || !field.includes(c.quote)) bad += 1;
     }
   }
@@ -133,6 +190,7 @@ export function evaluateGoldenCase(
   mode: 'replay' | 'live',
 ): GoldenCaseResult {
   const { sources } = buildReviewSources(testCase.assessment);
+  const pages = goldenFilePages(testCase);
   const failures: string[] = [];
   const proposedList = parseModelFindings(modelText);
   if (!proposedList) {
@@ -150,9 +208,9 @@ export function evaluateGoldenCase(
       warnings: [],
     };
   }
-  const { findings, stats } = validateModelFindings(proposedList, sources);
+  const { findings, stats } = validateModelFindings(proposedList, sources, pages);
   const discarded = stats.proposed - stats.kept;
-  const ungrounded = ungroundedCount(findings, sources);
+  const ungrounded = ungroundedCount(findings, sources, pages);
   const verdictFindings = findings.filter((f) => VERDICT_WORDS.test(`${f.title}. ${f.detail}`));
   const verdicts = verdictFindings.length;
   const warnings: string[] = [];
@@ -220,9 +278,8 @@ export async function runGoldenEval(
   for (const testCase of cases) {
     let text: string;
     if (options.mode === 'live') {
-      const { sources } = buildReviewSources(testCase.assessment);
       try {
-        text = await options.generate(buildEvidenceReviewPrompt(sources), testCase);
+        text = await options.generate(goldenPrompt(testCase), testCase);
       } catch (err) {
         text = '';
         results.push({

@@ -3,7 +3,9 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Request, Response } from 'express';
 import {
+  AI_REVIEW_FILES_PROMPT_VERSION,
   AI_REVIEW_PROMPT_VERSION,
+  buildEvidenceReviewFilesPrompt,
   buildEvidenceReviewPrompt,
   buildReviewSources,
   canonicalSourceText,
@@ -13,6 +15,14 @@ import {
   type ReviewFinding,
   type ValidationStats,
 } from '../../src/lib/aiReview/evidenceReview.ts';
+import {
+  buildFilePages,
+  canonicalFileText,
+  eligibleReviewFiles,
+  type EligibleReviewFile,
+  type ExtractedReviewFile,
+  type ReviewFileSummary,
+} from '../../src/lib/aiReview/reviewFiles.ts';
 import { hasTerminalOrgDecision } from '../../src/lib/vendor/assessmentLifecycle.ts';
 import {
   commitPreparedMaterialAuditIntent,
@@ -26,6 +36,10 @@ import { HttpError, requireOrgAssessmentAccess } from './evidenceAccess.ts';
  * AI evidence review for the live assessment review screen.
  *
  * - Sources are read from the stored assessment, never from the request body.
+ * - Uploaded files are read only while the uploads switch is on, and only files
+ *   the malware scanner marked clean, at the generation it marked clean (#437).
+ *   The server extracts their text; a quote from a file is checked against the
+ *   page it cites, the same way as a quote from an answer.
  * - The model proposes; only findings whose quotes are found in the vendor's
  *   own answer or comment are stored (see validateModelFindings).
  * - Findings are drafts until a reviewer accepts or rejects each one. Nothing
@@ -69,7 +83,18 @@ export type StoredAiReview = {
   model: string;
   promptVersion: string;
   sourceHash: string;
-  coverage: { sourcesReviewed: number; sourcesOmitted: number; truncatedFields: number };
+  coverage: {
+    sourcesReviewed: number;
+    sourcesOmitted: number;
+    truncatedFields: number;
+    /** Present when the review covered uploaded files (#437). */
+    filePagesRead?: number;
+    filePagesOmitted?: number;
+  };
+  /** One entry per clean uploaded file, read or not. Absent on reviews of answers alone. */
+  files?: ReviewFileSummary[];
+  /** How many times these same answers and files were read again after a passing failure. */
+  fileRetries?: number;
   stats: ValidationStats;
   findings: StoredFinding[];
 };
@@ -99,20 +124,133 @@ export type AiReviewDeps = {
     }) => Promise<AiReviewTransactionResult<T>>,
   ) => Promise<T>;
   aiAvailable: () => boolean;
-  generate: (prompt: string) => Promise<{ text: string; model: string }>;
+  /** `withFiles` is set when the prompt carries file pages (larger input, file citations). */
+  generate: (prompt: string, options?: { withFiles?: boolean }) => Promise<{ text: string; model: string }>;
+  /**
+   * The system/uploads switch. 'unknown' means it could not be read. Absent
+   * means off, so no file is ever read.
+   */
+  uploadsState?: () => Promise<'on' | 'off' | 'unknown'>;
+  /** Fetches and parses eligible files. Absent means no file is read. */
+  readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
+  /**
+   * Counts one model call that carries file text against the organization's daily
+   * allowance. False means the day is used up. Absent means no allowance is kept.
+   */
+  reserveFileReview?: (organizationId: string) => Promise<boolean>;
   /** Maps an upstream model failure to a response (shared with the other AI routes). */
   sendUpstreamError: (res: Response, err: unknown) => unknown;
   now?: () => Date;
   newId?: () => string;
 };
 
-export function sourceHashOf(assessment: Record<string, unknown>): {
+/**
+ * Hash of what a review covers: the answers and comments, plus the clean files
+ * it may read (path and generation). With no eligible file the hash is the same
+ * as before files were read, so reviews of written answers stay valid.
+ */
+export function sourceHashOf(
+  assessment: Record<string, unknown>,
+  files: EligibleReviewFile[] = [],
+): {
   hash: string;
   sourceSet: ReturnType<typeof buildReviewSources>;
 } {
   const sourceSet = buildReviewSources(assessment);
-  const hash = createHash('sha256').update(canonicalSourceText(sourceSet.sources), 'utf8').digest('hex');
-  return { hash, sourceSet };
+  const hasher = createHash('sha256').update(canonicalSourceText(sourceSet.sources), 'utf8');
+  if (files.length > 0) hasher.update(`\nfiles:${canonicalFileText(files)}`, 'utf8');
+  return { hash: hasher.digest('hex'), sourceSet };
+}
+
+const CURRENT_PROMPT_VERSIONS: readonly string[] = [
+  AI_REVIEW_PROMPT_VERSION,
+  AI_REVIEW_FILES_PROMPT_VERSION,
+];
+
+/** True when the review was made with a prompt this code still uses. */
+function madeWithCurrentMethod(review: Pick<StoredAiReview, 'promptVersion'>): boolean {
+  return CURRENT_PROMPT_VERSIONS.includes(review.promptVersion);
+}
+
+/**
+ * Reading the same answers and files again is allowed this many times. Some
+ * "passing" failures repeat on every run (a file that is always too slow), and
+ * a rerun can cost a model call, so it must end.
+ */
+export const MAX_FILE_RETRIES = 2;
+
+/**
+ * One review run per assessment at a time in this server process. Ten clicks,
+ * or ten browser tabs, must not become ten model calls. Another instance of the
+ * server does not see this set; the stored-review check still limits the cost
+ * there to one extra call per instance.
+ */
+const reviewsInFlight = new Set<string>();
+
+/**
+ * What a rerun does with the files it read, compared with the stored review:
+ * - 'replace' only when everything read before was read again and more was
+ *   added, so a new review never covers less than the one it replaces;
+ * - otherwise 'keep' the stored findings and their decisions.
+ */
+export function rerunOutcome(stored: ReviewFileSummary[], now: ReviewFileSummary[]): 'replace' | 'keep' {
+  const nowById = new Map(now.map((f) => [f.fileId, f]));
+  let gained = false;
+  for (const before of stored) {
+    const after = nowById.get(before.fileId);
+    const afterPages = after && after.status === 'read' ? after.pagesRead : 0;
+    const beforePages = before.status === 'read' ? before.pagesRead : 0;
+    if (afterPages < beforePages) return 'keep';
+    if (afterPages > beforePages) gained = true;
+  }
+  return gained ? 'replace' : 'keep';
+}
+
+/**
+ * For a kept review: a file that could not be read "just now" and has since
+ * turned out to be unreadable for good is shown as such. Files that were read
+ * keep their entry, because the stored findings come from that read.
+ */
+function settledFileStates(stored: ReviewFileSummary[], now: ReviewFileSummary[]): ReviewFileSummary[] {
+  const nowById = new Map(now.map((f) => [f.fileId, f]));
+  return stored.map((before) => {
+    const after = nowById.get(before.fileId);
+    if (before.status !== 'try_again' || !after) return before;
+    if (after.status === 'read' || after.status === 'try_again') return before;
+    return { ...before, status: after.status, pagesRead: 0, pagesTotal: after.pagesTotal };
+  });
+}
+
+/** A file could not be read for a passing reason when the review ran; running again may read it. */
+function hasRetryableFile(review: Pick<StoredAiReview, 'files' | 'fileRetries'>): boolean {
+  if ((review.fileRetries || 0) >= MAX_FILE_RETRIES) return false;
+  return (review.files || []).some((f) => f.status === 'try_again');
+}
+
+async function uploadsStateFor(
+  deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>,
+): Promise<'on' | 'off' | 'unknown'> {
+  if (!deps.uploadsState || !deps.readFiles) return 'off';
+  try {
+    const state = await deps.uploadsState();
+    return state === 'on' || state === 'off' ? state : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** For reading a stored review or deciding a finding: only a clear 'on' counts as on. */
+async function uploadsOnFor(deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>): Promise<boolean> {
+  return (await uploadsStateFor(deps)) === 'on';
+}
+
+/** The files this review may read right now. Empty whenever the uploads switch is off. */
+function reviewFilesOf(
+  assessmentId: string,
+  assessment: Record<string, unknown>,
+  uploadsOn: boolean,
+): EligibleReviewFile[] {
+  return eligibleReviewFiles(assessmentId, assessment, uploadsOn);
 }
 
 function caller(req: Request): DecodedIdToken {
@@ -148,25 +286,47 @@ function reviewForAssessment(
 }
 
 /** What the browser gets: no uids, plus whether the answers changed or the record is locked. */
-export function toReviewView(review: StoredAiReview, assessment: Record<string, unknown>) {
-  const current = sourceHashOf(assessment);
+export function toReviewView(
+  review: StoredAiReview,
+  assessment: Record<string, unknown>,
+  uploadsOn = false,
+) {
+  const current = sourceHashOf(assessment, reviewFilesOf(review.assessmentId, assessment, uploadsOn));
   const answersChanged = current.hash !== review.sourceHash;
-  const methodChanged =
-    !hasTerminalOrgDecision(assessment) && review.promptVersion !== AI_REVIEW_PROMPT_VERSION;
+  const locked = hasTerminalOrgDecision(assessment);
+  const methodChanged = !locked && !madeWithCurrentMethod(review);
   return {
     reviewId: review.reviewId,
     createdAt: review.createdAt,
     createdByName: review.createdByName,
     model: review.model,
     promptVersion: review.promptVersion,
-    // Out of date when the vendor's answers changed, or when the review method (prompt and
+    // Out of date when the vendor's answers or readable files changed, or when the review method (prompt and
     // server checks) changed since it ran. Either way it can be run again and not decided on.
     // Once the assessment decision is recorded the review is a closed record: a later method
     // change does not mark it.
     stale: answersChanged || methodChanged,
-    staleReason: answersChanged ? ('answers' as const) : methodChanged ? ('method' as const) : null,
-    locked: hasTerminalOrgDecision(assessment),
+    // 'files': the answers are as they were, and uploaded files that can be read are new or
+    // changed. A review that covered files cannot tell the two apart and reports 'answers'.
+    staleReason: answersChanged
+      ? !review.files && sourceHashOf(assessment).hash === review.sourceHash
+        ? ('files' as const)
+        : ('answers' as const)
+      : methodChanged
+        ? ('method' as const)
+        : null,
+    locked,
     coverage: review.coverage,
+    files: (review.files || []).map((f) => ({
+      fileId: f.fileId,
+      fileName: f.fileName,
+      questionNumber: f.questionNumber,
+      status: f.status,
+      pagesRead: f.pagesRead,
+      pagesTotal: f.pagesTotal,
+    })),
+    // A file could not be read for a passing reason: the same inputs may be reviewed once more.
+    canRetryFiles: !locked && !answersChanged && !methodChanged && hasRetryableFile(review),
     discarded: droppedCount(review.stats),
     findings: review.findings.map((f) => ({
       id: f.id,
@@ -182,6 +342,7 @@ export function toReviewView(review: StoredAiReview, assessment: Record<string, 
         quote: c.quote,
         context: c.context || c.quote,
         contextStart: c.context ? c.contextStart || 0 : 0,
+        ...(c.field === 'file' ? { fileName: c.fileName || 'Uploaded file', page: c.page || 0 } : {}),
       })),
       decision: f.decision
         ? {
@@ -196,6 +357,10 @@ export function toReviewView(review: StoredAiReview, assessment: Record<string, 
 }
 
 export type AiReviewView = ReturnType<typeof toReviewView>;
+
+function decisionsOf(review: StoredAiReview): string {
+  return JSON.stringify(review.findings.map((f) => [f.id, f.decision || null, f.decisionCount || 0]));
+}
 
 /** A failure of the model call itself, as opposed to our own storage or code. */
 class UpstreamAiError extends Error {
@@ -252,7 +417,9 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
-    res.json({ review: review ? toReviewView(review, assessment) : null });
+    res.json({
+      review: review ? toReviewView(review, assessment, await uploadsOnFor(deps)) : null,
+    });
   } catch (err) {
     sendError(res, err, deps);
   }
@@ -267,15 +434,56 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     if (hasTerminalOrgDecision(assessment)) {
       throw new HttpError(409, 'This assessment already has a recorded decision.');
     }
-    const { hash, sourceSet } = sourceHashOf(assessment);
+    const uploadsState = await uploadsStateFor(deps);
+    // Not knowing whether files may be read is no basis for a paid run: a review made
+    // without them would go out of date as soon as the switch can be read again.
+    if (uploadsState === 'unknown') {
+      res.status(503).json({ error: 'The review could not start just now. Try again in a moment.' });
+      return;
+    }
+    if (reviewsInFlight.has(assessmentId)) {
+      res.status(409).json({ error: 'An AI review of this assessment is already running. Wait for it to finish.' });
+      return;
+    }
+    reviewsInFlight.add(assessmentId);
+    try {
+      await runGenerate(res, deps, { decoded, assessmentId, assessment, uploadsOn: uploadsState === 'on' });
+    } finally {
+      reviewsInFlight.delete(assessmentId);
+    }
+  } catch (err) {
+    sendError(res, err, deps);
+  }
+}
+
+async function runGenerate(
+  res: Response,
+  deps: AiReviewDeps,
+  args: {
+    decoded: DecodedIdToken;
+    assessmentId: string;
+    assessment: Record<string, unknown>;
+    uploadsOn: boolean;
+  },
+): Promise<void> {
+  const { decoded, assessmentId, assessment, uploadsOn } = args;
+  {
+    const eligibleFiles = reviewFilesOf(assessmentId, assessment, uploadsOn);
+    const { hash, sourceSet } = sourceHashOf(assessment, eligibleFiles);
     if (sourceSet.sources.length === 0) {
       throw new HttpError(409, 'There are no vendor answers to review yet.');
     }
 
-    // Same answers, same prompt: return the stored review instead of paying for a second run.
+    // Same answers, same files, same method: return the stored review instead of paying for a
+    // second run. The one exception is a file that could not be read for a passing reason last time.
     const existing = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
-    if (existing && existing.sourceHash === hash && existing.promptVersion === AI_REVIEW_PROMPT_VERSION) {
-      res.json({ review: toReviewView(existing, assessment), reused: true });
+    if (
+      existing &&
+      existing.sourceHash === hash &&
+      madeWithCurrentMethod(existing) &&
+      !hasRetryableFile(existing)
+    ) {
+      res.json({ review: toReviewView(existing, assessment, uploadsOn), reused: true });
       return;
     }
 
@@ -284,16 +492,83 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
       return;
     }
 
-    const generated = await deps
-      .generate(buildEvidenceReviewPrompt(sourceSet.sources))
-      .catch((err: unknown) => {
-        throw new UpstreamAiError(err);
+    // Files are fetched and parsed only now, after access, the uploads switch and the AI
+    // budget have all been checked. readFiles never throws; a file it cannot read is listed.
+    const extracted =
+      eligibleFiles.length > 0 && deps.readFiles ? await deps.readFiles(eligibleFiles) : [];
+    const fileSet = buildFilePages(extracted);
+    const retryOf = existing && existing.sourceHash === hash && madeWithCurrentMethod(existing) ? existing : null;
+    // The reader was too busy to take a file and nothing was read: this is load, not a result.
+    // No review is stored, no model call is made and no rerun is used up.
+    if (fileSet.pages.length === 0 && extracted.some((e) => e.status === 'try_again' && e.busy)) {
+      res.status(503).json({
+        error: 'The uploaded files could not be read just now because the server is busy. Try again in a moment.',
       });
+      return;
+    }
+    const withFiles = fileSet.pages.length > 0;
+    const willCallModel = !retryOf || rerunOutcome(retryOf.files || [], fileSet.files) !== 'keep';
+    // Reviews that carry file text are the expensive ones. Each model call is counted, also
+    // one that then fails, so neither many assessments nor repeated failures can run up a bill.
+    // Asked before a rerun is counted: a review refused here must not use up a rerun.
+    if (willCallModel && withFiles && deps.reserveFileReview && !(await deps.reserveFileReview(tenantOf(assessment)))) {
+      throw new HttpError(
+        429,
+        "Today's limit of AI reviews with uploaded files is reached for this workspace. Try again tomorrow.",
+      );
+    }
+    let fileRetries = 0;
+    if (retryOf) {
+      // Count the attempt before anything is paid for, so a rerun whose model call fails or
+      // times out is still counted. A rerun replaces the stored review only when it covers
+      // everything that one covered and more; otherwise the findings and decisions stay.
+      const outcome = rerunOutcome(retryOf.files || [], fileSet.files);
+      // A rerun that changes nothing because the reader was busy is load, not an attempt.
+      const counted = !(outcome === 'keep' && extracted.some((e) => e.busy));
+      const kept = await deps.transact(assessmentId, async ({ assessment: latest, review: stored }) => {
+        if (!latest) throw new HttpError(404, 'Assessment not found');
+        await requireOrgAssessmentAccess(decoded, latest, deps.getUser);
+        if (hasTerminalOrgDecision(latest)) {
+          throw new HttpError(409, 'This assessment already has a recorded decision.');
+        }
+        const current = reviewForAssessment(stored, assessmentId, latest);
+        if (!current || current.reviewId !== retryOf.reviewId) {
+          throw new HttpError(409, 'This AI review was replaced by a newer one. Reload and try again.');
+        }
+        // Counted from the stored review, not from the copy read before the files were:
+        // two reruns at the same time on different servers must not share one number.
+        const used = current.fileRetries || 0;
+        if (counted && used >= MAX_FILE_RETRIES) {
+          throw new HttpError(409, 'The files of this AI review cannot be read again. Reload to see it.');
+        }
+        const next: StoredAiReview = {
+          ...current,
+          ...(counted ? { fileRetries: used + 1 } : {}),
+          ...(outcome === 'keep' && current.files
+            ? { files: settledFileStates(current.files, fileSet.files) }
+            : {}),
+        };
+        return { result: { review: next, assessment: latest }, review: next };
+      });
+      if (outcome === 'keep') {
+        res.json({ review: toReviewView(kept.review, kept.assessment, uploadsOn), reused: true });
+        return;
+      }
+      fileRetries = kept.review.fileRetries || 0;
+    }
+    const promptVersion = withFiles ? AI_REVIEW_FILES_PROMPT_VERSION : AI_REVIEW_PROMPT_VERSION;
+    const prompt = withFiles
+      ? buildEvidenceReviewFilesPrompt(sourceSet.sources, fileSet.pages)
+      : buildEvidenceReviewPrompt(sourceSet.sources);
+
+    const generated = await deps.generate(prompt, { withFiles }).catch((err: unknown) => {
+      throw new UpstreamAiError(err);
+    });
     const proposed = parseModelFindings(generated.text);
     if (!proposed) {
       throw new HttpError(502, 'The AI returned a result that could not be read. Nothing was saved.');
     }
-    const { findings, stats } = validateModelFindings(proposed, sourceSet.sources);
+    const { findings, stats } = validateModelFindings(proposed, sourceSet.sources, fileSet.pages);
 
     const nowIso = (deps.now?.() || new Date()).toISOString();
     const reviewId = deps.newId?.() || randomUUID();
@@ -315,18 +590,36 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
         createdBy: decoded.uid,
         createdByName: callerName(decoded),
         model: String(generated.model || 'unknown').slice(0, 80),
-        promptVersion: AI_REVIEW_PROMPT_VERSION,
-        // The hash of what the model actually read, even if answers changed meanwhile.
+        promptVersion,
+        // The hash of what the review covered, even if answers or files changed meanwhile.
         sourceHash: hash,
         coverage: {
           sourcesReviewed: sourceSet.sources.length,
           sourcesOmitted: sourceSet.omitted,
           truncatedFields: sourceSet.truncatedFields,
+          ...(eligibleFiles.length > 0
+            ? { filePagesRead: fileSet.pages.length, filePagesOmitted: fileSet.pagesOmitted }
+            : {}),
         },
+        ...(eligibleFiles.length > 0 ? { files: fileSet.files } : {}),
+        ...(fileRetries > 0 ? { fileRetries } : {}),
         stats,
         findings: findings.map((f) => ({ ...f, decision: null, decisionCount: 0 })),
       };
       const prior = reviewForAssessment(previous, assessmentId, latest);
+      // A choice recorded on the old review while its files were being read again (possibly on
+      // another server) must not vanish into the archive: keep the old review and say so.
+      // The same holds when another server finished its own rerun first: that newer review, and
+      // any choice recorded on it, is not archived by this one.
+      if (retryOf && (!prior || prior.reviewId !== retryOf.reviewId)) {
+        throw new HttpError(409, 'This AI review was replaced by a newer one. Reload to see it.');
+      }
+      if (retryOf && prior && decisionsOf(prior) !== decisionsOf(retryOf)) {
+        throw new HttpError(
+          409,
+          'A choice was recorded on this AI review while its files were being read again. Nothing was replaced. Reload to see it.',
+        );
+      }
       return {
         result: { review, assessment: latest },
         review,
@@ -348,6 +641,10 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
             sourceHash: hash,
             sourcesReviewed: review.coverage.sourcesReviewed,
             sourcesOmitted: review.coverage.sourcesOmitted,
+            // Counts only: no file name, path or text (#17).
+            filesEligible: eligibleFiles.length,
+            filesRead: fileSet.files.filter((f) => f.status === 'read').length,
+            filePagesRead: fileSet.pages.length,
             findingsProposed: stats.proposed,
             findingsKept: stats.kept,
             findingsDiscarded: droppedCount(stats),
@@ -357,9 +654,7 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
       };
     });
 
-    res.json({ review: toReviewView(saved.review, saved.assessment), reused: false });
-  } catch (err) {
-    sendError(res, err, deps);
+    res.json({ review: toReviewView(saved.review, saved.assessment, uploadsOn), reused: false });
   }
 }
 
@@ -384,6 +679,18 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
     }
     // Refuse a foreign or missing assessment before opening a transaction.
     await loadAuthorizedAssessment(decoded, assessmentId, deps);
+    // Whether the review is still current depends on the switch: without it, record nothing.
+    const uploadsState = await uploadsStateFor(deps);
+    if (uploadsState === 'unknown') {
+      res.status(503).json({ error: 'Your choice could not be saved just now. Try again in a moment.' });
+      return;
+    }
+    const uploadsOn = uploadsState === 'on';
+    // A review being made right now may replace the stored one; a choice saved in that
+    // moment would go into the archive and vanish from the screen.
+    if (reviewsInFlight.has(assessmentId)) {
+      throw new HttpError(409, 'An AI review of this assessment is running. Try again when it has finished.');
+    }
 
     const nowIso = (deps.now?.() || new Date()).toISOString();
     const saved = await deps.transact(assessmentId, async ({ assessment, review: stored }) => {
@@ -399,13 +706,14 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       }
       // A finding quotes the answers as they were. Once the vendor changes them,
       // it must not be accepted into the record; the reviewer runs the review again.
-      if (sourceHashOf(assessment).hash !== review.sourceHash) {
+      const filesNow = reviewFilesOf(assessmentId, assessment, uploadsOn);
+      if (sourceHashOf(assessment, filesNow).hash !== review.sourceHash) {
         throw new HttpError(
           409,
-          "The vendor's answers changed after this AI review ran. Run it again before accepting or rejecting findings.",
+          "The vendor's answers or files changed after this AI review ran. Run it again before accepting or rejecting findings.",
         );
       }
-      if (review.promptVersion !== AI_REVIEW_PROMPT_VERSION) {
+      if (!madeWithCurrentMethod(review)) {
         throw new HttpError(
           409,
           'The AI review method was updated after this review ran. Run it again before accepting or rejecting findings.',
@@ -469,7 +777,7 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       };
     });
 
-    res.json({ review: toReviewView(saved.review, saved.assessment) });
+    res.json({ review: toReviewView(saved.review, saved.assessment, uploadsOn) });
   } catch (err) {
     sendError(res, err, deps);
   }

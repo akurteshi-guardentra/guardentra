@@ -8,6 +8,7 @@ import {
   liveEvidenceDeps,
 } from '../lib/evidenceAccess.ts';
 import { handleAssessmentCreate } from '../lib/assessmentCreate.ts';
+import { handleAssessmentDueDate } from '../lib/assessmentDueDate.ts';
 import {
   handleOrgVendorArchive,
   handleOrgVendorCreate,
@@ -15,8 +16,10 @@ import {
 } from '../lib/vendorMutation.ts';
 import { handleOrgVendorContact, liveVendorContactDeps } from '../lib/vendorContact.ts';
 import { handleOrgVendorTriage } from '../lib/vendorTriageMutation.ts';
+import { handleOrgVendorImpact } from '../lib/vendorImpact.ts';
 import { handleOrgPortalLink, handleOrgPortalLinkRecipient } from '../lib/portalLinkIssue.ts';
 import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts';
+import { handleOrgMemberInvite, handleOrgMemberInviteRevoke } from '../lib/orgInvites.ts';
 import { createOrgLogoRouter } from './orgLogo.ts';
 
 const router = Router();
@@ -43,8 +46,10 @@ router.post('/vendor-archive', limiter, (req, res) =>
 
 router.post('/vendor-contact', limiter, (req, res) => handleOrgVendorContact(req, res, vendorContactDeps));
 router.post('/vendor-triage', limiter, (req, res) => handleOrgVendorTriage(req, res));
+router.post('/vendor-impact', limiter, (req, res) => handleOrgVendorImpact(req, res));
 
 router.post('/assessment-create', limiter, (req, res) => handleAssessmentCreate(req, res));
+router.post('/assessment-due-date', limiter, (req, res) => handleAssessmentDueDate(req, res));
 router.post('/assessment-decision', limiter, (req, res) => handleOrgDecision(req, res, deps));
 
 router.post('/portal-link', limiter, (req, res) => handleOrgPortalLink(req, res, deps));
@@ -52,6 +57,8 @@ router.post('/portal-link-recipient', limiter, (req, res) => handleOrgPortalLink
 
 router.post('/member-role', limiter, (req, res) => handleOrgMemberRole(req, res, deps));
 router.post('/member-remove', limiter, (req, res) => handleOrgMemberRemove(req, res, deps));
+router.post('/member-invite', limiter, (req, res) => handleOrgMemberInvite(req, res, deps));
+router.post('/member-invite-revoke', limiter, (req, res) => handleOrgMemberInviteRevoke(req, res, deps));
 
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)

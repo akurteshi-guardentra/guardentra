@@ -14,6 +14,9 @@ import {
   type VendorSortKey,
 } from '../lib/vendor/vendorListView';
 import { pruneSelection, setPageSelected, toggleSelected } from '../lib/vendor/vendorSelection';
+import { BulkSendDialog } from '../components/vendor/BulkSendDialog';
+import { toApiReply } from '../lib/vendor/bulkSend';
+import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
 import { Button } from '../components/ui/button';
 import {
   collection,
@@ -61,6 +64,8 @@ import {
   findExistingDuplicates,
   parseVendorCsv,
   type ParsedBulkVendor,
+  findLikelyDuplicates,
+  type LikelyDuplicate,
 } from '../lib/vendor/csvBulk';
 import { downloadVendorRegisterReport } from '../lib/vendor/reportExport';
 import { sendNotificationIntent } from '../lib/notifications';
@@ -348,6 +353,31 @@ export function VendorsDirectory() {
   useEffect(() => {
     setSelectedIds((current) => pruneSelection(current, sorted.map((v) => v.id)));
   }, [sorted]);
+  const [showBulkSend, setShowBulkSend] = useState(false);
+  const bulkSendDeps = useMemo(
+    () => ({
+      createAssessment: async (body: Record<string, unknown>) =>
+        toApiReply(
+          await fetch('/api/org/assessment-create', {
+            method: 'POST',
+            headers: await authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify(body),
+          }),
+        ),
+      sendInvite: async (assessmentId: string) =>
+        toApiReply(
+          await fetch('/api/notify/mail', {
+            method: 'POST',
+            headers: await authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ intentType: 'assessment_invite', objectId: assessmentId }),
+          }),
+        ),
+      loadTriage: (vendorId: string) => loadVendorTriage(vendorId, orgId || ''),
+      wait: (seconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, seconds * 1000)),
+      now: () => new Date(),
+    }),
+    [orgId],
+  );
   const selectedVendors = useMemo(
     () => sorted.filter((v) => selectedIds.has(v.id)),
     [sorted, selectedIds],
@@ -692,6 +722,13 @@ export function VendorsDirectory() {
     );
   };
 
+  // Worked out from the rows and the list as they are now, so the warning on
+  // screen and the rows the import leaves out are always the same ones.
+  const bulkLikely = useMemo<LikelyDuplicate[]>(
+    () => findLikelyDuplicates(bulkRows, activeVendors),
+    [bulkRows, activeVendors],
+  );
+
   const importBulkRows = async (skipExisting: boolean) => {
     if (!orgId) {
       setBulkMessage('No organization on your profile — cannot import.');
@@ -700,15 +737,21 @@ export function VendorsDirectory() {
     if (!bulkRows.length || bulkImporting) return;
     setBulkImporting(true);
     setBulkMessage('');
-    const existing = new Set(activeVendors.map((v) => v.name.trim().toLowerCase()));
+    // Exactly the rows the warning lists (fixed here: the list grows while we import).
+    const duplicateRows = new Map(bulkLikely.map((d) => [d.rowIndex, d]));
+    // Rows of this file that could not be saved. A later row that was only a
+    // repeat of one of them is imported after all, or the vendor would be lost.
+    const failedNames = new Set<string>();
     let imported = 0;
     let skipped = 0;
     const failures: string[] = [];
     const pending = [...bulkRows];
     try {
-      for (const row of pending) {
+      for (const [rowIndex, row] of pending.entries()) {
         const name = row.name!.trim();
-        if (skipExisting && existing.has(name.toLowerCase())) {
+        const duplicate = duplicateRows.get(rowIndex);
+        const repeatsFailedRow = duplicate?.matchIn === 'file' && failedNames.has(duplicate.matchName.toLowerCase());
+        if (skipExisting && duplicate && !repeatsFailedRow) {
           skipped += 1;
           continue;
         }
@@ -725,14 +768,14 @@ export function VendorsDirectory() {
             primaryContactEmail: row.primaryContactEmail?.trim() || '',
             source: 'import',
           });
-          existing.add(name.toLowerCase());
           imported += 1;
         } catch (rowErr: any) {
           failures.push(`${name}: ${rowErr?.message || 'failed'}`);
+          failedNames.add(name.toLowerCase());
         }
       }
       const failNote = failures.length ? ` ${failures.length} failed.` : '';
-      const summary = `Imported ${imported} vendor(s)${skipped ? `, skipped ${skipped} existing` : ''}.${failNote}`;
+      const summary = `Imported ${imported} vendor(s)${skipped ? `, skipped ${skipped} possible duplicate(s)` : ''}.${failNote}`;
       setBulkMessage(summary);
       setBulkErrors(failures);
       if (imported > 0 || (skipExisting && skipped > 0 && failures.length === 0)) {
@@ -956,6 +999,18 @@ export function VendorsDirectory() {
               >
                 Export selected
               </Button>
+              {/* Vendor mail stays with the client's own team. Offered only when the list and its assessments were read from the server. */}
+              {!workspace.acting && dataMode === 'firestore' && assessmentsKnown && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="border-white/15 text-slate-100"
+                  onClick={() => setShowBulkSend(true)}
+                >
+                  Send questionnaire
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -966,6 +1021,15 @@ export function VendorsDirectory() {
                 Clear selection
               </Button>
             </div>
+          )}
+          {showBulkSend && (
+            <BulkSendDialog
+              vendors={selectedVendors}
+              assessmentsByVendor={assessmentsByVendor}
+              deps={bulkSendDeps}
+              onClose={() => setShowBulkSend(false)}
+              onSent={() => setSelectedIds(new Set())}
+            />
           )}
           <VendorTable
             selectedIds={selectedIds}
@@ -1074,6 +1138,7 @@ export function VendorsDirectory() {
             bulkErrors={bulkErrors}
             bulkDupes={bulkDupes}
             bulkExisting={bulkExisting}
+            bulkLikely={bulkLikely}
             bulkMessage={bulkMessage}
             bulkSuccess={bulkSuccess}
             bulkImporting={bulkImporting}

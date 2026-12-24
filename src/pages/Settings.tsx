@@ -92,12 +92,7 @@ function TeamMembersCard() {
     if (!profile?.organizationId) return;
     setSending(true);
     try {
-      const inviteId = await createOrgInvite({
-        organizationId: profile.organizationId,
-        email: trimmed,
-        role,
-        invitedByEmail: user?.email || undefined,
-      });
+      const inviteId = await createOrgInvite({ email: trimmed, role });
       setEmail('');
       try {
         await sendNotificationIntent({ intentType: 'team_invite', objectId: inviteId });
@@ -270,7 +265,12 @@ function TeamMembersCard() {
                   {inv.status === 'pending' && (
                     <button
                       type="button"
-                      onClick={() => revokeOrgInvite(inv.id)}
+                      onClick={() => {
+                        setError('');
+                        revokeOrgInvite(inv.id).catch((e: unknown) =>
+                          setError(e instanceof Error && e.message ? e.message : 'The invitation could not be withdrawn.'),
+                        );
+                      }}
                       className="text-slate-400 hover:text-rose-400"
                       aria-label="Revoke invite"
                     >

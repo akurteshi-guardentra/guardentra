@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { Download, Upload, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/utils';
-import type { ParsedBulkVendor } from '../../lib/vendor/csvBulk';
+import { DUPLICATE_REASON_TEXT, type LikelyDuplicate, type ParsedBulkVendor } from '../../lib/vendor/csvBulk';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 
 type BulkImportPanelProps = {
@@ -12,6 +12,8 @@ type BulkImportPanelProps = {
   bulkErrors: string[];
   bulkDupes: string[];
   bulkExisting: string[];
+  /** Rows that look like a vendor already on the list or like an earlier row of the file. */
+  bulkLikely?: LikelyDuplicate[];
   bulkMessage: string;
   bulkSuccess: boolean;
   bulkImporting: boolean;
@@ -31,6 +33,7 @@ export function BulkImportPanel({
   bulkErrors,
   bulkDupes,
   bulkExisting,
+  bulkLikely = [],
   bulkMessage,
   bulkSuccess,
   bulkImporting,
@@ -151,15 +154,30 @@ export function BulkImportPanel({
             ))}
           </div>
         )}
-        {(bulkDupes.length > 0 || bulkExisting.length > 0) && !bulkSuccess && (
-          <div className="rounded-lg bg-amber-500/10 p-3 text-xs text-amber-200">
-            {bulkDupes.length > 0 && <p>Duplicates in file: {bulkDupes.join(', ')}</p>}
-            {bulkExisting.length > 0 && (
-              <p>
-                Already in register: {bulkExisting.join(', ')} — use{' '}
-                <span className="font-medium">Import (skip existing)</span> to keep them out.
-              </p>
-            )}
+        {bulkLikely.length > 0 && !bulkSuccess && (
+          <div
+            className="rounded-lg bg-amber-500/10 p-3 text-xs text-amber-100"
+            role="region"
+            aria-label="Possible duplicates"
+            data-testid="bulk-import-duplicates"
+          >
+            <p className="font-medium text-amber-200">
+              {bulkLikely.length === 1
+                ? '1 row looks like a vendor you already have'
+                : `${bulkLikely.length} rows look like vendors you already have`}
+            </p>
+            <ul className="mt-1.5 max-h-28 space-y-1 overflow-y-auto">
+              {bulkLikely.map((d) => (
+                <li key={d.rowIndex}>
+                  <span className="text-white">{d.rowName}</span>: {DUPLICATE_REASON_TEXT[d.reason]} as{' '}
+                  <span className="text-white">{d.matchName}</span>
+                  {d.matchIn === 'file' ? ', an earlier row of this file' : ', already on your list'}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-amber-200/90">
+              They are left out unless you choose to import everything.
+            </p>
           </div>
         )}
 
@@ -243,32 +261,30 @@ export function BulkImportPanel({
               >
                 Cancel
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="border-white/10"
-                disabled={!bulkRows.length || bulkImporting}
-                title={
-                  !bulkRows.length
-                    ? 'Choose a CSV with at least one valid row first'
-                    : 'Import new vendors only; skip names already in the register'
-                }
-                onClick={() => void importBulkRows(true)}
-              >
-                {bulkImporting ? 'Importing…' : 'Import (skip existing)'}
-              </Button>
+              {bulkLikely.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-white/10"
+                  disabled={!bulkRows.length || bulkImporting}
+                  title="Import every valid row, including the possible duplicates"
+                  onClick={() => void importBulkRows(false)}
+                >
+                  {bulkImporting ? 'Importing…' : `Import all ${bulkRows.length}, with duplicates`}
+                </Button>
+              )}
               <Button
                 type="button"
                 className="bg-primary text-white hover:bg-primary/90"
-                disabled={!bulkRows.length || bulkImporting}
-                title={
-                  !bulkRows.length
-                    ? 'Choose a CSV with at least one valid row first'
-                    : 'Import every valid row (may create duplicate names)'
-                }
-                onClick={() => void importBulkRows(false)}
+                disabled={!bulkRows.length || bulkImporting || bulkRows.length === bulkLikely.length}
+                title={!bulkRows.length ? 'Choose a CSV with at least one valid row first' : undefined}
+                onClick={() => void importBulkRows(true)}
               >
-                {bulkImporting ? 'Importing…' : 'Import all valid'}
+                {bulkImporting
+                  ? 'Importing…'
+                  : bulkLikely.length > 0
+                    ? `Import ${bulkRows.length - bulkLikely.length} new, skip ${bulkLikely.length}`
+                    : `Import ${bulkRows.length} ${bulkRows.length === 1 ? 'vendor' : 'vendors'}`}
               </Button>
             </>
           )}

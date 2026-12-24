@@ -25,6 +25,7 @@ import { SAFE_NO_QUESTIONS } from '../lib/vendor/safePackWording';
 import {
   QUESTION_CATEGORIES,
   type PortalQuestion,
+  TOPIC_FRAMEWORK_IDS,
 } from '../lib/vendor/questionBank';
 import {
   buildQuestionsForPackIds,
@@ -132,7 +133,7 @@ export function AssessmentWizard() {
     presetFrameworks.length ? presetFrameworks : [...DEFAULT_WIZARD_FRAMEWORKS]
   );
   const frameworksTouched = useRef(false);
-  const [frameworkTab, setFrameworkTab] = useState<'recommended' | 'all' | 'industry' | 'custom'>(
+  const [frameworkTab, setFrameworkTab] = useState<'recommended' | 'all' | 'industry' | 'topics' | 'custom'>(
     'recommended'
   );
   const [error, setError] = useState('');
@@ -206,6 +207,9 @@ export function AssessmentWizard() {
     }
     if (frameworkTab === 'industry') {
       return FRAMEWORK_CATALOG.filter((f) => industryIds.includes(f.id));
+    }
+    if (frameworkTab === 'topics') {
+      return FRAMEWORK_CATALOG.filter((f) => TOPIC_FRAMEWORK_IDS.includes(f.id));
     }
     if (frameworkTab === 'custom') {
       return FRAMEWORK_CATALOG.filter((f) => f.id === 'custom');
@@ -590,7 +594,7 @@ export function AssessmentWizard() {
                         <p className="mt-2 text-xs text-emerald-300/90">
                           Recommended <span className="font-semibold">{activeTier}</span> scope
                           (max {activeTier === 'Lite' ? 20 : activeTier === 'Standard' ? 50 : 100}{' '}
-                          unique questions)
+                          unique questions, plus any add-on topics you pick)
                           {' · '}
                           <Link to={`/assessments/triage?vendorId=${encodeURIComponent(vendorId)}`} className="underline">
                             Retake triage
@@ -696,6 +700,7 @@ export function AssessmentWizard() {
                       ['recommended', 'Recommended'],
                       ['all', 'All'],
                       ['industry', 'Industry'],
+                      ['topics', 'Add-on topics'],
                       ['custom', 'Custom'],
                     ] as const
                   ).map(([id, label]) => (
@@ -714,6 +719,13 @@ export function AssessmentWizard() {
                     </button>
                   ))}
                 </div>
+
+                {frameworkTab === 'topics' && (
+                  <p className="mt-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-300">
+                    Short question sets on newer risks. Add one to any assessment, or send it on its
+                    own. The vendor always gets every question of a topic you pick.
+                  </p>
+                )}
 
                 {frameworkTab === 'custom' && (
                   <p className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">

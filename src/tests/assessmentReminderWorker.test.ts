@@ -5,6 +5,10 @@ const h = vi.hoisted(() => ({
   markerSet: vi.fn(),
   mailCreate: vi.fn(),
   mailDoc: vi.fn(),
+  auditCreate: vi.fn(),
+  mailGet: vi.fn(),
+  auditGet: vi.fn(),
+  auditDoc: vi.fn(),
   collection: vi.fn(),
   vendorGet: vi.fn(),
   orgGet: vi.fn(),
@@ -18,6 +22,19 @@ const h = vi.hoisted(() => ({
 vi.mock('../../server/lib/adminDb.ts', () => ({
   getAdminDb: () => ({
     collection: h.collection,
+    // One transaction: reads first, then every buffered create is applied, or
+    // none when the callback throws.
+    runTransaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      const ops: Array<() => Promise<unknown>> = [];
+      const result = await fn({
+        get: (ref: { get: () => Promise<unknown> }) => ref.get(),
+        create: (ref: { create: (doc: unknown) => Promise<unknown> }, doc: unknown) => {
+          ops.push(() => ref.create(doc));
+        },
+      });
+      for (const op of ops) await op();
+      return result;
+    },
   }),
 }));
 
@@ -47,11 +64,13 @@ function buildDbFixture() {
   h.limit.mockReturnValue(assessmentQuery);
   h.startAfter.mockReturnValue(assessmentQuery);
 
-  h.mailDoc.mockImplementation(() => ({ create: h.mailCreate }));
+  h.mailDoc.mockImplementation((id: string) => ({ id, get: () => h.mailGet(id), create: h.mailCreate }));
+  h.auditDoc.mockImplementation((id: string) => ({ id, get: () => h.auditGet(id), create: h.auditCreate }));
 
   h.collection.mockImplementation((name: string) => {
     if (name === 'assessments') return assessmentQuery;
     if (name === 'mail') return { doc: h.mailDoc };
+    if (name === 'audit_material_intents') return { doc: h.auditDoc };
     if (name === 'vendors') return { doc: (id: string) => ({ get: () => h.vendorGet(id) }) };
     if (name === 'organizations') return { doc: (id: string) => ({ get: () => h.orgGet(id) }) };
     if (name === 'assessment_portal_links') return { doc: (id: string) => ({ get: () => h.linkGet(id) }) };
@@ -113,6 +132,9 @@ beforeEach(() => {
   h.assessmentGet.mockResolvedValue({ docs: [assessment()] });
   h.markerSet.mockResolvedValue(undefined);
   h.mailCreate.mockResolvedValue(undefined);
+  h.auditCreate.mockResolvedValue(undefined);
+  h.mailGet.mockResolvedValue({ exists: false });
+  h.auditGet.mockResolvedValue({ exists: false });
   h.vendorGet.mockResolvedValue({
     exists: true,
     data: () => ({
@@ -164,14 +186,12 @@ describe('#152 assessment reminder idempotency', () => {
   });
 
   it('treats an existing deterministic mail intent as deduplicated and repairs the marker', async () => {
-    h.mailCreate.mockRejectedValue(
-      Object.assign(new Error('exists'), { code: 'already-exists' }),
-    );
+    h.mailGet.mockResolvedValue({ exists: true });
 
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
 
     expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due');
-    expect(h.mailCreate).toHaveBeenCalledTimes(1);
+    expect(h.mailCreate).not.toHaveBeenCalled();
     expect(h.markerSet).toHaveBeenCalledTimes(1);
   });
 
@@ -183,15 +203,14 @@ describe('#152 assessment reminder idempotency', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.mailCreate).toHaveBeenCalledTimes(1);
 
-    h.mailCreate.mockRejectedValueOnce(
-      Object.assign(new Error('exists'), { code: 6 }),
-    );
+    h.mailGet.mockResolvedValue({ exists: true });
+    h.auditGet.mockResolvedValue({ exists: true });
 
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
 
     expect(h.mailDoc).toHaveBeenNthCalledWith(1, 'assessment-reminder_asm_123_on_due');
     expect(h.mailDoc).toHaveBeenNthCalledWith(2, 'assessment-reminder_asm_123_on_due');
-    expect(h.mailCreate).toHaveBeenCalledTimes(2);
+    expect(h.mailCreate).toHaveBeenCalledTimes(1);
     expect(h.markerSet).toHaveBeenCalledTimes(2);
   });
 
@@ -598,5 +617,164 @@ describe('#360 private vendor link in reminders', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
     expect(queuedMail().message.text).toContain('https://app.example.test/portal/asm_123\n');
     expect(queuedMail().message.text).not.toContain('#k=');
+  });
+});
+
+describe('reminders after the due date was moved (#436 B1)', () => {
+  it('queues under an id that carries the due revision and stamps the revision on the marker', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2 })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due_d2');
+    expect(h.markerSet).toHaveBeenCalledWith({
+      lastReminderKind: 'on_due',
+      lastReminderAt: new Date(NOW).toISOString(),
+      lastReminderRevision: 2,
+      vendorMailHeld: FieldValue.delete(),
+    });
+  });
+
+  it('records the reminder for a moved date under its own mail id', async () => {
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2 })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    const moved = h.auditCreate.mock.calls[0]?.[0] as { eventId: string; envelope: { payload: { mailId: string } } };
+    expect(moved.envelope.payload.mailId).toBe('assessment-reminder_asm_123_on_due_d2');
+    // A different entry from the one for the same reminder before the date moved.
+    h.auditCreate.mockClear();
+    h.assessmentGet.mockResolvedValue({ docs: [assessment()] });
+    await processAssessmentReminders(NOW);
+    const original = h.auditCreate.mock.calls[0]?.[0] as { eventId: string };
+    expect(original.eventId).not.toBe(moved.eventId);
+  });
+
+  it('a marker written for the old date does not hide the same reminder for the new date', async () => {
+    // What a pass that overlapped the change leaves behind: the old kind, no (or an older) revision.
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due' })] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    h.mailCreate.mockClear();
+    h.assessmentGet.mockResolvedValue({
+      docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due', lastReminderRevision: 1 })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+  });
+
+  it('a marker for the current date still stops a second reminder of the same kind', async () => {
+    h.assessmentGet.mockResolvedValue({
+      docs: [assessment({ dueRevision: 2, lastReminderKind: 'on_due', lastReminderRevision: 2 })],
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+  });
+
+  it('holds back "due in 3 days" for a day after the new date was announced, then sends it', async () => {
+    const dueAt = new Date(NOW + 3 * DAY - 3_600_000).toISOString();
+    const moved = (agoMs: number) =>
+      assessment({
+        dueAt,
+        dueDate: dueAt.slice(0, 10),
+        dueRevision: 1,
+        sentAt: new Date(NOW - 20 * DAY).toISOString(),
+        dueDateChangedAt: new Date(NOW - agoMs).toISOString(),
+      });
+    h.assessmentGet.mockResolvedValue({ docs: [moved(10 * 60_000)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    h.assessmentGet.mockResolvedValue({ docs: [moved(DAY + 60_000)] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_before_3_d1');
+  });
+});
+
+describe('#436 B4: an automatic reminder is recorded with its email', () => {
+  const auditEntry = (call = 0) =>
+    h.auditCreate.mock.calls[call]?.[0] as {
+      eventId: string;
+      state: string;
+      envelope: Record<string, any>;
+    };
+
+  it('queues the email and one audit entry together', async () => {
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+
+    expect(h.mailCreate).toHaveBeenCalledTimes(1);
+    expect(h.auditCreate).toHaveBeenCalledTimes(1);
+    const entry = auditEntry();
+    expect(entry.eventId).toMatch(/^mat_[0-9a-f]{64}$/);
+    expect(h.auditDoc).toHaveBeenCalledWith(entry.eventId);
+    expect(entry.state).toBe('pending');
+    expect(entry.envelope).toMatchObject({
+      tenantId: 'org_123',
+      eventType: 'assessment.reminder_queued',
+      actorId: null,
+      actorType: 'worker',
+      objectType: 'assessment',
+      objectId: 'asm_123',
+      createdAt: new Date(NOW).toISOString(),
+      payload: {
+        vendorId: 'ven_1',
+        reminderKind: 'on_due',
+        mailId: 'assessment-reminder_asm_123_on_due',
+        toDomain: 'example.com',
+        automatic: true,
+      },
+    });
+  });
+
+  it('never puts the vendor link or the email text into the audit entry', async () => {
+    const key = 'PRIVATEKEY'.padEnd(43, 'x');
+    h.assessmentGet.mockResolvedValue({ docs: [assessment({ portalLinkProtected: true })] });
+    h.linkGet.mockResolvedValue({
+      exists: true,
+      data: () => ({ organizationId: 'org_123', key, recipientEmail: 'security@example.com', version: 0 }),
+    });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(queuedMail().message.text).toContain(key);
+    const text = JSON.stringify(auditEntry());
+    expect(text).not.toContain(key);
+    expect(text).not.toContain('security@example.com');
+    expect(text).not.toContain('/portal/');
+  });
+
+  it('gives the same reminder the same entry id on every pass', async () => {
+    await processAssessmentReminders(NOW);
+    await processAssessmentReminders(NOW + 60_000);
+    expect(auditEntry(0).eventId).toBe(auditEntry(1).eventId);
+  });
+
+  it('uses a different entry for a different reminder of the same assessment', async () => {
+    await processAssessmentReminders(NOW);
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(7, { reminderSchedule: { daysBeforeDue: 3, onDue: true, daysAfterDue: 7 } })] });
+    await processAssessmentReminders(NOW);
+    expect(auditEntry(0).eventId).not.toBe(auditEntry(1).eventId);
+  });
+
+  it('sets no marker when the transaction fails', async () => {
+    h.auditCreate.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.markerSet).not.toHaveBeenCalled();
+  });
+
+  it('adds the missing entry when the email was queued earlier, without a second email', async () => {
+    h.mailGet.mockResolvedValue({ exists: true });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.auditCreate).toHaveBeenCalledTimes(1);
+    expect(auditEntry().envelope.eventType).toBe('assessment.reminder_queued');
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when both already exist', async () => {
+    h.mailGet.mockResolvedValue({ exists: true });
+    h.auditGet.mockResolvedValue({ exists: true });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    expect(h.mailCreate).not.toHaveBeenCalled();
+    expect(h.auditCreate).not.toHaveBeenCalled();
+    expect(h.markerSet).toHaveBeenCalledTimes(1);
+  });
+
+  it('still queues the email when only the entry exists: an entry never stands in for an email', async () => {
+    h.auditGet.mockResolvedValue({ exists: true });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.mailCreate).toHaveBeenCalledTimes(1);
+    expect(h.auditCreate).not.toHaveBeenCalled();
   });
 });

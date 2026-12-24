@@ -8,6 +8,9 @@ import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { PageBand } from '../components/spine/PageShell';
 import { AssessmentsPageHeader, AssessmentsStatsGrid } from '../components/assessments/AssessmentsTop';
 import { AssessmentTrackerTable } from '../components/assessments/AssessmentTrackerTable';
+import { ChangeDueDateDialog } from '../components/assessments/ChangeDueDateDialog';
+import { canEmailNewDueDate, changeAssessmentDueDate } from '../lib/vendor/changeDueDate';
+import { assessmentDueDay, formatDueDay } from '../lib/vendor/dueDate';
 
 const AssessmentReviewPanel = lazy(() =>
   import('../components/assessments/AssessmentReviewPanel').then((m) => ({
@@ -21,6 +24,7 @@ import { useOrgVendors } from '../lib/vendor/useOrgVendors';
 import {
   confirmVendorLinkRecipient,
   NotificationRequestError,
+  assessmentMailIntent,
   sendNotificationIntent,
 } from '../lib/notifications';
 import {
@@ -172,6 +176,9 @@ export function Assessments() {
   const [recoveredAssessment, setRecoveredAssessment] = useState<StoredAssessment | null>(null);
   const [isReviewing, setIsReviewing] = useState(false);
   const [reminderState, setReminderState] = useState<Record<string, 'sending' | 'sent' | 'error'>>({});
+  const [dueDateFor, setDueDateFor] = useState<StoredAssessment | null>(null);
+  const [dueDateSaving, setDueDateSaving] = useState(false);
+  const [dueDateError, setDueDateError] = useState('');
   const [packNotices, setPackNotices] = useState<
     ReturnType<typeof packsNeedingUpgradeNotice>
   >([]);
@@ -306,6 +313,42 @@ export function Assessments() {
     })();
   };
 
+  const openChangeDueDate = (assessment: StoredAssessment) => {
+    if (partner) {
+      notForPartner();
+      return;
+    }
+    setDueDateError('');
+    setDueDateFor(assessment);
+  };
+
+  const saveDueDate = async (input: { dueDate: string; notifyVendor: boolean }) => {
+    const target = dueDateFor;
+    if (!target || dueDateSaving) return;
+    setDueDateSaving(true);
+    setDueDateError('');
+    try {
+      const result = await changeAssessmentDueDate({ assessmentId: target.id, ...input });
+      setDueDateFor(null);
+      const name = target.vendorName || 'the vendor';
+      const dayText = formatDueDay(result.dueDate);
+      if (result.mail === 'failed') {
+        setToast({
+          tone: 'warn',
+          text: `Due date for ${name} is now ${dayText}, but the email was not sent (${result.mailError}). Use Remind to send it.`,
+        });
+      } else if (result.mail === 'sent') {
+        setToast({ tone: 'ok', text: `Due date for ${name} is now ${dayText}. The vendor is being emailed the new date.` });
+      } else {
+        setToast({ tone: 'ok', text: `Due date for ${name} is now ${dayText}. No email was sent to the vendor.` });
+      }
+    } catch (e) {
+      setDueDateError(e instanceof Error ? e.message : 'The due date could not be changed.');
+    } finally {
+      setDueDateSaving(false);
+    }
+  };
+
   const handleSendReminder = async (assessment: StoredAssessment) => {
     if (partner) {
       notForPartner();
@@ -327,14 +370,15 @@ export function Assessments() {
     }
     setReminderState((prev) => ({ ...prev, [assessment.id]: 'sending' }));
     try {
+      const intentType = assessmentMailIntent(assessment.status);
       await sendNotificationIntent({
-        intentType: 'assessment_reminder',
+        intentType,
         objectId: assessment.id,
       });
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',
-        text: `Reminder queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
+        text: `${intentType === 'assessment_invite' ? 'Invitation' : 'Reminder'} queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
       });
     } catch (e) {
       if (e instanceof NotificationRequestError && e.code === 'recipient_confirmation_required' && e.recipientChange) {
@@ -365,7 +409,7 @@ export function Assessments() {
     setRecipientConfirm({ ...recipientConfirm, busy: true });
     try {
       await confirmVendorLinkRecipient(assessment.id, to);
-      await sendNotificationIntent({ intentType: 'assessment_reminder', objectId: assessment.id });
+      await sendNotificationIntent({ intentType: assessmentMailIntent(assessment.status), objectId: assessment.id });
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',
@@ -1049,11 +1093,25 @@ export function Assessments() {
             isLocalAssessment={isLocalAssessment}
             onOpenPortalLink={openPortalLink}
             onSendReminder={handleSendReminder}
+            onChangeDueDate={mode === 'local' ? undefined : openChangeDueDate}
             onReview={handleReviewAssessment}
             onCreateNew={() => navigate('/assessments/triage')}
           />
         </PageBand>
       </div>
+
+      {dueDateFor && (
+        <ChangeDueDateDialog
+          vendorName={dueDateFor.vendorName || 'Vendor'}
+          currentDay={assessmentDueDay(dueDateFor)}
+          contactEmail={vendors.find((v) => v.id === dueDateFor.vendorId)?.primaryContactEmail || ''}
+          invitationSent={canEmailNewDueDate(dueDateFor)}
+          saving={dueDateSaving}
+          error={dueDateError}
+          onClose={() => setDueDateFor(null)}
+          onSave={(input) => void saveDueDate(input)}
+        />
+      )}
 
       {toast && (
         <div

@@ -29,6 +29,8 @@ export type FrameworkId =
   | 'hipaa'
   | 'pci_dss_4'
   | 'cis_controls'
+  | 'quantum_readiness'
+  | 'ai_agent_use'
   | 'custom';
 
 /** Firestore: vendors/{vendorId} */
