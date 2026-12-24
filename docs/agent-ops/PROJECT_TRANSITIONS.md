@@ -1128,12 +1128,13 @@ audit database option, acceptance of the ADR.
   Keep policy `keep-rollback-3fe8175` added; `main` fast-forwarded `3fe8175` to
   `9e20b48` (no force). 14:57:50Z rollout created; 15:02:59Z production serves
   `9e20b48204143bf9fa75e1bc8b78831a8769ee07`, revision
-  `guardentra-prod-build-2026-12-24-002`. 15:05:24Z rules published: Firestore
+  `guardentra-prod-build-2026-12-24-002`. 15:05:24Z to 15:05:25Z rules published: Firestore
   `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d`, Storage
   `58d616ac-b79f-42bd-b917-0538685ef4d3`, read back matching. Production smoke
   runs 51610883238 and 51611098347 passed. #124 comment 8037462494.
-- Impact: the insider gaps of the 24 Dec scan (#441, tracked in #360) are closed
-  in production; the production app has the scanner settings and Direct VPC
+- Impact: the rules gaps fixed by #441 (server-held vendor review fields and
+  the reminder and status-email controls; tracking issue #360) are closed in
+  production; the production app has the scanner settings and Direct VPC
   egress (#325, #73). Uploads stay off and the scan queue stays paused.
   Limitation: the scanner connection is not exercised until the uploads step.
   Rollback: rulesets `775ea652-0b6f-4d70-b3dc-e80bf453bd30` and

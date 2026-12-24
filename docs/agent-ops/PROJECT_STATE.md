@@ -13,7 +13,7 @@ serving by 15:02:59Z. Owner approval typed in the release thread on 24 Dec
   longer be changed from a browser; tracking issue #360) and #325 (production
   scanner connection: Direct VPC egress and the scanner settings in the two
   production hosting files, plus the release pre-check flags; #73).
-- Rules published 15:05:24Z: Firestore
+- Rules published 15:05:24Z to 15:05:25Z: Firestore
   `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d` (`firestore.rules` LF sha256
   `21ad7493a26c86eefe73be55e88dcfbf21aaa9006e35519b5c3a158f9ec60ba6`), Storage
   `58d616ac-b79f-42bd-b917-0538685ef4d3` (content unchanged). Both read back
@@ -26,10 +26,11 @@ serving by 15:02:59Z. Owner approval typed in the release thread on 24 Dec
   `-ScannerRollout -AutomaticEmailRollout` passed E1, E2, E3, E7, E8, P4, P6a,
   P7, P8, P10, P11; production smoke runs 51610883238 (before the rules step)
   and 51611098347 (after it), both pinned to the commit; no ERROR in the new
-  revision's logs and 0 new mail documents at 15:12Z. Staging evidence for the
+  revision's logs (4 WARNING entries, all 404 request lines from the smoke
+  probe) and 0 new mail documents at 15:12Z. Staging evidence for the
   same commit: QA run 51595851774 and journey run 51596993480.
 - Limitation: the app prints no scanner line at start-up, so this release does
-  not prove the scanner connection. That is proven in the uploads step
+  not prove the scanner connection. It will only be tested in the uploads step
   (connectivity test, then synthetic test uploads), which stays a separate owner
   decision.
 - Rollback (not used): rules back to Firestore
