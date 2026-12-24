@@ -335,6 +335,8 @@ export function parseFrameworksParam(raw: string | null): FrameworkId[] {
     'hipaa',
     'pci_dss_4',
     'cis_controls',
+    'quantum_readiness',
+    'ai_agent_use',
   ]);
   const out: FrameworkId[] = [];
   for (const part of raw.split(',')) {

@@ -420,3 +420,40 @@ File header (`frameworkPacks.ts` L1–3): *"Guardentra-owned framework pack libr
 | #27 | Rights registry + publication gates |
 | #29–#31 | OSCAL-first framework engine (not implemented) |
 | #32 | Licensed publisher adapters |
+
+---
+
+## Addendum, 24 Dec 2026: add-on topic packs (#442)
+
+The sections above describe the baseline. This addendum records what #442 added. `QUESTION_BANK_VERSION` is now `2026.2`. The `FrameworkId` union gains `quantum_readiness` and `ai_agent_use`.
+
+| packId | frameworkId | displayName | version | status | tagged Q count |
+|---|---|---|---|---|---:|
+| `quantum_readiness@2026` | `quantum_readiness` | Quantum readiness | 2026 | **current** | 8 |
+| `ai_agent_use@2026` | `ai_agent_use` | AI and agent use | 2026 | **current** | 10 |
+
+- Total: 10 packs and **72** `controlKey` rows (54 baseline + 18).
+- The 18 questions are tagged with their topic only. No baseline pack contains them, the no-selection fallback leaves them out, and the tier size limit does not drop them (`TOPIC_FRAMEWORK_IDS`, `applyTierQuestionCap`).
+- They are not listed among the public pack labels or the Audit Lab fallback (`currentPackDisplayNames`).
+- Provenance: written for #442 in plain English by the Claude session working for the owner. No publisher questionnaire or standard text was copied. Two questions name public algorithm names (ML-KEM, ML-DSA) as examples. No control identifiers of any standard are used.
+
+| # | controlKey | category | type | framework tags |
+|---:|---|---|---|---|
+| 55 | `do_you_keep_an_inventory_of_where_your_products_and_services` | Data Protection | yesno | quantum_readiness |
+| 56 | `do_you_have_a_documented_plan_with_target_dates_to_move_to_p` | Company Profile | yesno | quantum_readiness |
+| 57 | `is_post_quantum_or_hybrid_key_exchange_for_example_ml_kem_en` | Data Protection | yesno | quantum_readiness |
+| 58 | `by_when_do_you_plan_to_stop_relying_on_rsa_and_elliptic_curv` | Data Protection | single_choice | quantum_readiness |
+| 59 | `can_you_change_the_cryptographic_algorithms_in_your_products` | Data Protection | yesno | quantum_readiness |
+| 60 | `have_you_identified_customer_data_that_must_stay_confidentia` | Data Protection | yesno | quantum_readiness |
+| 61 | `do_you_ask_your_own_critical_suppliers_cloud_key_management_` | Company Profile | yesno | quantum_readiness |
+| 62 | `do_you_plan_to_move_the_signing_of_your_software_updates_and` | Data Protection | yesno | quantum_readiness |
+| 63 | `how_is_ai_used_in_the_service_you_provide` | Company Profile | multiple_choice | ai_agent_use |
+| 64 | `do_you_maintain_an_inventory_of_the_ai_models_ai_providers_a` | Company Profile | yesno | ai_agent_use |
+| 65 | `is_customer_data_kept_out_of_ai_model_training_and_tuning_un` | Data Protection | yesno | ai_agent_use |
+| 66 | `are_ai_providers_that_process_customer_data_listed_as_subpro` | Data Protection | yesno | ai_agent_use |
+| 67 | `does_each_ai_agent_or_automated_integration_have_its_own_ide` | Access Control | yesno | ai_agent_use |
+| 68 | `are_ai_agents_limited_to_the_minimum_access_they_need_using_` | Access Control | yesno | ai_agent_use |
+| 69 | `must_a_person_approve_actions_with_real_effect_payments_dele` | Access Control | yesno | ai_agent_use |
+| 70 | `are_actions_taken_by_ai_agents_logged_so_each_one_can_be_tra` | Incident Response | yesno | ai_agent_use |
+| 71 | `do_you_test_ai_features_against_hidden_instructions_in_the_c` | Incident Response | yesno | ai_agent_use |
+| 72 | `can_you_switch_off_an_ai_agent_or_ai_feature_quickly_and_has` | Business Continuity | yesno | ai_agent_use |

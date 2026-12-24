@@ -41,6 +41,18 @@ export const FRAMEWORK_CATALOG: FrameworkDefinition[] = [
     questionCount: countQuestionsForFramework('cis_controls'),
   },
   {
+    id: 'quantum_readiness',
+    name: 'Quantum readiness',
+    description: 'Plan and progress for post-quantum cryptography',
+    questionCount: countQuestionsForFramework('quantum_readiness'),
+  },
+  {
+    id: 'ai_agent_use',
+    name: 'AI and agent use',
+    description: 'How AI and AI agents are used and controlled',
+    questionCount: countQuestionsForFramework('ai_agent_use'),
+  },
+  {
     id: 'custom',
     name: 'Custom Questionnaire',
     description: SAFE_CUSTOM_CATALOG_DESC,
