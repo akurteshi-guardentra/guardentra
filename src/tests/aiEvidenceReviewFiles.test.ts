@@ -29,6 +29,10 @@ import {
   kernelLimitEnforced,
   proveKernelLimit,
   resetKernelLimitProofForTests,
+  PARSE_ADDRESS_HEADROOM_KB,
+  chooseParserLimit,
+  measureIdleAddressKb,
+  proveAddressLimit,
   liveReviewFileDownload,
   readReviewFiles,
   type PdfTextResult,
@@ -574,6 +578,81 @@ describe('parsing in a separate process', () => {
     // Says the right word but was not stopped by the limit.
     expect(await proveKernelLimit(PARSE_DATA_LIMIT_KB, 'printf STOPPED; exit 0')).toBe(false);
   }, 40_000);
+
+  // #437, staging rehearsal 24 Dec 2026: the hosting sandbox accepts the data limit and does not apply it.
+  const IGNORES_LIMIT = ': "$0"; exec "$@"';
+
+  it('proves an address-space limit of idle size plus headroom, and notices one that is not applied', async () => {
+    const idleKb = await measureIdleAddressKb();
+    expect(idleKb).toBeGreaterThan(50 * 1024);
+    const limit = await proveAddressLimit();
+    expect(limit?.kind).toBe('address');
+    // Idle size differs a little from run to run; the limit is built on the one measured for the proof.
+    expect(Math.abs(limit!.limitKb - (idleKb + PARSE_ADDRESS_HEADROOM_KB))).toBeLessThan(64 * 1024);
+    // Accepted and not applied.
+    expect(await proveAddressLimit(IGNORES_LIMIT)).toBeNull();
+    // The idle size cannot be measured, or is no size to build on.
+    for (const kb of [0, -1, Number.NaN, 1.5, 64 * 1024 * 1024]) {
+      expect(await proveAddressLimit(undefined, async () => kb)).toBeNull();
+    }
+    expect(await proveAddressLimit(undefined, () => Promise.reject(new Error('no')))).toBeNull();
+    // Stopped by a fixed limit of the platform, whatever limit is asked for: the control run is stopped too.
+    const fixed = `ulimit -v ${idleKb + 100 * 1024}; exec "$@"`;
+    expect(await proveAddressLimit(fixed)).toBeNull();
+    // A measurement far too small: Node cannot even start under the limit, which proves nothing.
+    expect(await proveAddressLimit(undefined, async () => 1024)).toBeNull();
+  }, 60_000);
+
+  it('falls back to the address-space limit where the data limit is not applied, and to nothing where neither is', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(await chooseParserLimit('ulimit -d "$0" || exit 97; exec "$@"', IGNORES_LIMIT)).toEqual({
+        kind: 'data',
+        limitKb: PARSE_DATA_LIMIT_KB,
+      });
+      expect(info).toHaveBeenLastCalledWith('[ai] evidence file reader limit: data');
+      const address = await chooseParserLimit(IGNORES_LIMIT, 'ulimit -c 0; ulimit -v "$0" || exit 97; exec "$@"');
+      expect(address?.kind).toBe('address');
+      expect(info.mock.calls.at(-1)?.[0]).toMatch(
+        /^\[ai\] evidence file reader limit: address \(data=survived\/not_run address=stopped\/survived idle_kb=\d+\)$/,
+      );
+      expect(await chooseParserLimit(IGNORES_LIMIT, IGNORES_LIMIT)).toBeNull();
+      expect(warn.mock.calls.at(-1)?.[0]).toMatch(
+        /^\[ai\] evidence file reader limit: none \(data=survived\/not_run address=survived\/not_run idle_kb=\d+\)$/,
+      );
+    } finally {
+      info.mockRestore();
+      warn.mockRestore();
+    }
+  }, 60_000);
+
+  it('reads ordinary reports and stops a file that inflates, under the address-space limit alone', async () => {
+    const limit = await proveAddressLimit();
+    expect(limit).not.toBeNull();
+    // The watchdog is switched off here, so only the kernel limit can stop the file.
+    const options = { limit: limit!, maxRssBytes: 1e12 };
+    const long = await makePdf(Array.from({ length: 200 }, (_, n) => `${PAGE_1} Page ${n + 1}.`));
+    const read = await extractPdfTextInChild(long, options);
+    expect(read.ok && read.pages.length).toBe(200);
+    const bomb = inflatingPdf(400);
+    const before = process.memoryUsage().rss;
+    let peak = before;
+    const sampler = setInterval(() => {
+      peak = Math.max(peak, process.memoryUsage().rss);
+    }, 20);
+    const result = await extractPdfTextInChild(bomb, options);
+    clearInterval(sampler);
+    expect(result).toMatchObject({ ok: false, reason: 'limit' });
+    expect(peak - before).toBeLessThan(80 * 1024 * 1024);
+    // With that limit as the proven one, the normal path reads files as well.
+    try {
+      resetKernelLimitProofForTests({ at: Date.now(), enforced: true, limit: limit! });
+      expect((await extractPdfTextInChild(await makePdf([PAGE_1]))).ok).toBe(true);
+    } finally {
+      resetKernelLimitProofForTests();
+    }
+  }, 60_000);
 
   it('reads no file while the limit is unproven, and tries the proof again after a minute', async () => {
     const pdf = await makePdf([PAGE_1]);

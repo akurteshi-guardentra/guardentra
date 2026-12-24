@@ -25,8 +25,9 @@ import { authoritativeGeneration, fileAtGeneration, isPinnedGenerationMiss } fro
  * - A clean malware verdict does not make a file safe to parse: a small PDF can
  *   expand to gigabytes. The PDF is parsed in a separate operating-system
  *   process, never in the process that serves requests. That process gets no
- *   environment variables, a V8 heap limit and a kernel limit on its data
- *   segment, and is killed when its resident memory, its output or its run time
+ *   environment variables, a V8 heap limit and a kernel limit on its memory
+ *   (its data segment, or its address space where the platform does not apply
+ *   the first), and is killed when its resident memory, its output or its run time
  *   passes a limit. If a limit cannot be set or checked, no file is parsed. If
  *   the parser dies, only that file is lost.
  * - This bounds resources; it is not a sandbox. The parser runs as the same
@@ -51,13 +52,32 @@ export const PARSE_MAX_RSS_BYTES = 200 * 1024 * 1024;
 export const MAX_CONCURRENT_FILE_REVIEWS = 2;
 /**
  * Kernel limit on the parser's data segment (`ulimit -d`), the first line of
- * defence; the watchdog is the second. An address-space limit (`ulimit -v`)
- * does not work here: Node reserves about 1 GB of address space before it runs
- * anything, so a limit low enough to protect the instance leaves no room for
- * ordinary reports. Measured 23 Dec 2026: a 400-page text PDF is read under
- * this limit, and a 1 MB file that inflates to 1,000 MB is stopped.
+ * defence; the watchdog is the second. Measured 23 Dec 2026: a 400-page text
+ * PDF is read under this limit, and a 1 MB file that inflates to 1,000 MB is
+ * stopped.
  */
 export const PARSE_DATA_LIMIT_KB = 200 * 1024;
+/**
+ * Second kind of kernel limit, for a platform that accepts the data limit and
+ * does not apply it (seen on the hosting sandbox, 24 Dec 2026: #437). An
+ * address-space limit (`ulimit -v`) as a fixed number is useless, because Node
+ * reserves several hundred MB of address space before it runs anything. So the
+ * address space of an idle parser is measured on this machine first, and the
+ * limit is that size plus this much room. Measured 24 Dec 2026 in the build
+ * container, with one malloc arena: idle 668 MB, peak 748 MB for a dense
+ * 400-page text PDF; a 1 MB file that inflates to 1,000 MB is stopped.
+ */
+export const PARSE_ADDRESS_HEADROOM_KB = 280 * 1024;
+/** An idle parser larger than this is not a measurement to build a limit on. */
+const MAX_IDLE_ADDRESS_KB = 16 * 1024 * 1024;
+/**
+ * The only variable the parser gets under the address limit: one malloc arena, so that
+ * its address space grows with the memory it uses and not with the number of threads.
+ */
+const ADDRESS_LIMIT_ENV = { MALLOC_ARENA_MAX: '1' };
+
+/** The kernel limit the parser runs under, once it is proven to hold on this machine. */
+export type ParserLimit = { kind: 'data' | 'address'; limitKb: number };
 export const PARSE_MAX_HEAP_MB = 128;
 /** Parses waiting for their turn. One more is refused as busy. */
 export const PARSE_MAX_WAITING = 3;
@@ -102,45 +122,187 @@ process.stdout.write(stopped ? 'STOPPED' : 'SURVIVED', () => process.exit(stoppe
 /** A proof that failed is tried again after this long; one that passed is kept. */
 const LIMIT_PROOF_RETRY_MS = 60_000;
 
-let limitProof: { at: number; result: Promise<boolean> } | null = null;
+let limitProof: { at: number; result: Promise<ParserLimit | null> } | null = null;
+
+/**
+ * The limit the parser runs under: the data limit where the kernel applies it,
+ * otherwise an address-space limit, otherwise none (and then no file is parsed).
+ * Each is proven with the canary before it is trusted.
+ */
+export function provenParserLimit(now: () => number = Date.now): Promise<ParserLimit | null> {
+  if (limitProof) {
+    const cached = limitProof;
+    return cached.result.then((limit) => {
+      if (limit || now() - cached.at < LIMIT_PROOF_RETRY_MS) return limit;
+      if (limitProof === cached) limitProof = { at: now(), result: findParserLimit() };
+      return limitProof!.result;
+    });
+  }
+  limitProof = { at: now(), result: findParserLimit() };
+  return limitProof.result;
+}
 
 export function kernelLimitEnforced(
   dataLimitKb: number = PARSE_DATA_LIMIT_KB,
   now: () => number = Date.now,
 ): Promise<boolean> {
   if (dataLimitKb !== PARSE_DATA_LIMIT_KB) return proveKernelLimit(dataLimitKb);
-  if (limitProof) {
-    const cached = limitProof;
-    return cached.result.then((enforced) => {
-      if (enforced || now() - cached.at < LIMIT_PROOF_RETRY_MS) return enforced;
-      if (limitProof === cached) limitProof = { at: now(), result: proveKernelLimit(dataLimitKb) };
-      return limitProof!.result;
-    });
-  }
-  limitProof = { at: now(), result: proveKernelLimit(dataLimitKb) };
-  return limitProof.result;
+  return provenParserLimit(now).then((limit) => limit !== null);
 }
 
 /** Tests only: forget the proof, or plant one made at a given time. */
-export function resetKernelLimitProofForTests(planted?: { at: number; enforced: boolean }): void {
-  limitProof = planted ? { at: planted.at, result: Promise.resolve(planted.enforced) } : null;
+export function resetKernelLimitProofForTests(planted?: { at: number; enforced: boolean; limit?: ParserLimit }): void {
+  const limit = planted?.enforced ? planted.limit || { kind: 'data' as const, limitKb: PARSE_DATA_LIMIT_KB } : null;
+  limitProof = planted ? { at: planted.at, result: Promise.resolve(limit) } : null;
 }
 
 const LIMIT_WRAPPER = `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`;
+/** No core file either: under this limit V8 aborts when a reservation is refused. */
+const ADDRESS_LIMIT_WRAPPER = `ulimit -c 0; ulimit -v "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`;
+
+type CanaryOutcome = 'stopped' | 'survived' | 'unknown';
+type ProofSeen = { under: CanaryOutcome; control: CanaryOutcome | 'not_run' };
+
+const proofHolds = (seen: ProofSeen) => seen.under === 'stopped' && seen.control === 'survived';
+
+/**
+ * The same reservations must be refused under the limit and allowed under a much higher
+ * one. Otherwise something else refused them (another limit of the platform), which says
+ * nothing about this limit.
+ */
+async function runProof(
+  limitKb: number,
+  controlKb: number,
+  steps: number,
+  wrapper: string,
+  env: Record<string, string>,
+): Promise<ProofSeen> {
+  const under = await runCanary(limitKb, steps, wrapper, env);
+  if (under !== 'stopped') return { under, control: 'not_run' };
+  return { under, control: await runCanary(controlKb, steps, wrapper, env) };
+}
+
+function dataProof(dataLimitKb: number, wrapper: string): Promise<ProofSeen> {
+  const steps = Math.ceil((dataLimitKb * 1024) / CANARY_STEP_BYTES) + 2;
+  return runProof(dataLimitKb, dataLimitKb * CANARY_CONTROL_FACTOR, steps, wrapper, {});
+}
 
 /** `wrapper` is for tests only: a shell line that stands in for a platform that ignores the limit. */
 export async function proveKernelLimit(dataLimitKb: number, wrapper: string = LIMIT_WRAPPER): Promise<boolean> {
-  // The same reservations must be refused under the limit and allowed under a much higher
-  // one. Otherwise something else refused them (an address-space or memory limit of the
-  // platform), which says nothing about this limit.
-  const steps = Math.ceil((dataLimitKb * 1024) / CANARY_STEP_BYTES) + 2;
-  if ((await runCanary(dataLimitKb, steps, wrapper)) !== 'stopped') return false;
-  return (await runCanary(dataLimitKb * CANARY_CONTROL_FACTOR, steps, wrapper)) === 'survived';
+  return proofHolds(await dataProof(dataLimitKb, wrapper));
+}
+
+/**
+ * Proves an address-space limit of "idle parser plus headroom". Returns the limit, or null
+ * when the idle size cannot be measured or the limit is not applied here.
+ * `wrapper` and `measure` are for tests only.
+ */
+export async function proveAddressLimit(
+  wrapper: string = ADDRESS_LIMIT_WRAPPER,
+  measure: () => Promise<number> = measureIdleAddressKb,
+): Promise<ParserLimit | null> {
+  return (await addressProof(wrapper, measure)).limit;
+}
+
+async function addressProof(
+  wrapper: string,
+  measure: () => Promise<number>,
+): Promise<{ limit: ParserLimit | null; idleKb: number; seen: ProofSeen }> {
+  const idleKb = await measure().catch(() => 0);
+  if (!Number.isInteger(idleKb) || idleKb <= 0 || idleKb > MAX_IDLE_ADDRESS_KB) {
+    return { limit: null, idleKb: 0, seen: { under: 'unknown', control: 'not_run' } };
+  }
+  const limitKb = idleKb + PARSE_ADDRESS_HEADROOM_KB;
+  const controlKb = idleKb + PARSE_ADDRESS_HEADROOM_KB * CANARY_CONTROL_FACTOR;
+  const steps = Math.ceil((PARSE_ADDRESS_HEADROOM_KB * 1024) / CANARY_STEP_BYTES) + 2;
+  const seen = await runProof(limitKb, controlKb, steps, wrapper, ADDRESS_LIMIT_ENV);
+  return { limit: proofHolds(seen) ? { kind: 'address', limitKb } : null, idleKb, seen };
+}
+
+/** One line per proof, with fixed words and numbers only, so the server log says which limit holds here. */
+function findParserLimit(): Promise<ParserLimit | null> {
+  return chooseParserLimit(LIMIT_WRAPPER, ADDRESS_LIMIT_WRAPPER);
+}
+
+/** The wrappers are parameters for tests only. */
+export async function chooseParserLimit(
+  dataWrapper: string,
+  addressWrapper: string,
+  measure: () => Promise<number> = measureIdleAddressKb,
+): Promise<ParserLimit | null> {
+  const data = await dataProof(PARSE_DATA_LIMIT_KB, dataWrapper);
+  if (proofHolds(data)) {
+    console.info('[ai] evidence file reader limit: data');
+    return { kind: 'data', limitKb: PARSE_DATA_LIMIT_KB };
+  }
+  const address = await addressProof(addressWrapper, measure);
+  const tried = `data=${data.under}/${data.control} address=${address.seen.under}/${address.seen.control} idle_kb=${address.idleKb}`;
+  if (address.limit) console.info(`[ai] evidence file reader limit: address (${tried})`);
+  else console.warn(`[ai] evidence file reader limit: none (${tried})`);
+  return address.limit;
+}
+
+/** Prints the address-space size of a parser that has loaded the PDF library and done nothing else. */
+const IDLE_SOURCE = `
+import(process.argv[1]).then(() => {
+  const line = require('node:fs').readFileSync('/proc/self/status', 'utf8').split('\\n').find((l) => l.startsWith('VmSize:'));
+  process.stdout.write(String(parseInt(String(line).slice(7), 10) || 0), () => process.exit(0));
+}).catch(() => process.exit(1));
+`;
+
+/** Address space of an idle parser in kB, or 0 when it cannot be measured. Never rejects. */
+export function measureIdleAddressKb(): Promise<number> {
+  return new Promise((resolve) => {
+    let moduleUrl: string;
+    try {
+      moduleUrl = pdfModuleUrl();
+    } catch {
+      resolve(0);
+      return;
+    }
+    let settled = false;
+    let output = '';
+    let child: ReturnType<typeof spawn>;
+    const finish = (kb: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child?.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      resolve(kb);
+    };
+    const timer = setTimeout(() => finish(0), 10_000);
+    try {
+      child = spawn(process.execPath, [`--max-old-space-size=${PARSE_MAX_HEAP_MB}`, '-e', IDLE_SOURCE, moduleUrl], {
+        env: ADDRESS_LIMIT_ENV,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        cwd: process.cwd(),
+      });
+    } catch {
+      finish(0);
+      return;
+    }
+    child.once('error', () => finish(0));
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (output.length < 32) output += chunk.toString('utf8');
+    });
+    child.once('close', (code, signal) => {
+      finish(!signal && code === 0 && /^\d{1,10}$/.test(output) ? Number(output) : 0);
+    });
+  });
 }
 
 const CANARY_CONTROL_FACTOR = 4;
 
-function runCanary(dataLimitKb: number, steps: number, wrapper: string): Promise<'stopped' | 'survived' | 'unknown'> {
+function runCanary(
+  dataLimitKb: number,
+  steps: number,
+  wrapper: string,
+  env: Record<string, string> = {},
+): Promise<CanaryOutcome> {
   return new Promise((resolve) => {
     if (!existsSync('/bin/sh')) {
       resolve('unknown');
@@ -149,7 +311,7 @@ function runCanary(dataLimitKb: number, steps: number, wrapper: string): Promise
     let settled = false;
     let output = '';
     let child: ReturnType<typeof spawn>;
-    const finish = (seen: 'stopped' | 'survived' | 'unknown') => {
+    const finish = (seen: CanaryOutcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -179,7 +341,7 @@ function runCanary(dataLimitKb: number, steps: number, wrapper: string): Promise
           CANARY_SOURCE,
           String(steps),
         ],
-        { env: {}, stdio: ['ignore', 'pipe', 'ignore'], cwd: process.cwd() },
+        { env, stdio: ['ignore', 'pipe', 'ignore'], cwd: process.cwd() },
       );
     } catch {
       finish('unknown');
@@ -287,6 +449,8 @@ export type ParseOptions = {
   maxRssBytes?: number;
   /** Tests only: 0 runs without the kernel limit, to try the watchdog on its own. */
   dataLimitKb?: number;
+  /** Tests only: run under this limit without proving it first. */
+  limit?: ParserLimit;
   maxPages?: number;
   maxPageChars?: number;
   maxChars?: number;
@@ -316,18 +480,29 @@ export function extractPdfTextInChild(bytes: Buffer, options: ParseOptions = {})
 }
 
 async function parseInChild(bytes: Buffer, options: ParseOptions): Promise<PdfTextResult> {
-  const dataLimitKb = options.dataLimitKb ?? PARSE_DATA_LIMIT_KB;
   const startedAt = Date.now();
-  if (dataLimitKb !== 0 && Number.isFinite(dataLimitKb) && !(await kernelLimitEnforced(dataLimitKb))) {
-    return { ok: false, reason: 'start_failed', detail: 'limit_not_enforced' };
+  let limit: ParserLimit | null;
+  if (options.limit) limit = options.limit;
+  else if (options.dataLimitKb === undefined || options.dataLimitKb === PARSE_DATA_LIMIT_KB) {
+    limit = await provenParserLimit();
+    if (!limit) return { ok: false, reason: 'start_failed', detail: 'limit_not_enforced' };
+  } else if (options.dataLimitKb === 0) limit = null;
+  else {
+    // Tests only: another data limit. A number is proven first; anything else goes to the
+    // wrapper, which must refuse it.
+    if (Number.isFinite(options.dataLimitKb) && !(await proveKernelLimit(options.dataLimitKb))) {
+      return { ok: false, reason: 'start_failed', detail: 'limit_not_enforced' };
+    }
+    limit = { kind: 'data', limitKb: options.dataLimitKb };
   }
   // The first parse of a process also waits for the limit proof: that time is part of its limit.
   const left = (options.timeoutMs ?? PARSE_TIMEOUT_MS) - (Date.now() - startedAt);
   if (left <= 0) return { ok: false, reason: 'timeout' };
-  return spawnParser(bytes, { ...options, timeoutMs: left });
+  return spawnParser(bytes, { ...options, timeoutMs: left }, limit);
 }
 
-function spawnParser(bytes: Buffer, options: ParseOptions): Promise<PdfTextResult> {
+/** `limit` null runs without a kernel limit: tests only. */
+function spawnParser(bytes: Buffer, options: ParseOptions, limit: ParserLimit | null): Promise<PdfTextResult> {
   return new Promise((resolve) => {
     let moduleUrl: string;
     try {
@@ -350,8 +525,7 @@ function spawnParser(bytes: Buffer, options: ParseOptions): Promise<PdfTextResul
       String(maxPageChars),
       String(maxChars),
     ];
-    const dataLimitKb = options.dataLimitKb ?? PARSE_DATA_LIMIT_KB;
-    const useShell = dataLimitKb !== 0;
+    const useShell = limit !== null;
     if (useShell && !existsSync('/bin/sh')) {
       // Without a shell the kernel limit cannot be set: parse nothing.
       resolve({ ok: false, reason: 'start_failed', detail: 'no_shell' });
@@ -360,15 +534,17 @@ function spawnParser(bytes: Buffer, options: ParseOptions): Promise<PdfTextResul
     const command = useShell ? '/bin/sh' : process.execPath;
     // The only values passed are the limit, this Node binary, the fixed source, the library
     // path and three numbers. Nothing from the vendor is an argument; the PDF goes to stdin.
-    const args = useShell
+    const args = limit
       ? [
           '-c',
-          `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`,
-          String(dataLimitKb),
+          limit.kind === 'address' ? ADDRESS_LIMIT_WRAPPER : LIMIT_WRAPPER,
+          String(limit.limitKb),
           process.execPath,
           ...nodeArgs,
         ]
       : nodeArgs;
+    // No secret or setting: the parser handles vendor bytes. At most the one fixed malloc setting.
+    const env = limit?.kind === 'address' ? ADDRESS_LIMIT_ENV : {};
 
     let settled = false;
     const out: Buffer[] = [];
@@ -406,8 +582,7 @@ function spawnParser(bytes: Buffer, options: ParseOptions): Promise<PdfTextResul
     }, WATCHDOG_INTERVAL_MS);
 
     try {
-      // No environment: the parser handles vendor bytes and needs no secret or setting.
-      child = spawn(command, args, { env: {}, stdio: ['pipe', 'pipe', 'ignore'], cwd: process.cwd() });
+      child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'ignore'], cwd: process.cwd() });
     } catch {
       finish({ ok: false, reason: 'start_failed', detail: 'spawn' });
       return;
