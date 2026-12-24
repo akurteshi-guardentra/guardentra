@@ -1,5 +1,37 @@
 # GuardEntra Project State
 
+## 2026-12-24 — Release 5 deployed to production (3fe8175)
+
+**Production, `main` and the release candidate are all at
+`3fe8175095efc5f061ab08d4db87c07cb238ae21`.** Revision
+`guardentra-prod-build-2026-12-24-001`, rollout created 24 Dec 2026 13:01:40Z,
+serving by 13:07:29Z. Owner approval typed in the release thread on 24 Dec
+12:56Z, naming the commit. Evidence: #124 comment 8034185443.
+
+- Contents since Release 4 (`01e2955`): #425 (Approve may rest on written
+  answers with uploads on), #430 (score ring), #429 (unused region router
+  removed), #432 (vendor questionnaire improvements), #433 and #434 (vendor
+  review reminder email), #435 (staging-only switch for that email), and the
+  docs #426, #427, #428.
+- App only. No rules, index or production hosting file changed; nothing was
+  republished. Live rulesets read back unchanged: Firestore
+  `775ea652-0b6f-4d70-b3dc-e80bf453bd30`, Storage
+  `66a2d06e-c230-4a3c-bd1d-c6eb18b0350b`.
+- Switches in production: uploads off (`system/uploads` absent); the vendor
+  review reminder is off (`VENDOR_REVIEW_REMINDER_ENABLED` is set only in the
+  staging file; the worker logs "disabled"); assessment reminder and status
+  emails stay on as since Release 4.
+- Checks: preflight P1 to P5 PASS at 12:59:48Z; first email pass count 0;
+  production smoke run 51591555420 pinned to the commit, 12 of 12, perf success;
+  mail look at 13:16Z showed 0 new mail documents and no error in the new
+  revision's logs. Staging evidence for the same commit: QA run 51346905771 and
+  journey run 51347677013; the review email was proven on staging (#431).
+- Rollback (not used): the kept build `build-2026-12-23-001` at `01e2955`
+  (keep policy `keep-rollback-01e2955`); rules need no rollback.
+- The Release 5 prerequisite of the next section is met: #425 is in production.
+  The scanner connection (#325) and the uploads switch remain separate owner
+  decisions.
+
 ## 2026-12-23 — After Release 4: release candidate ahead of production (#425, #427)
 
 **Source and staging only, not in production (production stays on `01e2955`, see

@@ -1097,3 +1097,23 @@ audit database option, acceptance of the ADR.
   regional deployment exists. Rollback: revert the commit. Remaining owner
   decisions: any regional deployment (spend, IAM, DNS) and any customer-facing
   residency wording.
+
+## 2026-12-24 — Release 5 deployed to production (3fe8175)
+
+- 24 Dec 2026 12:56Z: owner approval typed in the release thread, naming
+  `3fe8175`. 12:59Z: keep policy `keep-rollback-01e2955` added; preflight P1 to
+  P5 PASS. 13:01Z: `main` fast-forwarded `01e2955` to `3fe8175` (no force).
+  13:01:40Z rollout created; 13:07:29Z production serves
+  `3fe8175095efc5f061ab08d4db87c07cb238ae21`, revision
+  `guardentra-prod-build-2026-12-24-001`.
+- No rules step: the live rulesets stay Firestore
+  `775ea652-0b6f-4d70-b3dc-e80bf453bd30` and Storage
+  `66a2d06e-c230-4a3c-bd1d-c6eb18b0350b`. Production smoke run 51591555420
+  passed 12 of 12. #124 comment 8034185443.
+- Impact: #425, #430, #429, #432, #433, #434 are in production; uploads and the
+  vendor review reminder email stay off. Limitation: journey and signed-in
+  regression evidence is from staging (runs 51346905771, 51347677013);
+  production has the read-only smoke. Rollback: kept build
+  `build-2026-12-23-001` at `01e2955`. Remaining owner decisions: the scanner
+  connection (#325) and the uploads switch; switching the vendor review
+  reminder email on in production.
