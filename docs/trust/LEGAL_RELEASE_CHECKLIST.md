@@ -54,6 +54,24 @@ Repository preparation alone does not authorize UI changes. After counsel approv
 
 That task must bind to the approved document URLs, effective dates and acceptance requirements rather than embedding draft legal text.
 
+### Prepared pages (23 Dec 2026, #436 item B6)
+
+The Privacy, Terms and Security pages are built and stay unpublished. This repository is public, so it holds no draft wording: the files in `src/lib/legal/content/` are empty until counsel and the owner approve a text. The drafts stay outside the repository.
+
+A page is reachable at `/privacy`, `/terms` or `/security`, and linked in the footer, only when all of these hold:
+
+1. the build switch `VITE_FEATURE_LEGAL_PAGES=true` (or `1`) is set (it is in no App Hosting file; a test fails if it is added before the texts are approved);
+2. the page's entry in `src/lib/legal/legalIndex.ts` says `status: 'approved'` with a version and an effective date;
+3. its text has no blank and its `openItems` list is empty.
+
+Otherwise the address answers "Page not found", and a build without the switch does not contain the pages at all.
+
+To publish after counsel and the owner approve: put the approved wording into the content file, empty `openItems`, set status, version and date, update `src/tests/legalPages.test.tsx` (it asserts today's draft state), then set the switch per environment, staging first. Production is an owner step.
+
+`VITE_FEATURE_LEGAL_PAGES=preview` shows the pages with a draft banner on `localhost` / `127.0.0.1` only, for review. It shows nothing on a hosted address, but a build made with it contains the content files, so never deploy a `preview` build.
+
+Not built: recording acceptance of the Terms at sign-up (counsel decision), a DPA page, links from sign-up, pricing, Settings or the vendor portal.
+
 ## Go-live evidence
 
 The #69 production readiness gate for customer trust/privacy/legal may reach `production_verified` only after approved/public or executable contractual evidence exists. Draft docs or this checklist alone may advance engineering readiness but **not** production-live readiness.

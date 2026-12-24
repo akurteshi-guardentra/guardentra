@@ -3,6 +3,7 @@ import { ArrowRight, Shield } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { STATUS_PAGE_URL, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
 import { warmLogin } from '../../lib/routePreload';
+import { LEGAL_PAGES_MODE, legalFooterLinks } from '../../lib/legal/legalIndex';
 
 /** Request a demo goes to the support inbox (linked from the home page, not the header). */
 export const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo request')}`;
@@ -67,6 +68,8 @@ export function PublicHeader() {
 }
 
 export function PublicFooter() {
+  // Empty until the legal pages are switched on and approved (legalIndex.ts).
+  const legalLinks = legalFooterLinks(LEGAL_PAGES_MODE, typeof window === 'undefined' ? '' : window.location.hostname);
   return (
       <footer className="border-t border-white/5 py-10">
         <div className="container mx-auto px-6 text-center text-slate-400 text-sm space-y-2">
@@ -86,6 +89,19 @@ export function PublicFooter() {
               Status<span className="sr-only"> (opens in a new tab)</span>
             </a>
           </p>
+          {legalLinks.length > 0 && (
+            <nav aria-label="Legal" className="flex flex-wrap justify-center gap-x-4 gap-y-1">
+              {legalLinks.map((page) => (
+                <Link
+                  key={page.slug}
+                  to={page.path}
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  {page.linkLabel}
+                </Link>
+              ))}
+            </nav>
+          )}
         </div>
       </footer>
   );
