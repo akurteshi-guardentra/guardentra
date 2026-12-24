@@ -17,6 +17,8 @@ export type AuditEventType =
   | 'assessment.reminder_queued'
   | 'assessment.archived'
   | 'assessment.due_date_changed'
+  | 'member.invited'
+  | 'member.invite_revoked'
   | 'member.role_changed'
   | 'member.removed'
   | 'answer.saved'
