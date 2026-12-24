@@ -56,9 +56,9 @@ function assessmentStatusIcon(status: AssessmentStatus) {
 }
 
 function riskTitle(v: Vendor) {
+  if (v.residualRiskLevel) return 'Residual risk recorded at the latest assessment decision';
   if (hasRealRiskScore(v)) return 'Security residual score';
   if (v.finalRating) return 'Final rating (impact + security)';
-  if (v.residualRiskLevel) return 'Residual risk recorded at the latest assessment decision';
   if (v.impactLevel) return 'From impact assessment';
   return 'From vendor criticality (no security score yet)';
 }

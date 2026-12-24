@@ -248,7 +248,12 @@ describe('POST /api/org/portal-link', () => {
     await handleOrgPortalLink(req(), res, deps, linkStore, env, now);
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ url: 'https://app.guardentra.test/portal/asm_1#k=PRIVATE', privateLink: true });
-    expect(recordIssue).toHaveBeenCalledWith('asm_1', { uid: 'u1', at: '2026-12-20T12:00:00.000Z' });
+    expect(recordIssue).toHaveBeenCalledWith('asm_1', {
+      uid: 'u1',
+      at: '2026-12-20T12:00:00.000Z',
+      organizationId: 'org-a',
+      vendorId: null,
+    });
     expect(res.headers['Cache-Control']).toBe('no-store');
   });
 
