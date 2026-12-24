@@ -221,7 +221,8 @@ export function vendorNameKey(name: string): string {
     .replace(/(?<![\p{L}\p{N}])(?:\p{L}\.){2,}/gu, (abbr) => abbr.replace(/\./g, '') + ' ')
     // Letters and digits of every script are kept: dropping non-Latin letters
     // would leave two different names with the same leftover ("24", a city).
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    // Marks that belong to a letter (kana voicing, Indic and Thai vowel signs) stay with it.
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
     .split(' ')
     .filter(Boolean);
