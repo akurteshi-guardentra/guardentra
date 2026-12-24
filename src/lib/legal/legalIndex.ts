@@ -6,11 +6,12 @@
  * are only loaded when a page is opened.
  *
  * Nothing here is published by default. A page is reachable only when
- *   1. the build switch VITE_FEATURE_LEGAL_PAGES is "true", AND
+ *   1. the build switch VITE_FEATURE_LEGAL_PAGES is "true" (or "1"), AND
  *   2. its entry below says `status: 'approved'` with a version and a date, AND
  *   3. its text has no blank left in [square brackets].
  * Until then the address answers with the ordinary "Page not found" page and
- * the footer shows no link.
+ * the footer shows no link. (The footer goes by 1 and 2 only, so that it need
+ * not load the texts; a test keeps 2 from being set while 3 does not hold.)
  *
  * The repository is public, so it holds no draft wording: ./content is empty
  * until counsel and the owner approve a text.
@@ -58,9 +59,16 @@ export function isLocalHostname(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 }
 
+/** A calendar day written YYYY-MM-DD that exists (no 2027-13-45, no 30 February). */
+export function isRealDay(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const date = new Date(`${day}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+
 /** Approved, versioned and dated. The text itself is checked by `findBlanks` as well. */
 export function isApprovedMeta(meta: LegalPageMeta): boolean {
-  return meta.status === 'approved' && meta.version.trim() !== '' && /^\d{4}-\d{2}-\d{2}$/.test(meta.effectiveDate);
+  return meta.status === 'approved' && meta.version.trim() !== '' && isRealDay(meta.effectiveDate);
 }
 
 export type LegalPageView = 'published' | 'draft-preview';

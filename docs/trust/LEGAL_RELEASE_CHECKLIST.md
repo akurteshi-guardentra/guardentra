@@ -60,7 +60,7 @@ The Privacy, Terms and Security pages are built and stay unpublished. This repos
 
 A page is reachable at `/privacy`, `/terms` or `/security`, and linked in the footer, only when all of these hold:
 
-1. the build switch `VITE_FEATURE_LEGAL_PAGES=true` is set (it is in no App Hosting file; a test fails if it is added before the texts are approved);
+1. the build switch `VITE_FEATURE_LEGAL_PAGES=true` (or `1`) is set (it is in no App Hosting file; a test fails if it is added before the texts are approved);
 2. the page's entry in `src/lib/legal/legalIndex.ts` says `status: 'approved'` with a version and an effective date;
 3. its text has no blank and its `openItems` list is empty.
 
@@ -68,7 +68,7 @@ Otherwise the address answers "Page not found", and a build without the switch d
 
 To publish after counsel and the owner approve: put the approved wording into the content file, empty `openItems`, set status, version and date, update `src/tests/legalPages.test.tsx` (it asserts today's draft state), then set the switch per environment, staging first. Production is an owner step.
 
-`VITE_FEATURE_LEGAL_PAGES=preview` shows the pages with a draft banner on `localhost` / `127.0.0.1` only, for review. It shows nothing on a hosted address.
+`VITE_FEATURE_LEGAL_PAGES=preview` shows the pages with a draft banner on `localhost` / `127.0.0.1` only, for review. It shows nothing on a hosted address, but a build made with it contains the content files, so never deploy a `preview` build.
 
 Not built: recording acceptance of the Terms at sign-up (counsel decision), a DPA page, links from sign-up, pricing, Settings or the vendor portal.
 

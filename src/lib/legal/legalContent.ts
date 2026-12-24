@@ -42,6 +42,8 @@ export function legalTexts(doc: LegalDocument): string[] {
 }
 
 const BLANK_RE = /\[[^\]]*\]/g;
+/** Other ways an unfinished text marks a gap. */
+const PLACEHOLDER_RE = /\b(TBD|TODO|TBC|lorem ipsum)\b|_{3,}|\{\{|<[^>]*>/i;
 
 /** Blanks still left in [square brackets]: a missing company fact or an open decision. */
 export function findBlanks(doc: LegalDocument): string[] {
@@ -55,7 +57,11 @@ export function findBlanks(doc: LegalDocument): string[] {
 
 /** A text may go out only when it exists and has no blank and no open question left. */
 export function isCompleteDocument(doc: LegalDocument): boolean {
-  return doc.sections.length > 0 && findBlanks(doc).length === 0 && doc.openItems.length === 0;
+  if (doc.sections.length === 0 || doc.openItems.length > 0 || findBlanks(doc).length > 0) return false;
+  // No empty section, paragraph, list item or table cell either.
+  if (doc.sections.some((section) => section.blocks.length === 0)) return false;
+  if (doc.sections.some((section) => section.blocks.some((b) => (b.kind === 'list' ? b.items.length === 0 : b.kind === 'table' ? b.rows.length === 0 : false)))) return false;
+  return legalTexts(doc).every((text) => text.trim() !== '' && !PLACEHOLDER_RE.test(text));
 }
 
 export async function loadLegalDocument(slug: LegalSlug): Promise<LegalDocument> {

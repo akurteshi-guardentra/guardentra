@@ -84,6 +84,8 @@ describe('legal pages switch', () => {
     expect(legalFooterLinks('on', HOSTED, pages).map((p) => p.slug)).toEqual(['privacy']);
     expect(isApprovedMeta({ ...approved(privacy), version: ' ' })).toBe(false);
     expect(isApprovedMeta({ ...approved(privacy), effectiveDate: 'January 2027' })).toBe(false);
+    expect(isApprovedMeta({ ...approved(privacy), effectiveDate: '2027-13-45' })).toBe(false);
+    expect(isApprovedMeta({ ...approved(privacy), effectiveDate: '2027-02-30' })).toBe(false);
     expect(isApprovedMeta({ ...privacy, version: '1.0', effectiveDate: '2027-01-05' })).toBe(false);
   });
 });
@@ -107,6 +109,13 @@ describe('legal texts', () => {
     expect(isCompleteDocument(doc)).toBe(false);
     expect(isCompleteDocument(COMPLETE)).toBe(true);
     expect(isCompleteDocument({ ...COMPLETE, openItems: ['Counsel to decide.'] })).toBe(false);
+    // Other signs of an unfinished text.
+    const withBlock = (text: string): LegalDocument => ({ ...COMPLETE, sections: [{ heading: '1. A', blocks: [{ kind: 'p', text }] }] });
+    for (const text of ['', '   ', 'TBD', 'Kept for ____ days', 'By {{entity}}', 'Contact <email>']) {
+      expect(isCompleteDocument(withBlock(text)), text).toBe(false);
+    }
+    expect(isCompleteDocument({ ...COMPLETE, sections: [{ heading: '1. A', blocks: [] }] })).toBe(false);
+    expect(isCompleteDocument({ ...COMPLETE, sections: [{ heading: '1. A', blocks: [{ kind: 'list', items: [] }] }] })).toBe(false);
   });
 
   it('keeps every page a draft until its text is complete', async () => {

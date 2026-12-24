@@ -26,8 +26,8 @@ function Block({ block }: { block: LegalBlock }) {
   if (block.kind === 'list') {
     return (
       <ul className="list-disc space-y-2 pl-6">
-        {block.items.map((item) => (
-          <li key={item}>{item}</li>
+        {block.items.map((item, index) => (
+          <li key={index}>{item}</li>
         ))}
       </ul>
     );
@@ -37,16 +37,16 @@ function Block({ block }: { block: LegalBlock }) {
       <table className="w-full min-w-[32rem] text-left text-sm">
         <thead className="bg-white/5 text-slate-200">
           <tr>
-            {block.head.map((cell) => (
-              <th key={cell} scope="col" className="px-4 py-3 font-semibold">
+            {block.head.map((cell, index) => (
+              <th key={index} scope="col" className="px-4 py-3 font-semibold">
                 {cell}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {block.rows.map((row) => (
-            <tr key={row.join('|')} className="border-t border-white/10 align-top">
+          {block.rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-t border-white/10 align-top">
               {row.map((cell, index) =>
                 index === 0 ? (
                   <th key={index} scope="row" className="px-4 py-3 font-medium text-slate-200">
@@ -81,8 +81,8 @@ function DraftBanner({ doc }: { doc: LegalDocument }) {
       </p>
       {doc.openItems.length > 0 && (
         <ul className="mt-3 list-disc space-y-1 pl-5">
-          {doc.openItems.map((item) => (
-            <li key={item}>{item}</li>
+          {doc.openItems.map((item, index) => (
+            <li key={index}>{item}</li>
           ))}
         </ul>
       )}
@@ -105,11 +105,11 @@ export function LegalDocumentView({ meta, view, doc }: { meta: LegalPageMeta; vi
           </p>
         )}
         <div className="mt-8 space-y-4 leading-relaxed text-slate-300">
-          {doc.intro.map((text) => (
-            <p key={text}>{text}</p>
+          {doc.intro.map((text, index) => (
+            <p key={index}>{text}</p>
           ))}
-          {doc.sections.map((section) => (
-            <section key={section.heading} className="space-y-4 pt-6">
+          {doc.sections.map((section, sectionIndex) => (
+            <section key={sectionIndex} className="space-y-4 pt-6">
               <h2 className="font-display text-xl font-semibold text-white">{section.heading}</h2>
               {section.blocks.map((block, index) => (
                 <Block key={index} block={block} />
