@@ -6,6 +6,7 @@ export const JOURNEY_STEPS = Object.freeze({
   '3': 'Synthetic vendor created',
   '4': 'Questionnaire preview and locked scope visible',
   '5': 'One assessment invitation queued',
+  '5a': 'Due date changed on the sent assessment with no extra email',
   '6': 'Mail provider acceptance and inbox receipt',
   '7': 'Received-link correlation and isolated vendor entry',
   '8': 'Draft answer still selected after reload',
@@ -28,6 +29,8 @@ export function journeyStepName(id, uploads = false) {
   return (uploads === true && JOURNEY_UPLOADS_STEPS[id]) || JOURNEY_STEPS[id];
 }
 const stepOrder = ['16a', ...Array.from({ length: 16 }, (_, i) => String(i + 1))];
+// 5a (#440): the due date change sits between the invitation and the vendor's entry.
+stepOrder.splice(stepOrder.indexOf('5') + 1, 0, '5a');
 const external = Object.freeze({
   '6': 'Queue accepted; provider and recipient proof must be correlated privately.',
   '7': 'Vendor browser entered separately; received invitation link must be matched privately.',

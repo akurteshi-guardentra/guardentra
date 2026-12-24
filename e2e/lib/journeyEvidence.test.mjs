@@ -12,7 +12,7 @@ const full = () => ({
   observedSha: 'c'.repeat(40),
   expectedSha: 'c'.repeat(40),
   workflowSha: 'c'.repeat(40),
-  steps: ['16a', ...Array.from({ length: 16 }, (_, i) => String(i + 1))]
+  steps: ['16a', ...Array.from({ length: 16 }, (_, i) => String(i + 1)), '5a']
     .map((id) => ({ id, status: external.has(id) ? 'EXTERNAL' : 'PASS' })),
 });
 
@@ -20,6 +20,7 @@ test('automated completion never claims release acceptance, and records the expe
   const result = makeJourneyEvidence(full());
   assert.equal(result.automatedChecks, 'COMPLETE');
   assert.equal(result.releaseGate, 'HOLD');
+  assert.deepEqual(result.steps.slice(5, 8).map(({ id }) => id), ['5', '5a', '6']);
   assert.equal(result.pinnedSha, result.observedSha);
   assert.deepEqual(result.steps.filter((step) => step.status === 'EXTERNAL').map(({ id }) => id), [...external]);
 });
