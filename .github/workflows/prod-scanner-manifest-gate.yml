@@ -28,5 +28,7 @@ jobs:
           node-version: '22'
       - name: Scanner manifest unit tests
         run: node --test scripts/release/tests/scanner-prod-preflight.test.mjs
-      - name: Current production scanner manifest gate
+      - name: Current production scanner manifest gate (Environment name "prod")
         run: node scripts/release/scanner-prod-preflight.mjs apphosting.prod.yaml
+      - name: Current production scanner manifest gate (Environment name "production")
+        run: node scripts/release/scanner-prod-preflight.mjs apphosting.production.yaml
