@@ -480,6 +480,14 @@ describe('#158 durable portal submit', () => {
       objectType: 'assessment',
       objectId: 'asmA',
     });
+    // #436 B4: the entry says how many files came with the submission.
+    expect(intents[0].payload).toEqual({
+      vendorId: 'vendor-1',
+      questionCount: 1,
+      attestedByNamePresent: true,
+      evidenceFileCount: 0,
+      evidenceQuestionCount: 0,
+    });
     expect(String(intents[0].eventId)).toMatch(/^mat_[a-f0-9]{64}$/);
   });
 

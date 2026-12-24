@@ -86,6 +86,26 @@ describe('activity wording', () => {
     );
   });
 
+  it('words the server entries for an uploaded file (#436 B4)', () => {
+    const portal = { actorType: 'portal', actorName: null };
+    const system = { actorType: 'system', actorName: null };
+    expect(activitySentence(item({ eventType: 'evidence.registered', ...portal, detail: { validation: 'validated' } as any }))).toBe(
+      'The vendor uploaded a file for Acme Hosting.',
+    );
+    expect(activitySentence(item({ eventType: 'evidence.registered', ...portal, detail: { validation: 'rejected' } as any }))).toBe(
+      'The vendor uploaded a file that was refused for its type or size for Acme Hosting.',
+    );
+    expect(activitySentence(item({ eventType: 'evidence.scan_recorded', ...system, detail: { verdict: 'clean' } as any }))).toBe(
+      'Guardentra scanned an uploaded file and found it clean for Acme Hosting.',
+    );
+    expect(activitySentence(item({ eventType: 'evidence.scan_recorded', ...system, detail: { verdict: 'infected' } as any }))).toBe(
+      'Guardentra blocked an uploaded file after the malware scan for Acme Hosting.',
+    );
+    expect(activitySentence(item({ eventType: 'evidence.scan_recorded', ...system, detail: { verdict: 'error' } as any }))).toBe(
+      'Guardentra could not scan an uploaded file for Acme Hosting.',
+    );
+  });
+
   it('words partner events; staff changes by the partner are not called a team member', () => {
     const partner = (eventType: string, actorName: string | null) =>
       activitySentence(item({ eventType, actorName, objectType: 'org_membership', objectName: null }));

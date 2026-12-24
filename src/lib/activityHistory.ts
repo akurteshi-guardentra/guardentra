@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel' | 'validation' | 'verdict', string>
   >;
   sealed: boolean;
 }
@@ -113,6 +113,14 @@ export function activityAction(item: ActivityItem): string {
       return `confirmed a proposed answer${forVendor(item)}`;
     case 'evidence.uploaded':
       return `uploaded ${d.fileName ? `the file "${d.fileName}"` : 'a file'}${forVendor(item)}`;
+    case 'evidence.registered':
+      return d.validation === 'rejected'
+        ? `uploaded a file that was refused for its type or size${forVendor(item)}`
+        : `uploaded a file${forVendor(item)}`;
+    case 'evidence.scan_recorded':
+      if (d.verdict === 'clean') return `scanned an uploaded file and found it clean${forVendor(item)}`;
+      if (d.verdict === 'infected') return `blocked an uploaded file after the malware scan${forVendor(item)}`;
+      return `could not scan an uploaded file${forVendor(item)}`;
     case 'assessment.submitted':
       return `submitted the assessment${forVendor(item)}`;
     case 'exception.reviewed':
