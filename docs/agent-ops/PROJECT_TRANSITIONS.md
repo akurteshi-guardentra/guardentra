@@ -1141,3 +1141,24 @@ audit database option, acceptance of the ADR.
   `66a2d06e-c230-4a3c-bd1d-c6eb18b0350b`, then kept build `build-2026-12-24-001`
   at `3fe8175`. Remaining owner decisions: switching uploads on in production;
   switching the vendor review reminder email on in production.
+
+## 2026-12-24 — Uploads switched on in production (#73)
+
+- 24 Dec 2026 18:38Z: owner approval typed in the release thread for the
+  uploads step. Queue limits set to 1 scan at a time; 18:48Z connectivity
+  REACHABLE and queue resumed; 18:50:44Z `system/uploads` enabled = true.
+  The infected-case test file was recorded clean, so uploads were switched
+  off at 18:55:00Z and the queue paused. Cause found read-only: wrong test
+  fixture, no scanner fault; two files in the window, both test files.
+- 21:18Z: fresh owner approval typed for the repeat. 21:22:38Z connectivity
+  REACHABLE; queue resumed; 21:25:30Z `system/uploads` enabled = true. Clean
+  test file recorded clean at 21:26:19Z; the standard antivirus test file
+  recorded quarantined and infected at 21:26:34Z. Production smoke run 51669923438 passed.
+  #73 comment 8046997621, #124 comment 8046997962.
+- Impact: vendors can upload evidence files in production and uploaded files
+  go through the virus scan before a reviewer can open them (#73; proven with
+  two synthetic files). Limitation: small scanner
+  VM, engine one patch version behind, only small files scanned in production
+  so far. Rollback: operator step sets the switch off and pauses the queue.
+  Remaining owner decisions: scanner VM size and engine update; removal of the
+  synthetic test files; the vendor review reminder email in production.

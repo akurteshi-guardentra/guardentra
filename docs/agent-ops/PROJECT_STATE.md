@@ -1,5 +1,44 @@
 # GuardEntra Project State
 
+## 2026-12-24 — Uploads switched on in production (#73)
+
+**Evidence uploads with virus scanning are on in production since 24 Dec 2026
+21:25:30Z** (`system/uploads` enabled = true). Production still serves
+`9e20b48204143bf9fa75e1bc8b78831a8769ee07`, revision
+`guardentra-prod-build-2026-12-24-002`; no app, rules or `main` change in this
+step. The release candidate is ahead of production again. Owner approval typed
+in the release thread on 24 Dec 21:18Z. Evidence: #73 comment 8046997621 and
+#124 comment 8046997962.
+
+- Steps: scan queue `evidence-malware-scan` already limited to 1 scan at a
+  time and 1 per second (set in the first attempt, between 18:38Z and
+  18:48Z); connectivity test from the live revision to the scanner
+  REACHABLE at 21:22:38Z; queue resumed; scanner probes (clean and the
+  standard test file) and six pre-switch checks PASS; switch set at 21:25:30Z.
+- Proof with synthetic files on a synthetic assessment: clean PDF recorded
+  clean (engine clamav) at 21:26:19Z; the standard 68-byte antivirus test file
+  recorded quarantined and infected (signature `Eicar-Test-Signature`) at
+  21:26:34Z and shown as blocked on the vendor page. Exactly these two objects
+  were created after the switch. Read-back at 21:32Z to 21:34Z as expected;
+  production smoke run 51669923438 passed on the commit.
+- First attempt the same evening: uploads were on from 18:50:44Z to 18:55:00Z
+  and were switched off because the infected-case test file was recorded
+  clean. Cause: a wrong test fixture (the test string inside a 189-byte PDF,
+  which the scanner did not flag, as expected for the test string inside
+  another file), not a scanner fault. Exactly two
+  files, both test files, were uploaded in that window. Before that, the
+  connectivity step failed once on a command argument the installed gcloud
+  refused (nothing was created); the operator script was corrected.
+- Switches in production now: uploads on; scan queue running; the vendor
+  review reminder is off; assessment reminder and status emails stay on.
+- Limitations: the scanner VM is an e2-micro with little free memory and its
+  ClamAV engine is 1.4.6 where 1.4.7 is recommended; both are later changes
+  with their own approval. Four synthetic test files from this step remain on
+  the synthetic assessment. Only small test files have been scanned in
+  production; the 25 MB case was measured on the VM itself (13.6 s).
+- Rollback (not used after the second switch): the operator rollback step
+  sets `system/uploads` enabled = false and pauses the queue within seconds.
+
 ## 2026-12-24 — Release 5.1 deployed to production (9e20b48)
 
 **Production, `main` and the release candidate are all at
