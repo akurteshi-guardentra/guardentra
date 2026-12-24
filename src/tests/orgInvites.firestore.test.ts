@@ -65,7 +65,7 @@ describe.skipIf(!host)('#436 B4: inviting a teammate, real Firestore transaction
     const a = await person('admin');
     const first = await invite(a);
     const second = await invite(a);
-    expect(second).toMatchObject({ outcome: 'already_pending', inviteId: (first as any).inviteId });
+    expect(second).toMatchObject({ outcome: 'already_pending', inviteId: (first as any).inviteId, role: 'member' });
     expect(await invitesOf(org)).toHaveLength(1);
     expect(await audits(org)).toHaveLength(1);
   });

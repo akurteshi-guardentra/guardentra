@@ -54,7 +54,7 @@ export function seatAvailable(organization: Record<string, unknown> | null | und
 export type InviteCreateResult =
   | { outcome: 'created'; inviteId: string; organizationId: string }
   /** The same address already has an open invitation; nothing new is written. */
-  | { outcome: 'already_pending'; inviteId: string; organizationId: string }
+  | { outcome: 'already_pending'; inviteId: string; organizationId: string; role: string }
   | { outcome: 'not_admin' }
   | { outcome: 'no_seat' };
 
@@ -105,7 +105,12 @@ export function liveOrgInviteStore(
             .limit(1),
         );
         if (!pending.empty) {
-          return { outcome: 'already_pending', inviteId: pending.docs[0].id, organizationId };
+          return {
+            outcome: 'already_pending',
+            inviteId: pending.docs[0].id,
+            organizationId,
+            role: String(pending.docs[0].get('role') || ''),
+          };
         }
 
         const orgSnap = await tx.get(db.collection('organizations').doc(organizationId));
@@ -227,8 +232,16 @@ export async function handleOrgMemberInvite(
     }
     if (result.outcome === 'no_seat') {
       res.status(409).json({
-        error: 'Every seat of your plan is in use. Remove a member or an open invitation, or change the plan.',
+        error: 'Every seat of your plan is in use. Remove a member or change the plan.',
         code: 'no_seat',
+      });
+      return;
+    }
+    if (result.outcome === 'already_pending' && result.role !== role) {
+      // Reusing it would look like the new role was applied.
+      res.status(409).json({
+        error: `This address already has an open invitation as ${result.role === 'admin' ? 'an administrator' : 'a member'}. Withdraw it first to invite with another role.`,
+        code: 'pending_other_role',
       });
       return;
     }
@@ -252,7 +265,7 @@ export async function handleOrgMemberInviteRevoke(
   try {
     const decoded = await organizationCaller(req, deps);
     const inviteId = text(req.body?.inviteId);
-    if (!inviteId || inviteId.length > 128 || /[/\s]/.test(inviteId)) {
+    if (!/^(?!__)[A-Za-z0-9_-]{1,128}$/.test(inviteId)) {
       throw new HttpError(400, 'A valid invitation is required.');
     }
     const result = await store.revoke({ actorUid: decoded.uid, inviteId, at: now().toISOString() });

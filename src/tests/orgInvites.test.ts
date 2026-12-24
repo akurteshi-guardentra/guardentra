@@ -100,10 +100,20 @@ describe('#436 B4: POST /api/org/member-invite', () => {
   });
 
   it('returns the open invitation instead of making a second one', async () => {
-    const { store, deps } = setup({ create: { outcome: 'already_pending', inviteId: 'inv_0', organizationId: 'org-a' } });
+    const { store, deps } = setup({ create: { outcome: 'already_pending', inviteId: 'inv_0', organizationId: 'org-a', role: 'member' } });
     const res = mockRes();
     await handleOrgMemberInvite(req({ email: 'new@example.test', role: 'member' }), res, deps, store, now);
     expect(res.body).toEqual({ inviteId: 'inv_0', created: false });
+  });
+
+  it('does not pretend a new role was applied to an open invitation', async () => {
+    const { store, deps } = setup({ create: { outcome: 'already_pending', inviteId: 'inv_0', organizationId: 'org-a', role: 'member' } });
+    const res = mockRes();
+    await handleOrgMemberInvite(req({ email: 'new@example.test', role: 'admin' }), res, deps, store, now);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('pending_other_role');
+    expect(res.body.error).toContain('as a member');
+    expect(res.body.inviteId).toBeUndefined();
   });
 
   it('refuses anyone who is not an administrator', async () => {
@@ -187,7 +197,7 @@ describe('#436 B4: POST /api/org/member-invite-revoke', () => {
   });
 
   it('refuses a malformed id and a vendor portal session before touching the store', async () => {
-    for (const inviteId of ['', 'a/b', 'a b', 'x'.repeat(129), 5, undefined]) {
+    for (const inviteId of ['', 'a/b', 'a b', '.', '..', '__reserved__', 'a.b', 'x'.repeat(129), 5, undefined]) {
       const { store, deps } = setup();
       const res = mockRes();
       await handleOrgMemberInviteRevoke(req({ inviteId }), res, deps, store, now);
