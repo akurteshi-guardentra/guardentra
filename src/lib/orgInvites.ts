@@ -1,4 +1,4 @@
-import { addDoc, collection, doc, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { authHeaders } from './authHeaders';
 
@@ -18,21 +18,20 @@ export interface OrgInviteRow {
   removedEmail?: string;
 }
 
-export async function createOrgInvite(input: {
-  organizationId: string;
-  email: string;
-  role: OrgInviteRole;
-  invitedByEmail?: string;
-}): Promise<string> {
-  const ref = await addDoc(collection(db, 'org_invites'), {
-    organizationId: input.organizationId,
-    email: input.email.trim().toLowerCase(),
-    role: input.role,
-    invitedByEmail: input.invitedByEmail,
-    status: 'pending' as OrgInviteStatus,
-    createdAt: new Date().toISOString(),
+/**
+ * An administrator invites a teammate. The server saves the invitation and
+ * records it in the activity history; an open invitation for the same address
+ * is reused instead of a second one being made.
+ */
+export async function createOrgInvite(input: { email: string; role: OrgInviteRole }): Promise<string> {
+  const response = await fetch('/api/org/member-invite', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ email: input.email.trim().toLowerCase(), role: input.role }),
   });
-  return ref.id;
+  const body = (await response.json().catch(() => ({}))) as { inviteId?: string; error?: string };
+  if (!response.ok || !body.inviteId) throw new Error(body.error || 'Could not send invite.');
+  return body.inviteId;
 }
 
 /** Live list of every invite (any status) ever sent for an organization. */
@@ -48,8 +47,17 @@ export function listenOrgInvites(
   });
 }
 
+/** An administrator withdraws an open invitation. Recorded in the activity history. */
 export async function revokeOrgInvite(inviteId: string): Promise<void> {
-  await updateDoc(doc(db, 'org_invites', inviteId), { status: 'revoked' as OrgInviteStatus });
+  const response = await fetch('/api/org/member-invite-revoke', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ inviteId }),
+  });
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(detail?.error || 'The invitation could not be withdrawn.');
+  }
 }
 
 export interface OrgMemberRow {
