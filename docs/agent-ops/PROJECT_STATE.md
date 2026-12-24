@@ -1,5 +1,49 @@
 # GuardEntra Project State
 
+## 2026-12-24 — Release 6 deployed to production (84ef497)
+
+**Production and `main` are at `84ef497e3ba68c4fe84018159411cce5b170e60a`.**
+Revision `guardentra-prod-build-2026-12-24-003`, rollout created 24 Dec 2026
+23:41:56Z, serving by 23:45:21Z. Owner approval typed in the release thread on
+24 Dec 23:32Z, naming the commit. Evidence: #124 comment 8050110728.
+
+- Contents since Release 5.1 (`9e20b48`): #438, #445, #449, #451 (audit
+  record: automatic reminders, vendor link copies, archived assessments, team
+  invitations, the vendor impact rating and the decision record are made or
+  recorded on the server; #436), #440 (change a due date; send one
+  questionnaire to many vendors), #443 (add-on topic packs; #442), #446
+  (duplicate warning on import), #439 and #448 (AI evidence review can read
+  clean uploaded files, behind its own switch; #437), #450 (legal page
+  framework, unpublished and without wording), and docs or test-only #444,
+  #447, #453, #454.
+- App only. No change to `firestore.rules`, `storage.rules`, the index file,
+  `firebase.json` or the production hosting files; no rules step. Rulesets
+  read back unchanged: Firestore `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d`,
+  Storage `58d616ac-b79f-42bd-b917-0538685ef4d3`.
+- Switches in production after this release: uploads on (since 21:25:30Z, see
+  the section below); assessment reminder and status emails on. Not set, so
+  off: AI file reading (`AI_REVIEW_FILES_ENABLED`), the vendor review reminder
+  (`VENDOR_REVIEW_REMINDER_ENABLED`), the legal pages build switch. The new
+  revision has the same 24 environment variable names as the previous one.
+- Checks: staging smoke and regression run 51683063991 and journey run
+  51684237124 on the commit; preflight P1 to P5 PASS; the acceptance pre-check
+  with `-ScannerRollout -AutomaticEmailRollout` passed E1, E2, E3, E7, E8, P4,
+  P6a, P7, P8, P10, P11; production smoke run 51688641308 pinned to the
+  commit. Uploads proven on the new revision with synthetic files (owner
+  approval typed 23:49Z): clean PDF recorded clean at 23:50:05Z, the standard
+  antivirus test file recorded quarantined at 23:50:19Z. 0 mail documents
+  since the rollout.
+- Limitations: AI file reading is not proven on hosting (the staging
+  rehearsal of 24 Dec, run 51679174172, read no files) and stays off. The
+  new revision logged 4 ERROR entries, all HTTP 503 on the browser audit batch
+  call during the two test uploads; the audit database is not enabled in
+  production and the same was seen on the previous revision, so it is a
+  follow-up, not a regression. The release scripts' uploads check now expects
+  uploads on.
+- Rollback (not used): the kept build `build-2026-12-24-002` at `9e20b48`
+  (keep policy `keep-rollback-9e20b48`); rules need no change. Uploads can be
+  switched off independently.
+
 ## 2026-12-24 — Uploads switched on in production (#73)
 
 **Evidence uploads with virus scanning are on in production since 24 Dec 2026

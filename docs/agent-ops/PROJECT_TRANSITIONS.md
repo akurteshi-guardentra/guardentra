@@ -1162,3 +1162,24 @@ audit database option, acceptance of the ADR.
   so far. Rollback: operator step sets the switch off and pauses the queue.
   Remaining owner decisions: scanner VM size and engine update; removal of the
   synthetic test files; the vendor review reminder email in production.
+
+## 2026-12-24 — Release 6 deployed to production (84ef497)
+
+- 24 Dec 2026 22:59Z: release candidate frozen at `84ef497`. Staging smoke and
+  regression run 51683063991 and journey run 51684237124 passed on it.
+- 23:32Z: owner approval typed in the release thread, naming `84ef497`. Keep
+  policy `keep-rollback-9e20b48` added; `main` fast-forwarded `9e20b48` to
+  `84ef497` (no force). 23:41:56Z rollout created; 23:45:21Z production serves
+  `84ef497e3ba68c4fe84018159411cce5b170e60a`, revision
+  `guardentra-prod-build-2026-12-24-003`. No rules step. Production smoke run
+  51688641308 passed.
+- 23:49Z: owner approval typed for two synthetic test uploads on the new
+  revision: clean file recorded clean at 23:50:05Z, the standard antivirus
+  test file recorded quarantined at 23:50:19Z. #124 comment 8050110728.
+- Impact: due date change and bulk send, duplicate warning on import, add-on
+  topic packs and more server-side audit records are in production; uploads
+  stay on. Limitation: AI file reading, the vendor review reminder email and
+  the legal pages are off in production; browser audit batch calls answer 503
+  there. Rollback: kept build `build-2026-12-24-002` at `9e20b48`. Remaining
+  owner decisions: AI file reading in production (after a fix and the privacy
+  wording), the vendor review reminder email, legal page wording.
