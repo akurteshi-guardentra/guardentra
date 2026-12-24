@@ -14,6 +14,8 @@ export type VendorListView = {
   category: string;
   status: string;
   owner: string;
+  /** 'due' keeps only vendors whose next review date has arrived and who have no assessment under way. */
+  review: 'all' | 'due';
   /** null keeps the list's own order (newest first). */
   sort: VendorSortKey | null;
   dir: SortDir;
@@ -25,6 +27,7 @@ export const DEFAULT_VENDOR_LIST_VIEW: VendorListView = {
   category: 'all',
   status: 'all',
   owner: 'all',
+  review: 'all',
   sort: null,
   dir: 'asc',
 };
@@ -43,6 +46,7 @@ export function parseVendorListView(params: URLSearchParams): VendorListView {
     category: known(clean(params.get('category'), 'all'), VENDOR_CATEGORIES),
     status: known(clean(params.get('status'), 'all'), VENDOR_STATUS_FILTERS),
     owner: clean(params.get('owner'), 'all'),
+    review: params.get('review') === 'due' ? 'due' : 'all',
     sort: (VENDOR_SORT_KEYS as readonly string[]).includes(sort ?? '') ? (sort as VendorSortKey) : null,
     dir: params.get('dir') === 'desc' ? 'desc' : 'asc',
   };
@@ -56,6 +60,7 @@ export function vendorListViewToParams(view: VendorListView): URLSearchParams {
   if (view.category !== 'all') params.set('category', view.category);
   if (view.status !== 'all') params.set('status', view.status);
   if (view.owner !== 'all') params.set('owner', view.owner);
+  if (view.review === 'due') params.set('review', 'due');
   if (view.sort) {
     params.set('sort', view.sort);
     if (view.dir === 'desc') params.set('dir', 'desc');
@@ -138,23 +143,31 @@ export function sortVendorRows<T extends VendorSortRow>(
 }
 
 /** One-press views for the questions a risk team asks most. Each sets existing filters only. */
-export const VENDOR_QUICK_VIEWS: { id: string; label: string; filters: Partial<Pick<VendorListView, 'risk' | 'status'>> }[] = [
-  { id: 'overdue', label: 'Review overdue', filters: { status: 'Overdue' } },
-  { id: 'due-soon', label: 'Review due soon', filters: { status: 'Due Soon' } },
+// 'review-again' is about the vendor's next review date; the two after it are about a
+// questionnaire that is out with the vendor, which is why they say so (#431).
+export type VendorQuickFilters = Partial<Pick<VendorListView, 'risk' | 'status' | 'review'>>;
+
+export const VENDOR_QUICK_VIEWS: { id: string; label: string; filters: VendorQuickFilters }[] = [
+  { id: 'review-again', label: 'Review due', filters: { review: 'due' } },
+  { id: 'overdue', label: 'Questionnaire overdue', filters: { status: 'Overdue' } },
+  { id: 'due-soon', label: 'Questionnaire due soon', filters: { status: 'Due Soon' } },
   { id: 'under-review', label: 'Answers to review', filters: { status: 'Under Review' } },
   { id: 'critical', label: 'Critical risk', filters: { risk: 'Critical' } },
   { id: 'high', label: 'High risk', filters: { risk: 'High' } },
 ];
 
-export function isQuickViewActive(view: VendorListView, filters: Partial<Pick<VendorListView, 'risk' | 'status'>>): boolean {
+export function isQuickViewActive(view: VendorListView, filters: VendorQuickFilters): boolean {
   return (Object.keys(filters) as (keyof typeof filters)[]).every((key) => view[key] === filters[key]);
 }
 
 /** Pressing an active quick view turns its filters off again; other filters and the sort order stay. */
-export function toggleQuickView(view: VendorListView, filters: Partial<Pick<VendorListView, 'risk' | 'status'>>): VendorListView {
+export function toggleQuickView(view: VendorListView, filters: VendorQuickFilters): VendorListView {
   if (isQuickViewActive(view, filters)) {
-    const cleared = { ...view };
-    for (const key of Object.keys(filters) as (keyof typeof filters)[]) cleared[key] = 'all';
+    const cleared: VendorListView = { ...view };
+    for (const key of Object.keys(filters) as (keyof VendorQuickFilters)[]) {
+      if (key === 'review') cleared.review = 'all';
+      else cleared[key] = 'all';
+    }
     return cleared;
   }
   return { ...view, ...filters };

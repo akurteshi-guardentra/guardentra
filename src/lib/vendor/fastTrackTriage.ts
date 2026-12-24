@@ -301,6 +301,31 @@ export function recommendFromTriage(answers: TriageAnswers): TriageRecommendatio
 }
 
 /** Parse wizard `?frameworks=` query (comma-separated FrameworkIds). */
+/** What the new-assessment step selects before anyone has chosen. */
+export const DEFAULT_WIZARD_FRAMEWORKS: readonly FrameworkId[] = ['nist_csf_2', 'soc2'];
+
+/**
+ * The framework selection the new-assessment step should hold for a vendor
+ * whose stored triage has just been read (#431), or null to leave it alone.
+ *
+ * Frameworks named in the address and a selection the person has already
+ * changed always win. Otherwise the vendor's stored frameworks are used, and a
+ * vendor with none gets the defaults, so one vendor's stored choice never
+ * stays on the form after another vendor is picked. Stored values go through
+ * the same check as the address parameter.
+ */
+export function startingFrameworksForVendor(input: {
+  presetCount: number;
+  touched: boolean;
+  stored: unknown;
+}): FrameworkId[] | null {
+  if (input.presetCount > 0 || input.touched) return null;
+  const stored = Array.isArray(input.stored)
+    ? parseFrameworksParam(input.stored.filter((v) => typeof v === 'string').join(','))
+    : [];
+  return stored.length ? stored : [...DEFAULT_WIZARD_FRAMEWORKS];
+}
+
 export function parseFrameworksParam(raw: string | null): FrameworkId[] {
   if (!raw?.trim()) return [];
   const allowed = new Set<FrameworkId>([

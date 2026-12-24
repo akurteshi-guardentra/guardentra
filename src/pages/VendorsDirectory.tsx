@@ -37,6 +37,7 @@ import { VendorsPageHeader, VendorsStatsGrid } from '../components/vendor/Vendor
 import { VendorsFiltersBar } from '../components/vendor/VendorsFiltersBar';
 import { VendorTable } from '../components/vendor/VendorTable';
 import { deriveAssessmentStatus } from '../components/vendor/vendorsHelpers';
+import { reviewDueState } from '../lib/vendor/reviewDue';
 
 const AddVendorDialog = lazy(() =>
   import('../components/vendor/AddVendorDialog').then((m) => ({ default: m.AddVendorDialog }))
@@ -82,7 +83,10 @@ export function VendorsDirectory() {
   // A partner staff member may be working in a client workspace (switched off by default).
   const workspace = useWorkspace();
   const orgId = workspace.organizationId;
-  const { assessments: orgAssessments } = useOrgAssessments(orgId);
+  const { assessments: orgAssessments, loading: assessmentsLoading, mode: assessmentsMode } = useOrgAssessments(orgId);
+  // "Review due" depends on knowing that no assessment is under way. Until the
+  // assessments have loaded, or when they could not be read, nothing is marked due.
+  const assessmentsKnown = !assessmentsLoading && assessmentsMode !== 'unavailable';
 
   const assessmentsByVendor = useMemo(() => {
     const map = new Map<string, typeof orgAssessments>();
@@ -106,7 +110,7 @@ export function VendorsDirectory() {
   // reload and can be shared as a link.
   const [searchParams, setSearchParams] = useSearchParams();
   const [view, setView] = useState<VendorListView>(() => parseVendorListView(searchParams));
-  const { search, risk: riskFilter, category: categoryFilter, status: statusFilter, owner: ownerFilter } = view;
+  const { search, risk: riskFilter, category: categoryFilter, status: statusFilter, owner: ownerFilter, review: reviewFilter } = view;
   const setSearch = (value: string) => setView((v) => ({ ...v, search: value }));
   const setRiskFilter = (value: string) => setView((v) => ({ ...v, risk: value }));
   const setCategoryFilter = (value: string) => setView((v) => ({ ...v, category: value }));
@@ -321,9 +325,10 @@ export function VendorsDirectory() {
         return false;
       }
       if (ownerFilter !== 'all' && (v.ownerName || 'Unassigned') !== ownerFilter) return false;
+      if (reviewFilter === 'due' && !(assessmentsKnown && reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) === 'due')) return false;
       return true;
     });
-  }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, assessmentsByVendor]);
+  }, [activeVendors, search, riskFilter, categoryFilter, statusFilter, ownerFilter, reviewFilter, assessmentsByVendor, assessmentsKnown]);
 
   const sorted = useMemo(
     () =>
@@ -350,7 +355,7 @@ export function VendorsDirectory() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter, view.sort, view.dir]);
+  }, [search, riskFilter, categoryFilter, statusFilter, ownerFilter, reviewFilter, view.sort, view.dir]);
 
   const kpis = useMemo(() => {
     const criticalHigh = activeVendors.filter((v) => {
@@ -363,10 +368,15 @@ export function VendorsDirectory() {
     }).length;
     const needsAttention = activeVendors.filter((v) => {
       const s = deriveAssessmentStatus(v, assessmentsByVendor.get(v.id));
-      return s === 'Overdue' || s === 'Due Soon' || effectiveRiskLevel(v) === 'Critical';
+      return (
+        s === 'Overdue' ||
+        s === 'Due Soon' ||
+        effectiveRiskLevel(v) === 'Critical' ||
+        (assessmentsKnown && reviewDueState(v, assessmentsByVendor.get(v.id), Date.now()) === 'due')
+      );
     }).length;
     return { total: activeVendors.length, criticalHigh, due, needsAttention };
-  }, [activeVendors, assessmentsByVendor]);
+  }, [activeVendors, assessmentsByVendor, assessmentsKnown]);
 
   // Clears search and filters; the chosen sort order stays.
   const clearFilters = () => setView((v) => ({ ...DEFAULT_VENDOR_LIST_VIEW, sort: v.sort, dir: v.dir }));
@@ -785,6 +795,17 @@ export function VendorsDirectory() {
             }
       }
     >
+      {reviewFilter === 'due' && !assessmentsKnown && !assessmentsLoading && (
+        <p
+          role="status"
+          data-testid="review-due-unknown"
+          className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+        >
+          Reviews that are due cannot be shown right now because the assessments could not be loaded. A vendor is
+          only marked "Review due" when it is certain that no assessment for it is under way. Reload the page to try
+          again.
+        </p>
+      )}
       {dataError && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
           <p className="font-medium text-amber-200">
@@ -966,6 +987,7 @@ export function VendorsDirectory() {
             menuVendorId={menuVendorId}
             setMenuVendorId={setMenuVendorId}
             assessmentsByVendor={assessmentsByVendor}
+            assessmentsKnown={assessmentsKnown}
             onNavigate={navigate}
             canArchiveVendor={canArchiveVendor && dataMode === 'firestore'}
             archivingVendorId={archivingVendorId}

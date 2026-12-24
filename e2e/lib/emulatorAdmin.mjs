@@ -90,3 +90,39 @@ export async function verificationEmailsFor(email) {
   const { oobCodes = [] } = await r.json();
   return oobCodes.filter((c) => c.email === email && c.requestType === 'VERIFY_EMAIL');
 }
+
+/** Sets string fields on a document with the emulator admin bypass. */
+export async function setStringFields(path, values) {
+  const mask = Object.keys(values).map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  const fields = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { stringValue: String(v) }]));
+  const r = await fetch(`${DOCS}/${path}?${mask}`, {
+    method: 'PATCH',
+    headers: ADMIN,
+    body: JSON.stringify({ fields }),
+  });
+  if (!r.ok) throw new Error(`write ${path}: ${r.status}`);
+}
+
+/** Id of the first document in `collection` whose string `field` equals `value`, or null. */
+export async function findDocId(collection, field, value) {
+  const r = await fetch(`${DOCS}:runQuery`, {
+    method: 'POST',
+    headers: ADMIN,
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: value } } },
+        limit: 1,
+      },
+    }),
+  });
+  if (!r.ok) throw new Error(`query ${collection}: ${r.status}`);
+  const name = (await r.json())[0]?.document?.name;
+  return name ? name.split('/').pop() : null;
+}
+
+/** Creates or replaces a document from Firestore REST `fields`, with the emulator admin bypass. */
+export async function putDocFields(path, fields) {
+  const r = await fetch(`${DOCS}/${path}`, { method: 'PATCH', headers: ADMIN, body: JSON.stringify({ fields }) });
+  if (!r.ok) throw new Error(`write ${path}: ${r.status}`);
+}

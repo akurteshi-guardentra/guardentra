@@ -1083,3 +1083,17 @@ audit database option, acceptance of the ADR.
   uploads off the approval rule is the same, only a note is reworded). Limitation: staging evidence only. Rollback: revert #425 on the
   release candidate. Remaining owner decisions: the A4 upload rollout; #425 must
   ship to production before uploads are switched on.
+
+## 2026-12-23 — Unused per-request region router removed
+
+- Follow-up to the data region ADR (#347): removed `server/lib/regionRouter.ts`,
+  `src/lib/orgRegion.ts` and `src/tests/orgRegion.test.ts`. No server or screen
+  code imported them. `src/tests/fastTrackPhase2Gate.test.ts` and
+  `scripts/e2e-fasttrack-gate.mjs` no longer reference them, and the unused
+  per-region project variables left `.env.example`.
+- Impact: no behaviour change in the app; fewer tests (the removed ones tested
+  only the removed code). `organizations.dataRegion`, its rules and
+  `server/lib/deploymentRegion.ts` are unchanged. Limitation: nothing of a
+  regional deployment exists. Rollback: revert the commit. Remaining owner
+  decisions: any regional deployment (spend, IAM, DNS) and any customer-facing
+  residency wording.

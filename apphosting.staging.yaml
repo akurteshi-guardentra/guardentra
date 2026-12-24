@@ -178,3 +178,13 @@ env:
     value: "true"
     availability:
       - RUNTIME
+
+  # Vendor review reminder (#431), staging only: one "Vendor review due" email a day to a
+  # workspace's verified admins when a vendor's next review date arrives. Only dates of the
+  # last 7 days are announced, so switching it on does not mail about old dates.
+  # Rollback: set this back to "false" (queued documents stay, nothing new is queued).
+  # Production: not set. Switching it on there is the owner's decision (docs/ENVIRONMENTS.md).
+  - variable: VENDOR_REVIEW_REMINDER_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME

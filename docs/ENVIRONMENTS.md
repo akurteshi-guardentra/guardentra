@@ -90,6 +90,42 @@ public address there is no questionnaire link, and nothing is queued.
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging first.
   Production needs the owner's approval because it starts sending email to vendors.
 
+## Vendor review reminder (#431)
+
+`server/lib/reminders/reviewDue.ts` runs inside the app server next to the two
+workers above. When a vendor's `nextReviewAt` arrives it queues one "Vendor
+review due" email to the customer's admins (up to 5, verified sign-in address
+only) with a link to the vendor list filtered to the vendors that are due.
+It is **off unless** `VENDOR_REVIEW_REMINDER_ENABLED=true` (optional
+`VENDOR_REVIEW_REMINDER_POLL_MS`, default 15 minutes). It also needs `PUBLIC_APP_URL`.
+It is switched on for **staging only** (`apphosting.staging.yaml`); production is not set
+and needs the owner's approval, because it is a new kind of customer email.
+
+- One email per admin per workspace per UTC day, listing every vendor that came
+  due. A vendor that comes due after that day's email waits for the next day's.
+- Only review dates that arrived in the last 7 days are announced, so switching
+  it on does not mail about old dates. Older ones show "Review due" in the app only.
+- No email for a vendor that is archived or terminated, or that has an
+  assessment under way.
+- The marker `reviewReminderFor` on the vendor holds the review date that was
+  announced; a new review date is announced again. The emails and the markers
+  of one workspace are written in one atomic batch.
+- The scan reads every vendor whose review date arrived in the window, newest
+  first, up to 100 pages of 200 or 60 seconds per pass; hitting either limit is
+  logged.
+- `nextReviewAt` and `reviewReminderFor` can be written from a browser by a
+  member of the vendor's own workspace (the vendor rules do not fix them). A
+  member can so hold back the email for a vendor, or cause one email a day to
+  their own admins. Nothing crosses a workspace.
+- Not retried by email: a vendor whose assessment was under way when its date
+  arrived, a workspace with no verified admin at that moment, and vendors beyond
+  100 per workspace per day that leave the 7-day window. All of them still show
+  "Review due" in the app.
+- The app shows "Review due", the "Review due" quick view and the
+  overview item without this switch; the switch only controls the email.
+- Switching it on is an `apphosting.<env>.yaml` change (release lane), staging
+  first. Production needs the owner's approval: it is a new kind of email to customers.
+
 ## Assessment status emails (#372)
 
 `server/lib/reminders/statusMail.ts` runs inside the app server next to the
@@ -150,16 +186,16 @@ Week 0 runbook + Terraform: [`docs/PHASE2_WEEK0_START_HERE.md`](./PHASE2_WEEK0_S
 
 ## Dual Firebase residency (Phase 2 Week 1 — not live yet)
 
-> Accepted direction since 23 Dec 2026: [one deployment per region](./adr/one-deployment-per-region.md). The per-request routing described below is not wired into any server code.
+> Accepted direction since 23 Dec 2026: [one deployment per region](./adr/one-deployment-per-region.md). The per-request routing prep code was removed on 23 Dec 2026.
 
-`organizations.dataRegion` (`eu`|`us`) and [`server/lib/regionRouter.ts`](../server/lib/regionRouter.ts) exist as prep code (the router is not imported by the server). Optional server variable `DEPLOYMENT_DATA_REGION` (`us`|`eu`; anything else stops start-up; not set anywhere today) labels a deployment and, when set, is reported as `deploymentRegionLabel` in `/api/health`. Live isolation still needs two Firebase projects, e.g.:
+`organizations.dataRegion` (`eu`|`us`) exists as a recorded field only; nothing is routed by it. Optional server variable `DEPLOYMENT_DATA_REGION` (`us`|`eu`; anything else stops start-up; not set anywhere today) labels a deployment and, when set, is reported as `deploymentRegionLabel` in `/api/health`. Live isolation still needs two Firebase projects, e.g.:
 
-| Region | Suggested project | Storage bucket env |
-|--------|-------------------|--------------------|
-| US | `guardentra-us` (or staging/prod aliases) | `FIREBASE_PROJECT_ID_US`, `FIREBASE_STORAGE_BUCKET_US` |
-| EU | `guardentra-eu` | `FIREBASE_PROJECT_ID_EU`, `FIREBASE_STORAGE_BUCKET_EU` |
+| Region | Suggested project | Deployment label |
+|--------|-------------------|------------------|
+| US | `guardentra-us` (or staging/prod aliases) | `DEPLOYMENT_DATA_REGION=us` |
+| EU | `guardentra-eu` | `DEPLOYMENT_DATA_REGION=eu` |
 
-Until both projects exist, keep a single demo/staging project and treat dual routing as prep-only.
+Each would be its own complete deployment with its own configuration. No code reads per-region project variables, and no regional deployment exists today.
 
 ## Deploying the app (Firebase App Hosting)
 

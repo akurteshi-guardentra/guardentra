@@ -1,7 +1,8 @@
 import { submittedTimeOf } from './vendor/submittedTime';
 import { assessmentDueDay, formatDueDay } from './vendor/dueDate';
+import { reviewDaysPast, reviewDueState, startReviewHref } from './vendor/reviewDue';
 
-export type AttentionKind = 'review' | 'overdue';
+export type AttentionKind = 'review' | 'overdue' | 'reassess';
 
 export type AttentionItem = {
   id: string;
@@ -45,6 +46,7 @@ export function formatWaiting(item: Pick<AttentionItem, 'kind' | 'waitingDays'>)
   if (item.waitingDays === null) return null;
   const days = `${item.waitingDays} ${item.waitingDays === 1 ? 'day' : 'days'}`;
   if (item.kind === 'overdue') return `${days} late`;
+  if (item.kind === 'reassess') return item.waitingDays === 0 ? 'Due today' : `Due ${days} ago`;
   return item.waitingDays === 0 ? 'Came in today' : `Waiting ${days}`;
 }
 
@@ -77,4 +79,37 @@ export function deriveAttentionItems(rows: AssessmentRow[], today: string): Atte
   }
   overdue.sort((a, b) => a.due.localeCompare(b.due));
   return [...review, ...overdue.map(({ due: _due, ...item }) => item)];
+}
+
+type VendorRow = { id: string; name?: unknown; status?: unknown; nextReviewAt?: unknown };
+
+/**
+ * Vendors whose next review date has arrived and who have no assessment under
+ * way (#431), longest waiting first. Pressing the row starts the reassessment
+ * with the vendor chosen. Read-only, from rows the team can already read.
+ */
+export function deriveReassessItems(vendors: VendorRow[], assessments: AssessmentRow[], nowMs: number): AttentionItem[] {
+  const byVendor = new Map<string, AssessmentRow[]>();
+  for (const row of assessments) {
+    if (typeof row.vendorId !== 'string' || !row.vendorId) continue;
+    const list = byVendor.get(row.vendorId);
+    if (list) list.push(row);
+    else byVendor.set(row.vendorId, [row]);
+  }
+  const items: AttentionItem[] = [];
+  for (const vendor of vendors) {
+    if (reviewDueState(vendor, byVendor.get(vendor.id), nowMs) !== 'due') continue;
+    const day = String(vendor.nextReviewAt).slice(0, 10);
+    items.push({
+      id: `reassess_${vendor.id}`,
+      kind: 'reassess',
+      vendorId: vendor.id,
+      vendorName: typeof vendor.name === 'string' && vendor.name.trim() ? vendor.name.trim() : 'Vendor',
+      detail: `Review due. The review date was ${formatDueDay(day, 'en-US')}.`,
+      href: startReviewHref(vendor.id),
+      action: 'Start review',
+      waitingDays: reviewDaysPast(vendor.nextReviewAt, nowMs),
+    });
+  }
+  return items.sort((a, b) => (b.waitingDays ?? 0) - (a.waitingDays ?? 0));
 }
