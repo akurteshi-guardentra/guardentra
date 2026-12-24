@@ -72,6 +72,15 @@ describe('activity wording', () => {
     expect(activitySentence(item({ eventType: 'assessment.archived', objectName: null }))).toBe(
       'Ada Admin archived an empty assessment.',
     );
+    expect(
+      activitySentence(item({ eventType: 'member.invited', objectName: null, detail: { memberEmail: 'new@example.test', toRole: 'admin' } })),
+    ).toBe('Ada Admin invited new@example.test as administrator.');
+    expect(
+      activitySentence(item({ eventType: 'member.invite_revoked', objectName: null, detail: { memberEmail: 'new@example.test' } })),
+    ).toBe('Ada Admin withdrew the invitation for new@example.test.');
+    expect(activitySentence(item({ eventType: 'member.invited', objectName: null }))).toBe(
+      'Ada Admin invited a teammate as member.',
+    );
   });
 
   it('words partner events; staff changes by the partner are not called a team member', () => {

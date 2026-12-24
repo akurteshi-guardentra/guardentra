@@ -506,6 +506,28 @@ async function main() {
     );
   }
 
+  console.log('\nAI file review allowance counter is server-only (#437):');
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `ai_file_review_quota/${ORG}_20261223`), {
+      organizationId: ORG,
+      day: '2026-12-23',
+      count: 25,
+    });
+  });
+  for (const [who, fs] of [
+    ['org admin', db],
+    ['vendor portal session', aiReviewPortalDb],
+    ['signed-out visitor', testEnv.unauthenticatedContext().firestore()],
+  ]) {
+    await check(`${who} CANNOT read the AI file review counter`, () =>
+      assertFails(getDoc(doc(fs, `ai_file_review_quota/${ORG}_20261223`))),
+    );
+    await check(`${who} CANNOT reset the AI file review counter`, () =>
+      assertFails(setDoc(doc(fs, `ai_file_review_quota/${ORG}_20261223`), { count: 0 }, { merge: true })),
+    );
+  }
+
   console.log('\nP0-1 portal assessment lock (issue #10):');
 
   const ASSESS = 'asm-portal-p0';
@@ -3141,6 +3163,26 @@ async function main() {
       assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), { impactNotes: 'again', residualRiskLevel: 'Critical', assessmentStatus: 'Under Review' })));
     await check('org member CAN still extend the due date of an assessment with reminders', () =>
       assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reminders'), { dueAt: '2027-02-01T00:00:00.000Z' })));
+  }
+
+  // #436 B4 slice 2: an invitation saved by the server (it also carries who
+  // invited and when) is accepted by the invitee exactly as before.
+  {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'org_invites/b4-server-made'), {
+        organizationId: ORG, email: 'b4-server-invitee@example.com', role: 'member', status: 'pending',
+        createdAt: '2026-12-24T00:00:00.000Z', invitedByUid: 'admin-1', invitedByEmail: 'admin@example.com',
+      });
+    });
+    const inviteeDb = testEnv.authenticatedContext('b4-server-invitee', { email: 'b4-server-invitee@example.com', email_verified: true }).firestore();
+    await check('B4: the invitee CANNOT rewrite who invited them on a server-made invitation', () =>
+      assertFails(updateDoc(doc(inviteeDb, 'org_invites/b4-server-made'), { status: 'accepted', acceptedByUid: 'b4-server-invitee', acceptedAt: 'now', invitedByUid: 'b4-server-invitee' })));
+    await check('B4: the invitee CAN accept a server-made invitation and join', () => {
+      const batch = writeBatch(inviteeDb);
+      batch.update(doc(inviteeDb, 'org_invites/b4-server-made'), { status: 'accepted', acceptedByUid: 'b4-server-invitee', acceptedAt: 'now' });
+      batch.set(doc(inviteeDb, 'users/b4-server-invitee'), { organizationId: ORG, role: 'member', inviteId: 'b4-server-made', seatCountApplied: false });
+      return assertSucceeds(batch.commit());
+    });
   }
 
   await testEnv.cleanup();

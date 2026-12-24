@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AiEvidenceReviewCard,
   acceptedFindingsAsNotes,
+  fileCoverageText,
+  fileMapRows,
   type AiReviewViewModel,
 } from '../components/assessments/AiEvidenceReviewCard';
 import type { StoredAssessment } from '../lib/vendor/localAssessmentStore';
@@ -301,5 +303,116 @@ describe('acceptedFindingsAsNotes', () => {
     expect(text.length).toBeLessThan(340);
     expect(text).toContain('xxx…"');
     expect(acceptedFindingsAsNotes([])).toBe('');
+  });
+});
+
+describe('reviews that read uploaded files (#437)', () => {
+  const fileFinding = {
+    id: 'f2',
+    type: 'contradiction' as const,
+    severity: 'high' as const,
+    title: 'Auditor found late removal of leaver access',
+    detail: 'The answer and the report disagree.',
+    citations: [
+      { sourceId: 'S1', questionId: 'q1', questionNumber: 1, field: 'comment' as const, quote: 'Contractors sign in with passwords.' },
+      {
+        sourceId: 'F1P3',
+        questionId: 'q1',
+        questionNumber: 1,
+        field: 'file' as const,
+        fileName: 'soc2.pdf',
+        page: 3,
+        quote: 'access was removed after 9 days',
+        context: 'For 3 of 25 sampled users, access was removed after 9 days.',
+        contextStart: 28,
+      },
+    ],
+    decision: null,
+  };
+  const withFiles = (overrides: Partial<AiReviewViewModel> = {}) =>
+    review({
+      promptVersion: 'evidence-review-files-v1',
+      coverage: { sourcesReviewed: 1, sourcesOmitted: 0, truncatedFields: 0, filePagesRead: 40, filePagesOmitted: 12 },
+      files: [
+        { fileId: 'F1', fileName: 'soc2.pdf', questionNumber: 1, status: 'read', pagesRead: 40, pagesTotal: 52 },
+        { fileId: 'F2', fileName: 'scan.pdf', questionNumber: 1, status: 'no_text', pagesRead: 0, pagesTotal: 9 },
+        { fileId: 'F3', fileName: 'cert.png', questionNumber: 1, status: 'unsupported_type', pagesRead: 0, pagesTotal: 0 },
+      ],
+      findings: [fileFinding],
+      ...overrides,
+    });
+
+  it('shows the file and page of a citation, which files were read, and the map to the questions', async () => {
+    mockFetch({ get: () => ({ body: { review: withFiles() } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    expect((await screen.findAllByText(/soc2\.pdf, page 3/)).length).toBeGreaterThan(0);
+    expect(screen.getByText('access was removed after 9 days')).toBeTruthy();
+    const files = screen.getByTestId('ai-review-files').textContent || '';
+    expect(files).toContain('first 40 of 52 pages read');
+    expect(files).toContain('no text the AI can read');
+    expect(files).toContain('only PDF files are read');
+    const map = screen.getByTestId('ai-review-file-map').textContent || '';
+    expect(map).toContain('Question 1: Conflicts with soc2.pdf, page 3');
+    expect(screen.getByText(/uploaded files that passed the malware scan/)).toBeTruthy();
+  });
+
+  it('builds map rows only from findings that cite a file and a question, and drops rejected ones', () => {
+    const rejected = { ...fileFinding, id: 'f3', decision: { decision: 'rejected' as const, decidedByName: 'A', decidedAt: 'x', note: '' } };
+    const fileOnly = { ...fileFinding, id: 'f4', citations: [fileFinding.citations[1]] };
+    expect(fileMapRows([fileFinding, rejected, fileOnly, review().findings[0]])).toEqual([
+      { questionNumber: 1, label: 'Conflicts with', where: 'soc2.pdf, page 3', findingId: 'f2' },
+    ]);
+    expect(fileCoverageText({ fileId: 'F1', fileName: 'a', questionNumber: 1, status: 'read', pagesRead: 1, pagesTotal: 1 })).toBe('1 page read');
+  });
+
+  it('offers to read the files again only when a file could not be fetched', async () => {
+    mockFetch({
+      get: () => ({
+        body: {
+          review: withFiles({
+            canRetryFiles: true,
+            files: [{ fileId: 'F1', fileName: 'soc2.pdf', questionNumber: 1, status: 'try_again', pagesRead: 0, pagesTotal: 0 }],
+          }),
+        },
+      }),
+      run: () => ({ body: { review: withFiles() } }),
+    });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Read the files again' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Read the files again' })).toBeNull());
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/ai/assessment-review')).toBe(true);
+  });
+
+  it('says files are the reason when a written-only review went out of date because of them', async () => {
+    mockFetch({ get: () => ({ body: { review: review({ stale: true, staleReason: 'files' }) } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    expect(await screen.findByText(/uploaded files that can now be read/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy();
+  });
+
+  it('writes the file name and page into the decision notes', () => {
+    const accepted = { ...fileFinding, decision: { decision: 'accepted' as const, decidedByName: 'A', decidedAt: 'x', note: '' } };
+    expect(acceptedFindingsAsNotes([accepted])).toContain(
+      'soc2.pdf p. 3: "For 3 of 25 sampled users, access was removed after 9 days."',
+    );
+  });
+});
+
+describe('a review that could not start for a passing reason', () => {
+  it('shows the message and keeps the button for a 503 that is not "no AI here"', async () => {
+    mockFetch({ run: () => ({ status: 503, body: { error: 'The review could not start just now. Try again in a moment.' } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /review answers with ai/i }));
+    expect(await screen.findByText(/could not start just now/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /review answers with ai/i })).toBeTruthy();
+    expect(screen.queryByTestId('ai-evidence-review-unavailable')).toBeNull();
+  });
+
+  it('still switches to manual review when the server says there is no AI', async () => {
+    mockFetch({ run: () => ({ status: 503, body: { error: 'AI review is not available here.', code: 'manual_review' } }) });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /review answers with ai/i }));
+    expect(await screen.findByTestId('ai-evidence-review-unavailable')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /review answers with ai/i })).toBeNull();
   });
 });
