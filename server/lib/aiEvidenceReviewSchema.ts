@@ -5,7 +5,7 @@ import { Type } from '@google/genai';
  * citations; the server still checks every quote against the stored answers.
  * Built per call because the shared test setup mocks @google/genai without `Type`.
  */
-export function evidenceReviewSchema() {
+export function evidenceReviewSchema(withFiles = false) {
   return {
     type: Type.OBJECT,
     properties: {
@@ -24,7 +24,10 @@ export function evidenceReviewSchema() {
                 type: Type.OBJECT,
                 properties: {
                   sourceId: { type: Type.STRING },
-                  field: { type: Type.STRING, enum: ['answer', 'comment'] },
+                  field: {
+                    type: Type.STRING,
+                    enum: withFiles ? ['answer', 'comment', 'file'] : ['answer', 'comment'],
+                  },
                   quote: { type: Type.STRING },
                 },
                 required: ['sourceId', 'field', 'quote'],
@@ -41,10 +44,10 @@ export function evidenceReviewSchema() {
 
 /** Generation settings shared by the live route and the golden-set live run. */
 export const EVIDENCE_REVIEW_MODEL = 'gemini-3.5-flash';
-export function evidenceReviewConfig() {
+export function evidenceReviewConfig(withFiles = false) {
   return {
     responseMimeType: 'application/json',
-    responseSchema: evidenceReviewSchema(),
+    responseSchema: evidenceReviewSchema(withFiles),
     temperature: 0,
   };
 }

@@ -7,6 +7,7 @@ import {
   createResolveGenerateOrganization,
 } from '../lib/aiGenerateGuard';
 import {
+  GEMINI_FILE_REVIEW_TIMEOUT_MS,
   GEMINI_TIMEOUT_MS,
   geminiGenerateRequest,
   isGeminiTimeoutError,
@@ -22,6 +23,15 @@ import {
   type AiReviewDeps,
 } from '../lib/aiEvidenceReview';
 import { evidenceReviewConfig } from '../lib/aiEvidenceReviewSchema';
+import { getStorage } from 'firebase-admin/storage';
+import { getConfiguredStorageBucket } from '../lib/adminConfig.ts';
+import {
+  extractPdfTextInChild,
+  liveReviewFileDownload,
+  readReviewFiles,
+} from '../lib/aiReviewFileReader.ts';
+import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
+import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
 
 const router = Router();
 
@@ -133,6 +143,7 @@ async function generateGemini(params: {
   model: string;
   contents: string;
   config?: GenerateContentConfig;
+  timeoutMs?: number;
 }) {
   if (!ai) throw new Error('AI not configured');
   return ai.models.generateContent(geminiGenerateRequest(params));
@@ -313,6 +324,7 @@ async function generateWithModelFallback(args: {
   prompt: string;
   config?: GenerateContentConfig;
   preferred?: string;
+  timeoutMs?: number;
 }) {
   const primary = resolveModel(args.preferred);
   const chain = [primary, ...FALLBACK_MODELS.filter((m) => m !== primary)];
@@ -323,6 +335,7 @@ async function generateWithModelFallback(args: {
         model,
         contents: args.prompt,
         config: args.config && Object.keys(args.config).length ? args.config : undefined,
+        timeoutMs: args.timeoutMs,
       });
     } catch (err) {
       lastErr = err;
@@ -1383,10 +1396,27 @@ function adminDbForAiReview() {
 const aiReviewDeps: AiReviewDeps = {
   ...liveAiReviewStore(adminDbForAiReview),
   aiAvailable: () => Boolean(hasAIApi),
-  async generate(prompt) {
-    const result = await generateWithModelFallback({ prompt, config: evidenceReviewConfig() });
+  async generate(prompt, options) {
+    const withFiles = options?.withFiles === true;
+    const result = await generateWithModelFallback({
+      prompt,
+      config: evidenceReviewConfig(withFiles),
+      timeoutMs: withFiles ? GEMINI_FILE_REVIEW_TIMEOUT_MS : undefined,
+    });
     return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
   },
+  // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on (#437).
+  uploadsState: () => aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview())),
+  readFiles: (files) =>
+    readReviewFiles(files, {
+      download: liveReviewFileDownload(() => {
+        adminDbForAiReview();
+        return getConfiguredStorageBucket(getStorage());
+      }),
+      extractPdfText: (bytes, options) => extractPdfTextInChild(bytes, options),
+    }),
+  reserveFileReview: (organizationId) =>
+    reserveAiFileReview(adminDbForAiReview(), organizationId, new Date(), aiFileReviewsPerDay()),
   sendUpstreamError: (res, err) => {
     console.warn('[ai] evidence review failed:', err);
     return sendAIError(res, err);

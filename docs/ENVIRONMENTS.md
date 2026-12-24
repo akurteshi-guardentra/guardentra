@@ -90,6 +90,14 @@ public address there is no questionnaire link, and nothing is queued.
 - Switching it on is an `apphosting.<env>.yaml` change (release lane), staging first.
   Production needs the owner's approval because it starts sending email to vendors.
 
+## AI review reads uploaded files (#437)
+
+Off unless `AI_REVIEW_FILES_ENABLED=true`, and then only while `system/uploads` is on.
+Set for **staging only** (`apphosting.staging.yaml`). Production is not set and needs the
+owner's approval first, because text from uploaded documents is sent to the AI provider
+(see [AI evidence review](AI_EVIDENCE_REVIEW.md)). Optional `AI_FILE_REVIEWS_PER_DAY`
+(default 25 per organization and UTC day).
+
 ## Vendor review reminder (#431)
 
 `server/lib/reminders/reviewDue.ts` runs inside the app server next to the two
