@@ -132,7 +132,7 @@ describe.skipIf(!host)('#436 B4: an uploaded file is journalled with its trust r
   it('a verdict for another file version is refused and leaves no entry', async () => {
     const s = await seed();
     await writeValidationTrustRecord(db, s.assessmentId, s.path, pending(s.path), 'portal-uid');
-    await expect(writeScannerTrustRecordIn(db, s.assessmentId, s.path, verdict(s.path, 'clean', '999'))).rejects.toBeTruthy();
+    await expect(writeScannerTrustRecordIn(db, s.assessmentId, s.path, verdict(s.path, 'clean', '999'))).rejects.toMatchObject({ status: 409 });
     expect((await journal(s.org)).map((e) => e.envelope.eventType)).toEqual(['evidence.registered']);
     expect((await trust(s.assessmentId, s.path)).state).toBe('scan_pending');
   });
@@ -143,6 +143,29 @@ describe.skipIf(!host)('#436 B4: an uploaded file is journalled with its trust r
     await expect(writeScannerTrustRecordIn(db, s.assessmentId, other.path, verdict(other.path, 'clean'))).rejects.toMatchObject({ status: 400 });
     expect(await journal(s.org)).toHaveLength(0);
     expect(await journal(other.org)).toHaveLength(0);
+  });
+
+  it('a verdict on an assessment without an organization is refused and the file stays unscanned', async () => {
+    const s = await seed();
+    await writeValidationTrustRecord(db, s.assessmentId, s.path, pending(s.path), 'portal-uid');
+    await db.doc(`assessments/${s.assessmentId}`).update({ organizationId: '' });
+    await expect(writeScannerTrustRecordIn(db, s.assessmentId, s.path, verdict(s.path, 'clean'))).rejects.toMatchObject({ status: 500 });
+    expect((await trust(s.assessmentId, s.path)).state).toBe('scan_pending');
+    expect((await journal(s.org)).map((e) => e.envelope.eventType)).toEqual(['evidence.registered']);
+  });
+
+  it('an entry that already exists does not stop the trust record', async () => {
+    const s = await seed();
+    const { evidenceTrustAuditIntent } = await import('../../server/lib/audit/evidenceJournal');
+    const intent = evidenceTrustAuditIntent({
+      tenantId: s.org, assessmentId: s.assessmentId, storagePath: s.path, record: pending(s.path), source: 'validation', actorId: 'portal-uid',
+    });
+    await db.collection(MATERIAL_AUDIT_COLLECTION).doc(intent.eventId).set({ envelope: { tenantId: s.org, createdAt: 'earlier', marker: true } });
+    await writeValidationTrustRecord(db, s.assessmentId, s.path, pending(s.path), 'portal-uid');
+    expect((await trust(s.assessmentId, s.path)).state).toBe('scan_pending');
+    const entries = await journal(s.org);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].envelope.marker).toBe(true);
   });
 
   it('a new version of the same file gets its own entry', async () => {

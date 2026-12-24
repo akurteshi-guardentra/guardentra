@@ -237,6 +237,8 @@ describe('POST evidence-validate authorization', () => {
     expect((res.body as { state?: string }).state).not.toBe('clean');
     expect(d.writeTrustRecord).toHaveBeenCalled();
     const written = (d.writeTrustRecord as any).mock.calls[0][2];
+    // #436 B4: the portal session is passed on as the actor of the journal entry.
+    expect((d.writeTrustRecord as any).mock.calls[0][3]).toBe('portal_asmA');
     expect(written.contentType).toBe('application/pdf');
     expect(written.sizeBytes).toBe(1200);
     expect(written.state).toBe('scan_pending');
