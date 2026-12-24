@@ -4,7 +4,7 @@
  * fixtures of journeyFixtures.mjs: no customer data.
  */
 import { expect } from '@playwright/test';
-import { cleanPdfBytes, EICAR_SIGNATURE } from './journeyFixtures.mjs';
+import { cleanPdfBytes, EICAR_SIGNATURE, hiddenInstructionPdfBytes, longReportPdfBytes } from './journeyFixtures.mjs';
 
 export const VERDICT_TIMEOUT_MS = 3 * 60_000;
 export const PASSED_LABEL = 'Virus check passed';
@@ -17,8 +17,14 @@ export function cleanFileName(n) {
   return `e2e-journey-clean-${n}.pdf`;
 }
 
+/**
+ * The first two clean files carry real text for the AI file review (#437): a one-page
+ * policy with a hidden instruction, then a 200-page report. The AI review opens files in
+ * questionnaire order, so these are the ones it reads. The rest are the empty fixture.
+ */
 export function cleanFile(n) {
-  return { name: cleanFileName(n), buffer: cleanPdfBytes() };
+  const buffer = n === 1 ? hiddenInstructionPdfBytes() : n === 2 ? longReportPdfBytes() : cleanPdfBytes();
+  return { name: cleanFileName(n), buffer };
 }
 
 /**
