@@ -75,7 +75,7 @@ function waitForPost(page, baseURL, path) {
 }
 
 // AI evidence review (#335): press the button once on the submitted assessment and print one
-// redacted line (fixed label and counts). It is a note, not one of the 16 journey steps: the
+// redacted line (fixed label and counts). It is a note, not one of the numbered journey steps: the
 // model being busy or switched off must not decide the release journey, so nothing here throws.
 async function probeAiReview(page, baseURL) {
   try {
@@ -510,7 +510,9 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       await topic.click();
     }
     await page.getByRole('button', { name: 'Preview questionnaire' }).click();
-    if (!uploadsRehearsal && !(await page.getByText(TOPIC_QUESTION).isVisible())) {
+    const topicInPreview = uploadsRehearsal || await page.getByText(TOPIC_QUESTION)
+      .waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
+    if (!topicInPreview) {
       console.log('STEP 4 detail: the add-on topic question is missing from the preview');
       mark('4', 'FAIL');
     }
@@ -531,6 +533,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     if (created.status() !== 200 || !assessmentId) {
       mark('5', 'FAIL');
     }
+    const createdFrameworks = created.request().postDataJSON()?.frameworks;
+    if (!uploadsRehearsal && !(Array.isArray(createdFrameworks) && createdFrameworks.includes('quantum_readiness'))) {
+      console.log('STEP 5 detail: the add-on topic is missing from the create request');
+      mark('5', 'FAIL');
+    }
     const notifiedBody = await notified.json().catch(() => ({}));
     if (notified.status() === 200 && notifiedBody.queued === true) {
       mark('5', 'PASS');
@@ -542,11 +549,6 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     // #440: the due date of the sent assessment changes from the list, before the
     // vendor answers, and without a second email to the vendor.
     phase = '5a';
-    const createdFrameworks = created.request().postDataJSON()?.frameworks;
-    if (!uploadsRehearsal && !(Array.isArray(createdFrameworks) && createdFrameworks.includes('quantum_readiness'))) {
-      console.log('STEP 5a detail: the add-on topic is missing from the create request');
-      mark('5a', 'FAIL');
-    }
     const newDueDay = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
     await page.goto('/assessments');
     await page.getByPlaceholder('Search assessments...').fill(vendorName);
@@ -554,6 +556,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     const dueDialog = page.getByTestId('change-due-date-dialog');
     await dueDialog.getByLabel('New due date').fill(newDueDay);
     await dueDialog.getByRole('checkbox', { name: /Email the new date and the link to the vendor/ }).uncheck();
+    let dueMails = 0;
+    const onDueMail = (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/notify/mail') dueMails += 1;
+    };
+    page.on('request', onDueMail);
     const [dueSaved] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-due-date'),
       dueDialog.getByRole('button', { name: 'Save due date' }).click(),
@@ -562,9 +569,15 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       console.log(`STEP 5a detail: the due date save returned ${dueSaved.status()}`);
       mark('5a', 'FAIL');
     }
-    await expect(dueDialog).toBeHidden();
+    // The notice stays for a few seconds only, so it is read first.
     await expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible();
+    await expect(dueDialog).toBeHidden();
     await expect(page.getByRole('row').filter({ hasText: vendorName })).toContainText(`Due ${newDueDay}`);
+    page.off('request', onDueMail);
+    if (dueMails !== 0) {
+      console.log(`STEP 5a detail: mail requests during the due date change=${dueMails}, expected 0`);
+      mark('5a', 'FAIL');
+    }
     mark('5a', 'PASS');
 
     phase = '7';
