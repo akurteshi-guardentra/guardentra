@@ -183,6 +183,21 @@ describe('Approve on the review page', () => {
     }
   });
 
+  // #436 B4: the server counts the flagged answers inside the decision entry.
+  it('a hosted decision sends no separate flagged-answers note from the browser', async () => {
+    const { emitAuditBestEffort } = await import('../lib/auditClient');
+    vi.mocked(emitAuditBestEffort).mockClear();
+    const approve = await openReview({});
+    fireEvent.click(approve);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/org/assessment-decision', expect.anything()),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(
+      vi.mocked(emitAuditBestEffort).mock.calls.filter(([event]) => event.eventType === 'exception.reviewed'),
+    ).toEqual([]);
+  });
+
   it('uploads off: a reopened correction can be approved before resubmit while its answers are complete', async () => {
     const approve = await openReview({
       completedAt: '2026-12-01T00:00:00.000Z',

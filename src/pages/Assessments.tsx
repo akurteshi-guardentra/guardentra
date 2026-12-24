@@ -865,8 +865,11 @@ export function Assessments() {
         );
       }
 
+      // A local (demo) decision has no server record, so the browser still
+      // notes the flagged answers. A hosted decision records them on the
+      // server, inside the decision's own audit entry.
       const exceptions = reviewExceptions;
-      if (exceptions.length && !partner) {
+      if (preferLocal && exceptions.length && !partner) {
         void emitAuditBestEffort({
           tenantId: orgId,
           eventType: 'exception.reviewed',

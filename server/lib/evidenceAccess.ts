@@ -1129,8 +1129,13 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       APPROVAL_UNVERIFIED_EVIDENCE,
       checkApproval,
       listAssessmentExceptions,
+      summarizeDecisionFlags,
     } = await import('../../src/lib/vendor/assessmentExceptions.ts');
     let approvalBasis: 'answers_only' | undefined;
+    // The answers that were flagged when the decision was taken, as the server
+    // sees them. They go into the decision's audit entry, so the record of
+    // what the reviewer decided over does not depend on the browser.
+    let flagged: import('../../src/lib/vendor/assessmentExceptions.ts').DecisionFlagSummary = { flaggedQuestionCount: 0, noFileQuestionCount: 0, flagCounts: {} };
     const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
@@ -1168,6 +1173,12 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           required?: boolean;
         }[],
         answers: current.answers as Record<string, string | string[]>,
+        evidenceByQuestion,
+        evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
+      });
+      flagged = summarizeDecisionFlags({
+        exceptions,
+        questions: questions as { id?: string }[],
         evidenceByQuestion,
         evidenceTrustByStoragePath: current.evidenceTrustByStoragePath as EvidenceTrustMap,
       });
@@ -1283,6 +1294,8 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             remediationDueAt: remediationDueAt || null,
             hasNotes: Boolean(decisionNotes.trim()),
             approvalBasis: decisionPatch.approvalBasis === 'answers_only' ? 'answers_only' : null,
+            // Counts only: question ids, question text and answers stay on the assessment.
+            ...flagged,
             ...(acting ? actingAuditFields(acting) : {}),
           },
         };
