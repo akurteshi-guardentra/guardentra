@@ -1,9 +1,47 @@
 # GuardEntra Project State
 
-## 2026-12-24 — Release 5 deployed to production (3fe8175)
+## 2026-12-24 — Release 5.1 deployed to production (9e20b48)
 
 **Production, `main` and the release candidate are all at
-`3fe8175095efc5f061ab08d4db87c07cb238ae21`.** Revision
+`9e20b48204143bf9fa75e1bc8b78831a8769ee07`.** Revision
+`guardentra-prod-build-2026-12-24-002`, rollout created 24 Dec 2026 14:57:50Z,
+serving by 15:02:59Z. Owner approval typed in the release thread on 24 Dec
+14:53Z, naming the commit. Evidence: #124 comment 8037462494.
+
+- Contents since Release 5 (`3fe8175`): #441 (rules: the server-held vendor
+  review fields and the assessment reminder and status-email controls can no
+  longer be changed from a browser; tracking issue #360) and #325 (production
+  scanner connection: Direct VPC egress and the scanner settings in the two
+  production hosting files, plus the release pre-check flags; #73).
+- Rules published 15:05:24Z: Firestore
+  `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d` (`firestore.rules` LF sha256
+  `21ad7493a26c86eefe73be55e88dcfbf21aaa9006e35519b5c3a158f9ec60ba6`), Storage
+  `58d616ac-b79f-42bd-b917-0538685ef4d3` (content unchanged). Both read back
+  matching the commit. The same Firestore rules file has been live on staging
+  since 13:32:45Z (ruleset `508e3ac0-a06e-4e78-aa1c-f4cec9bf94b4`).
+- Switches in production after this release: uploads off (`system/uploads`
+  absent); the scan queue `evidence-malware-scan` is paused; the vendor review
+  reminder is off; assessment reminder and status emails stay on.
+- Checks: preflight P1 to P5 PASS; the acceptance pre-check with
+  `-ScannerRollout -AutomaticEmailRollout` passed E1, E2, E3, E7, E8, P4, P6a,
+  P7, P8, P10, P11; production smoke runs 51610883238 (before the rules step)
+  and 51611098347 (after it), both pinned to the commit; no ERROR in the new
+  revision's logs and 0 new mail documents at 15:12Z. Staging evidence for the
+  same commit: QA run 51595851774 and journey run 51596993480.
+- Limitation: the app prints no scanner line at start-up, so this release does
+  not prove the scanner connection. That is proven in the uploads step
+  (connectivity test, then synthetic test uploads), which stays a separate owner
+  decision.
+- Rollback (not used): rules back to Firestore
+  `775ea652-0b6f-4d70-b3dc-e80bf453bd30` and Storage
+  `66a2d06e-c230-4a3c-bd1d-c6eb18b0350b`, then the kept build
+  `build-2026-12-24-001` at `3fe8175` (keep policy `keep-rollback-3fe8175`).
+
+## 2026-12-24 — Release 5 deployed to production (3fe8175)
+
+**Superseded later the same day by Release 5.1 (section above).** At the time
+of this release production, `main` and the release candidate were all at
+`3fe8175095efc5f061ab08d4db87c07cb238ae21`. Revision
 `guardentra-prod-build-2026-12-24-001`, rollout created 24 Dec 2026 13:01:40Z,
 serving by 13:07:29Z. Owner approval typed in the release thread on 24 Dec
 12:56Z, naming the commit. Evidence: #124 comment 8034185443.
