@@ -87,6 +87,12 @@ export function activityAction(item: ActivityItem): string {
       return `changed the due date${forVendor(item)}`;
     case 'assessment.link_recipient_changed':
       return `confirmed a new contact address for the vendor link${forVendor(item)}`;
+    case 'assessment.link_issued':
+      return `took a copy of the vendor link${forVendor(item)}`;
+    case 'assessment.reminder_queued':
+      return `queued a reminder email${forVendor(item)}`;
+    case 'assessment.archived':
+      return `archived an empty assessment${forVendor(item)}`;
     case 'member.role_changed':
       return `changed ${d.memberEmail || 'a member'} to ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.removed':

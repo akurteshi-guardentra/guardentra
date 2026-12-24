@@ -28,9 +28,11 @@ export function effectiveRiskLevel(
     residualRiskLevel?: RiskLevel;
   }
 ): RiskLevel {
-  if (vendor.finalRating) return vendor.finalRating;
   // Reviewer-recorded residual risk from the latest decision (label only, no numeric score).
+  // It is written by the server with the decision and comes first: a rating that
+  // staff can save from a browser must not replace the result of a review.
   if (vendor.residualRiskLevel) return vendor.residualRiskLevel;
+  if (vendor.finalRating) return vendor.finalRating;
   if (vendor.riskScore > 0) return riskLevelFromScore(vendor.riskScore);
   if (vendor.impactLevel) return vendor.impactLevel;
   return vendor.criticality;

@@ -25,10 +25,60 @@ import {
 } from './audit/materialIntent.ts';
 import { ensureAdmin, isProductionLike } from '../middleware/requireFirebaseAuth.ts';
 
+export type PortalLinkIssueEntry = {
+  uid: string;
+  at: string;
+  organizationId: string;
+  vendorId: string | null;
+};
+
 export type PortalLinkIssueStore = {
   readKey(assessmentId: string): Promise<{ exists: boolean; key: string | null }>;
-  recordIssue(assessmentId: string, entry: { uid: string; at: string }): Promise<void>;
+  recordIssue(assessmentId: string, entry: PortalLinkIssueEntry): Promise<void>;
 };
+
+/**
+ * Records that an administrator took the vendor's private link: the entry on
+ * the server-only link record and the durable `assessment.link_issued` audit
+ * intent commit together or not at all. The link is the vendor's key, so the
+ * audit entry names who took it and when, never the link or its key.
+ */
+export async function recordPortalLinkIssue(
+  db: Firestore,
+  assessmentId: string,
+  entry: PortalLinkIssueEntry,
+): Promise<void> {
+  const organizationId = entry.organizationId.trim();
+  if (!organizationId) throw new HttpError(500, 'Assessment organization is required for durable audit');
+  const ref = db.collection(PORTAL_LINK_COLLECTION).doc(assessmentId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpError(409, 'The vendor link for this assessment is unavailable.');
+    // A link record of another organization is never logged against this one.
+    const recordOrganizationId = (snap.data() as { organizationId?: unknown } | undefined)?.organizationId;
+    if (recordOrganizationId !== organizationId) {
+      throw new HttpError(409, 'The vendor link for this assessment is unavailable.');
+    }
+    const prepared = await prepareMaterialAuditIntent(tx, db, {
+      // Every issue is its own entry; the same administrator can take it twice.
+      eventId: materialAuditEventId([organizationId, 'assessment.link_issued', assessmentId, entry.uid, entry.at]),
+      tenantId: organizationId,
+      eventType: 'assessment.link_issued',
+      actorId: entry.uid,
+      actorType: 'user',
+      objectType: 'assessment',
+      objectId: assessmentId,
+      createdAt: entry.at,
+      payload: {
+        vendorId: entry.vendorId,
+        linkVersion: storedPortalLinkVersion(snap.data()),
+        channel: 'administrator_copy',
+      },
+    });
+    tx.update(ref, { issuedLog: FieldValue.arrayUnion({ uid: entry.uid, at: entry.at }) });
+    commitPreparedMaterialAuditIntent(tx, prepared);
+  });
+}
 
 export function livePortalLinkIssueStore(): PortalLinkIssueStore {
   return {
@@ -39,10 +89,7 @@ export function livePortalLinkIssueStore(): PortalLinkIssueStore {
     },
     async recordIssue(assessmentId, entry) {
       ensureAdmin();
-      await getAdminDb()
-        .collection(PORTAL_LINK_COLLECTION)
-        .doc(assessmentId)
-        .update({ issuedLog: FieldValue.arrayUnion(entry) });
+      await recordPortalLinkIssue(getAdminDb(), assessmentId, entry);
     },
   };
 }
@@ -92,7 +139,13 @@ export async function handleOrgPortalLink(
     }
     if (link.exists) {
       // Record first: a link is never handed out without its record.
-      await store.recordIssue(assessmentId, { uid: decoded.uid, at: now().toISOString() });
+      const vendorId = (assessment as { vendorId?: unknown }).vendorId;
+      await store.recordIssue(assessmentId, {
+        uid: decoded.uid,
+        at: now().toISOString(),
+        organizationId: String((assessment as { organizationId?: unknown }).organizationId || ''),
+        vendorId: typeof vendorId === 'string' && vendorId ? vendorId : null,
+      });
       console.info('[portal-link] issued to administrator', { assessmentId, uid: decoded.uid });
     }
     res.setHeader('Cache-Control', 'no-store');
