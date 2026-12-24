@@ -35,6 +35,17 @@ interface BankItem {
  * incident response, etc.) appear once here but are tagged against every
  * framework that actually requires them.
  */
+/**
+ * Add-on topic packs. Their questions are sent only when the sender picks the
+ * topic: they are not part of the no-selection fallback, and the tier size limit
+ * never drops them (see applyTierQuestionCap).
+ */
+export const TOPIC_FRAMEWORK_IDS: readonly FrameworkId[] = ['quantum_readiness', 'ai_agent_use'];
+
+function isTopicOnly(item: { frameworks: FrameworkId[] }): boolean {
+  return item.frameworks.every((f) => TOPIC_FRAMEWORK_IDS.includes(f));
+}
+
 const BANK: BankItem[] = [
   // ---- Company Profile ----
   {
@@ -391,10 +402,136 @@ const BANK: BankItem[] = [
     type: 'multiple_choice',
     choices: ['Encryption at rest', 'Encryption in transit', 'Tokenization', 'Data loss prevention (DLP)', 'None of the above'],
   },
+  // ---- Add-on topic: Quantum readiness ----
+  {
+    controlKey: 'do_you_keep_an_inventory_of_where_your_products_and_services',
+    category: 'Data Protection',
+    text: 'Do you keep an inventory of where your products and services use public-key cryptography (for example RSA or elliptic-curve algorithms)?',
+    frameworks: ['quantum_readiness'],
+  },
+  {
+    controlKey: 'do_you_have_a_documented_plan_with_target_dates_to_move_to_p',
+    category: 'Company Profile',
+    text: 'Do you have a documented plan, with target dates, to move to post-quantum cryptography?',
+    frameworks: ['quantum_readiness'],
+  },
+  {
+    controlKey: 'is_post_quantum_or_hybrid_key_exchange_for_example_ml_kem_en',
+    category: 'Data Protection',
+    text: 'Is post-quantum or hybrid key exchange (for example ML-KEM) enabled by default for customer-facing connections?',
+    frameworks: ['quantum_readiness'],
+  },
+  {
+    controlKey: 'by_when_do_you_plan_to_stop_relying_on_rsa_and_elliptic_curv',
+    category: 'Data Protection',
+    text: 'By when do you plan to stop relying on RSA and elliptic-curve algorithms to protect customer data?',
+    frameworks: ['quantum_readiness'],
+    type: 'single_choice',
+    choices: [
+      'Already done',
+      'By the end of 2028',
+      'By the end of 2030',
+      'By the end of 2035',
+      'No date set',
+    ],
+  },
+  {
+    controlKey: 'can_you_change_the_cryptographic_algorithms_in_your_products',
+    category: 'Data Protection',
+    text: 'Can you change the cryptographic algorithms in your products without a redesign (crypto-agility)?',
+    frameworks: ['quantum_readiness'],
+  },
+  {
+    controlKey: 'have_you_identified_customer_data_that_must_stay_confidentia',
+    category: 'Data Protection',
+    text: 'Have you identified customer data that must stay confidential for ten years or longer, and prioritized protecting it against later decryption?',
+    frameworks: ['quantum_readiness'],
+  },
+  {
+    controlKey: 'do_you_ask_your_own_critical_suppliers_cloud_key_management_',
+    category: 'Company Profile',
+    text: 'Do you ask your own critical suppliers (cloud, key management, identity) for their post-quantum plans?',
+    frameworks: ['quantum_readiness'],
+  },
+  {
+    controlKey: 'do_you_have_a_planned_move_to_post_quantum_signatures_for_ex',
+    category: 'Data Protection',
+    text: 'Do you have a planned move to post-quantum signatures (for example ML-DSA) for the keys that sign your software updates or documents?',
+    frameworks: ['quantum_readiness'],
+  },
+  // ---- Add-on topic: AI and agent use ----
+  {
+    controlKey: 'how_is_ai_used_in_the_service_you_provide',
+    category: 'Company Profile',
+    text: 'How is AI used in the service you provide?',
+    frameworks: ['ai_agent_use'],
+    type: 'multiple_choice',
+    choices: [
+      'No AI is used',
+      'AI features inside the product',
+      'AI assistants used by staff',
+      'AI agents that act without a person approving each step',
+      'Customer data is used to train or tune models',
+    ],
+  },
+  {
+    controlKey: 'do_you_maintain_an_inventory_of_the_ai_models_ai_providers_a',
+    category: 'Company Profile',
+    text: 'Do you maintain an inventory of the AI models, AI providers and AI agents used in delivering your service?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'is_customer_data_kept_out_of_ai_model_training_and_tuning_un',
+    category: 'Data Protection',
+    text: 'Is customer data kept out of AI model training and tuning unless the customer has agreed in writing?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'are_ai_providers_that_process_customer_data_listed_as_subpro',
+    category: 'Data Protection',
+    text: 'Are AI providers that process customer data listed as subprocessors and bound by contract terms on data use and retention?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'does_each_ai_agent_or_automated_integration_have_its_own_ide',
+    category: 'Access Control',
+    text: 'Does each AI agent or automated integration have its own identity and credentials, separate from any person\'s account?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'are_ai_agents_limited_to_the_minimum_access_they_need_using_',
+    category: 'Access Control',
+    text: 'Are AI agents limited to the minimum access they need, using short-lived credentials?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'must_a_person_approve_actions_with_real_effect_payments_dele',
+    category: 'Access Control',
+    text: 'Must a person approve actions with real effect (payments, deletion, production changes, sending data outside) before an AI agent can complete them?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'are_actions_taken_by_ai_agents_logged_so_each_one_can_be_tra',
+    category: 'Incident Response',
+    text: 'Are actions taken by AI agents logged so each one can be traced to the agent and to the person or system it acted for?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'do_you_test_ai_features_against_hidden_instructions_in_the_c',
+    category: 'Incident Response',
+    text: 'Do you test AI features against hidden instructions in the content they read (prompt injection) before release?',
+    frameworks: ['ai_agent_use'],
+  },
+  {
+    controlKey: 'can_you_switch_off_an_ai_agent_or_ai_feature_quickly_and_has',
+    category: 'Business Continuity',
+    text: 'Can you switch off an AI agent or AI feature quickly, and has that been tested?',
+    frameworks: ['ai_agent_use'],
+  },
 ];
 
 /** Global bank stamp written onto assessments at create time. Bump when shipping pack content. */
-export const QUESTION_BANK_VERSION = '2026.1';
+export const QUESTION_BANK_VERSION = '2026.2';
 
 export type BankItemPublic = {
   controlKey: string;
@@ -443,9 +580,15 @@ export function buildQuestionsForFrameworks(frameworks: FrameworkId[] = []): Por
   // No selection (e.g. Custom Questionnaire before frameworks are chosen) falls back to the full bank.
   const items =
     frameworks.length === 0
-      ? BANK
+      ? BANK.filter((item) => !isTopicOnly(item))
       : BANK.filter((item) => item.frameworks.some((f) => frameworks.includes(f)));
   return toPortalQuestions(items);
+}
+
+/** True when the question belongs only to add-on topic packs. Unknown keys are not. */
+export function isTopicOnlyControlKey(controlKey: string): boolean {
+  const item = BANK.find((entry) => entry.controlKey === controlKey);
+  return !!item && isTopicOnly(item);
 }
 
 /** Build portal questions from an explicit controlKey set (pack version filter). */

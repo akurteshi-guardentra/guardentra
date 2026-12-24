@@ -329,3 +329,19 @@ Owner, publisher, or counsel must answer — **do not infer in code or docs**:
 | #26 | Safe product wording (blocked until this register merges) |
 | #27 | Server-side rights registry + publication gates |
 | #32 | Licensed publisher adapters |
+
+---
+
+## Addendum, 24 Dec 2026: add-on topic packs (#442)
+
+The register above is the baseline. #442 added two packs (`quantum_readiness@2026`, `ai_agent_use@2026`) and 18 `controlKey` rows; see the addendum in [`FRAMEWORK_INVENTORY.md`](./FRAMEWORK_INVENTORY.md).
+
+| Field | Evidence |
+|---|---|
+| Author/source | Written for #442 by the Claude session working for the owner; first commit on branch `claude/project-thread-x3bsge` |
+| Wording class | Guardentra-authored plain English. No publisher questionnaire or standard text copied. |
+| Cited source | None in product text. Two questions name the public algorithm names ML-KEM and ML-DSA as examples. |
+| Mapping | Tagged with their own topic only; no alignment to any control catalog is claimed |
+| Display | Assessment wizard ("Add-on topics"), vendor portal, org review. Not on public pages. |
+| AI/LLM processing | Same as the rest of the bank when the AI review runs |
+| Rights state | Not reviewed by counsel; no third-party rights are known to apply |
