@@ -1780,7 +1780,7 @@ describe('empty assessment archive', () => {
 });
 
 describe('#436 B4: the decision entry records the flagged answers as the server sees them', () => {
-  async function decideOver(answers: Record<string, string>) {
+  async function decideOver(answers: Record<string, string>, extra: Record<string, unknown> = {}) {
     let intent: any = null;
     const current = {
       organizationId: 'org1',
@@ -1794,6 +1794,7 @@ describe('#436 B4: the decision entry records the flagged answers as the server 
         { id: 'q3', category: 'Access', question: 'SECRET QUESTION TEXT three', required: true },
       ],
       answers,
+      ...extra,
     };
     const d = deps({
       runAssessmentTransaction: vi.fn(async (_id, updater, auditIntentFactory) => {
@@ -1837,6 +1838,32 @@ describe('#436 B4: the decision entry records the flagged answers as the server 
     expect(intent.payload.flaggedQuestionCount).toBe(1);
     expect(intent.payload.noFileQuestionCount).toBe(2);
     expect(intent.payload.flagCounts).toEqual({ unanswered: 1, no_file: 2 });
+  });
+
+  it('records a blocked file even when a clean file sits next to it', async () => {
+    const intent = await decideOver(
+      { q1: 'Yes', q2: 'Yes', q3: 'Yes' },
+      {
+        evidenceByQuestion: {
+          q1: [
+            { fileName: 'SECRET-FILE-NAME.pdf', storagePath: 'p/1' },
+            { fileName: 'SECRET-FILE-NAME-2.pdf', storagePath: 'p/1bad' },
+          ],
+          q2: [{ fileName: 'b.pdf', storagePath: 'p/2' }],
+          q3: [{ fileName: 'c.pdf', storagePath: 'p/3' }],
+        },
+        evidenceTrustByStoragePath: {
+          'p/1': { state: 'clean', storagePath: 'p/1', updatedAt: 't' },
+          'p/1bad': { state: 'quarantined', storagePath: 'p/1bad', updatedAt: 't' },
+          'p/2': { state: 'clean', storagePath: 'p/2', updatedAt: 't' },
+          'p/3': { state: 'clean', storagePath: 'p/3', updatedAt: 't' },
+        },
+      },
+    );
+    expect(intent.payload.flaggedQuestionCount).toBe(1);
+    expect(intent.payload.noFileQuestionCount).toBe(0);
+    expect(intent.payload.flagCounts).toEqual({ untrusted_file: 1 });
+    expect(JSON.stringify(intent)).not.toContain('SECRET-FILE-NAME');
   });
 
   it('keeps the same entry id whatever is flagged, so a retry adds nothing', async () => {

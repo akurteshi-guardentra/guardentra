@@ -4,6 +4,7 @@ import {
   exceptionReasonsLabel,
   groupExceptionsByQuestion,
   listAssessmentExceptions,
+  summarizeDecisionFlags,
 } from '../lib/vendor/assessmentExceptions';
 
 const questions = [
@@ -116,5 +117,96 @@ describe('groupExceptionsByQuestion (#124 finding 6)', () => {
     });
     groupExceptionsByQuestion(raw);
     expect(raw.some((e) => e.reason === 'missing_evidence')).toBe(true);
+  });
+});
+
+describe('summarizeDecisionFlags (#436 B4)', () => {
+  const clean = (path: string) => ({ [path]: { state: 'clean' as const, storagePath: path, updatedAt: 't' } });
+  const bad = (path: string) => ({ [path]: { state: 'quarantined' as const, storagePath: path, updatedAt: 't' } });
+  const file = (path: string) => ({ fileName: 'f.pdf', storagePath: path });
+
+  function summary(input: {
+    answers: Record<string, string>;
+    evidenceByQuestion?: Record<string, unknown>;
+    trust?: Record<string, { state: 'clean' | 'quarantined'; storagePath: string; updatedAt: string }>;
+  }) {
+    // The decision API reads an absent evidence map as "no files".
+    const exceptions = listAssessmentExceptions({
+      questions,
+      answers: input.answers,
+      evidenceByQuestion: (input.evidenceByQuestion ?? {}) as Record<string, unknown[]>,
+      evidenceTrustByStoragePath: input.trust,
+    });
+    return summarizeDecisionFlags({
+      exceptions,
+      questions,
+      evidenceByQuestion: input.evidenceByQuestion,
+      evidenceTrustByStoragePath: input.trust,
+    });
+  }
+
+  it('counts a question with two flags once and keeps "no file" apart', () => {
+    expect(summary({ answers: { q_1: 'No', q_2: 'Partially', q_3: 'Yes' } })).toEqual({
+      flaggedQuestionCount: 2,
+      noFileQuestionCount: 3,
+      flagCounts: { negative: 2, no_file: 3 },
+    });
+  });
+
+  it('all Yes with no files flags nothing', () => {
+    expect(summary({ answers: { q_1: 'Yes', q_2: 'Yes', q_3: 'Yes' } })).toEqual({
+      flaggedQuestionCount: 0,
+      noFileQuestionCount: 3,
+      flagCounts: { no_file: 3 },
+    });
+  });
+
+  it('all Yes with clean files flags nothing at all', () => {
+    expect(
+      summary({
+        answers: { q_1: 'Yes', q_2: 'Yes', q_3: 'Yes' },
+        evidenceByQuestion: { q_1: [file('p/1')], q_2: [file('p/2')], q_3: [file('p/3')] },
+        trust: { ...clean('p/1'), ...clean('p/2'), ...clean('p/3') },
+      }),
+    ).toEqual({ flaggedQuestionCount: 0, noFileQuestionCount: 0, flagCounts: {} });
+  });
+
+  it('counts a blocked file next to a clean one, and one on an optional question', () => {
+    expect(
+      summary({
+        answers: { q_1: 'Yes', q_2: 'Yes', q_3: 'Yes', q_4: 'Acme' },
+        evidenceByQuestion: {
+          q_1: [file('p/1'), file('p/1bad')],
+          q_2: [file('p/2')],
+          q_3: [file('p/3')],
+          q_4: [file('p/4bad')],
+        },
+        trust: { ...clean('p/1'), ...bad('p/1bad'), ...clean('p/2'), ...clean('p/3'), ...bad('p/4bad') },
+      }),
+    ).toEqual({ flaggedQuestionCount: 2, noFileQuestionCount: 0, flagCounts: { untrusted_file: 2 } });
+  });
+
+  it('counts a required question whose only file is blocked once, with its negative answer', () => {
+    expect(
+      summary({
+        answers: { q_1: 'No', q_2: 'Yes', q_3: 'Yes' },
+        evidenceByQuestion: { q_1: [file('p/1bad')], q_2: [file('p/2')], q_3: [file('p/3')] },
+        trust: { ...bad('p/1bad'), ...clean('p/2'), ...clean('p/3') },
+      }),
+    ).toEqual({ flaggedQuestionCount: 1, noFileQuestionCount: 0, flagCounts: { negative: 1, untrusted_file: 1 } });
+  });
+
+  it('counts an unanswered required question and a blocked file left on a removed question', () => {
+    expect(
+      summary({
+        answers: { q_2: 'Yes', q_3: 'Yes' },
+        evidenceByQuestion: { q_2: [file('p/2')], q_3: [file('p/3')], q_gone: [file('p/gone')] },
+        trust: { ...clean('p/2'), ...clean('p/3'), ...bad('p/gone') },
+      }),
+    ).toEqual({
+      flaggedQuestionCount: 1,
+      noFileQuestionCount: 0,
+      flagCounts: { unanswered: 1, unlinked_untrusted_file: 1 },
+    });
   });
 });
