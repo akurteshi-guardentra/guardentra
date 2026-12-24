@@ -139,6 +139,10 @@ describe('vendor names in other scripts', () => {
     expect(vendorNameKey('Банка 24')).not.toBe(vendorNameKey('Аптека 24'));
     expect(vendorNameKey('Đuro Đaković d.o.o.')).toBe('đuro đakovic');
     expect(vendorNameKey('Acme S.A.')).toBe('acme');
+    // A mark that changes the letter keeps two names apart (kana voicing, vowel signs).
+    expect(vendorNameKey('パナソニック')).not.toBe(vendorNameKey('バナソニック'));
+    expect(vendorNameKey('कीरन')).not.toBe(vendorNameKey('किरन'));
+    expect(vendorNameKey('Müller')).toBe('muller');
     expect(vendorNameKey('St. Gallen Bank')).toBe(vendorNameKey('St.Gallen Bank'));
     const rows = [
       { name: 'Аптека 24', category: 'Other' },
