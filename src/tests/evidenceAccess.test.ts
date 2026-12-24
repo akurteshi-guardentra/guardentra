@@ -1779,6 +1779,100 @@ describe('empty assessment archive', () => {
   });
 });
 
+describe('#436 B4: the decision entry records the flagged answers as the server sees them', () => {
+  async function decideOver(answers: Record<string, string>, extra: Record<string, unknown> = {}) {
+    let intent: any = null;
+    const current = {
+      organizationId: 'org1',
+      vendorId: 'vendor-1',
+      status: 'Under Review',
+      progressPct: 100,
+      progress: 100,
+      questions: [
+        { id: 'q1', category: 'Access', question: 'SECRET QUESTION TEXT one', required: true },
+        { id: 'q2', category: 'Access', question: 'SECRET QUESTION TEXT two', required: true },
+        { id: 'q3', category: 'Access', question: 'SECRET QUESTION TEXT three', required: true },
+      ],
+      answers,
+      ...extra,
+    };
+    const d = deps({
+      runAssessmentTransaction: vi.fn(async (_id, updater, auditIntentFactory) => {
+        const patch = await updater(current);
+        intent = auditIntentFactory?.(current, patch) ?? null;
+        return patch;
+      }),
+    });
+    const res = mockRes();
+    await handleOrgDecision(
+      // The browser sends its own idea of the exceptions; it is ignored.
+      req({ token: 'org', body: { assessmentId: 'asmA', outcome: 'rejected', exceptions: [], flaggedAnswerCount: 0 } }),
+      res as any,
+      d,
+    );
+    expect(res.statusCode).toBe(200);
+    return intent;
+  }
+
+  it('counts each flagged question once and keeps "no file" apart, without question or answer text', async () => {
+    const intent = await decideOver({ q1: 'No', q2: 'Partially', q3: 'Yes' });
+    expect(intent.eventType).toBe('decision.finalized');
+    expect(intent.payload.flaggedQuestionCount).toBe(2);
+    expect(intent.payload.noFileQuestionCount).toBe(3);
+    expect(intent.payload.flagCounts).toEqual({ negative: 2, no_file: 3 });
+    const text = JSON.stringify(intent);
+    expect(text).not.toContain('SECRET QUESTION TEXT');
+    expect(text).not.toContain('Partially');
+    expect(text).not.toContain('"q1"');
+  });
+
+  it('records no flagged question when every answer is Yes and no file was asked for', async () => {
+    const intent = await decideOver({ q1: 'Yes', q2: 'Yes', q3: 'Yes' });
+    expect(intent.payload.flaggedQuestionCount).toBe(0);
+    expect(intent.payload.noFileQuestionCount).toBe(3);
+    expect(intent.payload.flagCounts).toEqual({ no_file: 3 });
+  });
+
+  it('counts an unanswered required question', async () => {
+    const intent = await decideOver({ q1: 'Yes', q2: 'Yes' });
+    expect(intent.payload.flaggedQuestionCount).toBe(1);
+    expect(intent.payload.noFileQuestionCount).toBe(2);
+    expect(intent.payload.flagCounts).toEqual({ unanswered: 1, no_file: 2 });
+  });
+
+  it('records a blocked file even when a clean file sits next to it', async () => {
+    const intent = await decideOver(
+      { q1: 'Yes', q2: 'Yes', q3: 'Yes' },
+      {
+        evidenceByQuestion: {
+          q1: [
+            { fileName: 'SECRET-FILE-NAME.pdf', storagePath: 'p/1' },
+            { fileName: 'SECRET-FILE-NAME-2.pdf', storagePath: 'p/1bad' },
+          ],
+          q2: [{ fileName: 'b.pdf', storagePath: 'p/2' }],
+          q3: [{ fileName: 'c.pdf', storagePath: 'p/3' }],
+        },
+        evidenceTrustByStoragePath: {
+          'p/1': { state: 'clean', storagePath: 'p/1', updatedAt: 't' },
+          'p/1bad': { state: 'quarantined', storagePath: 'p/1bad', updatedAt: 't' },
+          'p/2': { state: 'clean', storagePath: 'p/2', updatedAt: 't' },
+          'p/3': { state: 'clean', storagePath: 'p/3', updatedAt: 't' },
+        },
+      },
+    );
+    expect(intent.payload.flaggedQuestionCount).toBe(1);
+    expect(intent.payload.noFileQuestionCount).toBe(0);
+    expect(intent.payload.flagCounts).toEqual({ untrusted_file: 1 });
+    expect(JSON.stringify(intent)).not.toContain('SECRET-FILE-NAME');
+  });
+
+  it('keeps the same entry id whatever is flagged, so a retry adds nothing', async () => {
+    const a = await decideOver({ q1: 'No', q2: 'Yes', q3: 'Yes' });
+    const b = await decideOver({ q1: 'No', q2: 'No', q3: 'Yes' });
+    expect(a.eventId).toBe(b.eventId);
+  });
+});
+
 describe('#436 B4: archiving an empty assessment is recorded with the change', () => {
   function archiveWith(current: Record<string, unknown>) {
     let intent: any = null;

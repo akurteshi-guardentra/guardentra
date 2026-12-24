@@ -215,6 +215,74 @@ export function checkApproval(input: {
     : { block: null };
 }
 
+/** Key of {@link DecisionFlagSummary.flagCounts}. */
+export type DecisionFlagKey =
+  | 'unanswered'
+  | 'negative'
+  | 'no_file'
+  | 'untrusted_file'
+  | 'unlinked_untrusted_file';
+
+export interface DecisionFlagSummary {
+  /**
+   * Current questions, each counted once, with a required answer missing, a
+   * No or Partially answer, or at least one stored file that is not trusted.
+   */
+  flaggedQuestionCount: number;
+  /** Required, answered questions with no file at all. Not a finding while uploads are off. */
+  noFileQuestionCount: number;
+  /** Questions (or, for `unlinked_untrusted_file`, file groups) per kind of flag. */
+  flagCounts: Partial<Record<DecisionFlagKey, number>>;
+}
+
+/**
+ * What the server records in a decision's audit entry about the state the
+ * reviewer decided over (#436 B4). Counts only: no question ids, question
+ * text, answers or file names.
+ *
+ * A file that is not trusted counts whether its question is required or not
+ * and whether a clean file sits next to it: the same test {@link checkApproval}
+ * uses, so a decision other than Approve over a blocked file is on record.
+ */
+export function summarizeDecisionFlags(input: {
+  exceptions: AssessmentException[];
+  questions: Array<{ id?: string }>;
+  evidenceByQuestion?: Record<string, unknown> | null;
+  evidenceTrustByStoragePath?: EvidenceTrustMap | null;
+}): DecisionFlagSummary {
+  const trust = input.evidenceTrustByStoragePath;
+  const current = new Set(input.questions.map((q) => q?.id).filter((id): id is string => Boolean(id)));
+  const unanswered = new Set<string>();
+  const negative = new Set<string>();
+  const noFile = new Set<string>();
+  for (const e of input.exceptions) {
+    if (e.reason === 'unanswered') unanswered.add(e.id);
+    else if (e.reason === 'negative') negative.add(e.id);
+    else if (e.evidenceStatus === 'none') noFile.add(e.id);
+  }
+  const untrusted = new Set<string>();
+  let unlinked = 0;
+  for (const [id, items] of Object.entries(input.evidenceByQuestion ?? {})) {
+    const unresolved =
+      evidenceGapStatus(items, trust) !== 'none' &&
+      !(Array.isArray(items) && items.every((item) => isTrustedEvidence(item, trust)));
+    if (!unresolved) continue;
+    if (current.has(id)) untrusted.add(id);
+    else unlinked += 1;
+  }
+  const flagCounts: Partial<Record<DecisionFlagKey, number>> = {};
+  if (unanswered.size) flagCounts.unanswered = unanswered.size;
+  if (negative.size) flagCounts.negative = negative.size;
+  if (noFile.size) flagCounts.no_file = noFile.size;
+  if (untrusted.size) flagCounts.untrusted_file = untrusted.size;
+  if (unlinked) flagCounts.unlinked_untrusted_file = unlinked;
+  return {
+    flaggedQuestionCount: new Set([...unanswered, ...negative, ...untrusted]).size,
+    noFileQuestionCount: noFile.size,
+    flagCounts,
+  };
+}
+
 /**
  * The exceptions a reviewer is shown and that go on the exported summary and PDF.
  *
