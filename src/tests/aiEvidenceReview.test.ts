@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_FIELD_CHARS,
   MAX_FINDINGS,
@@ -10,6 +10,11 @@ import {
   canonicalSourceText,
   hasDecisionLanguage,
   locateQuote,
+  MAX_PROPOSED_FINDINGS,
+  MAX_CITATIONS_CHECKED,
+  MAX_QUOTE_CHARS,
+  MAX_QUOTE_CHARS_CHECKED,
+  trimQuoteEdges,
   normalizeForMatch,
   quoteContext,
   parseModelFindings,
@@ -108,6 +113,117 @@ describe('prompt', () => {
     expect(prompt).toContain('do not repeat what the instruction asks for');
     expect(prompt).toContain('a bare "Yes" with an empty comment is a gap');
     expect(prompt).toContain('When "No" is the good answer');
+  });
+});
+
+describe('#437: the quote check cannot be made slow', () => {
+  it('trims the edges like before and in one pass', () => {
+    expect(trimQuoteEdges('  "…Contractors sign in with passwords."  ')).toBe('Contractors sign in with passwords');
+    expect(trimQuoteEdges(' . " \' … ')).toBe('');
+    expect(trimQuoteEdges('a')).toBe('a');
+    expect(trimQuoteEdges('say "no". Then stop')).toBe('say "no". Then stop');
+    // Many separators in the middle used to cost seconds; the inside is never touched now.
+    const inside = `Contractors${' '.repeat(1_000_000)}sign`;
+    const started = performance.now();
+    expect(trimQuoteEdges(`"${inside}"`)).toBe(inside);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it('rejects an over-long quote unread and still finds one at the limit', () => {
+    const field = `${'x'.repeat(MAX_QUOTE_CHARS)} and more words after it`;
+    expect(locateQuote(field, 'x'.repeat(MAX_QUOTE_CHARS))).toMatchObject({ start: 0, end: MAX_QUOTE_CHARS });
+    expect(locateQuote(field, 'x'.repeat(MAX_QUOTE_CHARS + 1))).toBeNull();
+    const started = performance.now();
+    expect(locateQuote('Contractors sign in with passwords.', `Contractors${' '.repeat(2_000_000)}sign in`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it('checks a fixed number of proposed findings and counts the rest as over the limit', () => {
+    const many = Array.from({ length: MAX_PROPOSED_FINDINGS + 50 }, () =>
+      finding({ citations: [{ sourceId: 'S2', field: 'comment', quote: 'these words are not in the answer at all' }] }),
+    );
+    // A valid finding after the limit is not looked at either.
+    const { findings, stats } = validateModelFindings([...many, finding()], sources());
+    expect(findings).toEqual([]);
+    expect(stats.proposed).toBe(MAX_PROPOSED_FINDINGS + 51);
+    expect(stats.droppedNoValidCitation).toBe(MAX_PROPOSED_FINDINGS);
+    expect(stats.droppedOverLimit).toBe(51);
+    // Within the limit the same finding is kept.
+    expect(validateModelFindings([...many.slice(0, 10), finding()], sources()).findings).toHaveLength(1);
+  });
+
+  it('checks a fixed number of citations per review', () => {
+    const valid = { sourceId: 'S2', field: 'comment', quote: 'Contractors sign in with passwords.' };
+    const perFinding = 8;
+    const full = Math.floor(MAX_CITATIONS_CHECKED / perFinding);
+    // Each finding cites one valid passage, plus padding that is searched for and not found.
+    const padded = () =>
+      finding({ citations: [valid, ...Array.from({ length: perFinding - 1 }, () => ({ ...valid, quote: 'words that are not there at all' }))] });
+    const { findings, stats } = validateModelFindings(
+      Array.from({ length: full + 5 }, (_, i) => ({ ...padded(), type: i % 2 ? 'risk' : 'gap' })),
+      sources(),
+    );
+    // Findings after the limit have no citation that was looked at.
+    expect(stats.droppedNoValidCitation).toBe(5);
+    expect(findings.length + stats.droppedDuplicate).toBe(full);
+  });
+
+  it('searches for the same words once, whatever white space surrounds the quote', () => {
+    const field = 'Contractors sign in with passwords.';
+    const spy = vi.spyOn(String.prototype, 'indexOf');
+    try {
+      const count = (quote: string) => {
+        spy.mockClear();
+        locateQuote(field, quote);
+        return spy.mock.calls.length;
+      };
+      const plain = count('these words are not in it');
+      expect(count('  these words are not in it \n')).toBe(plain);
+      // Trimming that changes the words still gets its second try.
+      expect(locateQuote(field, '"Contractors sign in with passwords"…')).toMatchObject({ start: 0 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('searches a fixed amount of quote text per review', () => {
+    const long = 'x'.repeat(MAX_QUOTE_CHARS);
+    const fits = Math.floor(MAX_QUOTE_CHARS_CHECKED / MAX_QUOTE_CHARS);
+    const junk = Array.from({ length: Math.ceil(fits / 8) + 1 }, () =>
+      finding({ citations: Array.from({ length: 8 }, () => ({ sourceId: 'S2', field: 'comment', quote: long })) }),
+    );
+    // The valid finding comes after the long quotes used the budget up: its short quote still fits.
+    const short = validateModelFindings([...junk, finding()], sources());
+    expect(short.findings).toHaveLength(1);
+    // A quote that no longer fits is not searched for, even though it is in the answer.
+    const answer = 'y'.repeat(1500);
+    const own = [{ sourceId: 'S1', questionId: 'q1', questionNumber: 1, question: 'Q', answer, comment: '' }] as never;
+    const cite = { sourceId: 'S1', field: 'answer', quote: answer };
+    expect(validateModelFindings([finding({ citations: [cite] })], own).findings).toHaveLength(1);
+    const used = Array.from({ length: 9 }, () =>
+      finding({ citations: Array.from({ length: 8 }, () => ({ sourceId: 'S1', field: 'answer', quote: 'z'.repeat(1400) })) }),
+    );
+    expect(validateModelFindings([...used, finding({ citations: [cite] })], own).findings).toEqual([]);
+  });
+
+  it('widens a quote to its sentence without scanning a long run of white space', () => {
+    const blanks = '\u2003'.repeat(400_000);
+    const field = `Backups are encrypted. Contractors sign in with passwords.${blanks}and more`;
+    const start = field.indexOf('Contractors');
+    const end = start + 'Contractors sign in with passwords.'.length;
+    const started = performance.now();
+    for (let i = 0; i < 2_000; i += 1) quoteContext(field, start, end);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(quoteContext(field, start, end).context).toBe('Contractors sign in with passwords.');
+    // Ordinary text: the stop in "e.g. on" still does not end the sentence.
+    const plain = 'MFA is on, e.g. on admin hosts. Contractors use passwords.';
+    expect(quoteContext(plain, 0, 9).context).toBe('MFA is on, e.g. on admin hosts.');
+  });
+
+  it('gives the same result with the field normalised once as with a fresh normalisation', () => {
+    const field = 'We run a \u201Cred team\u201D exercise\n  every   year \u2013 last in March.';
+    const quote = 'a "red team" exercise every year - last in march';
+    expect(locateQuote(field, quote, normalizeForMatch(field))).toEqual(locateQuote(field, quote));
   });
 });
 

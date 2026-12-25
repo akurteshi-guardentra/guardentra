@@ -320,17 +320,52 @@ export function normalizeForMatch(input: string): Normalized {
   return { text, map };
 }
 
+/**
+ * Longest quote the server will look for (a whole answer of 2,000 characters in quote
+ * marks still fits). Longer ones are rejected unread.
+ */
+export const MAX_QUOTE_CHARS = 2048;
+/** Citations checked per review, over all findings; the rest are rejected unread. */
+export const MAX_CITATIONS_CHECKED = 400;
+/**
+ * Quote text searched per review, over all citations. A review that follows the prompt
+ * stays below it (320 citations of a sentence or two); the limit bounds the time a
+ * search for many long, almost-matching quotes can take.
+ */
+export const MAX_QUOTE_CHARS_CHECKED = 100_000;
+/** Proposed findings checked per review; the rest are counted as over the limit. */
+export const MAX_PROPOSED_FINDINGS = 200;
+
+const QUOTE_EDGE = /[\s"'.…]/;
+/** Drops white space, quote marks and dots at both ends. One pass from each end. */
+export function trimQuoteEdges(quote: string): string {
+  let start = 0;
+  let end = quote.length;
+  while (start < end && QUOTE_EDGE.test(quote[start])) start += 1;
+  while (end > start && QUOTE_EDGE.test(quote[end - 1])) end -= 1;
+  return quote.slice(start, end);
+}
+
 /** Where the quote sits in the field, or null when the vendor never wrote it. */
 export function locateQuote(
   field: string,
   quote: string,
+  /** The field already normalised, when the caller checks many quotes against it. */
+  normalizedField?: Normalized,
 ): { start: number; end: number; quote: string } | null {
   if (!field || !quote) return null;
-  const hay = normalizeForMatch(field);
-  const candidates = [quote, quote.replace(/^[\s"'.…]+|[\s"'.…]+$/g, '')];
+  // A quote is a sentence or two. Anything longer is not checked at all, so a model
+  // (or a document that talks it into it) cannot make the server chew on a huge string.
+  if (quote.length > MAX_QUOTE_CHARS) return null;
+  const hay = normalizedField || normalizeForMatch(field);
+  const trimmed = trimQuoteEdges(quote);
+  const candidates = trimmed === quote ? [quote] : [quote, trimmed];
+  let tried = '';
   for (const candidate of candidates) {
     const needle = normalizeForMatch(candidate).text;
-    if (!needle) continue;
+    // Edge white space is already gone after normalising: never search the same words twice.
+    if (!needle || needle === tried) continue;
+    tried = needle;
     const wholeField = needle === hay.text;
     if (needle.length < MIN_QUOTE_CHARS && !wholeField) continue;
     const at = hay.text.indexOf(needle);
@@ -355,8 +390,12 @@ function endsSentence(field: string, i: number): boolean {
   if (i + 1 >= field.length) return true;
   if (!/\s/.test(field[i + 1])) return false;
   let next = i + 1;
-  while (next < field.length && /\s/.test(field[next])) next += 1;
-  return next >= field.length || !/[a-z]/.test(field[next]);
+  // The look-ahead is bounded: a run of that many white-space characters or more counts as a sentence end,
+  // so text made of thousands of blanks cannot make each call scan all of them.
+  const limit = Math.min(field.length, i + 1 + MAX_CONTEXT_CHARS);
+  while (next < limit && /\s/.test(field[next])) next += 1;
+  if (next >= limit) return true;
+  return !/[a-z]/.test(field[next]);
 }
 
 /**
@@ -477,8 +516,25 @@ export function validateModelFindings(
   const seen = new Set<string>();
   const findings: ReviewFinding[] = [];
 
+  // Each answer or page is normalised once per review, not once per citation.
+  const normalizedTexts = new Map<string, Normalized>();
+  const normalizedOf = (text: string): Normalized => {
+    let hit = normalizedTexts.get(text);
+    if (!hit) {
+      hit = normalizeForMatch(text);
+      normalizedTexts.set(text, hit);
+    }
+    return hit;
+  };
+
+  let citationsChecked = 0;
+  let quoteCharsChecked = 0;
   for (const raw of proposed) {
     stats.proposed += 1;
+    if (stats.proposed > MAX_PROPOSED_FINDINGS) {
+      stats.droppedOverLimit += 1;
+      continue;
+    }
     const item = record(raw);
     const type = String(item.type || '').trim().toLowerCase() as FindingType;
     const title = cleanText(item.title, MAX_TITLE_CHARS);
@@ -503,7 +559,19 @@ export function validateModelFindings(
       const source = field === 'answer' || field === 'comment' ? byId.get(citedId) : undefined;
       const page = field === 'file' ? pageById.get(citedId) : undefined;
       const text = source ? source[field as 'answer' | 'comment'] : page ? page.text : '';
-      const located = text ? locateQuote(text, quote) : null;
+      // Only a search that is really made counts against the limits, so citations that
+      // cost nothing (unknown source, over-long quote) do not use them up.
+      const searchable =
+        Boolean(text) &&
+        quote.length > 0 &&
+        quote.length <= MAX_QUOTE_CHARS &&
+        citationsChecked < MAX_CITATIONS_CHECKED &&
+        quoteCharsChecked + quote.length <= MAX_QUOTE_CHARS_CHECKED;
+      if (searchable) {
+        citationsChecked += 1;
+        quoteCharsChecked += quote.length;
+      }
+      const located = searchable ? locateQuote(text, quote, normalizedOf(text)) : null;
       const cited = source || page;
       if (!cited || !located) {
         stats.citationsRejected += 1;
