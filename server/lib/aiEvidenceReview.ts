@@ -127,10 +127,11 @@ export type AiReviewDeps = {
   /** `withFiles` is set when the prompt carries file pages (larger input, file citations). */
   generate: (prompt: string, options?: { withFiles?: boolean }) => Promise<{ text: string; model: string }>;
   /**
-   * The system/uploads switch. 'unknown' means it could not be read. Absent
-   * means off, so no file is ever read.
+   * Whether files may be read for this organization: the deployment's switch, the
+   * system/uploads switch and the workspace's own choice. 'unknown' means it could
+   * not be read. Absent means off, so no file is ever read.
    */
-  uploadsState?: () => Promise<'on' | 'off' | 'unknown'>;
+  uploadsState?: (organizationId: string) => Promise<'on' | 'off' | 'unknown'>;
   /** Fetches and parses eligible files. Absent means no file is read. */
   readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
   /**
@@ -229,10 +230,13 @@ function hasRetryableFile(review: Pick<StoredAiReview, 'files' | 'fileRetries'>)
 
 async function uploadsStateFor(
   deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>,
+  organizationId: string,
 ): Promise<'on' | 'off' | 'unknown'> {
   if (!deps.uploadsState || !deps.readFiles) return 'off';
+  // No organization, no workspace choice to go by: no file is read.
+  if (!organizationId) return 'off';
   try {
-    const state = await deps.uploadsState();
+    const state = await deps.uploadsState(organizationId);
     return state === 'on' || state === 'off' ? state : 'unknown';
   } catch {
     return 'unknown';
@@ -240,8 +244,11 @@ async function uploadsStateFor(
 }
 
 /** For reading a stored review or deciding a finding: only a clear 'on' counts as on. */
-async function uploadsOnFor(deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>): Promise<boolean> {
-  return (await uploadsStateFor(deps)) === 'on';
+async function uploadsOnFor(
+  deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>,
+  organizationId: string,
+): Promise<boolean> {
+  return (await uploadsStateFor(deps, organizationId)) === 'on';
 }
 
 /** The files this review may read right now. Empty whenever the uploads switch is off. */
@@ -418,7 +425,7 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
     res.json({
-      review: review ? toReviewView(review, assessment, await uploadsOnFor(deps)) : null,
+      review: review ? toReviewView(review, assessment, await uploadsOnFor(deps, tenantOf(assessment))) : null,
     });
   } catch (err) {
     sendError(res, err, deps);
@@ -434,7 +441,7 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     if (hasTerminalOrgDecision(assessment)) {
       throw new HttpError(409, 'This assessment already has a recorded decision.');
     }
-    const uploadsState = await uploadsStateFor(deps);
+    const uploadsState = await uploadsStateFor(deps, tenantOf(assessment));
     // Not knowing whether files may be read is no basis for a paid run: a review made
     // without them would go out of date as soon as the switch can be read again.
     if (uploadsState === 'unknown') {
@@ -678,9 +685,9 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       throw new HttpError(400, `note must be ${MAX_DECISION_NOTE_CHARS} characters or fewer.`);
     }
     // Refuse a foreign or missing assessment before opening a transaction.
-    await loadAuthorizedAssessment(decoded, assessmentId, deps);
+    const authorized = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     // Whether the review is still current depends on the switch: without it, record nothing.
-    const uploadsState = await uploadsStateFor(deps);
+    const uploadsState = await uploadsStateFor(deps, tenantOf(authorized));
     if (uploadsState === 'unknown') {
       res.status(503).json({ error: 'Your choice could not be saved just now. Try again in a moment.' });
       return;

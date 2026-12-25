@@ -78,8 +78,9 @@ function waitForPost(page, baseURL, path, timeout = 45_000) {
 // AI evidence review (#335): press the button once on the submitted assessment and print one
 // redacted line (fixed label and counts). It is a note, not one of the numbered journey steps: the
 // model being busy or switched off must not decide the release journey, so nothing here throws.
-// With uploads on (#437) the review also reads the uploaded files, which may take a few minutes.
-async function probeAiReview(page, baseURL, timeout = 45_000) {
+// The server gives the model 60 seconds for written answers. With uploads on (#437) the review
+// also reads the uploaded files, which may take a few minutes.
+async function probeAiReview(page, baseURL, timeout = 75_000) {
   try {
     const button = page.getByTestId('ai-evidence-review').getByRole('button', { name: /^(Review answers with AI|Run again)$/ });
     await button.waitFor({ timeout: 20_000 });
@@ -91,6 +92,29 @@ async function probeAiReview(page, baseURL, timeout = 45_000) {
     console.log(classifyAiReviewResponse(response.status(), body).line);
   } catch {
     console.log('AI_REVIEW NOT_RUN');
+  }
+}
+
+// Uploads rehearsal only (#437): a workspace reads files in AI reviews only after an
+// administrator turned that on in Settings. The journey's workspace turns it on here and
+// leaves it on. Like the AI probe this never decides the journey: the line says what
+// happened, and the AI_REVIEW line shows whether files were read.
+async function ensureAiFileReading(page, baseURL) {
+  try {
+    await page.goto('/settings');
+    const state = page.getByTestId('ai-file-reading-state');
+    await state.waitFor({ timeout: 30_000 });
+    if (/^On\./.test((await state.innerText()).trim())) {
+      console.log('AI_FILE_READING already_on');
+      return;
+    }
+    const [saved] = await Promise.all([
+      waitForPost(page, baseURL, '/api/org/settings', 30_000),
+      page.getByRole('button', { name: 'Turn on file reading', exact: true }).click({ timeout: 15_000 }),
+    ]);
+    console.log(`AI_FILE_READING ${saved.status() === 200 ? 'turned_on' : `refused status=${Number(saved.status()) || 0}`}`);
+  } catch {
+    console.log('AI_FILE_READING not_available');
   }
 }
 
@@ -844,6 +868,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     }
 
     phase = '12';
+    if (uploadsRehearsal) await ensureAiFileReading(page, target.baseURL);
     await openReview(page, vendorName);
     await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
     await probeAiReview(page, target.baseURL, uploadsRehearsal ? 4 * 60_000 : undefined);

@@ -7,6 +7,7 @@ import {
   createResolveGenerateOrganization,
 } from '../lib/aiGenerateGuard';
 import {
+  GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
   GEMINI_FILE_REVIEW_TIMEOUT_MS,
   GEMINI_TIMEOUT_MS,
   geminiGenerateRequest,
@@ -32,6 +33,7 @@ import {
 } from '../lib/aiReviewFileReader.ts';
 import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
+import { readOrgAiFileReading } from '../lib/orgSettings.ts';
 import {
   createAiProvenance,
   discardModelCalls,
@@ -1431,12 +1433,16 @@ const aiReviewDeps: AiReviewDeps = {
     const result = await generateWithModelFallback({
       prompt,
       config: evidenceReviewConfig(withFiles),
-      timeoutMs: withFiles ? GEMINI_FILE_REVIEW_TIMEOUT_MS : undefined,
+      timeoutMs: withFiles ? GEMINI_FILE_REVIEW_TIMEOUT_MS : GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
     });
     return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
   },
-  // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on (#437).
-  uploadsState: () => aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview())),
+  // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on AND
+  // an administrator of the workspace turned file reading on in Settings (#437).
+  uploadsState: (organizationId) =>
+    aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview()), process.env, () =>
+      readOrgAiFileReading(adminDbForAiReview(), organizationId),
+    ),
   readFiles: (files) =>
     readReviewFiles(files, {
       download: liveReviewFileDownload(() => {

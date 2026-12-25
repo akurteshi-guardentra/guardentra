@@ -100,6 +100,8 @@ export function activityAction(item: ActivityItem): string {
     case 'organization.logo_changed':
       return d.change === 'removed' ? 'removed the company logo' : 'changed the company logo';
     case 'organization.settings_changed':
+      if (d.change === 'ai_file_reading_on') return 'turned on AI reading of uploaded files';
+      if (d.change === 'ai_file_reading_off') return 'turned off AI reading of uploaded files';
       return 'changed the workspace settings';
     case 'member.invited':
       return `invited ${d.memberEmail || 'a teammate'} as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;

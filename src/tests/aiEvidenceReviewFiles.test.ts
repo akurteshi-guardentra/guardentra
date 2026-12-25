@@ -1582,9 +1582,68 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'false' })).toBe('off');
     expect(readSwitch).not.toHaveBeenCalled();
     // On: the uploads switch decides, including when it cannot be read.
-    expect(await aiReviewUploadsState(readSwitch, { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('on');
+    expect(await aiReviewUploadsState(readSwitch, { AI_REVIEW_FILES_ENABLED: 'true' }, async () => true)).toBe('on');
+    // Nobody to ask about the workspace's choice: off, never on.
+    expect(await aiReviewUploadsState(async () => 'on', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('off');
     expect(await aiReviewUploadsState(async () => 'off', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('off');
     expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('unknown');
+
+    // The workspace's own choice (#437): asked only when the deployment reads files and
+    // uploads are on; only a true is on; a failed read is 'unknown', never 'on'.
+    const on = { AI_REVIEW_FILES_ENABLED: 'true' };
+    const asked = vi.fn(async () => true);
+    expect(await aiReviewUploadsState(async () => 'on', on, asked)).toBe('on');
+    expect(await aiReviewUploadsState(async () => 'on', on, async () => false)).toBe('off');
+    expect(await aiReviewUploadsState(async () => 'on', on, async () => 'yes' as never)).toBe('off');
+    expect(
+      await aiReviewUploadsState(async () => 'on', on, async () => {
+        throw new Error('firestore down');
+      }),
+    ).toBe('unknown');
+    asked.mockClear();
+    expect(await aiReviewUploadsState(async () => 'off', on, asked)).toBe('off');
+    expect(await aiReviewUploadsState(async () => 'unknown', on, asked)).toBe('unknown');
+    expect(await aiReviewUploadsState(async () => 'on', {}, asked)).toBe('off');
+    expect(asked).not.toHaveBeenCalled();
+
+    // Through the handlers: the choice of the assessment's own organization is the one asked,
+    // for making a review, showing it and deciding a finding; a workspace that did not turn
+    // file reading on gets the written-answers review.
+    {
+      const w = world();
+      const seen: string[] = [];
+      const allowed = new Set([String(w.assessment.organizationId)]);
+      const d = deps(w, {
+        uploadsState: (organizationId) => {
+          seen.push(organizationId);
+          return aiReviewUploadsState(async () => 'on', on, async () => allowed.has(organizationId));
+        },
+      });
+      expect((await generate(w, d)).statusCode).toBe(200);
+      expect(w.prompts[0].withFiles).toBe(true);
+      await get(w, d);
+      expect((await decide(w, 'f1', d)).statusCode).not.toBe(503);
+      expect(seen).toEqual(['org-a', 'org-a', 'org-a']);
+
+      allowed.clear();
+      const w2 = world({ modelText: '{"findings":[]}' });
+      const d2 = deps(w2, {
+        uploadsState: (organizationId) =>
+          aiReviewUploadsState(async () => 'on', on, async () => allowed.has(organizationId)),
+      });
+      expect((await generate(w2, d2)).statusCode).toBe(200);
+      expect(w2.readCalls).toEqual([]);
+      expect(w2.prompts[0].withFiles).toBe(false);
+      expect(w2.reviews.a1.files).toBeUndefined();
+
+      // An assessment without an organization never has files read.
+      const w3 = world({ modelText: '{"findings":[]}' });
+      (w3.assessment as Record<string, unknown>).organizationId = '';
+      const never = vi.fn(async () => 'on' as const);
+      await generate(w3, deps(w3, { uploadsState: never }));
+      expect(never).not.toHaveBeenCalled();
+      expect(w3.readCalls).toEqual([]);
+    }
 
     // End to end through the handler: uploads on, file reading off. No file is read and the
     // review is the written-answers review with the hash it had before files existed.
