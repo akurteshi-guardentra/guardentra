@@ -20,6 +20,7 @@ import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
 import { requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
 import { startAuditWorker } from "./server/lib/audit/worker.ts";
+import { startAuditTamperCheck } from "./server/lib/audit/tamperCheck.ts";
 import { assertAuditRuntimeConfig, closeAuditPool } from "./server/lib/audit/pool.ts";
 import { assertDeploymentRegionConfig, deploymentRegionHealth } from "./server/lib/deploymentRegion.ts";
 import { startAssessmentReminderWorker } from "./server/lib/reminders/worker.ts";
@@ -127,6 +128,7 @@ export async function startServer(): Promise<Server> {
     const server = app.listen(PORT, host, () => {
       console.log(`Server running on http://${host}:${PORT}`);
       startAuditWorker();
+      startAuditTamperCheck();
       startAssessmentReminderWorker();
       startAssessmentStatusMailWorker();
       startVendorReviewReminderWorker();
