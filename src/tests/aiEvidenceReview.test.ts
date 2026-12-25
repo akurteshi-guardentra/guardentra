@@ -11,6 +11,7 @@ import {
   hasDecisionLanguage,
   locateQuote,
   MAX_PROPOSED_FINDINGS,
+  MAX_CITATIONS_CHECKED,
   MAX_QUOTE_CHARS,
   trimQuoteEdges,
   normalizeForMatch,
@@ -148,6 +149,36 @@ describe('#437: the quote check cannot be made slow', () => {
     expect(stats.droppedOverLimit).toBe(51);
     // Within the limit the same finding is kept.
     expect(validateModelFindings([...many.slice(0, 10), finding()], sources()).findings).toHaveLength(1);
+  });
+
+  it('checks a fixed number of citations per review', () => {
+    const valid = { sourceId: 'S2', field: 'comment', quote: 'Contractors sign in with passwords.' };
+    const perFinding = 8;
+    const full = Math.floor(MAX_CITATIONS_CHECKED / perFinding);
+    // Each finding cites the same valid passage in two fields, plus padding that is rejected.
+    const padded = () =>
+      finding({ citations: [valid, ...Array.from({ length: perFinding - 1 }, () => ({ ...valid, quote: 'words that are not there at all' }))] });
+    const { findings, stats } = validateModelFindings(
+      Array.from({ length: full + 5 }, (_, i) => ({ ...padded(), type: i % 2 ? 'risk' : 'gap' })),
+      sources(),
+    );
+    // Findings after the limit have no citation that was looked at.
+    expect(stats.droppedNoValidCitation).toBe(5);
+    expect(findings.length + stats.droppedDuplicate).toBe(full);
+  });
+
+  it('widens a quote to its sentence without scanning a long run of white space', () => {
+    const blanks = '\u2003'.repeat(7_900);
+    const field = `Backups are encrypted. Contractors sign in with passwords.${blanks}and more`;
+    const start = field.indexOf('Contractors');
+    const end = start + 'Contractors sign in with passwords.'.length;
+    const started = performance.now();
+    for (let i = 0; i < 2_000; i += 1) quoteContext(field, start, end);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(quoteContext(field, start, end).context).toBe('Contractors sign in with passwords.');
+    // Ordinary text: the stop in "e.g. on" still does not end the sentence.
+    const plain = 'MFA is on, e.g. on admin hosts. Contractors use passwords.';
+    expect(quoteContext(plain, 0, 9).context).toBe('MFA is on, e.g. on admin hosts.');
   });
 
   it('gives the same result with the field normalised once as with a fresh normalisation', () => {

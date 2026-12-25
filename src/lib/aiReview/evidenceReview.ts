@@ -320,8 +320,13 @@ export function normalizeForMatch(input: string): Normalized {
   return { text, map };
 }
 
-/** Longest quote the server will look for. Longer ones are rejected unread. */
-export const MAX_QUOTE_CHARS = 2000;
+/**
+ * Longest quote the server will look for (a whole answer of 2,000 characters in quote
+ * marks still fits). Longer ones are rejected unread.
+ */
+export const MAX_QUOTE_CHARS = 2048;
+/** Citations checked per review, over all findings; the rest are rejected unread. */
+export const MAX_CITATIONS_CHECKED = 400;
 /** Proposed findings checked per review; the rest are counted as over the limit. */
 export const MAX_PROPOSED_FINDINGS = 200;
 
@@ -347,7 +352,8 @@ export function locateQuote(
   // (or a document that talks it into it) cannot make the server chew on a huge string.
   if (quote.length > MAX_QUOTE_CHARS) return null;
   const hay = normalizedField || normalizeForMatch(field);
-  const candidates = [quote, trimQuoteEdges(quote)];
+  const trimmed = trimQuoteEdges(quote);
+  const candidates = trimmed === quote ? [quote] : [quote, trimmed];
   for (const candidate of candidates) {
     const needle = normalizeForMatch(candidate).text;
     if (!needle) continue;
@@ -375,8 +381,12 @@ function endsSentence(field: string, i: number): boolean {
   if (i + 1 >= field.length) return true;
   if (!/\s/.test(field[i + 1])) return false;
   let next = i + 1;
-  while (next < field.length && /\s/.test(field[next])) next += 1;
-  return next >= field.length || !/[a-z]/.test(field[next]);
+  // The look-ahead is bounded: a longer run of white space counts as a sentence end,
+  // so text made of thousands of blanks cannot make each call scan all of them.
+  const limit = Math.min(field.length, i + 1 + MAX_CONTEXT_CHARS);
+  while (next < limit && /\s/.test(field[next])) next += 1;
+  if (next >= limit) return true;
+  return !/[a-z]/.test(field[next]);
 }
 
 /**
@@ -508,6 +518,7 @@ export function validateModelFindings(
     return hit;
   };
 
+  let citationsChecked = 0;
   for (const raw of proposed) {
     stats.proposed += 1;
     if (stats.proposed > MAX_PROPOSED_FINDINGS) {
@@ -538,7 +549,11 @@ export function validateModelFindings(
       const source = field === 'answer' || field === 'comment' ? byId.get(citedId) : undefined;
       const page = field === 'file' ? pageById.get(citedId) : undefined;
       const text = source ? source[field as 'answer' | 'comment'] : page ? page.text : '';
-      const located = text && quote.length <= MAX_QUOTE_CHARS ? locateQuote(text, quote, normalizedOf(text)) : null;
+      citationsChecked += 1;
+      const located =
+        text && quote.length <= MAX_QUOTE_CHARS && citationsChecked <= MAX_CITATIONS_CHECKED
+          ? locateQuote(text, quote, normalizedOf(text))
+          : null;
       const cited = source || page;
       if (!cited || !located) {
         stats.citationsRejected += 1;
