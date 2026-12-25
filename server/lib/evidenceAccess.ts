@@ -56,6 +56,7 @@ import {
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
 import type { AuditEmitEnvelope } from './audit/types.ts';
+import { evidenceTrustAuditIntent } from './audit/evidenceJournal.ts';
 import { clearDownloadTokenAtGeneration } from './downloadToken.ts';
 import { authoritativeGeneration, fileAtGeneration } from './storageGeneration.ts';
 import {
@@ -112,10 +113,16 @@ export type EvidenceDeps = {
   getPortalLinkVersion?: PortalLinkVersionReader;
   getStorageMetadata: (storagePath: string) => Promise<StorageObjectMeta | null>;
   clearDownloadToken: (storagePath: string, generation: string) => Promise<void>;
+  /**
+   * Records the trust state and, in the same transaction, an
+   * `evidence.registered` journal entry (#436 B4). `actorId` is the portal
+   * session that asked for the check.
+   */
   writeTrustRecord: (
     assessmentId: string,
     storagePath: string,
-    record: EvidenceTrustRecord
+    record: EvidenceTrustRecord,
+    actorId?: string | null
   ) => Promise<EvidenceTrustRecord>;
   signReadUrl: (storagePath: string, generation: string) => Promise<string>;
   /** No-upload launch switch (system/uploads). Must fail closed: false on any doubt. */
@@ -519,6 +526,62 @@ export async function executeAssessmentTransaction(
   });
 }
 
+/**
+ * Records what the server found when it checked an uploaded object, and the
+ * `evidence.registered` journal entry for it, in one transaction (#436 B4).
+ */
+export async function writeValidationTrustRecord(
+  db: Firestore,
+  assessmentId: string,
+  storagePath: string,
+  record: EvidenceTrustRecord,
+  actorId?: string | null,
+): Promise<EvidenceTrustRecord> {
+  const ref = db.collection('assessments').doc(assessmentId);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpError(404, 'Assessment not found');
+    const data = snap.data() || {};
+    if (data.portalOpen !== true) {
+      throw new HttpError(403, 'Portal is closed');
+    }
+    const map = (data.evidenceTrustByStoragePath || {}) as EvidenceTrustMap;
+    const existing = lookupTrustRecord(storagePath, map);
+    const merged = mergeTrustMapEntry(map, storagePath, record);
+    const key = encodeTrustMapKey(storagePath);
+    const nextRecord = lookupTrustRecord(storagePath, merged);
+    if (!nextRecord) throw new HttpError(500, 'Could not record evidence trust');
+    if (!shouldReplaceTrustRecord(existing, record)) {
+      return nextRecord;
+    }
+    // The journal entry and the trust record commit together, so a file
+    // the server accepted or refused cannot be left without its entry.
+    const tenantId = String(data.organizationId || '').trim();
+    if (!tenantId) throw new HttpError(500, 'Assessment organization is required to record evidence');
+    const preparedAudit = await prepareMaterialAuditIntent(
+      tx,
+      db,
+      evidenceTrustAuditIntent({
+        tenantId,
+        assessmentId,
+        storagePath,
+        record: nextRecord,
+        source: 'validation',
+        actorId,
+      }),
+    );
+    const args: unknown[] = [new FieldPath('evidenceTrustByStoragePath', key), nextRecord];
+    for (const alias of trustMapAliasKeys(storagePath)) {
+      if (alias !== key && alias in map && !(alias in merged)) {
+        args.push(new FieldPath('evidenceTrustByStoragePath', alias), FieldValue.delete());
+      }
+    }
+    tx.update(ref, ...(args as [FirebaseFirestore.FieldPath, unknown, ...unknown[]]));
+    commitPreparedMaterialAuditIntent(tx, preparedAudit);
+    return nextRecord;
+  });
+}
+
 export function liveEvidenceDeps(): EvidenceDeps {
   return {
     async verifyIdToken(token) {
@@ -565,35 +628,9 @@ export function liveEvidenceDeps(): EvidenceDeps {
       const file = fileAtGeneration(bucket, storagePath, bound);
       await clearDownloadTokenAtGeneration(file, bound);
     },
-    async writeTrustRecord(assessmentId, storagePath, record) {
+    async writeTrustRecord(assessmentId, storagePath, record, actorId) {
       ensureAdmin();
-      const ref = getAdminDb().collection('assessments').doc(assessmentId);
-      const applied = await getAdminDb().runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        if (!snap.exists) throw new HttpError(404, 'Assessment not found');
-        const data = snap.data() || {};
-        if (data.portalOpen !== true) {
-          throw new HttpError(403, 'Portal is closed');
-        }
-        const map = (data.evidenceTrustByStoragePath || {}) as EvidenceTrustMap;
-        const existing = lookupTrustRecord(storagePath, map);
-        const merged = mergeTrustMapEntry(map, storagePath, record);
-        const key = encodeTrustMapKey(storagePath);
-        const nextRecord = lookupTrustRecord(storagePath, merged);
-        if (!nextRecord) throw new HttpError(500, 'Could not record evidence trust');
-        if (!shouldReplaceTrustRecord(existing, record)) {
-          return nextRecord;
-        }
-        const args: unknown[] = [new FieldPath('evidenceTrustByStoragePath', key), nextRecord];
-        for (const alias of trustMapAliasKeys(storagePath)) {
-          if (alias !== key && alias in map && !(alias in merged)) {
-            args.push(new FieldPath('evidenceTrustByStoragePath', alias), FieldValue.delete());
-          }
-        }
-        tx.update(ref, ...(args as [FirebaseFirestore.FieldPath, unknown, ...unknown[]]));
-        return nextRecord;
-      });
-      return applied;
+      return writeValidationTrustRecord(getAdminDb(), assessmentId, storagePath, record, actorId);
     },
     async signReadUrl(storagePath, generation) {
       const bound = authoritativeGeneration(generation);
@@ -642,6 +679,28 @@ function sendError(res: Response, err: unknown, fallback: string) {
   }
   console.error(fallback, err);
   res.status(500).json({ error: fallback });
+}
+
+/** Counts only: list entries with a storage path, and the questions that hold one. */
+export function countStoredEvidence(evidenceByQuestion: unknown): {
+  evidenceFileCount: number;
+  evidenceQuestionCount: number;
+} {
+  let evidenceFileCount = 0;
+  let evidenceQuestionCount = 0;
+  if (evidenceByQuestion && typeof evidenceByQuestion === 'object' && !Array.isArray(evidenceByQuestion)) {
+    for (const items of Object.values(evidenceByQuestion as Record<string, unknown>)) {
+      if (!Array.isArray(items)) continue;
+      const files = items.filter(
+        (item) =>
+          item && typeof item === 'object' && typeof (item as { storagePath?: unknown }).storagePath === 'string' &&
+          Boolean((item as { storagePath: string }).storagePath),
+      ).length;
+      evidenceFileCount += files;
+      if (files) evidenceQuestionCount += 1;
+    }
+  }
+  return { evidenceFileCount, evidenceQuestionCount };
 }
 
 export async function handlePortalValidate(req: Request, res: Response, deps: EvidenceDeps) {
@@ -711,7 +770,7 @@ export async function handlePortalValidate(req: Request, res: Response, deps: Ev
       updatedAt: new Date().toISOString(),
       validation: validation === 'validated' ? 'validated' : 'rejected',
     };
-    const saved = await deps.writeTrustRecord(assessmentId, storagePath, record);
+    const saved = await deps.writeTrustRecord(assessmentId, storagePath, record, decoded.uid);
 
     // Authoritative malware scan enqueue. Only for scan_pending —
     // metadata quarantine/failure already terminal for Option B validation.
@@ -899,6 +958,8 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
             vendorId,
             questionCount: questions.length,
             attestedByNamePresent: true,
+            // How many files the submission holds, as saved with it.
+            ...countStoredEvidence(submitPatch.evidenceByQuestion ?? current.evidenceByQuestion),
           },
         };
       },

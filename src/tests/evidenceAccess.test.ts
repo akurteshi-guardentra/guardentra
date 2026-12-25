@@ -237,6 +237,8 @@ describe('POST evidence-validate authorization', () => {
     expect((res.body as { state?: string }).state).not.toBe('clean');
     expect(d.writeTrustRecord).toHaveBeenCalled();
     const written = (d.writeTrustRecord as any).mock.calls[0][2];
+    // #436 B4: the portal session is passed on as the actor of the journal entry.
+    expect((d.writeTrustRecord as any).mock.calls[0][3]).toBe('portal_asmA');
     expect(written.contentType).toBe('application/pdf');
     expect(written.sizeBytes).toBe(1200);
     expect(written.state).toBe('scan_pending');
@@ -479,6 +481,14 @@ describe('#158 durable portal submit', () => {
       actorType: 'portal',
       objectType: 'assessment',
       objectId: 'asmA',
+    });
+    // #436 B4: the entry says how many files came with the submission.
+    expect(intents[0].payload).toEqual({
+      vendorId: 'vendor-1',
+      questionCount: 1,
+      attestedByNamePresent: true,
+      evidenceFileCount: 0,
+      evidenceQuestionCount: 0,
     });
     expect(String(intents[0].eventId)).toMatch(/^mat_[a-f0-9]{64}$/);
   });
