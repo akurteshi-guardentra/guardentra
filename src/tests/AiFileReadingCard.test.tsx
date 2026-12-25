@@ -57,7 +57,7 @@ describe('#437: Settings card for AI reading of uploaded files', () => {
     render(<AiFileReadingCard />);
     const state = await screen.findByTestId('ai-file-reading-state');
     expect(state).toHaveTextContent('Off.');
-    expect(state).toHaveTextContent('No text from uploaded files is sent');
+    expect(state).toHaveTextContent('sends no text from the vendor’s uploaded files');
 
     fireEvent.click(screen.getByRole('button', { name: 'Turn on file reading' }));
     await waitFor(() => expect(screen.getByTestId('ai-file-reading-state')).toHaveTextContent('On.'));

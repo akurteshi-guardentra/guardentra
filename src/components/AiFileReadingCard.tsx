@@ -79,7 +79,7 @@ export function AiFileReadingCard() {
           {state.enabled ? 'On.' : 'Off.'}{' '}
           {state.enabled
             ? 'When a reviewer starts an AI review, the text of the vendor’s uploaded PDF files that passed the virus check is sent to the AI provider together with the written answers.'
-            : 'AI reviews read the written answers only. No text from uploaded files is sent to the AI provider.'}
+            : 'An AI review of an assessment reads the written answers only and sends no text from the vendor’s uploaded files.'}
         </p>
         <p className="text-sm text-slate-400">
           Vendor reports are often shared under a confidentiality agreement. Turn this on only if your agreements
