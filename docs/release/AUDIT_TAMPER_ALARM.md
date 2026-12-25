@@ -14,7 +14,7 @@ Status: built for **staging**, where the audit record (`AUDIT_SPINE_ENABLED`) is
 | Extra check | a checkpoint (last sequence number and hash per organization) kept in Firestore `audit_chain_checkpoints`, outside the audit database. Catches cut-off newest entries, an emptied record and a rewrite with recomputed hashes |
 | Gave-up entries | counts `audit_outbox` rows and `audit_material_intents` documents in state `dead` |
 | Switch | `AUDIT_TAMPER_CHECK_ENABLED=false` turns only this check off |
-| One at a time | PostgreSQL advisory lock `15004015`; other instances skip that round |
+| One at a time | PostgreSQL advisory lock `15004015`: two instances never check at the same moment. With several instances the check can still run more than once per interval |
 
 The check only reads the audit database. Its single write is the checkpoint document, which no browser can read or write (default deny in `firestore.rules`).
 
@@ -31,7 +31,7 @@ One JSON log line per finding, `event: "audit_tamper_check"`, `result: "finding"
 
 Every run also writes one INFO line with `result: "clean"` or `"completed_with_findings"` and the counts.
 
-**Redaction:** a line holds the organization id, sequence numbers and counts. It never holds an entry's payload, a name, an address or a database error text. **Retention:** Cloud Logging default for the project (30 days in `_Default`); copy the lines into the incident issue if they must be kept longer.
+**Redaction:** an alarm line holds the organization id, sequence numbers and counts. It never holds an entry's payload, a name, an address or a database error text. Next to it the server writes a plain `[audit-tamper-check]` error line with the database driver's message (as the audit worker already does), for whoever investigates; no secret is in it. **Retention:** Cloud Logging default for the project (30 days in `_Default`); copy the lines into the incident issue if they must be kept longer.
 
 **Routing:** `ops/audit-tamper-alarm/alert-policy.json` is a Cloud Monitoring log-match policy for these lines (at most one notification per hour). Creating it and its email notification channel in a Google Cloud project is an owner step:
 
@@ -49,7 +49,8 @@ Add the notification channel id to `notificationChannels` first. Until the polic
 4. `chain_rewritten_or_truncated`: compare the chain's newest sequence number with `checkpointSeq` in `audit_chain_checkpoints/<id>`. Lower means entries were cut off; equal or higher with another hash means a rewrite. Restore-and-compare against the last backup, and review who holds a database login other than the application's (the application login cannot update or delete audit rows; migrations 002 and 003).
 5. `dead_entries`: read `last_error` on the dead rows / `lastError` on the dead journal documents. Fix the cause, then set them back to `pending` (journal documents: Admin SDK; outbox: the migration role). Nothing is lost while they are dead.
 6. `check_failed`: check that the audit database is running and reachable. On staging it is sometimes stopped to save cost; then this line is expected.
-7. Record what was found and done in the incident note. The owner decides about telling customers.
+7. After a planned restore or re-creation of the audit database, every organization with a checkpoint raises `chain_rewritten_or_truncated` until its checkpoint is reset. Resetting (deleting the documents in `audit_chain_checkpoints` with the Admin SDK) is an owner-approved step, recorded in the incident note; the next clean run writes new checkpoints. Never point a server at the same Firestore project and a different audit database.
+8. Record what was found and done in the incident note. The owner decides about telling customers.
 
 ## Proof
 

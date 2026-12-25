@@ -54,6 +54,37 @@ describe('#15 scheduled tamper check', () => {
     expect(checkpoints.size).toBe(0);
   });
 
+  it('a rewrite that lands while the check runs is not adopted as the new checkpoint; the next run reports it', async () => {
+    let chain = new Map([[3, 'h3']]);
+    const { deps, checkpoints } = fakeDeps({
+      chainLink: async (_tenantId, seq) => {
+        const at = seq ?? Math.max(...chain.keys());
+        const hash = chain.get(at);
+        return hash ? { seq: at, hash } : null;
+      },
+      verify: async (tenantId) => {
+        // Every hash recomputed and one entry appended, after the newest link was read.
+        chain = new Map([[3, 'x3'], [4, 'x4']]);
+        return { ok: true, tenantId, checked: 4, message: 'Verified 4 link(s)' };
+      },
+    });
+
+    const first = await runAuditTamperCheck(deps);
+    expect(first.findings).toEqual([]);
+    expect(checkpoints.get('org-a')).toEqual({ seq: 3, hash: 'h3' });
+
+    const second = await runAuditTamperCheck(deps);
+    expect(second.findings).toEqual([
+      expect.objectContaining({
+        kind: 'chain_rewritten_or_truncated',
+        severity: 'CRITICAL',
+        tenantId: 'org-a',
+        checkpointSeq: 3,
+      }),
+    ]);
+    expect(checkpoints.get('org-a')).toEqual({ seq: 3, hash: 'h3' });
+  });
+
   it('one organization failing to load does not stop the others', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { deps, checkpoints } = fakeDeps({

@@ -157,6 +157,10 @@ async function checkTenant(
   deps: TamperCheckDeps,
   checkedAt: string,
 ): Promise<{ links: number; finding: TamperFinding | null }> {
+  // Read the newest link before verifying. The checkpoint is only ever moved to
+  // this value, so a rewrite that lands while the check runs cannot be adopted
+  // as the new checkpoint: the next run compares against what was seen here.
+  const head = await deps.chainLink(tenantId);
   const result = await deps.verify(tenantId);
   if (!result.ok) {
     if (result.firstBreakSeq == null) {
@@ -196,7 +200,6 @@ async function checkTenant(
 
   // Clean: move the checkpoint forward. It never moves after a finding, so the
   // evidence of what the chain looked like before stays in place.
-  const head = await deps.chainLink(tenantId);
   if (head && (!checkpoint || head.seq > checkpoint.seq)) {
     await deps.writeCheckpoint(tenantId, head, checkedAt);
   }
@@ -301,14 +304,22 @@ let running = false;
  * skips this round.
  */
 export async function scheduledTamperCheck(
-  deps: TamperCheckDeps = liveTamperCheckDeps(),
+  injected?: TamperCheckDeps,
 ): Promise<TamperCheckSummary | null> {
   if (running) return null;
   running = true;
   try {
+    const deps = injected ?? liveTamperCheckDeps();
     const pool = getAuditPool();
     if (!pool) return null;
     const client = await pool.connect();
+    // The lock session is held for the whole run. Without a listener, a
+    // connection the database drops in that time would end the server process.
+    const onClientError = (err: Error) => {
+      console.error('[audit-tamper-check] lock connection lost', err?.message || err);
+    };
+    client.on('error', onClientError);
+    let unlockFailed = false;
     try {
       const lock = await client.query('SELECT pg_try_advisory_lock($1) AS locked', [
         TAMPER_CHECK_LOCK_KEY,
@@ -317,10 +328,19 @@ export async function scheduledTamperCheck(
       try {
         return await runAuditTamperCheck(deps);
       } finally {
-        await client.query('SELECT pg_advisory_unlock($1)', [TAMPER_CHECK_LOCK_KEY]);
+        // A failed unlock must not hide the result of a finished run. The lock
+        // is tied to the session and goes away with it.
+        await client
+          .query('SELECT pg_advisory_unlock($1)', [TAMPER_CHECK_LOCK_KEY])
+          .catch((err) => {
+            unlockFailed = true;
+            console.error('[audit-tamper-check] unlock failed', (err as Error)?.message || err);
+          });
       }
     } finally {
-      client.release();
+      client.removeListener('error', onClientError);
+      // Do not hand a session that may still hold the lock back to the pool.
+      client.release(unlockFailed ? true : undefined);
     }
   } catch (err) {
     logLine({

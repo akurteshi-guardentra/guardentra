@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { canonicalize } from '../../server/lib/audit/canonicalize';
 import { emitAuditIntent } from '../../server/lib/audit/emitIntent';
@@ -342,6 +342,34 @@ describe('#15 scheduled tamper check on PostgreSQL 16', () => {
       const summary = await scheduledTamperCheck(h.deps);
       expect(summary?.ok).toBe(true);
     } finally {
+      await other.end();
+    }
+  });
+
+  it('losing the lock connection during a run neither stops the server nor loses the result', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const h = harness();
+    const other = adminClient();
+    await other.connect();
+    try {
+      const verify = h.deps.verify;
+      const summary = await scheduledTamperCheck({
+        ...h.deps,
+        verify: async (tenantId) => {
+          await other.query(
+            `SELECT pg_terminate_backend(pid) FROM pg_locks
+              WHERE locktype = 'advisory' AND objid = 15004015 AND pid <> pg_backend_pid()`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return verify(tenantId);
+        },
+      });
+      expect(summary).not.toBeNull();
+      expect(summary?.tenantsChecked).toBeGreaterThan(0);
+      // The next round gets the lock again: the lost session did not keep it.
+      expect(await scheduledTamperCheck(h.deps)).not.toBeNull();
+    } finally {
+      error.mockRestore();
       await other.end();
     }
   });
