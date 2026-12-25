@@ -31,6 +31,7 @@ import {
 } from './audit/materialIntent.ts';
 import type { AuditEmitEnvelope } from './audit/types.ts';
 import { HttpError, requireOrgAssessmentAccess } from './evidenceAccess.ts';
+import { aiReviewFilesNoticeFrom } from './aiFileReviewQuota.ts';
 
 /**
  * AI evidence review for the live assessment review screen.
@@ -249,13 +250,17 @@ async function uploadsStateFor(
   }
 }
 
-/** The files this review may read right now. Empty whenever the uploads switch is off. */
+/**
+ * The files this review may read right now. Empty whenever the uploads switch is off, and
+ * without the files uploaded before the vendor notice existed where the deployment names
+ * that moment (AI_REVIEW_FILES_NOTICE_FROM).
+ */
 function reviewFilesOf(
   assessmentId: string,
   assessment: Record<string, unknown>,
   uploadsOn: boolean,
 ): EligibleReviewFile[] {
-  return eligibleReviewFiles(assessmentId, assessment, uploadsOn);
+  return eligibleReviewFiles(assessmentId, assessment, uploadsOn, aiReviewFilesNoticeFrom());
 }
 
 function caller(req: Request): DecodedIdToken {

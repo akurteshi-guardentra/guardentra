@@ -55,6 +55,20 @@ export function aiReviewFilesEnabled(env: Record<string, string | undefined> = p
 }
 
 /**
+ * The moment from which vendors have been told that an AI review may read their files
+ * (#437), as epoch milliseconds: AI_REVIEW_FILES_NOTICE_FROM, an ISO time with a zone
+ * ("2027-01-05T00:00:00Z"). Files the scanner checked before it are never read, because
+ * they were uploaded without the notice. Not set: null, no time condition. Set to anything
+ * that is not such a time: NaN, and no file is read, so a typing mistake cannot widen it.
+ */
+export function aiReviewFilesNoticeFrom(env: Record<string, string | undefined> = process.env): number | null {
+  const raw = String(env.AI_REVIEW_FILES_NOTICE_FROM || '').trim();
+  if (!raw) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(raw)) return NaN;
+  return Date.parse(raw);
+}
+
+/**
  * Whether the vendor's upload screen says that an AI review may read the files (#437).
  * A notice, not a permission, and deliberately wider than the reading condition: it does
  * not look at the workspace's own choice. A file uploaded while that choice is off is read
