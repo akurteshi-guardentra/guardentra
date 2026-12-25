@@ -180,9 +180,12 @@ export function Assessments() {
     () => withConfirmedDueDates(liveAssessments, confirmedDueDates),
     [liveAssessments, confirmedDueDates],
   );
+  // Runs after a save as well: the live list may already show the saved day by the
+  // time the server's answer is processed, and that entry must not linger and come
+  // back later. The same object comes back when nothing is dropped, so this settles.
   useEffect(() => {
     setConfirmedDueDates((current) => pendingConfirmedDueDates(liveAssessments, current));
-  }, [liveAssessments]);
+  }, [liveAssessments, confirmedDueDates]);
   const { vendors } = useOrgVendors(orgId);
 
   const [search, setSearch] = useState('');
@@ -346,10 +349,14 @@ export function Assessments() {
       const result = await changeAssessmentDueDate({ assessmentId: target.id, ...input });
       const liveNow = liveAssessments.find((a) => a.id === target.id) || target;
       const seenDay = assessmentDueDay(liveNow);
-      // Nothing to lay over when the live list already shows the confirmed day.
-      if (seenDay !== result.dueDate) {
-        setConfirmedDueDates((current) => ({ ...current, [target.id]: { dueDate: result.dueDate, seenDay } }));
-      }
+      setConfirmedDueDates((current) => {
+        if (seenDay !== result.dueDate) return { ...current, [target.id]: { dueDate: result.dueDate, seenDay } };
+        // The list already shows the confirmed day: nothing to lay over, and an
+        // earlier entry for this row is out of date.
+        if (!(target.id in current)) return current;
+        const { [target.id]: _dropped, ...rest } = current;
+        return rest;
+      });
       setDueDateFor(null);
       const name = target.vendorName || 'the vendor';
       const dayText = formatDueDay(result.dueDate);

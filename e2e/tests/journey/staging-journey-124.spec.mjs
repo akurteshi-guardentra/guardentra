@@ -619,6 +619,11 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     if (shownNotice !== 'no-email') await dueFail(`the notice after the save was ${shownNotice}, expected no-email`);
     await dueWait('the dialog to close', () => expect(dueDialog).toBeHidden());
     await dueWait('the new date in the list row', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
+    // The page shows the server's confirmed day at once, before the live list delivers
+    // it. A fresh load reads the stored record, so this is the check of what was saved.
+    await page.reload();
+    await page.getByPlaceholder('Search assessments...').fill(vendorName);
+    await dueWait('the new date after a reload', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
     page.off('framenavigated', onDueNavigation);
     page.off('request', onDueMail);
     if (dueMails !== 0) {

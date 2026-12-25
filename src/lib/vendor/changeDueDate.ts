@@ -121,7 +121,7 @@ export type ConfirmedDueDate = {
 };
 
 /**
- * Show a saved due date at once (#442 follow-up). The list is fed by a live
+ * Show a saved due date at once (#440 follow-up). The list is fed by a live
  * listener that can lag behind the server's answer; until it moves, a row keeps
  * the old day and the save looks like it failed. A confirmed day is laid over
  * a row only while the list still carries the day seen at save time: any other

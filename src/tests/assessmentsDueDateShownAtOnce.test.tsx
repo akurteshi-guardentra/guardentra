@@ -114,6 +114,26 @@ describe('a saved due date shows in the list before the live list delivers it', 
     await waitFor(() => expect(vendorRow()).toHaveTextContent(`Due ${oldDay}`));
   });
 
+  it('does not bring the saved day back when the live list was faster than the answer', async () => {
+    let answer: (value: unknown) => void = () => {};
+    save.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const view = render(page());
+    fireEvent.click(screen.getByRole('button', { name: 'Change due date for Lagging Vendor' }));
+    fireEvent.change(screen.getByLabelText('New due date'), { target: { value: newDay } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save due date' }));
+    // The live list delivers the new day while the save is still unanswered.
+    state.assessments = [sent(newDay)];
+    view.rerender(page());
+    answer({ dueDate: newDay, changed: true, mail: 'skipped' });
+    await waitFor(() => expect(screen.queryByTestId('change-due-date-dialog')).not.toBeInTheDocument());
+    expect(vendorRow()).toHaveTextContent(`Due ${newDay}`);
+    // Later the day is set back elsewhere: the list's own day shows, not the one saved here.
+    state.assessments = [sent(oldDay)];
+    view.rerender(page());
+    await waitFor(() => expect(vendorRow()).toHaveTextContent(`Due ${oldDay}`));
+    expect(vendorRow()).not.toHaveTextContent(`Due ${newDay}`);
+  });
+
   it('keeps the old day when the save fails', async () => {
     save.mockRejectedValue(new Error('The due date could not be changed.'));
     render(page());
