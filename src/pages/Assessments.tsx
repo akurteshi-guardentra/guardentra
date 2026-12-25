@@ -9,7 +9,13 @@ import { PageBand } from '../components/spine/PageShell';
 import { AssessmentsPageHeader, AssessmentsStatsGrid } from '../components/assessments/AssessmentsTop';
 import { AssessmentTrackerTable } from '../components/assessments/AssessmentTrackerTable';
 import { ChangeDueDateDialog } from '../components/assessments/ChangeDueDateDialog';
-import { canEmailNewDueDate, changeAssessmentDueDate } from '../lib/vendor/changeDueDate';
+import {
+  canEmailNewDueDate,
+  changeAssessmentDueDate,
+  pendingConfirmedDueDates,
+  withConfirmedDueDates,
+  type ConfirmedDueDate,
+} from '../lib/vendor/changeDueDate';
 import { assessmentDueDay, formatDueDay } from '../lib/vendor/dueDate';
 
 const AssessmentReviewPanel = lazy(() =>
@@ -167,7 +173,16 @@ export function Assessments() {
   const createdId = params.get('created') || '';
   const monitorFocus = params.get('focus') === 'monitor';
 
-  const { assessments, mode, loading, reviewOverlay, refreshLocal } = useOrgAssessments(orgId);
+  const { assessments: liveAssessments, mode, loading, reviewOverlay, refreshLocal } = useOrgAssessments(orgId);
+  // A due date the server confirmed shows at once; the live list replaces it when it arrives.
+  const [confirmedDueDates, setConfirmedDueDates] = useState<Record<string, ConfirmedDueDate>>({});
+  const assessments = useMemo(
+    () => withConfirmedDueDates(liveAssessments, confirmedDueDates),
+    [liveAssessments, confirmedDueDates],
+  );
+  useEffect(() => {
+    setConfirmedDueDates((current) => pendingConfirmedDueDates(liveAssessments, current));
+  }, [liveAssessments]);
   const { vendors } = useOrgVendors(orgId);
 
   const [search, setSearch] = useState('');
@@ -329,6 +344,12 @@ export function Assessments() {
     setDueDateError('');
     try {
       const result = await changeAssessmentDueDate({ assessmentId: target.id, ...input });
+      const liveNow = liveAssessments.find((a) => a.id === target.id) || target;
+      const seenDay = assessmentDueDay(liveNow);
+      // Nothing to lay over when the live list already shows the confirmed day.
+      if (seenDay !== result.dueDate) {
+        setConfirmedDueDates((current) => ({ ...current, [target.id]: { dueDate: result.dueDate, seenDay } }));
+      }
       setDueDateFor(null);
       const name = target.vendorName || 'the vendor';
       const dayText = formatDueDay(result.dueDate);

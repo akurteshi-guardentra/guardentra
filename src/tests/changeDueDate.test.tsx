@@ -9,6 +9,8 @@ import {
   changeAssessmentDueDate,
   dueDayProblem,
   latestDueDay,
+  pendingConfirmedDueDates,
+  withConfirmedDueDates,
 } from '../lib/vendor/changeDueDate';
 import type { StoredAssessment } from '../lib/vendor/localAssessmentStore';
 
@@ -251,5 +253,48 @@ describe('assessment list: change due date action', () => {
   it('is not shown when the page gives no handler', () => {
     renderTable([row({})]);
     expect(screen.queryByRole('button', { name: /Change due date/ })).toBeNull();
+  });
+});
+
+describe('a confirmed due date shows before the live list catches up', () => {
+  const row = (id: string, dueDate: string) => ({ id, dueDate, dueAt: `${dueDate}T12:00:00.000Z`, vendorName: id });
+
+  it('lays the confirmed day over the row that still carries the day seen at save time', () => {
+    const live = [row('a1', '2027-01-08'), row('a2', '2027-01-08')];
+    const shown = withConfirmedDueDates(live, { a1: { dueDate: '2027-02-03', seenDay: '2027-01-08' } });
+    expect(shown[0]).toMatchObject({ id: 'a1', dueDate: '2027-02-03', dueAt: '2027-02-03T12:00:00.000Z', vendorName: 'a1' });
+    // Other rows and the live objects themselves are untouched.
+    expect(shown[1]).toBe(live[1]);
+    expect(live[0].dueDate).toBe('2027-01-08');
+  });
+
+  it('returns the live list itself when nothing is confirmed', () => {
+    const live = [row('a1', '2027-01-08')];
+    expect(withConfirmedDueDates(live, {})).toBe(live);
+  });
+
+  it('lets the live list win as soon as it moves, to the confirmed day or to any other', () => {
+    const confirmed = { a1: { dueDate: '2027-02-03', seenDay: '2027-01-08' } };
+    const caughtUp = [row('a1', '2027-02-03')];
+    expect(withConfirmedDueDates(caughtUp, confirmed)[0]).toBe(caughtUp[0]);
+    expect(pendingConfirmedDueDates(caughtUp, confirmed)).toEqual({});
+    // A teammate saved a later change in the meantime: that day shows, not ours.
+    const movedOn = [row('a1', '2027-03-01')];
+    expect(withConfirmedDueDates(movedOn, confirmed)[0].dueDate).toBe('2027-03-01');
+    expect(pendingConfirmedDueDates(movedOn, confirmed)).toEqual({});
+  });
+
+  it('keeps a confirmed day while the list lags, and drops it when the row is gone', () => {
+    const confirmed = { a1: { dueDate: '2027-02-03', seenDay: '2027-01-08' } };
+    expect(pendingConfirmedDueDates([row('a1', '2027-01-08')], confirmed)).toBe(confirmed);
+    expect(pendingConfirmedDueDates([], confirmed)).toEqual({});
+  });
+
+  it('reads a row that only has dueAt, and ignores a malformed confirmed day', () => {
+    const live = [{ id: 'a1', dueAt: '2027-01-08T12:00:00.000Z' }];
+    expect(withConfirmedDueDates(live, { a1: { dueDate: '2027-02-03', seenDay: '2027-01-08' } })[0]).toMatchObject({
+      dueDate: '2027-02-03',
+    });
+    expect(withConfirmedDueDates(live, { a1: { dueDate: 'soon', seenDay: '2027-01-08' } })[0]).toBe(live[0]);
   });
 });

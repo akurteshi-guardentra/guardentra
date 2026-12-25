@@ -5,6 +5,7 @@
  */
 import { authHeaders } from '../authHeaders';
 import { sendNotificationIntent } from '../notifications';
+import { assessmentDueDay } from './dueDate';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
@@ -109,4 +110,48 @@ export async function changeAssessmentDueDate(
     result.mailError = err instanceof Error ? err.message : 'The email could not be queued.';
   }
   return result;
+}
+
+/** A due date the server confirmed, kept until the live list shows its own copy. */
+export type ConfirmedDueDate = {
+  /** The day the server answered with. */
+  dueDate: string;
+  /** The day the list showed when the change was saved. */
+  seenDay: string | null;
+};
+
+/**
+ * Show a saved due date at once (#442 follow-up). The list is fed by a live
+ * listener that can lag behind the server's answer; until it moves, a row keeps
+ * the old day and the save looks like it failed. A confirmed day is laid over
+ * a row only while the list still carries the day seen at save time: any other
+ * value means the live list has caught up (or moved on), and it wins.
+ */
+export function withConfirmedDueDates<T extends { id: string; dueDate?: unknown; dueAt?: unknown }>(
+  assessments: T[],
+  confirmed: Record<string, ConfirmedDueDate>,
+): T[] {
+  if (!Object.keys(confirmed).length) return assessments;
+  return assessments.map((a) => {
+    const entry = confirmed[a.id];
+    if (!entry || !DAY_RE.test(entry.dueDate) || assessmentDueDay(a) !== entry.seenDay) return a;
+    // Same shape as the server stores: the calendar day and noon UTC of that day.
+    return { ...a, dueDate: entry.dueDate, dueAt: `${entry.dueDate}T12:00:00.000Z` };
+  });
+}
+
+/** The confirmed days the live list has not caught up with yet; the same object when none can be dropped. */
+export function pendingConfirmedDueDates(
+  assessments: Array<{ id: string; dueDate?: unknown; dueAt?: unknown }>,
+  confirmed: Record<string, ConfirmedDueDate>,
+): Record<string, ConfirmedDueDate> {
+  const ids = Object.keys(confirmed);
+  if (!ids.length) return confirmed;
+  const byId = new Map(assessments.map((a) => [a.id, a]));
+  const kept = ids.filter((id) => {
+    const live = byId.get(id);
+    return Boolean(live) && assessmentDueDay(live!) === confirmed[id].seenDay;
+  });
+  if (kept.length === ids.length) return confirmed;
+  return Object.fromEntries(kept.map((id) => [id, confirmed[id]]));
 }
