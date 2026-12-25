@@ -10,6 +10,9 @@ import {
   canonicalSourceText,
   hasDecisionLanguage,
   locateQuote,
+  MAX_PROPOSED_FINDINGS,
+  MAX_QUOTE_CHARS,
+  trimQuoteEdges,
   normalizeForMatch,
   quoteContext,
   parseModelFindings,
@@ -108,6 +111,49 @@ describe('prompt', () => {
     expect(prompt).toContain('do not repeat what the instruction asks for');
     expect(prompt).toContain('a bare "Yes" with an empty comment is a gap');
     expect(prompt).toContain('When "No" is the good answer');
+  });
+});
+
+describe('#437: the quote check cannot be made slow', () => {
+  it('trims the edges like before and in one pass', () => {
+    expect(trimQuoteEdges('  "…Contractors sign in with passwords."  ')).toBe('Contractors sign in with passwords');
+    expect(trimQuoteEdges(' . " \' … ')).toBe('');
+    expect(trimQuoteEdges('a')).toBe('a');
+    expect(trimQuoteEdges('say "no". Then stop')).toBe('say "no". Then stop');
+    // Many separators in the middle used to cost seconds; the inside is never touched now.
+    const inside = `Contractors${' '.repeat(1_000_000)}sign`;
+    const started = performance.now();
+    expect(trimQuoteEdges(`"${inside}"`)).toBe(inside);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it('rejects an over-long quote unread and still finds one at the limit', () => {
+    const field = `${'x'.repeat(MAX_QUOTE_CHARS)} and more words after it`;
+    expect(locateQuote(field, 'x'.repeat(MAX_QUOTE_CHARS))).toMatchObject({ start: 0, end: MAX_QUOTE_CHARS });
+    expect(locateQuote(field, 'x'.repeat(MAX_QUOTE_CHARS + 1))).toBeNull();
+    const started = performance.now();
+    expect(locateQuote('Contractors sign in with passwords.', `Contractors${' '.repeat(2_000_000)}sign in`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it('checks a fixed number of proposed findings and counts the rest as over the limit', () => {
+    const many = Array.from({ length: MAX_PROPOSED_FINDINGS + 50 }, () =>
+      finding({ citations: [{ sourceId: 'S2', field: 'comment', quote: 'these words are not in the answer at all' }] }),
+    );
+    // A valid finding after the limit is not looked at either.
+    const { findings, stats } = validateModelFindings([...many, finding()], sources());
+    expect(findings).toEqual([]);
+    expect(stats.proposed).toBe(MAX_PROPOSED_FINDINGS + 51);
+    expect(stats.droppedNoValidCitation).toBe(MAX_PROPOSED_FINDINGS);
+    expect(stats.droppedOverLimit).toBe(51);
+    // Within the limit the same finding is kept.
+    expect(validateModelFindings([...many.slice(0, 10), finding()], sources()).findings).toHaveLength(1);
+  });
+
+  it('gives the same result with the field normalised once as with a fresh normalisation', () => {
+    const field = 'We run a \u201Cred team\u201D exercise\n  every   year \u2013 last in March.';
+    const quote = 'a "red team" exercise every year - last in march';
+    expect(locateQuote(field, quote, normalizeForMatch(field))).toEqual(locateQuote(field, quote));
   });
 });
 

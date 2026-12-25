@@ -320,14 +320,34 @@ export function normalizeForMatch(input: string): Normalized {
   return { text, map };
 }
 
+/** Longest quote the server will look for. Longer ones are rejected unread. */
+export const MAX_QUOTE_CHARS = 2000;
+/** Proposed findings checked per review; the rest are counted as over the limit. */
+export const MAX_PROPOSED_FINDINGS = 200;
+
+const QUOTE_EDGE = /[\s"'.…]/;
+/** Drops white space, quote marks and dots at both ends. One pass from each end. */
+export function trimQuoteEdges(quote: string): string {
+  let start = 0;
+  let end = quote.length;
+  while (start < end && QUOTE_EDGE.test(quote[start])) start += 1;
+  while (end > start && QUOTE_EDGE.test(quote[end - 1])) end -= 1;
+  return quote.slice(start, end);
+}
+
 /** Where the quote sits in the field, or null when the vendor never wrote it. */
 export function locateQuote(
   field: string,
   quote: string,
+  /** The field already normalised, when the caller checks many quotes against it. */
+  normalizedField?: Normalized,
 ): { start: number; end: number; quote: string } | null {
   if (!field || !quote) return null;
-  const hay = normalizeForMatch(field);
-  const candidates = [quote, quote.replace(/^[\s"'.…]+|[\s"'.…]+$/g, '')];
+  // A quote is a sentence or two. Anything longer is not checked at all, so a model
+  // (or a document that talks it into it) cannot make the server chew on a huge string.
+  if (quote.length > MAX_QUOTE_CHARS) return null;
+  const hay = normalizedField || normalizeForMatch(field);
+  const candidates = [quote, trimQuoteEdges(quote)];
   for (const candidate of candidates) {
     const needle = normalizeForMatch(candidate).text;
     if (!needle) continue;
@@ -477,8 +497,23 @@ export function validateModelFindings(
   const seen = new Set<string>();
   const findings: ReviewFinding[] = [];
 
+  // Each answer or page is normalised once per review, not once per citation.
+  const normalizedTexts = new Map<string, Normalized>();
+  const normalizedOf = (text: string): Normalized => {
+    let hit = normalizedTexts.get(text);
+    if (!hit) {
+      hit = normalizeForMatch(text);
+      normalizedTexts.set(text, hit);
+    }
+    return hit;
+  };
+
   for (const raw of proposed) {
     stats.proposed += 1;
+    if (stats.proposed > MAX_PROPOSED_FINDINGS) {
+      stats.droppedOverLimit += 1;
+      continue;
+    }
     const item = record(raw);
     const type = String(item.type || '').trim().toLowerCase() as FindingType;
     const title = cleanText(item.title, MAX_TITLE_CHARS);
@@ -503,7 +538,7 @@ export function validateModelFindings(
       const source = field === 'answer' || field === 'comment' ? byId.get(citedId) : undefined;
       const page = field === 'file' ? pageById.get(citedId) : undefined;
       const text = source ? source[field as 'answer' | 'comment'] : page ? page.text : '';
-      const located = text ? locateQuote(text, quote) : null;
+      const located = text && quote.length <= MAX_QUOTE_CHARS ? locateQuote(text, quote, normalizedOf(text)) : null;
       const cited = source || page;
       if (!cited || !located) {
         stats.citationsRejected += 1;
