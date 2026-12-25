@@ -16,6 +16,7 @@ import {
 } from '../../lib/journeyUploads.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
+import { describeRefusal } from '../../lib/refusalDetail.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -810,15 +811,25 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       // The server refuses evidence validation while uploads are off. The submit request
       // above is the portal's first Bearer call, so its token is used here.
       if (!portalAuth) mark('10', 'FAIL');
+      const refusedStarted = Date.now();
       const refused = await vendorPage.request.post('/api/portal/evidence-validate', {
         data: { assessmentId, storagePath: `portal/${assessmentId}/e2e-not-uploaded.pdf` },
         headers: { Authorization: portalAuth },
         failOnStatusCode: false,
       });
-      const refusedBody = await refused.json().catch(() => ({}));
-      if (refused.status() === 403 && refusedBody.code === 'UPLOADS_DISABLED') {
+      const refusedMs = Date.now() - refusedStarted;
+      const refusedBody = await refused.json().catch(() => null);
+      if (refused.status() === 403 && refusedBody?.code === 'UPLOADS_DISABLED') {
         mark('10', 'PASS');
       } else {
+        // Say what came back instead, so a failure explains itself. Only the status, the
+        // server's fixed code and message words are printed: no token, link, id or path.
+        console.log(`STEP 10 detail: ${describeRefusal({
+          tokenCaptured: Boolean(portalAuth),
+          status: refused.status(),
+          body: refusedBody,
+          ms: refusedMs,
+        })}`);
         mark('10', 'FAIL');
       }
     }
