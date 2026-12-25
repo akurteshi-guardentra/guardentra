@@ -158,7 +158,9 @@ export async function proveParserLimitAtStart(
   now: () => number = Date.now,
 ): Promise<ParserLimit | null> {
   const limit = await find().catch(() => null);
-  if (limit && !limitProof) limitProof = { at: now(), result: Promise.resolve(limit) };
+  // A proof that holds stands, also over a failed or unfinished proof of a review that ran
+  // beside it: the limit was shown to be applied, whichever run showed it.
+  if (limit) limitProof = { at: now(), result: Promise.resolve(limit) };
   return limit;
 }
 

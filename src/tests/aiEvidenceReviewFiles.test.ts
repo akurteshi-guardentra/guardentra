@@ -696,9 +696,13 @@ describe('parsing in a separate process', () => {
       const planted = { kind: 'data' as const, limitKb: PARSE_DATA_LIMIT_KB };
       expect(await proveParserLimitAtStart(async () => planted)).toEqual(planted);
       expect(await kernelLimitEnforced()).toBe(true);
-      // It never replaces a proof a review already made.
+      // A review that ran beside it and got no answer does not undo it: the proven limit stands.
       resetKernelLimitProofForTests({ at: Date.now(), enforced: false });
       await proveParserLimitAtStart(async () => planted);
+      expect(await kernelLimitEnforced()).toBe(true);
+      // And a start-up run with no answer leaves a review's own result as it is.
+      resetKernelLimitProofForTests({ at: Date.now(), enforced: false });
+      await proveParserLimitAtStart(async () => null);
       expect(await kernelLimitEnforced()).toBe(false);
     } finally {
       resetKernelLimitProofForTests();
