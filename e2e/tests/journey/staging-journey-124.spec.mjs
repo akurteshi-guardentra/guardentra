@@ -562,6 +562,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/notify/mail') dueMails += 1;
     };
     page.on('request', onDueMail);
+    // A navigation in the middle of the step (a reload, for one) would close the dialog and drop the notice.
+    let dueNavigations = 0;
+    const onDueNavigation = (frame) => {
+      if (frame === page.mainFrame()) dueNavigations += 1;
+    };
+    page.on('framenavigated', onDueNavigation);
     const [dueSaved] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-due-date'),
       dueDialog.getByRole('button', { name: 'Save due date' }).click(),
@@ -570,10 +576,55 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       console.log(`STEP 5a detail: the due date save returned ${dueSaved.status()}`);
       mark('5a', 'FAIL');
     }
-    // The notice stays for a few seconds only, so it is read first.
-    await expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible();
-    await expect(dueDialog).toBeHidden();
-    await expect(page.getByRole('row').filter({ hasText: vendorName })).toContainText(`Due ${newDueDay}`);
+    // Each wait names itself when it gives up, with what the screen showed at that
+    // moment (fixed words and counts only), so a stop here never ends without a reason.
+    const dueRow = page.getByRole('row').filter({ hasText: vendorName });
+    const dueNotices = page.getByRole('status');
+    const dueNoticeKind = async () =>
+      (await dueNotices.filter({ hasText: 'No email was sent to the vendor.' }).count()) ? 'no-email'
+        : (await dueNotices.filter({ hasText: 'The vendor is being emailed the new date.' }).count()) ? 'emailed'
+        : (await dueNotices.filter({ hasText: 'but the email was not sent' }).count()) ? 'email-failed'
+        : (await dueNotices.count()) ? 'other' : 'none';
+    const dueFail = async (reason) => {
+      // Reading the screen must never cost the detail line, so it has its own guard
+      // and uses counts only (no waiting, no single-match rule).
+      try {
+        const searchKept = (await page.getByPlaceholder('Search assessments...').inputValue({ timeout: 2_000 })) === vendorName;
+        console.log(
+          `STEP 5a detail: ${reason}; save=${dueSaved.status()} notice=${await dueNoticeKind()}` +
+          ` alerts=${await page.getByRole('alert').count()} dialogOpen=${(await dueDialog.count()) > 0}` +
+          ` saving=${await dueDialog.getByRole('button', { name: /Saving/ }).count()}` +
+          ` rows=${await dueRow.count()} rowHasNewDay=${(await dueRow.filter({ hasText: `Due ${newDueDay}` }).count()) > 0}` +
+          ` loadingList=${await page.getByText('Loading assessments').count()} searchKept=${searchKept}` +
+          ` mailRequests=${dueMails} navigations=${dueNavigations}`,
+        );
+      } catch {
+        console.log(`STEP 5a detail: ${reason}; the screen could not be read`);
+      }
+      mark('5a', 'FAIL');
+    };
+    const dueWait = async (label, wait) => {
+      try {
+        await wait();
+      } catch {
+        await dueFail(`gave up waiting for ${label}`);
+      }
+    };
+    // The notice stays for a few seconds only, so it is read first: any of the three
+    // notices ends the wait, and a wrong one is named at once instead of timing out.
+    await dueWait('a notice after the save', () => expect(dueNotices.filter({
+      hasText: /No email was sent to the vendor\.|The vendor is being emailed the new date\.|but the email was not sent/,
+    })).toBeVisible());
+    const shownNotice = await dueNoticeKind();
+    if (shownNotice !== 'no-email') await dueFail(`the notice after the save was ${shownNotice}, expected no-email`);
+    await dueWait('the dialog to close', () => expect(dueDialog).toBeHidden());
+    await dueWait('the new date in the list row', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
+    // The page shows the server's confirmed day at once, before the live list delivers
+    // it. A fresh load reads the stored record, so this is the check of what was saved.
+    await page.reload();
+    await page.getByPlaceholder('Search assessments...').fill(vendorName);
+    await dueWait('the new date after a reload', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
+    page.off('framenavigated', onDueNavigation);
     page.off('request', onDueMail);
     if (dueMails !== 0) {
       console.log(`STEP 5a detail: mail requests during the due date change=${dueMails}, expected 0`);
@@ -849,9 +900,15 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     } else {
       mark('16', 'FAIL');
     }
-  } catch {
+  } catch (err) {
     aborted = true;
-    if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
+    if (!steps.some((step) => step.status === 'FAIL')) {
+      steps.push({ id: phase, status: 'FAIL' });
+      // A stop that no check recorded: say at least what kind it was. Fixed words only;
+      // the raw error can carry names and addresses and is never printed.
+      const kind = /timeout/i.test(`${err?.name || ''} ${err?.message || ''}`) ? 'a wait timed out' : 'an unexpected error';
+      console.log(`STEP ${phase} detail: stopped without a recorded check (${kind})`);
+    }
   } finally {
     // Archive this run's own vendor so repeated runs do not fill the plan vendor limit.
     // After a failed run the assessment may still be open; the server then keeps the vendor.
