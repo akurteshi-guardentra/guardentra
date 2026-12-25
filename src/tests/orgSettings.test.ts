@@ -4,7 +4,9 @@ import type { Request, Response } from 'express';
 import { FRAMEWORK_PACKS } from '../lib/vendor/frameworkPacks';
 import {
   cleanFrameworkPackDefaults,
+  handleAiFileReadingRead,
   handleOrgSettings,
+  orgAllowsAiFileReading,
   parseOrgSettingsInput,
   type OrgSettingsStore,
 } from '../../server/lib/orgSettings';
@@ -140,6 +142,101 @@ describe('#436 B4: POST /api/org/settings', () => {
     (store.apply as any).mockRejectedValueOnce(new Error('secret internal detail'));
     const res = mockRes();
     await handleOrgSettings(req(good), res, deps, store, now);
+    expect(res.statusCode).toBe(500);
+    expect(JSON.stringify(res.body)).not.toContain('secret');
+  });
+});
+
+describe('#437: the workspace choice to let AI reviews read uploaded files', () => {
+  const now = () => new Date('2026-12-25T12:00:00.000Z');
+  function setup(user: Record<string, unknown> | null = { organizationId: 'org-a', role: 'member' }, token: Record<string, unknown> = {}) {
+    const store: OrgSettingsStore = { apply: vi.fn(async () => ({ outcome: 'changed' as const, changed: ['aiFileReading'] })) };
+    const deps = {
+      verifyIdToken: vi.fn(async () => ({ uid: 'a1', ...token }) as any),
+      getUser: vi.fn(async () => user),
+    };
+    return { store, deps };
+  }
+
+  it('only an exact true is on', () => {
+    for (const value of [undefined, null, false, 'true', 1, 'on', {}, []]) {
+      expect(orgAllowsAiFileReading({ aiFileReading: value }), String(value)).toBe(false);
+    }
+    expect(orgAllowsAiFileReading(null)).toBe(false);
+    expect(orgAllowsAiFileReading({})).toBe(false);
+    expect(orgAllowsAiFileReading({ aiFileReading: true })).toBe(true);
+  });
+
+  it('accepts only a plain true or false', () => {
+    expect(parseOrgSettingsInput({ aiFileReading: true })).toEqual({ aiFileReading: true });
+    expect(parseOrgSettingsInput({ aiFileReading: false })).toEqual({ aiFileReading: false });
+    for (const value of ['true', 1, 0, null, 'on', {}, []]) {
+      expect(status(() => parseOrgSettingsInput({ aiFileReading: value })), String(value)).toBe(400);
+    }
+  });
+
+  it('saves on only where the deployment reads files; off can always be saved', async () => {
+    const a = setup();
+    const refused = mockRes();
+    await handleOrgSettings(req({ aiFileReading: true }), refused, a.deps, a.store, now, () => false);
+    expect(refused.statusCode).toBe(409);
+    expect(a.store.apply).not.toHaveBeenCalled();
+
+    const off = mockRes();
+    await handleOrgSettings(req({ aiFileReading: false }), off, a.deps, a.store, now, () => false);
+    expect(off.statusCode).toBe(200);
+    expect(off.body).toEqual({ changed: true, aiFileReading: false });
+
+    const on = mockRes();
+    await handleOrgSettings(req({ aiFileReading: true }), on, a.deps, a.store, now, () => true);
+    expect(on.statusCode).toBe(200);
+    expect(a.store.apply).toHaveBeenLastCalledWith({
+      actorUid: 'a1',
+      settings: { aiFileReading: true },
+      at: '2026-12-25T12:00:00.000Z',
+    });
+  });
+
+  it('tells a member the state of the own workspace and reads nothing where files are not read', async () => {
+    const { deps } = setup();
+    const readOrg = vi.fn(async (id: string) => (id === 'org-a' ? { aiFileReading: true } : { aiFileReading: false }));
+    const on = mockRes();
+    await handleAiFileReadingRead(req(undefined), on, deps, readOrg, () => true);
+    expect(on.body).toEqual({ available: true, enabled: true });
+    expect(readOrg).toHaveBeenCalledWith('org-a');
+
+    readOrg.mockClear();
+    const unavailable = mockRes();
+    await handleAiFileReadingRead(req(undefined), unavailable, deps, readOrg, () => false);
+    expect(unavailable.body).toEqual({ available: false, enabled: false });
+    expect(readOrg).not.toHaveBeenCalled();
+
+    const missing = mockRes();
+    await handleAiFileReadingRead(req(undefined), missing, deps, async () => null, () => true);
+    expect(missing.body).toEqual({ available: true, enabled: false });
+  });
+
+  it('refuses no sign-in, a vendor portal session, a person without a workspace and an unclaimed seat', async () => {
+    const readOrg = vi.fn(async () => ({ aiFileReading: true }));
+    const cases: [ReturnType<typeof setup>, string | null, number][] = [
+      [setup(), null, 401],
+      [setup(undefined, { portalAssessmentId: 'asm_1' }), 'Bearer t', 404],
+      [setup(null), 'Bearer t', 403],
+      [setup({ role: 'member' }), 'Bearer t', 403],
+      [setup({ organizationId: 'org-a', role: 'member', seatCountApplied: false }), 'Bearer t', 403],
+    ];
+    for (const [s, auth, code] of cases) {
+      const res = mockRes();
+      await handleAiFileReadingRead(req(undefined, auth), res, s.deps, readOrg, () => true);
+      expect(res.statusCode, String(code)).toBe(code);
+    }
+    expect(readOrg).not.toHaveBeenCalled();
+  });
+
+  it('answers a failed read with a plain error', async () => {
+    const { deps } = setup();
+    const res = mockRes();
+    await handleAiFileReadingRead(req(undefined), res, deps, async () => { throw new Error('secret internal detail'); }, () => true);
     expect(res.statusCode).toBe(500);
     expect(JSON.stringify(res.body)).not.toContain('secret');
   });

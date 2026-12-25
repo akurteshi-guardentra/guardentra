@@ -120,4 +120,31 @@ describe.skipIf(!host)('#436 B4: saving workspace settings, real Firestore trans
     expect((await db.doc(`organizations/${org}`).get()).exists).toBe(false);
     expect(await journal(org)).toHaveLength(0);
   });
+  it('#437: turns AI file reading on and off, each with its own entry; a member changes nothing', async () => {
+    const { org, person } = await workspace();
+    const a = await person('admin');
+    const m = await person('member');
+    expect((await orgDoc(org)).aiFileReading).toBeUndefined();
+    expect((await apply(m, { aiFileReading: true })).outcome).toBe('not_admin');
+    expect((await apply(a, { aiFileReading: false })).outcome).toBe('unchanged');
+    expect(await journal(org)).toHaveLength(0);
+
+    expect(await apply(a, { aiFileReading: true })).toEqual({ outcome: 'changed', changed: ['aiFileReading'] });
+    expect(await orgDoc(org)).toMatchObject({
+      aiFileReading: true, aiFileReadingUpdatedAt: '2026-12-23T12:00:00.000Z',
+      name: 'Old Name', planId: 'starter', dataRegion: 'eu', autoCreated: true,
+    });
+    expect((await apply(a, { aiFileReading: true }, '2026-12-23T12:01:00.000Z')).outcome).toBe('unchanged');
+    expect((await apply(a, { aiFileReading: false }, '2026-12-23T12:02:00.000Z')).outcome).toBe('changed');
+    expect((await orgDoc(org)).aiFileReading).toBe(false);
+
+    const entries = (await journal(org)).map((e) => e.envelope.payload);
+    expect(entries).toHaveLength(2);
+    expect(entries).toContainEqual({
+      changed: ['aiFileReading'], previousAiFileReading: false, aiFileReading: true, change: 'ai_file_reading_on',
+    });
+    expect(entries).toContainEqual({
+      changed: ['aiFileReading'], previousAiFileReading: true, aiFileReading: false, change: 'ai_file_reading_off',
+    });
+  });
 });

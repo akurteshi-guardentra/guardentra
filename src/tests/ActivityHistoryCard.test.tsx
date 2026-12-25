@@ -81,6 +81,15 @@ describe('activity wording', () => {
     expect(activitySentence(item({ eventType: 'vendor.impact_assessed', detail: { impactLevel: 'High' } as any }))).toBe(
       'Ada Admin set the business impact of Acme Hosting to high.',
     );
+    expect(
+      activitySentence(item({ eventType: 'organization.settings_changed', objectName: null, detail: { change: 'ai_file_reading_on' } })),
+    ).toBe('Ada Admin turned on AI reading of uploaded files.');
+    expect(
+      activitySentence(item({ eventType: 'organization.settings_changed', objectName: null, detail: { change: 'ai_file_reading_off' } })),
+    ).toBe('Ada Admin turned off AI reading of uploaded files.');
+    expect(activitySentence(item({ eventType: 'organization.settings_changed', objectName: null }))).toBe(
+      'Ada Admin changed the workspace settings.',
+    );
     expect(activitySentence(item({ eventType: 'member.invited', objectName: null }))).toBe(
       'Ada Admin invited a teammate as member.',
     );
