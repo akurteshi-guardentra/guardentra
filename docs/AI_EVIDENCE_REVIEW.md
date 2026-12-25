@@ -83,3 +83,13 @@ Hosted check: the staging journey (`e2e/tests/journey`) presses "Review answers 
 ## Rollback
 
 Revert the PR. `assessment_ai_reviews` documents can stay; nothing else reads them. For file reading alone: with uploads off it does nothing; after a revert, reviews made with the files prompt show as out of date ("review method updated") until run again.
+
+## Time limits of the model call
+
+| Call | Deadline | Measured on staging |
+|---|---|---|
+| Review of written answers | 60 s (`GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS`) | 20 to 30 s for 35 to 43 questions |
+| Review that also reads files | 90 s (`GEMINI_FILE_REVIEW_TIMEOUT_MS`) | 28.5 s for the whole request with a 200-page report (25 Dec 2026) |
+| Every other AI call | 30 s (`GEMINI_TIMEOUT_MS`) | |
+
+Until 25 Dec 2026 the written-answers review had the 30 s default. One staging run stopped there (the provider answered `504 DEADLINE_EXCEEDED` after 29.3 s) and the reviewer saw "AI generation failed". The deadline is now 60 s, and a deadline reported by the provider is answered like one that passes on our side: 504, "AI request timed out. Please retry.", nothing saved, no second model tried.

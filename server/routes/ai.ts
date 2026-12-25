@@ -7,6 +7,7 @@ import {
   createResolveGenerateOrganization,
 } from '../lib/aiGenerateGuard';
 import {
+  GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
   GEMINI_FILE_REVIEW_TIMEOUT_MS,
   GEMINI_TIMEOUT_MS,
   geminiGenerateRequest,
@@ -1431,7 +1432,7 @@ const aiReviewDeps: AiReviewDeps = {
     const result = await generateWithModelFallback({
       prompt,
       config: evidenceReviewConfig(withFiles),
-      timeoutMs: withFiles ? GEMINI_FILE_REVIEW_TIMEOUT_MS : undefined,
+      timeoutMs: withFiles ? GEMINI_FILE_REVIEW_TIMEOUT_MS : GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
     });
     return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
   },
