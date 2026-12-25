@@ -77,8 +77,9 @@ function waitForPost(page, baseURL, path, timeout = 45_000) {
 // AI evidence review (#335): press the button once on the submitted assessment and print one
 // redacted line (fixed label and counts). It is a note, not one of the numbered journey steps: the
 // model being busy or switched off must not decide the release journey, so nothing here throws.
-// With uploads on (#437) the review also reads the uploaded files, which may take a few minutes.
-async function probeAiReview(page, baseURL, timeout = 45_000) {
+// The server gives the model 60 seconds for written answers. With uploads on (#437) the review
+// also reads the uploaded files, which may take a few minutes.
+async function probeAiReview(page, baseURL, timeout = 75_000) {
   try {
     const button = page.getByTestId('ai-evidence-review').getByRole('button', { name: /^(Review answers with AI|Run again)$/ });
     await button.waitFor({ timeout: 20_000 });
