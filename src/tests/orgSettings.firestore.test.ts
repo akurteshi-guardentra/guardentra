@@ -3,7 +3,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { FRAMEWORK_PACKS } from '../lib/vendor/frameworkPacks';
-import { liveOrgSettingsStore, type OrgSettingsInput } from '../../server/lib/orgSettings';
+import {
+  aiReviewSettingsRef,
+  liveOrgSettingsStore,
+  readOrgAiFileReading,
+  type OrgSettingsInput,
+} from '../../server/lib/orgSettings';
 import { MATERIAL_AUDIT_COLLECTION } from '../../server/lib/audit/materialIntent';
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
@@ -119,5 +124,46 @@ describe.skipIf(!host)('#436 B4: saving workspace settings, real Firestore trans
     expect((await apply(uid, { profile: { name: 'X', industry: 'SaaS' } })).outcome).toBe('not_found');
     expect((await db.doc(`organizations/${org}`).get()).exists).toBe(false);
     expect(await journal(org)).toHaveLength(0);
+  });
+  it('#437: turns AI file reading on and off in the server-only document, each with its own entry; a member changes nothing', async () => {
+    const { org, person } = await workspace({ aiFileReading: true });
+    const a = await person('admin');
+    const m = await person('member');
+    const choice = async () => (await aiReviewSettingsRef(db, org).get()).data();
+    // A field of that name on the organization itself (which a browser could write) counts for nothing.
+    expect(await readOrgAiFileReading(db, org)).toBe(false);
+    expect((await apply(m, { aiFileReading: true })).outcome).toBe('not_admin');
+    expect((await apply(a, { aiFileReading: false })).outcome).toBe('unchanged');
+    expect(await choice()).toBeUndefined();
+    expect(await journal(org)).toHaveLength(0);
+
+    expect(await apply(a, { aiFileReading: true })).toEqual({ outcome: 'changed', changed: ['aiFileReading'] });
+    expect(await choice()).toEqual({ aiFileReading: true, updatedAt: '2026-12-23T12:00:00.000Z', updatedBy: a });
+    expect(await readOrgAiFileReading(db, org)).toBe(true);
+    expect(await orgDoc(org)).toMatchObject({ name: 'Old Name', planId: 'starter', dataRegion: 'eu', autoCreated: true });
+    expect((await apply(a, { aiFileReading: true }, '2026-12-23T12:01:00.000Z')).outcome).toBe('unchanged');
+    expect((await apply(a, { aiFileReading: false }, '2026-12-23T12:02:00.000Z')).outcome).toBe('changed');
+    expect(await readOrgAiFileReading(db, org)).toBe(false);
+
+    const entries = (await journal(org)).map((e) => e.envelope.payload);
+    expect(entries).toHaveLength(2);
+    expect(entries).toContainEqual({
+      changed: ['aiFileReading'], previousAiFileReading: false, aiFileReading: true, change: 'ai_file_reading_on',
+    });
+    expect(entries).toContainEqual({
+      changed: ['aiFileReading'], previousAiFileReading: true, aiFileReading: false, change: 'ai_file_reading_off',
+    });
+  });
+
+  it('#437: only an exact true in the stored document is on; another organization is never read', async () => {
+    const { org } = await workspace();
+    const other = await workspace();
+    await aiReviewSettingsRef(db, other.org).set({ aiFileReading: true });
+    for (const value of ['true', 1, null, {}]) {
+      await aiReviewSettingsRef(db, org).set({ aiFileReading: value });
+      expect(await readOrgAiFileReading(db, org), String(value)).toBe(false);
+    }
+    expect(await readOrgAiFileReading(db, `missing-${run}`)).toBe(false);
+    expect(await readOrgAiFileReading(db, other.org)).toBe(true);
   });
 });

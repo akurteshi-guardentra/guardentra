@@ -61,6 +61,19 @@ export function aiReviewFilesEnabled(env: Record<string, string | undefined> = p
 export async function aiReviewUploadsState(
   readSwitch: () => Promise<'on' | 'off' | 'unknown'>,
   env: Record<string, string | undefined> = process.env,
+  /**
+   * The workspace's own choice (Settings, off unless an administrator turned it on).
+   * Asked only when the deployment reads files and uploads are on. A failed read is
+   * 'unknown', never 'on'. Required: a caller that has no workspace to ask gets 'off'.
+   */
+  workspaceAllows: () => Promise<boolean> = async () => false,
 ): Promise<'on' | 'off' | 'unknown'> {
-  return aiReviewFilesEnabled(env) ? readSwitch() : 'off';
+  if (!aiReviewFilesEnabled(env)) return 'off';
+  const uploads = await readSwitch();
+  if (uploads !== 'on') return uploads;
+  try {
+    return (await workspaceAllows()) === true ? 'on' : 'off';
+  } catch {
+    return 'unknown';
+  }
 }
