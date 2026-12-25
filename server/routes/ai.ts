@@ -32,7 +32,12 @@ import {
 } from '../lib/aiReviewFileReader.ts';
 import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
-import { createAiProvenance, liveAiProvenanceDeps, reportModelCall } from '../lib/aiProvenance';
+import {
+  createAiProvenance,
+  discardModelCalls,
+  liveAiProvenanceDeps,
+  reportModelCall,
+} from '../lib/aiProvenance';
 import { isProductionLike } from '../middleware/requireFirebaseAuth';
 
 const router = Router();
@@ -496,6 +501,8 @@ Never invent controlKey values that are not in the added list.`;
     const parsed = JSON.parse(result.text || '{}');
     const aiMappings = Array.isArray(parsed.mappings) ? parsed.mappings : null;
     const useAi = Boolean(aiMappings && aiMappings.length > 0);
+    // #17: the rule-based mapping is returned, so there is no model result to record.
+    if (!useAi) discardModelCalls();
     return res.json({
       fromPackId,
       toPackId,

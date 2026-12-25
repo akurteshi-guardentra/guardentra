@@ -77,6 +77,17 @@ export function reportModelCall(call: { model: unknown; promptChars: number; res
   });
 }
 
+/**
+ * For a handler that asked the model but then answers from its own rule-based
+ * result (the model output was empty or unusable): nothing from a model is
+ * being returned, so no entry is written and a journal fault cannot hold the
+ * answer back.
+ */
+export function discardModelCalls(): void {
+  const store = storage.getStore();
+  if (store) store.calls.length = 0;
+}
+
 export interface AiProvenanceActor {
   tenantId: string;
   actorId: string;
