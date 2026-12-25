@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_FIELD_CHARS,
   MAX_FINDINGS,
@@ -166,6 +166,24 @@ describe('#437: the quote check cannot be made slow', () => {
     // Findings after the limit have no citation that was looked at.
     expect(stats.droppedNoValidCitation).toBe(5);
     expect(findings.length + stats.droppedDuplicate).toBe(full);
+  });
+
+  it('searches for the same words once, whatever white space surrounds the quote', () => {
+    const field = 'Contractors sign in with passwords.';
+    const spy = vi.spyOn(String.prototype, 'indexOf');
+    try {
+      const count = (quote: string) => {
+        spy.mockClear();
+        locateQuote(field, quote);
+        return spy.mock.calls.length;
+      };
+      const plain = count('these words are not in it');
+      expect(count('  these words are not in it \n')).toBe(plain);
+      // Trimming that changes the words still gets its second try.
+      expect(locateQuote(field, '"Contractors sign in with passwords"…')).toMatchObject({ start: 0 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('searches a fixed amount of quote text per review', () => {

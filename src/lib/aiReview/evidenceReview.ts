@@ -329,7 +329,7 @@ export const MAX_QUOTE_CHARS = 2048;
 export const MAX_CITATIONS_CHECKED = 400;
 /**
  * Quote text searched per review, over all citations. A review that follows the prompt
- * stays far below it (320 citations of a sentence or two); the limit bounds the time a
+ * stays below it (320 citations of a sentence or two); the limit bounds the time a
  * search for many long, almost-matching quotes can take.
  */
 export const MAX_QUOTE_CHARS_CHECKED = 100_000;
@@ -360,9 +360,12 @@ export function locateQuote(
   const hay = normalizedField || normalizeForMatch(field);
   const trimmed = trimQuoteEdges(quote);
   const candidates = trimmed === quote ? [quote] : [quote, trimmed];
+  let tried = '';
   for (const candidate of candidates) {
     const needle = normalizeForMatch(candidate).text;
-    if (!needle) continue;
+    // Edge white space is already gone after normalising: never search the same words twice.
+    if (!needle || needle === tried) continue;
+    tried = needle;
     const wholeField = needle === hay.text;
     if (needle.length < MIN_QUOTE_CHARS && !wholeField) continue;
     const at = hay.text.indexOf(needle);
