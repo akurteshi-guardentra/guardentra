@@ -327,6 +327,12 @@ export function normalizeForMatch(input: string): Normalized {
 export const MAX_QUOTE_CHARS = 2048;
 /** Citations checked per review, over all findings; the rest are rejected unread. */
 export const MAX_CITATIONS_CHECKED = 400;
+/**
+ * Quote text searched per review, over all citations. A review that follows the prompt
+ * stays far below it (320 citations of a sentence or two); the limit bounds the time a
+ * search for many long, almost-matching quotes can take.
+ */
+export const MAX_QUOTE_CHARS_CHECKED = 100_000;
 /** Proposed findings checked per review; the rest are counted as over the limit. */
 export const MAX_PROPOSED_FINDINGS = 200;
 
@@ -381,7 +387,7 @@ function endsSentence(field: string, i: number): boolean {
   if (i + 1 >= field.length) return true;
   if (!/\s/.test(field[i + 1])) return false;
   let next = i + 1;
-  // The look-ahead is bounded: a longer run of white space counts as a sentence end,
+  // The look-ahead is bounded: a run of that many white-space characters or more counts as a sentence end,
   // so text made of thousands of blanks cannot make each call scan all of them.
   const limit = Math.min(field.length, i + 1 + MAX_CONTEXT_CHARS);
   while (next < limit && /\s/.test(field[next])) next += 1;
@@ -519,6 +525,7 @@ export function validateModelFindings(
   };
 
   let citationsChecked = 0;
+  let quoteCharsChecked = 0;
   for (const raw of proposed) {
     stats.proposed += 1;
     if (stats.proposed > MAX_PROPOSED_FINDINGS) {
@@ -549,11 +556,19 @@ export function validateModelFindings(
       const source = field === 'answer' || field === 'comment' ? byId.get(citedId) : undefined;
       const page = field === 'file' ? pageById.get(citedId) : undefined;
       const text = source ? source[field as 'answer' | 'comment'] : page ? page.text : '';
-      citationsChecked += 1;
-      const located =
-        text && quote.length <= MAX_QUOTE_CHARS && citationsChecked <= MAX_CITATIONS_CHECKED
-          ? locateQuote(text, quote, normalizedOf(text))
-          : null;
+      // Only a search that is really made counts against the limits, so citations that
+      // cost nothing (unknown source, over-long quote) do not use them up.
+      const searchable =
+        Boolean(text) &&
+        quote.length > 0 &&
+        quote.length <= MAX_QUOTE_CHARS &&
+        citationsChecked < MAX_CITATIONS_CHECKED &&
+        quoteCharsChecked + quote.length <= MAX_QUOTE_CHARS_CHECKED;
+      if (searchable) {
+        citationsChecked += 1;
+        quoteCharsChecked += quote.length;
+      }
+      const located = searchable ? locateQuote(text, quote, normalizedOf(text)) : null;
       const cited = source || page;
       if (!cited || !located) {
         stats.citationsRejected += 1;

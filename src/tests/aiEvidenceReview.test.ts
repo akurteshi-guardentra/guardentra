@@ -13,6 +13,7 @@ import {
   MAX_PROPOSED_FINDINGS,
   MAX_CITATIONS_CHECKED,
   MAX_QUOTE_CHARS,
+  MAX_QUOTE_CHARS_CHECKED,
   trimQuoteEdges,
   normalizeForMatch,
   quoteContext,
@@ -155,7 +156,7 @@ describe('#437: the quote check cannot be made slow', () => {
     const valid = { sourceId: 'S2', field: 'comment', quote: 'Contractors sign in with passwords.' };
     const perFinding = 8;
     const full = Math.floor(MAX_CITATIONS_CHECKED / perFinding);
-    // Each finding cites the same valid passage in two fields, plus padding that is rejected.
+    // Each finding cites one valid passage, plus padding that is searched for and not found.
     const padded = () =>
       finding({ citations: [valid, ...Array.from({ length: perFinding - 1 }, () => ({ ...valid, quote: 'words that are not there at all' }))] });
     const { findings, stats } = validateModelFindings(
@@ -167,8 +168,28 @@ describe('#437: the quote check cannot be made slow', () => {
     expect(findings.length + stats.droppedDuplicate).toBe(full);
   });
 
+  it('searches a fixed amount of quote text per review', () => {
+    const long = 'x'.repeat(MAX_QUOTE_CHARS);
+    const fits = Math.floor(MAX_QUOTE_CHARS_CHECKED / MAX_QUOTE_CHARS);
+    const junk = Array.from({ length: Math.ceil(fits / 8) + 1 }, () =>
+      finding({ citations: Array.from({ length: 8 }, () => ({ sourceId: 'S2', field: 'comment', quote: long })) }),
+    );
+    // The valid finding comes after the long quotes used the budget up: its short quote still fits.
+    const short = validateModelFindings([...junk, finding()], sources());
+    expect(short.findings).toHaveLength(1);
+    // A quote that no longer fits is not searched for, even though it is in the answer.
+    const answer = 'y'.repeat(1500);
+    const own = [{ sourceId: 'S1', questionId: 'q1', questionNumber: 1, question: 'Q', answer, comment: '' }] as never;
+    const cite = { sourceId: 'S1', field: 'answer', quote: answer };
+    expect(validateModelFindings([finding({ citations: [cite] })], own).findings).toHaveLength(1);
+    const used = Array.from({ length: 9 }, () =>
+      finding({ citations: Array.from({ length: 8 }, () => ({ sourceId: 'S1', field: 'answer', quote: 'z'.repeat(1400) })) }),
+    );
+    expect(validateModelFindings([...used, finding({ citations: [cite] })], own).findings).toEqual([]);
+  });
+
   it('widens a quote to its sentence without scanning a long run of white space', () => {
-    const blanks = '\u2003'.repeat(7_900);
+    const blanks = '\u2003'.repeat(400_000);
     const field = `Backups are encrypted. Contractors sign in with passwords.${blanks}and more`;
     const start = field.indexOf('Contractors');
     const end = start + 'Contractors sign in with passwords.'.length;
