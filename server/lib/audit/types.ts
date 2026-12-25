@@ -35,6 +35,7 @@ export type AuditEventType =
   | 'decision.finalized'
   | 'ai_review.generated'
   | 'ai_review.finding_decided'
+  | 'ai.result_generated'
   | 'report.exported'
   | 'partner.accepted'
   | 'partner.removed'
