@@ -24,6 +24,8 @@ export type AuditEventType =
   | 'member.removed'
   | 'answer.saved'
   | 'evidence.uploaded'
+  | 'evidence.registered'
+  | 'evidence.scan_recorded'
   | 'answer.proposed'
   | 'answer.confirmed'
   | 'assessment.submitted'
