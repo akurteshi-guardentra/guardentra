@@ -562,7 +562,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/notify/mail') dueMails += 1;
     };
     page.on('request', onDueMail);
-    // A page reload in the middle of the step would close the dialog and drop the notice.
+    // A navigation in the middle of the step (a reload, for one) would close the dialog and drop the notice.
     let dueNavigations = 0;
     const onDueNavigation = (frame) => {
       if (frame === page.mainFrame()) dueNavigations += 1;
@@ -579,27 +579,44 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     // Each wait names itself when it gives up, with what the screen showed at that
     // moment (fixed words and counts only), so a stop here never ends without a reason.
     const dueRow = page.getByRole('row').filter({ hasText: vendorName });
+    const dueNotices = page.getByRole('status');
+    const dueNoticeKind = async () =>
+      (await dueNotices.filter({ hasText: 'No email was sent to the vendor.' }).count()) ? 'no-email'
+        : (await dueNotices.filter({ hasText: 'The vendor is being emailed the new date.' }).count()) ? 'emailed'
+        : (await dueNotices.filter({ hasText: 'but the email was not sent' }).count()) ? 'email-failed'
+        : (await dueNotices.count()) ? 'other' : 'none';
+    const dueFail = async (reason) => {
+      // Reading the screen must never cost the detail line, so it has its own guard
+      // and uses counts only (no waiting, no single-match rule).
+      try {
+        const searchKept = (await page.getByPlaceholder('Search assessments...').inputValue({ timeout: 2_000 })) === vendorName;
+        console.log(
+          `STEP 5a detail: ${reason}; save=${dueSaved.status()} notice=${await dueNoticeKind()}` +
+          ` alerts=${await page.getByRole('alert').count()} dialogOpen=${(await dueDialog.count()) > 0}` +
+          ` saving=${await dueDialog.getByRole('button', { name: /Saving/ }).count()}` +
+          ` rows=${await dueRow.count()} rowHasNewDay=${(await dueRow.filter({ hasText: `Due ${newDueDay}` }).count()) > 0}` +
+          ` loadingList=${await page.getByText('Loading assessments').count()} searchKept=${searchKept}` +
+          ` mailRequests=${dueMails} navigations=${dueNavigations}`,
+        );
+      } catch {
+        console.log(`STEP 5a detail: ${reason}; the screen could not be read`);
+      }
+      mark('5a', 'FAIL');
+    };
     const dueWait = async (label, wait) => {
       try {
         await wait();
       } catch {
-        const notices = page.getByRole('status');
-        const noticeKind = (await notices.filter({ hasText: 'No email was sent to the vendor.' }).count()) ? 'no-email'
-          : (await notices.filter({ hasText: 'The vendor is being emailed the new date.' }).count()) ? 'emailed'
-          : (await notices.filter({ hasText: 'but the email was not sent' }).count()) ? 'email-failed'
-          : (await notices.count()) ? 'other' : 'none';
-        const rows = await dueRow.count();
-        const rowHasNewDay = rows === 1 && ((await dueRow.textContent()) || '').includes(`Due ${newDueDay}`);
-        console.log(
-          `STEP 5a detail: gave up waiting for ${label}; save=${dueSaved.status()} notice=${noticeKind}` +
-          ` alerts=${await page.getByRole('alert').count()} dialogOpen=${await dueDialog.isVisible()}` +
-          ` rows=${rows} rowHasNewDay=${rowHasNewDay} mailRequests=${dueMails} navigations=${dueNavigations}`,
-        );
-        mark('5a', 'FAIL');
+        await dueFail(`gave up waiting for ${label}`);
       }
     };
-    // The notice stays for a few seconds only, so it is read first.
-    await dueWait('the no-email notice', () => expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible());
+    // The notice stays for a few seconds only, so it is read first: any of the three
+    // notices ends the wait, and a wrong one is named at once instead of timing out.
+    await dueWait('a notice after the save', () => expect(dueNotices.filter({
+      hasText: /No email was sent to the vendor\.|The vendor is being emailed the new date\.|but the email was not sent/,
+    })).toBeVisible());
+    const shownNotice = await dueNoticeKind();
+    if (shownNotice !== 'no-email') await dueFail(`the notice after the save was ${shownNotice}, expected no-email`);
     await dueWait('the dialog to close', () => expect(dueDialog).toBeHidden());
     await dueWait('the new date in the list row', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
     page.off('framenavigated', onDueNavigation);
