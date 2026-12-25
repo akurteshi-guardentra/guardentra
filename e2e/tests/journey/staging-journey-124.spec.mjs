@@ -562,6 +562,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/notify/mail') dueMails += 1;
     };
     page.on('request', onDueMail);
+    // A page reload in the middle of the step would close the dialog and drop the notice.
+    let dueNavigations = 0;
+    const onDueNavigation = (frame) => {
+      if (frame === page.mainFrame()) dueNavigations += 1;
+    };
+    page.on('framenavigated', onDueNavigation);
     const [dueSaved] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-due-date'),
       dueDialog.getByRole('button', { name: 'Save due date' }).click(),
@@ -570,10 +576,33 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       console.log(`STEP 5a detail: the due date save returned ${dueSaved.status()}`);
       mark('5a', 'FAIL');
     }
+    // Each wait names itself when it gives up, with what the screen showed at that
+    // moment (fixed words and counts only), so a stop here never ends without a reason.
+    const dueRow = page.getByRole('row').filter({ hasText: vendorName });
+    const dueWait = async (label, wait) => {
+      try {
+        await wait();
+      } catch {
+        const notices = page.getByRole('status');
+        const noticeKind = (await notices.filter({ hasText: 'No email was sent to the vendor.' }).count()) ? 'no-email'
+          : (await notices.filter({ hasText: 'The vendor is being emailed the new date.' }).count()) ? 'emailed'
+          : (await notices.filter({ hasText: 'but the email was not sent' }).count()) ? 'email-failed'
+          : (await notices.count()) ? 'other' : 'none';
+        const rows = await dueRow.count();
+        const rowHasNewDay = rows === 1 && ((await dueRow.textContent()) || '').includes(`Due ${newDueDay}`);
+        console.log(
+          `STEP 5a detail: gave up waiting for ${label}; save=${dueSaved.status()} notice=${noticeKind}` +
+          ` alerts=${await page.getByRole('alert').count()} dialogOpen=${await dueDialog.isVisible()}` +
+          ` rows=${rows} rowHasNewDay=${rowHasNewDay} mailRequests=${dueMails} navigations=${dueNavigations}`,
+        );
+        mark('5a', 'FAIL');
+      }
+    };
     // The notice stays for a few seconds only, so it is read first.
-    await expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible();
-    await expect(dueDialog).toBeHidden();
-    await expect(page.getByRole('row').filter({ hasText: vendorName })).toContainText(`Due ${newDueDay}`);
+    await dueWait('the no-email notice', () => expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible());
+    await dueWait('the dialog to close', () => expect(dueDialog).toBeHidden());
+    await dueWait('the new date in the list row', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
+    page.off('framenavigated', onDueNavigation);
     page.off('request', onDueMail);
     if (dueMails !== 0) {
       console.log(`STEP 5a detail: mail requests during the due date change=${dueMails}, expected 0`);
@@ -849,9 +878,15 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     } else {
       mark('16', 'FAIL');
     }
-  } catch {
+  } catch (err) {
     aborted = true;
-    if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
+    if (!steps.some((step) => step.status === 'FAIL')) {
+      steps.push({ id: phase, status: 'FAIL' });
+      // A stop that no check recorded: say at least what kind it was. Fixed words only;
+      // the raw error can carry names and addresses and is never printed.
+      const kind = /timeout/i.test(`${err?.name || ''} ${err?.message || ''}`) ? 'a wait timed out' : 'an unexpected error';
+      console.log(`STEP ${phase} detail: stopped without a recorded check (${kind})`);
+    }
   } finally {
     // Archive this run's own vendor so repeated runs do not fill the plan vendor limit.
     // After a failed run the assessment may still be open; the server then keeps the vendor.
