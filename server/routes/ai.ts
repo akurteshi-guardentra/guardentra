@@ -33,7 +33,7 @@ import {
 } from '../lib/aiReviewFileReader.ts';
 import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
-import { orgAllowsAiFileReading } from '../lib/orgSettings.ts';
+import { readOrgAiFileReading } from '../lib/orgSettings.ts';
 import {
   createAiProvenance,
   discardModelCalls,
@@ -1440,10 +1440,9 @@ const aiReviewDeps: AiReviewDeps = {
   // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on AND
   // an administrator of the workspace turned file reading on in Settings (#437).
   uploadsState: (organizationId) =>
-    aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview()), process.env, async () => {
-      const snap = await adminDbForAiReview().collection('organizations').doc(organizationId).get();
-      return orgAllowsAiFileReading(snap.exists ? snap.data() : null);
-    }),
+    aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview()), process.env, () =>
+      readOrgAiFileReading(adminDbForAiReview(), organizationId),
+    ),
   readFiles: (files) =>
     readReviewFiles(files, {
       download: liveReviewFileDownload(() => {

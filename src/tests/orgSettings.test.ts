@@ -199,7 +199,7 @@ describe('#437: the workspace choice to let AI reviews read uploaded files', () 
 
   it('tells a member the state of the own workspace and reads nothing where files are not read', async () => {
     const { deps } = setup();
-    const readOrg = vi.fn(async (id: string) => (id === 'org-a' ? { aiFileReading: true } : { aiFileReading: false }));
+    const readOrg = vi.fn(async (id: string) => id === 'org-a');
     const on = mockRes();
     await handleAiFileReadingRead(req(undefined), on, deps, readOrg, () => true);
     expect(on.body).toEqual({ available: true, enabled: true });
@@ -212,12 +212,12 @@ describe('#437: the workspace choice to let AI reviews read uploaded files', () 
     expect(readOrg).not.toHaveBeenCalled();
 
     const missing = mockRes();
-    await handleAiFileReadingRead(req(undefined), missing, deps, async () => null, () => true);
+    await handleAiFileReadingRead(req(undefined), missing, deps, async () => false, () => true);
     expect(missing.body).toEqual({ available: true, enabled: false });
   });
 
   it('refuses no sign-in, a vendor portal session, a person without a workspace and an unclaimed seat', async () => {
-    const readOrg = vi.fn(async () => ({ aiFileReading: true }));
+    const readOrg = vi.fn(async () => true);
     const cases: [ReturnType<typeof setup>, string | null, number][] = [
       [setup(), null, 401],
       [setup(undefined, { portalAssessmentId: 'asm_1' }), 'Bearer t', 404],

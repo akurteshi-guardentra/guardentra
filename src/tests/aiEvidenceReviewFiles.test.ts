@@ -1582,7 +1582,9 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'false' })).toBe('off');
     expect(readSwitch).not.toHaveBeenCalled();
     // On: the uploads switch decides, including when it cannot be read.
-    expect(await aiReviewUploadsState(readSwitch, { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('on');
+    expect(await aiReviewUploadsState(readSwitch, { AI_REVIEW_FILES_ENABLED: 'true' }, async () => true)).toBe('on');
+    // Nobody to ask about the workspace's choice: off, never on.
+    expect(await aiReviewUploadsState(async () => 'on', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('off');
     expect(await aiReviewUploadsState(async () => 'off', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('off');
     expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('unknown');
 

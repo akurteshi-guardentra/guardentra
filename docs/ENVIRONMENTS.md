@@ -92,7 +92,8 @@ public address there is no questionnaire link, and nothing is queued.
 
 ## AI review reads uploaded files (#437)
 
-Off unless `AI_REVIEW_FILES_ENABLED=true`, and then only while `system/uploads` is on.
+Off unless `AI_REVIEW_FILES_ENABLED=true`, and then only while `system/uploads` is on and an
+administrator of the workspace turned file reading on in Settings (off by default).
 Set for **staging only** (`apphosting.staging.yaml`). Production is not set and needs the
 owner's approval first, because text from uploaded documents is sent to the AI provider
 (see [AI evidence review](AI_EVIDENCE_REVIEW.md)). Optional `AI_FILE_REVIEWS_PER_DAY`

@@ -61,6 +61,18 @@ async function main() {
   const memberDb = testEnv.authenticatedContext('member-2', { email: 'm2@example.com' }).firestore();
   const write = (col, id, data) => setDoc(doc(db, `${col}/${id}`), { organizationId: ORG, ...data });
 
+  console.log('Server-only workspace settings (#437):');
+
+  await check('an administrator cannot write the AI file reading choice from a browser', () =>
+    assertFails(setDoc(doc(db, `organizations/${ORG}/serverSettings/aiReview`), { aiFileReading: true })),
+  );
+  await check('a member cannot write it either', () =>
+    assertFails(setDoc(doc(memberDb, `organizations/${ORG}/serverSettings/aiReview`), { aiFileReading: true })),
+  );
+  await check('nobody reads it from a browser', () =>
+    assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/aiReview`))),
+  );
+
   console.log('Accepts real document shapes:');
 
   await check('risk with the real field shape', () =>

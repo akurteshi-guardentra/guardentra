@@ -54,7 +54,9 @@ export function AiFileReadingCard() {
       setMessage(
         err?.status === 403
           ? 'Only an admin of this organization can change this setting.'
-          : 'Could not save the setting. Check your connection and try again.',
+          : err?.status === 409 && err?.message
+            ? err.message
+            : 'Could not save the setting. Check your connection and try again.',
       );
     } finally {
       setSaving(false);

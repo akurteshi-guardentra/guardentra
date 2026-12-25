@@ -98,9 +98,25 @@ export function parseOrgSettingsInput(raw: unknown): OrgSettingsInput {
   return input;
 }
 
+/**
+ * Where the workspace's choice is kept: organizations/{orgId}/serverSettings/aiReview.
+ * No security rule matches that path, so no browser can read or write it, not even an
+ * administrator's and not at sign-up. The only writer is the settings route below,
+ * which writes the audit journal entry in the same transaction.
+ */
+export function aiReviewSettingsRef(db: Firestore, organizationId: string) {
+  return db.collection('organizations').doc(organizationId).collection('serverSettings').doc('aiReview');
+}
+
 /** The stored choice: only an exact `true` counts as on. */
-export function orgAllowsAiFileReading(org: Record<string, unknown> | null | undefined): boolean {
-  return org?.aiFileReading === true;
+export function orgAllowsAiFileReading(settings: Record<string, unknown> | null | undefined): boolean {
+  return settings?.aiFileReading === true;
+}
+
+/** Reads the choice of one organization. A missing document is off; a failed read throws. */
+export async function readOrgAiFileReading(db: Firestore, organizationId: string): Promise<boolean> {
+  const snap = await aiReviewSettingsRef(db, organizationId).get();
+  return orgAllowsAiFileReading(snap.exists ? snap.data() : null);
 }
 
 export type OrgSettingsResult =
@@ -180,11 +196,12 @@ export function liveOrgSettingsStore(
           }
         }
 
+        let aiReviewPatch: Record<string, unknown> | null = null;
         if (settings.aiFileReading !== undefined) {
-          const previous = orgAllowsAiFileReading(org);
+          const aiSnap = await tx.get(aiReviewSettingsRef(db, organizationId));
+          const previous = orgAllowsAiFileReading(aiSnap.exists ? aiSnap.data() : null);
           if (previous !== settings.aiFileReading) {
-            patch.aiFileReading = settings.aiFileReading;
-            patch.aiFileReadingUpdatedAt = at;
+            aiReviewPatch = { aiFileReading: settings.aiFileReading, updatedAt: at, updatedBy: actorUid };
             payload.previousAiFileReading = previous;
             payload.aiFileReading = settings.aiFileReading;
             // Shown in the activity history, which passes only short text details.
@@ -214,6 +231,7 @@ export function liveOrgSettingsStore(
         // committing a change that has no entry of its own.
         if (preparedAudit.exists) throw new HttpError(409, 'Another change was saved at the same moment. Try again.');
         tx.update(orgRef, { ...patch, settingsUpdatedAt: at });
+        if (aiReviewPatch) tx.set(aiReviewSettingsRef(db, organizationId), aiReviewPatch);
         commitPreparedMaterialAuditIntent(tx, preparedAudit);
         return { outcome: 'changed', changed };
       });
@@ -231,7 +249,7 @@ export async function handleAiFileReadingRead(
   req: Request,
   res: Response,
   deps: Pick<EvidenceDeps, 'verifyIdToken' | 'getUser'>,
-  readOrg: (organizationId: string) => Promise<Record<string, unknown> | null> = liveOrgRead(),
+  readChoice: (organizationId: string) => Promise<boolean> = liveChoiceRead(),
   aiFileReadingAvailable: () => boolean = () => aiReviewFilesEnabled(),
 ): Promise<void> {
   try {
@@ -242,7 +260,7 @@ export async function handleAiFileReadingRead(
     if (!user || !organizationId || inviteSeatUnclaimed(user)) throw new HttpError(403, 'Not a member of a workspace.');
     const available = aiFileReadingAvailable();
     // Nothing is read where the deployment does not read files.
-    const enabled = available ? orgAllowsAiFileReading(await readOrg(organizationId)) : false;
+    const enabled = available ? (await readChoice(organizationId)) === true : false;
     res.setHeader('Cache-Control', 'no-store');
     res.json({ available, enabled } satisfies AiFileReadingView);
   } catch (err) {
@@ -255,11 +273,10 @@ export async function handleAiFileReadingRead(
   }
 }
 
-function liveOrgRead(): (organizationId: string) => Promise<Record<string, unknown> | null> {
+function liveChoiceRead(): (organizationId: string) => Promise<boolean> {
   return async (organizationId) => {
     ensureAdmin();
-    const snap = await getAdminDb().collection('organizations').doc(organizationId).get();
-    return snap.exists ? snap.data() || {} : null;
+    return readOrgAiFileReading(getAdminDb(), organizationId);
   };
 }
 
