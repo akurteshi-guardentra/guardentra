@@ -55,6 +55,20 @@ export function aiReviewFilesEnabled(env: Record<string, string | undefined> = p
 }
 
 /**
+ * Whether the vendor's upload screen says that an AI review may read the files (#437).
+ * A notice, not a permission, and deliberately wider than the reading condition: it does
+ * not look at the workspace's own choice. A file uploaded while that choice is off is read
+ * once an administrator turns it on, so the vendor is told wherever the deployment can read
+ * files at all. It also keeps the customer's choice from link holders.
+ */
+export function vendorAiFileNotice(
+  uploadsEnabled: boolean,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return uploadsEnabled === true && aiReviewFilesEnabled(env);
+}
+
+/**
  * What the AI review is told about uploads. With file reading switched off it is always
  * 'off' and system/uploads is not even read, so the review behaves as it did before files.
  */

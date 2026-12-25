@@ -11,8 +11,10 @@ import { loadAiFileReading, saveOrgSettings } from '../lib/orgSettingsClient';
  * turns it on. The card is not shown where the deployment does not read files at
  * all, so it never offers a switch that does nothing.
  *
- * The text says only what the application does. Statements about the provider's
- * handling of the content belong to the approved privacy wording, not here.
+ * The paragraph about the provider rests on Google's published terms for the paid
+ * Gemini API and on the production key's project being on a paid tier (checked
+ * 25 Dec 2026, #437). Re-read it when those terms or the key's project change.
+ * No lawyer has reviewed it yet.
  */
 export function AiFileReadingCard() {
   const { profile } = useAuth();
@@ -80,6 +82,12 @@ export function AiFileReadingCard() {
           {state.enabled
             ? 'When a reviewer starts an AI review, the text of the vendor’s uploaded PDF files that passed the virus check is sent to the AI provider together with the written answers.'
             : 'An AI review of an assessment reads the written answers only and sends no text from the vendor’s uploaded files.'}
+        </p>
+        <p className="text-sm text-slate-400" data-testid="ai-file-reading-provider">
+          Our AI provider is Google (Gemini API). Guardentra uses Google’s paid service, under whose terms Google does
+          not use this content to improve its products or train its general models. Google keeps a copy for up to 55
+          days to detect misuse, and authorized Google staff may look at content its safety systems flag. Google may process this
+          content in any country where Google or its agents operate facilities.
         </p>
         <p className="text-sm text-slate-400">
           Vendor reports are often shared under a confidentiality agreement. Turn this on only if your agreements

@@ -19,6 +19,7 @@ import {
   aiFileReviewsPerDay,
   aiReviewFilesEnabled,
   aiReviewUploadsState,
+  vendorAiFileNotice,
   reserveAiFileReview,
 } from '../../server/lib/aiFileReviewQuota';
 import {
@@ -1157,6 +1158,33 @@ describe('the review with the uploads switch off', () => {
     w.uploadsOn = 'unknown';
     expect((await get(w)).body.review.stale).toBe(true);
     expect((await decide(w)).statusCode).toBe(503);
+  });
+
+  it('#437: the stored-review answer says whether the next run will read files', async () => {
+    const w = world();
+    expect((await get(w)).body).toEqual({ review: null, filesOn: true });
+    w.uploadsOn = false;
+    expect((await get(w)).body).toEqual({ review: null, filesOn: false });
+    w.uploadsOn = 'unknown';
+    expect((await get(w)).body).toEqual({ review: null, filesOn: null });
+    // Where the deployment can read files, "off right now" is not a promise for the next
+    // run: the workspace's choice may change before the button is pressed.
+    const deployed = world();
+    const can = { fileReadingDeployed: () => true };
+    expect((await get(deployed, deps(deployed, can))).body).toEqual({ review: null, filesOn: true });
+    deployed.uploadsOn = false;
+    expect((await get(deployed, deps(deployed, can))).body).toEqual({ review: null, filesOn: null });
+    expect((await get(deployed, deps(deployed, { fileReadingDeployed: () => false }))).body).toEqual({ review: null, filesOn: false });
+  });
+
+  it('#437: the vendor notice follows the deployment and uploads switches, not the workspace choice', () => {
+    const on = { AI_REVIEW_FILES_ENABLED: 'true' };
+    expect(vendorAiFileNotice(true, on)).toBe(true);
+    expect(vendorAiFileNotice(true, { AI_REVIEW_FILES_ENABLED: '1' })).toBe(true);
+    expect(vendorAiFileNotice(false, on)).toBe(false);
+    expect(vendorAiFileNotice('true' as never, on)).toBe(false);
+    expect(vendorAiFileNotice(true, {})).toBe(false);
+    expect(vendorAiFileNotice(true, { AI_REVIEW_FILES_ENABLED: 'false' })).toBe(false);
   });
 
   it('treats a missing switch reader and a missing file reader as off', async () => {

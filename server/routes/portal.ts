@@ -4,6 +4,7 @@ import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { getAdminDb } from '../lib/adminDb.ts';
 import { readUploadsEnabled } from '../lib/uploadsSwitch.ts';
+import { vendorAiFileNotice } from '../lib/aiFileReviewQuota.ts';
 import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
 import {
   handleEvidenceDownload,
@@ -128,10 +129,15 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
     // Firestore listener (#124 projected portal). Enforcement stays in the rules
     // and evidence routes; this only drives the UI. Fails closed.
     const uploadsEnabled = await readUploadsEnabled(getAdminDb());
+    // Tells the vendor beside the upload button that the customer's AI review may read
+    // the files (#437). Shown wherever this deployment can read files, whatever the
+    // workspace has chosen so far; nothing is shown where it reads none.
+    const aiFileReading = vendorAiFileNotice(uploadsEnabled);
     res.json({
       token,
       assessment,
       uploadsEnabled,
+      aiFileReading,
       assessmentReadMode: hasPrivateReviewerFields(data) ? 'projected' : 'direct',
       branding: {
         requesterOrgName: requesterOrgName || 'Requesting organization',

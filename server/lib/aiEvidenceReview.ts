@@ -132,6 +132,12 @@ export type AiReviewDeps = {
    * not be read. Absent means off, so no file is ever read.
    */
   uploadsState?: (organizationId: string) => Promise<'on' | 'off' | 'unknown'>;
+  /**
+   * Whether this deployment can read files at all (AI_REVIEW_FILES_ENABLED). Only used to
+   * word the reviewer's notice: where it can, a workspace that is off now may be on by the
+   * time the button is pressed. Absent means it cannot.
+   */
+  fileReadingDeployed?: () => boolean;
   /** Fetches and parses eligible files. Absent means no file is read. */
   readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
   /**
@@ -241,14 +247,6 @@ async function uploadsStateFor(
   } catch {
     return 'unknown';
   }
-}
-
-/** For reading a stored review or deciding a finding: only a clear 'on' counts as on. */
-async function uploadsOnFor(
-  deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>,
-  organizationId: string,
-): Promise<boolean> {
-  return (await uploadsStateFor(deps, organizationId)) === 'on';
 }
 
 /** The files this review may read right now. Empty whenever the uploads switch is off. */
@@ -424,8 +422,14 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
+    const filesState = await uploadsStateFor(deps, tenantOf(assessment));
     res.json({
-      review: review ? toReviewView(review, assessment, await uploadsOnFor(deps, tenantOf(assessment))) : null,
+      review: review ? toReviewView(review, assessment, filesState === 'on') : null,
+      // Lets the screen say before the first run that uploaded files will be read (#437).
+      // true: the next run reads files. false: this deployment reads none. null: it may,
+      // because the switches cannot be read just now or the workspace's choice, off at this
+      // moment, can change before the button is pressed; the screen then says "may".
+      filesOn: filesState === 'on' ? true : filesState === 'unknown' || deps.fileReadingDeployed?.() === true ? null : false,
     });
   } catch (err) {
     sendError(res, err, deps);
