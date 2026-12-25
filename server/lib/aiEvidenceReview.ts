@@ -132,6 +132,12 @@ export type AiReviewDeps = {
    * not be read. Absent means off, so no file is ever read.
    */
   uploadsState?: (organizationId: string) => Promise<'on' | 'off' | 'unknown'>;
+  /**
+   * Whether this deployment can read files at all (AI_REVIEW_FILES_ENABLED). Only used to
+   * word the reviewer's notice: where it can, a workspace that is off now may be on by the
+   * time the button is pressed. Absent means it cannot.
+   */
+  fileReadingDeployed?: () => boolean;
   /** Fetches and parses eligible files. Absent means no file is read. */
   readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
   /**
@@ -420,8 +426,10 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     res.json({
       review: review ? toReviewView(review, assessment, filesState === 'on') : null,
       // Lets the screen say before the first run that uploaded files will be read (#437).
-      // null when the switches cannot be read just now: the screen then says "may".
-      filesOn: filesState === 'unknown' ? null : filesState === 'on',
+      // true: the next run reads files. false: this deployment reads none. null: it may,
+      // because the switches cannot be read just now or the workspace's choice, off at this
+      // moment, can change before the button is pressed; the screen then says "may".
+      filesOn: filesState === 'on' ? true : filesState === 'unknown' || deps.fileReadingDeployed?.() === true ? null : false,
     });
   } catch (err) {
     sendError(res, err, deps);

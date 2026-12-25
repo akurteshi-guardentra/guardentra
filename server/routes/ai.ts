@@ -31,7 +31,7 @@ import {
   liveReviewFileDownload,
   readReviewFiles,
 } from '../lib/aiReviewFileReader.ts';
-import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
+import { aiFileReviewsPerDay, aiReviewFilesEnabled, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
 import { readOrgAiFileReading } from '../lib/orgSettings.ts';
 import {
@@ -1439,6 +1439,7 @@ const aiReviewDeps: AiReviewDeps = {
   },
   // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on AND
   // an administrator of the workspace turned file reading on in Settings (#437).
+  fileReadingDeployed: () => aiReviewFilesEnabled(),
   uploadsState: (organizationId) =>
     aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview()), process.env, () =>
       readOrgAiFileReading(adminDbForAiReview(), organizationId),

@@ -1167,6 +1167,14 @@ describe('the review with the uploads switch off', () => {
     expect((await get(w)).body).toEqual({ review: null, filesOn: false });
     w.uploadsOn = 'unknown';
     expect((await get(w)).body).toEqual({ review: null, filesOn: null });
+    // Where the deployment can read files, "off right now" is not a promise for the next
+    // run: the workspace's choice may change before the button is pressed.
+    const deployed = world();
+    const can = { fileReadingDeployed: () => true };
+    expect((await get(deployed, deps(deployed, can))).body).toEqual({ review: null, filesOn: true });
+    deployed.uploadsOn = false;
+    expect((await get(deployed, deps(deployed, can))).body).toEqual({ review: null, filesOn: null });
+    expect((await get(deployed, deps(deployed, { fileReadingDeployed: () => false }))).body).toEqual({ review: null, filesOn: false });
   });
 
   it('#437: the vendor notice follows the deployment and uploads switches, not the workspace choice', () => {

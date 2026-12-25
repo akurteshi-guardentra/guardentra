@@ -138,6 +138,19 @@ describe('AiEvidenceReviewCard', () => {
     expect(screen.queryByTestId('ai-evidence-review-files-notice')).toBeNull();
   });
 
+  it('#437: what one assessment said about files is not carried over to the next', async () => {
+    mockFetch({ get: () => ({ body: { review: null, filesOn: false } }) });
+    const view = render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    await screen.findByRole('button', { name: 'Review answers with AI' });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(screen.queryByTestId('ai-evidence-review-files-notice')).toBeNull();
+
+    mockFetch({ get: () => ({ status: 500, body: {} }) });
+    view.rerender(<AiEvidenceReviewCard assessment={{ ...assessment, id: 'a2' }} isLocal={false} />);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(await screen.findByTestId('ai-evidence-review-files-notice')).toHaveTextContent('is sent too.');
+  });
+
   it('loads a stored review and records accept and reject through the server', async () => {
     const accepted = review();
     accepted.findings[0].decision = {
