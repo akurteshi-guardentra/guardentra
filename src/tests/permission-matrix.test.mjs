@@ -93,7 +93,7 @@ await row('I9c', 'DENY', 'member lowers the residual risk the reviewer recorded 
 await row('I9d', 'DENY', 'member moves the vendor next review date (hides an overdue review)', () => updateDoc(doc(member(), 'vendors/v1'), { nextReviewAt: '2031-01-01' }));
 await row('I9e', 'DENY', 'member marks the vendor assessment status Completed', () => updateDoc(doc(member(), 'vendors/v1'), { assessmentStatus: 'Completed', lastAssessmentAt: 'now' }));
 await row('I9f', 'DENY', 'admin lowers the recorded residual risk from a browser', () => updateDoc(doc(admin(), 'vendors/v1'), { residualRiskLevel: 'Low' }));
-await row('I9g', 'ALLOW', 'member saves an impact assessment (impact level, notes)', () => updateDoc(doc(member(), 'vendors/v1'), { impactLevel: 'High', impactNotes: 'Core workflow' }));
+await row('I9g', 'DENY', 'member saves an impact assessment from a browser (recorded server route only)', () => updateDoc(doc(member(), 'vendors/v1'), { impactLevel: 'High', impactNotes: 'Core workflow' }));
 await row('I4b', 'DENY', 'member switches off or rewrites the reminders of a sent assessment', () => updateDoc(doc(member(), 'assessments/sent'), { reminderScheduleId: 'none' }));
 await row('I4c', 'DENY', 'member marks a reminder as already sent', () => updateDoc(doc(member(), 'assessments/sent'), { lastReminderKind: 'on-due' }));
 await row('I4d', 'DENY', 'member stamps the notes that say which status emails were sent', () => updateDoc(doc(member(), 'assessments/sent'), { submittedAt: 'now', submittedNoticeFor: 'x', decisionNoticeFor: 'x' }));
