@@ -60,6 +60,13 @@ describe('#436 B4: journal entry for an uploaded file', () => {
     });
     expect(clean).toMatchObject({ eventType: 'evidence.scan_recorded', actorId: null, actorType: 'system' });
     expect(clean.payload).toMatchObject({ verdict: 'clean', engine: 'clamav', state: 'clean' });
+    const withAddress = evidenceTrustAuditIntent({
+      ...base,
+      record: { ...record, state: 'scan_failed', scanner: { engine: 'clamav:10.1.2.3:3310', verdict: 'error', scannedAt: 't' } },
+      source: 'scanner',
+    });
+    expect(withAddress.payload?.engine).toBe('clamav');
+    expect(JSON.stringify(withAddress)).not.toContain('10.1.2.3');
     expect(() => evidenceTrustAuditIntent({ ...base, record, source: 'scanner' })).toThrow();
   });
 

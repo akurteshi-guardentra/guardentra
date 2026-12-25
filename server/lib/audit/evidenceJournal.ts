@@ -26,6 +26,16 @@ export function evidencePathHash(storagePath: string): string {
   return createHash('sha256').update(storagePath, 'utf8').digest('hex');
 }
 
+/**
+ * The scanner's short name only. An engine can call itself
+ * `clamav:<host>:<port>`; the address of an internal machine does not belong
+ * in an entry that is kept for good and can be exported.
+ */
+function shortEngineName(engine: unknown): string | null {
+  const match = typeof engine === 'string' ? /^[A-Za-z0-9_-]{1,40}/.exec(engine) : null;
+  return match ? match[0] : null;
+}
+
 export function evidenceTrustAuditIntent(input: {
   tenantId: string;
   assessmentId: string;
@@ -59,7 +69,7 @@ export function evidenceTrustAuditIntent(input: {
       sizeBytes: typeof record.sizeBytes === 'number' ? record.sizeBytes : null,
       contentType: record.contentType || null,
       ...(input.source === 'scanner'
-        ? { verdict: record.scanner?.verdict ?? null, engine: record.scanner?.engine ?? null }
+        ? { verdict: record.scanner?.verdict ?? null, engine: shortEngineName(record.scanner?.engine) }
         : { validation: record.validation ?? null }),
     },
   };
