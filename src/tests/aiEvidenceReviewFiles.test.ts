@@ -19,6 +19,7 @@ import {
   aiFileReviewsPerDay,
   aiReviewFilesEnabled,
   aiReviewUploadsState,
+  vendorAiFileNotice,
   reserveAiFileReview,
 } from '../../server/lib/aiFileReviewQuota';
 import {
@@ -1157,6 +1158,32 @@ describe('the review with the uploads switch off', () => {
     w.uploadsOn = 'unknown';
     expect((await get(w)).body.review.stale).toBe(true);
     expect((await decide(w)).statusCode).toBe(503);
+  });
+
+  it('#437: the stored-review answer says whether the next run will read files', async () => {
+    const w = world();
+    expect((await get(w)).body).toEqual({ review: null, filesOn: true });
+    w.uploadsOn = false;
+    expect((await get(w)).body).toEqual({ review: null, filesOn: false });
+    w.uploadsOn = 'unknown';
+    expect((await get(w)).body).toEqual({ review: null, filesOn: false });
+  });
+
+  it('#437: the vendor notice follows the three switches and is shown when the choice cannot be read', async () => {
+    const on = { AI_REVIEW_FILES_ENABLED: 'true' };
+    const asked = vi.fn(async () => true);
+    expect(await vendorAiFileNotice(true, asked, on)).toBe(true);
+    expect(await vendorAiFileNotice(true, async () => false, on)).toBe(false);
+    expect(await vendorAiFileNotice(true, async () => 'yes' as never, on)).toBe(false);
+    expect(
+      await vendorAiFileNotice(true, async () => {
+        throw new Error('firestore down');
+      }, on),
+    ).toBe(true);
+    asked.mockClear();
+    expect(await vendorAiFileNotice(false, asked, on)).toBe(false);
+    expect(await vendorAiFileNotice(true, asked, {})).toBe(false);
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it('treats a missing switch reader and a missing file reader as off', async () => {

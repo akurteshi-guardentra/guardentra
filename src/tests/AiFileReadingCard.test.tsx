@@ -58,6 +58,11 @@ describe('#437: Settings card for AI reading of uploaded files', () => {
     const state = await screen.findByTestId('ai-file-reading-state');
     expect(state).toHaveTextContent('Off.');
     expect(state).toHaveTextContent('sends no text from the vendor’s uploaded files');
+    // The approved wording about the provider is on the card where the choice is made.
+    const provider = screen.getByTestId('ai-file-reading-provider');
+    expect(provider).toHaveTextContent('Our AI provider is Google (Gemini API).');
+    expect(provider).toHaveTextContent('keeps a copy for up to 55 days');
+    expect(provider).toHaveTextContent('any country where it operates facilities');
 
     fireEvent.click(screen.getByRole('button', { name: 'Turn on file reading' }));
     await waitFor(() => expect(screen.getByTestId('ai-file-reading-state')).toHaveTextContent('On.'));

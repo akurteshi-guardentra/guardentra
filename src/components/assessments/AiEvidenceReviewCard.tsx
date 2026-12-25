@@ -226,6 +226,8 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
   const decided = hasTerminalOrgDecision(assessment);
   const hasAnswers = buildReviewSources(assessment).sources.length > 0;
   const [review, setReview] = useState<AiReviewViewModel | null>(null);
+  // The next run will read the vendor's uploaded files (#437): said before the button is pressed.
+  const [filesOn, setFilesOn] = useState(false);
   // A review can only exist for answers that were there to read, so an assessment
   // with nothing answered makes no request at all.
   const enabled = !isLocal && hasAnswers;
@@ -253,8 +255,11 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
           { headers: await authHeaders() },
         );
         if (!response.ok) return;
-        const body = (await response.json()) as { review?: AiReviewViewModel | null };
-        if (!cancelled) setReview(body.review || null);
+        const body = (await response.json()) as { review?: AiReviewViewModel | null; filesOn?: unknown };
+        if (!cancelled) {
+          setReview(body.review || null);
+          setFilesOn(body.filesOn === true);
+        }
       } catch {
         /* The stored review is optional; the run button below still works. */
       } finally {
@@ -381,6 +386,11 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
               : 'Drafted by AI from the vendor\u2019s answers and comments. Each finding quotes the vendor\u2019s own words.'}{' '}
             Nothing counts until you accept it, and you still record the decision yourself.
           </p>
+          {filesOn && canRun && (!review || review.stale || retryFiles) ? (
+            <p className="mt-1 text-xs text-slate-400" data-testid="ai-evidence-review-files-notice">
+              This sends the vendor’s answers and the text of their clean uploaded PDF files to our AI provider, Google.
+            </p>
+          ) : null}
         </div>
         {canRun && (!review || review.stale || retryFiles) && (
           <Button

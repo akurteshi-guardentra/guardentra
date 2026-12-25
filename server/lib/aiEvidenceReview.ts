@@ -424,8 +424,11 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
+    const filesOn = await uploadsOnFor(deps, tenantOf(assessment));
     res.json({
-      review: review ? toReviewView(review, assessment, await uploadsOnFor(deps, tenantOf(assessment))) : null,
+      review: review ? toReviewView(review, assessment, filesOn) : null,
+      // Lets the screen say before the first run that uploaded files will be read (#437).
+      filesOn,
     });
   } catch (err) {
     sendError(res, err, deps);
