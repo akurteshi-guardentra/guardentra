@@ -139,6 +139,8 @@ export function activityAction(item: ActivityItem): string {
       const decision = words(d.decision);
       return `${decision === 'accepted' || decision === 'rejected' ? decision : 'decided on'} an AI finding${forVendor(item)}`;
     }
+    case 'ai.result_generated':
+      return item.actorType === 'portal' ? 'received AI answer suggestions' : 'received an AI-assisted result';
     case 'report.exported':
       return `exported a report${forVendor(item)}`;
     case 'partner.accepted':
