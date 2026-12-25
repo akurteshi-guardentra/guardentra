@@ -27,6 +27,8 @@ import { startAssessmentStatusMailWorker } from "./server/lib/reminders/statusMa
 import { startVendorReviewReminderWorker } from "./server/lib/reminders/reviewDue.ts";
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
+import { aiReviewFilesEnabled } from "./server/lib/aiFileReviewQuota.ts";
+import { proveParserLimitAtStart } from "./server/lib/aiReviewFileReader.ts";
 import { apiNotFound, applyEdgeSecurity } from "./server/middleware/edgeSecurity.ts";
 import { mountSpaStatic } from "./server/lib/spaStatic.ts";
 
@@ -128,6 +130,9 @@ export async function startServer(): Promise<Server> {
       startAssessmentReminderWorker();
       startAssessmentStatusMailWorker();
       startVendorReviewReminderWorker();
+      // Where the AI review may read uploaded files (#437), prove the parser's memory limit now,
+      // so the log of every start says whether files can be read on this platform.
+      if (aiReviewFilesEnabled()) void proveParserLimitAtStart();
       resolve(server);
     });
     server.on("error", reject);
