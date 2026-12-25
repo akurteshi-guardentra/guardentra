@@ -245,6 +245,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
     if (!enabled) return;
     let cancelled = false;
     setReview(null);
+    setFilesOn(null);
     setError('');
     setUnavailable(false);
     setNotesAdded(false);
@@ -391,8 +392,8 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
           {filesOn !== false && canRun && (!review || review.stale || retryFiles) ? (
             <p className="mt-1 text-xs text-slate-400" data-testid="ai-evidence-review-files-notice">
               {filesOn
-                ? 'This sends the vendor’s answers and the text of their clean uploaded PDF files to our AI provider, Google.'
-                : 'This sends the vendor’s answers to our AI provider, Google. If your workspace has turned on AI review of uploaded files, the text of their clean uploaded PDF files is sent too.'}
+                ? 'This sends the vendor’s answers and the text of any clean uploaded PDF files to our AI provider, Google.'
+                : 'This sends the vendor’s answers to our AI provider, Google. If your workspace has turned on AI review of uploaded files, the text of any clean uploaded PDF files is sent too.'}
             </p>
           ) : null}
         </div>

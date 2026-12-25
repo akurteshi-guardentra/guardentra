@@ -1,6 +1,6 @@
-import { PortalAiFileNotice, portalAiFileNoticeShown } from '../components/portal/PortalAiFileNotice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
+import { PortalAiFileNotice, portalAiFileNoticeShown } from '../components/portal/PortalAiFileNotice';
 import { useParams } from 'react-router-dom';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { signInWithCustomToken } from 'firebase/auth';

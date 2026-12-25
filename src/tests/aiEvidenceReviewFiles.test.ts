@@ -1166,7 +1166,7 @@ describe('the review with the uploads switch off', () => {
     w.uploadsOn = false;
     expect((await get(w)).body).toEqual({ review: null, filesOn: false });
     w.uploadsOn = 'unknown';
-    expect((await get(w)).body).toEqual({ review: null, filesOn: false });
+    expect((await get(w)).body).toEqual({ review: null, filesOn: null });
   });
 
   it('#437: the vendor notice follows the deployment and uploads switches, not the workspace choice', () => {

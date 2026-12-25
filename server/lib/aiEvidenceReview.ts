@@ -243,14 +243,6 @@ async function uploadsStateFor(
   }
 }
 
-/** For reading a stored review or deciding a finding: only a clear 'on' counts as on. */
-async function uploadsOnFor(
-  deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>,
-  organizationId: string,
-): Promise<boolean> {
-  return (await uploadsStateFor(deps, organizationId)) === 'on';
-}
-
 /** The files this review may read right now. Empty whenever the uploads switch is off. */
 function reviewFilesOf(
   assessmentId: string,
@@ -424,11 +416,12 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
-    const filesOn = await uploadsOnFor(deps, tenantOf(assessment));
+    const filesState = await uploadsStateFor(deps, tenantOf(assessment));
     res.json({
-      review: review ? toReviewView(review, assessment, filesOn) : null,
+      review: review ? toReviewView(review, assessment, filesState === 'on') : null,
       // Lets the screen say before the first run that uploaded files will be read (#437).
-      filesOn,
+      // null when the switches cannot be read just now: the screen then says "may".
+      filesOn: filesState === 'unknown' ? null : filesState === 'on',
     });
   } catch (err) {
     sendError(res, err, deps);

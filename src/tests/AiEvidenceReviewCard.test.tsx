@@ -107,7 +107,7 @@ describe('AiEvidenceReviewCard', () => {
     mockFetch({ get: () => ({ body: { review: null, filesOn: true } }) });
     const first = render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
     expect(await screen.findByTestId('ai-evidence-review-files-notice')).toHaveTextContent(
-      'This sends the vendor’s answers and the text of their clean uploaded PDF files to our AI provider, Google.',
+      'This sends the vendor’s answers and the text of any clean uploaded PDF files to our AI provider, Google.',
     );
     first.unmount();
 
@@ -126,7 +126,7 @@ describe('AiEvidenceReviewCard', () => {
       await screen.findByRole('button', { name: 'Review answers with AI' });
       await waitFor(() => expect(calls).toHaveLength(1));
       expect(screen.getByTestId('ai-evidence-review-files-notice')).toHaveTextContent(
-        'If your workspace has turned on AI review of uploaded files, the text of their clean uploaded PDF files is sent too.',
+        'If your workspace has turned on AI review of uploaded files, the text of any clean uploaded PDF files is sent too.',
       );
       view.unmount();
     }
@@ -182,6 +182,23 @@ describe('AiEvidenceReviewCard', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('answers changed');
     expect(await screen.findByRole('button', { name: 'Run again' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /finding:/i })).toBeNull();
+  });
+
+  it('#437: the reload after a conflict also refreshes whether files will be read', async () => {
+    let reads = 0;
+    mockFetch({
+      get: () => {
+        reads += 1;
+        return { body: { review: review({ stale: reads > 1 }), filesOn: reads > 1 } };
+      },
+      decide: () => ({ status: 409, body: { error: "The vendor's answers changed after this AI review ran." } }),
+    });
+    render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Accept finding: / }));
+    expect(await screen.findByRole('button', { name: 'Run again' })).toBeTruthy();
+    expect(screen.getByTestId('ai-evidence-review-files-notice')).toHaveTextContent(
+      'This sends the vendor’s answers and the text of any clean uploaded PDF files to our AI provider, Google.',
+    );
   });
 
   it('keeps the finding unreviewed and says so when saving the choice fails', async () => {

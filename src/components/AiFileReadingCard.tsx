@@ -87,7 +87,7 @@ export function AiFileReadingCard() {
           Our AI provider is Google (Gemini API). Guardentra uses Google’s paid service, under whose terms Google does
           not use this content to improve its products or train its general models. Google keeps a copy for up to 55
           days to detect misuse, and authorized Google staff may look at content its safety systems flag. Google may process this
-          content in any country where it operates facilities.
+          content in any country where Google or its agents operate facilities.
         </p>
         <p className="text-sm text-slate-400">
           Vendor reports are often shared under a confidentiality agreement. Turn this on only if your agreements
