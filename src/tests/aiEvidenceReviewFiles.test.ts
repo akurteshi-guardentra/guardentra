@@ -1169,21 +1169,14 @@ describe('the review with the uploads switch off', () => {
     expect((await get(w)).body).toEqual({ review: null, filesOn: false });
   });
 
-  it('#437: the vendor notice follows the three switches and is shown when the choice cannot be read', async () => {
+  it('#437: the vendor notice follows the deployment and uploads switches, not the workspace choice', () => {
     const on = { AI_REVIEW_FILES_ENABLED: 'true' };
-    const asked = vi.fn(async () => true);
-    expect(await vendorAiFileNotice(true, asked, on)).toBe(true);
-    expect(await vendorAiFileNotice(true, async () => false, on)).toBe(false);
-    expect(await vendorAiFileNotice(true, async () => 'yes' as never, on)).toBe(false);
-    expect(
-      await vendorAiFileNotice(true, async () => {
-        throw new Error('firestore down');
-      }, on),
-    ).toBe(true);
-    asked.mockClear();
-    expect(await vendorAiFileNotice(false, asked, on)).toBe(false);
-    expect(await vendorAiFileNotice(true, asked, {})).toBe(false);
-    expect(asked).not.toHaveBeenCalled();
+    expect(vendorAiFileNotice(true, on)).toBe(true);
+    expect(vendorAiFileNotice(true, { AI_REVIEW_FILES_ENABLED: '1' })).toBe(true);
+    expect(vendorAiFileNotice(false, on)).toBe(false);
+    expect(vendorAiFileNotice('true' as never, on)).toBe(false);
+    expect(vendorAiFileNotice(true, {})).toBe(false);
+    expect(vendorAiFileNotice(true, { AI_REVIEW_FILES_ENABLED: 'false' })).toBe(false);
   });
 
   it('treats a missing switch reader and a missing file reader as off', async () => {

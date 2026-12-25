@@ -226,8 +226,9 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
   const decided = hasTerminalOrgDecision(assessment);
   const hasAnswers = buildReviewSources(assessment).sources.length > 0;
   const [review, setReview] = useState<AiReviewViewModel | null>(null);
-  // The next run will read the vendor's uploaded files (#437): said before the button is pressed.
-  const [filesOn, setFilesOn] = useState(false);
+  // Whether the next run will read the vendor's uploaded files (#437), said before the button
+  // is pressed. Until the server has answered it is not known, and the line then says "may".
+  const [filesOn, setFilesOn] = useState<boolean | null>(null);
   // A review can only exist for answers that were there to read, so an assessment
   // with nothing answered makes no request at all.
   const enabled = !isLocal && hasAnswers;
@@ -258,7 +259,7 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
         const body = (await response.json()) as { review?: AiReviewViewModel | null; filesOn?: unknown };
         if (!cancelled) {
           setReview(body.review || null);
-          setFilesOn(body.filesOn === true);
+          setFilesOn(typeof body.filesOn === 'boolean' ? body.filesOn : null);
         }
       } catch {
         /* The stored review is optional; the run button below still works. */
@@ -332,8 +333,9 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
               { headers: await authHeaders() },
             ).catch(() => null);
             if (latest?.ok && current.current === assessmentId) {
-              const body = (await latest.json()) as { review?: AiReviewViewModel | null };
+              const body = (await latest.json()) as { review?: AiReviewViewModel | null; filesOn?: unknown };
               setReview(body.review || null);
+              setFilesOn(typeof body.filesOn === 'boolean' ? body.filesOn : null);
             }
           }
           return;
@@ -386,9 +388,11 @@ export function AiEvidenceReviewCard({ assessment, isLocal, onAddToNotes }: AiEv
               : 'Drafted by AI from the vendor\u2019s answers and comments. Each finding quotes the vendor\u2019s own words.'}{' '}
             Nothing counts until you accept it, and you still record the decision yourself.
           </p>
-          {filesOn && canRun && (!review || review.stale || retryFiles) ? (
+          {filesOn !== false && canRun && (!review || review.stale || retryFiles) ? (
             <p className="mt-1 text-xs text-slate-400" data-testid="ai-evidence-review-files-notice">
-              This sends the vendor’s answers and the text of their clean uploaded PDF files to our AI provider, Google.
+              {filesOn
+                ? 'This sends the vendor’s answers and the text of their clean uploaded PDF files to our AI provider, Google.'
+                : 'This sends the vendor’s answers to our AI provider, Google. If your workspace has turned on AI review of uploaded files, the text of their clean uploaded PDF files is sent too.'}
             </p>
           ) : null}
         </div>

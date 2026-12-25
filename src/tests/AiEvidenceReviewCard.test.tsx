@@ -111,12 +111,23 @@ describe('AiEvidenceReviewCard', () => {
     );
     first.unmount();
 
-    for (const body of [{ review: null }, { review: null, filesOn: false }, { review: null, filesOn: 'true' }]) {
+    // The server said no files will be read: nothing to announce.
+    mockFetch({ get: () => ({ body: { review: null, filesOn: false } }) });
+    const off = render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
+    await screen.findByRole('button', { name: 'Review answers with AI' });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(screen.queryByTestId('ai-evidence-review-files-notice')).toBeNull();
+    off.unmount();
+
+    // No clear answer from the server: the run still works, so the line says files may be sent.
+    for (const body of [{ review: null }, { review: null, filesOn: 'true' }]) {
       mockFetch({ get: () => ({ body }) });
       const view = render(<AiEvidenceReviewCard assessment={assessment} isLocal={false} />);
       await screen.findByRole('button', { name: 'Review answers with AI' });
       await waitFor(() => expect(calls).toHaveLength(1));
-      expect(screen.queryByTestId('ai-evidence-review-files-notice')).toBeNull();
+      expect(screen.getByTestId('ai-evidence-review-files-notice')).toHaveTextContent(
+        'If your workspace has turned on AI review of uploaded files, the text of their clean uploaded PDF files is sent too.',
+      );
       view.unmount();
     }
 

@@ -99,7 +99,8 @@ async function probeAiReview(page, baseURL, timeout = 75_000) {
 // administrator turned that on in Settings. The journey first sets its workspace to off and
 // runs one review (the AI_REVIEW line must then show no file read), then turns it on and
 // leaves it on. Like the AI probe this never decides the journey: the line says what
-// happened, and the AI_REVIEW lines show whether files were read.
+// happened, and the AI_REVIEW lines show whether files were read. Returns whether the
+// workspace is now in the wanted state.
 async function setAiFileReading(page, baseURL, want) {
   const word = want ? 'on' : 'off';
   try {
@@ -108,15 +109,17 @@ async function setAiFileReading(page, baseURL, want) {
     await state.waitFor({ timeout: 30_000 });
     if (/^On\./.test((await state.innerText()).trim()) === want) {
       console.log(`AI_FILE_READING already_${word}`);
-      return;
+      return true;
     }
     const [saved] = await Promise.all([
       waitForPost(page, baseURL, '/api/org/settings', 30_000),
       page.getByRole('button', { name: `Turn ${word} file reading`, exact: true }).click({ timeout: 15_000 }),
     ]);
     console.log(`AI_FILE_READING ${saved.status() === 200 ? `turned_${word}` : `refused status=${Number(saved.status()) || 0}`}`);
+    return saved.status() === 200;
   } catch {
     console.log('AI_FILE_READING not_available');
+    return false;
   }
 }
 
@@ -871,14 +874,18 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
 
     phase = '12';
     if (uploadsRehearsal) {
-      // Workspace choice off: this review must read no file (#437).
-      await setAiFileReading(page, target.baseURL, false);
-      await openReview(page, vendorName);
-      await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
-      console.log('AI_REVIEW_PASS workspace_off');
-      await probeAiReview(page, target.baseURL);
-      await setAiFileReading(page, target.baseURL, true);
-      console.log('AI_REVIEW_PASS workspace_on');
+      // Workspace choice off: this review must read no file (#437). A note like the probe
+      // itself, so nothing in this round fails the journey.
+      try {
+        if (await setAiFileReading(page, target.baseURL, false)) {
+          await openReview(page, vendorName);
+          console.log('AI_REVIEW_ROUND workspace_off');
+          await probeAiReview(page, target.baseURL);
+        }
+      } catch {
+        console.log('AI_REVIEW_ROUND workspace_off not_run');
+      }
+      if (await setAiFileReading(page, target.baseURL, true)) console.log('AI_REVIEW_ROUND workspace_on');
     }
     await openReview(page, vendorName);
     await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });

@@ -11,9 +11,10 @@ import { loadAiFileReading, saveOrgSettings } from '../lib/orgSettingsClient';
  * turns it on. The card is not shown where the deployment does not read files at
  * all, so it never offers a switch that does nothing.
  *
- * The paragraph about the provider is the wording the owner approved on 25 Dec 2026
- * (go ahead without a lawyer; lawyer review parked). It rests on Google's published
- * terms for the paid Gemini API and must be re-read when those terms change.
+ * The paragraph about the provider rests on Google's published terms for the paid
+ * Gemini API and on the production key's project being on a paid tier (checked
+ * 25 Dec 2026, #437). Re-read it when those terms or the key's project change.
+ * No lawyer has reviewed it yet.
  */
 export function AiFileReadingCard() {
   const { profile } = useAuth();
@@ -83,9 +84,9 @@ export function AiFileReadingCard() {
             : 'An AI review of an assessment reads the written answers only and sends no text from the vendor’s uploaded files.'}
         </p>
         <p className="text-sm text-slate-400" data-testid="ai-file-reading-provider">
-          Our AI provider is Google (Gemini API). Under Google’s terms for the paid service, Google does not use this
-          content to improve its products or train its general models. Google keeps a copy for up to 55 days to detect
-          misuse, and authorised Google staff may look at content its safety systems flag. Google may process this
+          Our AI provider is Google (Gemini API). Guardentra uses Google’s paid service, under whose terms Google does
+          not use this content to improve its products or train its general models. Google keeps a copy for up to 55
+          days to detect misuse, and authorized Google staff may look at content its safety systems flag. Google may process this
           content in any country where it operates facilities.
         </p>
         <p className="text-sm text-slate-400">

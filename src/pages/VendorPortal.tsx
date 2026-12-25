@@ -1,3 +1,4 @@
+import { PortalAiFileNotice, portalAiFileNoticeShown } from '../components/portal/PortalAiFileNotice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
 import { useParams } from 'react-router-dom';
@@ -286,7 +287,7 @@ export function VendorPortal() {
         return null;
       }
       setUploadsOn(body.uploadsEnabled === true);
-      setAiFileReading(body.uploadsEnabled === true && body.aiFileReading === true);
+      setAiFileReading(portalAiFileNoticeShown(body));
       if (body.branding?.requesterOrgName) {
         setBranding({
           requesterOrgName: body.branding.requesterOrgName,
@@ -1528,14 +1529,7 @@ export function VendorPortal() {
                 <p className="text-xs text-slate-400">
                   PDF, DOCX, XLSX, PNG or JPG, under 25 MB each. Every file is checked for viruses before the reviewer can open it.
                 </p>
-                {aiFileReading ? (
-                  <p className="mt-1 text-xs text-slate-400" data-testid="portal-ai-file-notice">
-                    Documents you upload are shared with {branding.requesterOrgName} for this assessment.{' '}
-                    {branding.requesterOrgName} may use Guardentra’s AI-assisted review, which sends text from your
-                    documents to Guardentra’s AI provider (Google) to help their reviewer. The AI does not make the
-                    decision.
-                  </p>
-                ) : null}
+                {aiFileReading ? <PortalAiFileNotice requesterOrgName={branding.requesterOrgName} /> : null}
                 <input
                   ref={fileInputRef}
                   type="file"

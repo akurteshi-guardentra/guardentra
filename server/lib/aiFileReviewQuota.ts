@@ -56,20 +56,16 @@ export function aiReviewFilesEnabled(env: Record<string, string | undefined> = p
 
 /**
  * Whether the vendor's upload screen says that an AI review may read the files (#437).
- * A notice, not a permission: when the workspace's choice cannot be read it is shown,
- * because a notice too many is harmless and a missing one is not.
+ * A notice, not a permission, and deliberately wider than the reading condition: it does
+ * not look at the workspace's own choice. A file uploaded while that choice is off is read
+ * once an administrator turns it on, so the vendor is told wherever the deployment can read
+ * files at all. It also keeps the customer's choice from link holders.
  */
-export async function vendorAiFileNotice(
+export function vendorAiFileNotice(
   uploadsEnabled: boolean,
-  workspaceAllows: () => Promise<boolean>,
   env: Record<string, string | undefined> = process.env,
-): Promise<boolean> {
-  if (!uploadsEnabled || !aiReviewFilesEnabled(env)) return false;
-  try {
-    return (await workspaceAllows()) === true;
-  } catch {
-    return true;
-  }
+): boolean {
+  return uploadsEnabled === true && aiReviewFilesEnabled(env);
 }
 
 /**
