@@ -7,6 +7,11 @@ import { getAdminDb } from './adminDb.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
 import { OrgLogoImageError, isPng, reencodeLogo } from './orgLogoImage.ts';
 import {
+  commitPreparedMaterialAuditIntent,
+  materialAuditEventId,
+  prepareMaterialAuditIntent,
+} from './audit/materialIntent.ts';
+import {
   ORG_LOGO_MAX_UPLOAD_BYTES,
   orgLogoPath,
   parseOrgLogoPath,
@@ -213,6 +218,19 @@ export async function handleOrgLogoUpload(
       if (!orgSnap.exists) {
         throw new OrgLogoError(404, 'organization_missing', 'Organization not found.');
       }
+      // The logo is shown to vendors, so a change is recorded with it (#436).
+      const previousLogo = parseOrgLogoPath(orgSnap.data()?.logoUrl);
+      const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
+        eventId: materialAuditEventId([organizationId, 'organization.logo_changed', 'uploaded', version, at]),
+        tenantId: organizationId,
+        eventType: 'organization.logo_changed',
+        actorId: uid,
+        actorType: 'user',
+        objectType: 'organization',
+        objectId: organizationId,
+        createdAt: at,
+        payload: { change: 'uploaded', logoVersion: version, previousLogoVersion: previousLogo?.version ?? null },
+      });
       tx.set(versionsRef(db, organizationId).doc(version), {
         organizationId,
         version,
@@ -224,6 +242,7 @@ export async function handleOrgLogoUpload(
         uploadedAt: at,
       });
       tx.update(orgRef, { logoUrl, logoUpdatedAt: at, logoUpdatedBy: uid });
+      commitPreparedMaterialAuditIntent(tx, preparedAudit);
     });
     // Best effort: a failed prune must not fail an upload that already saved.
     // Only the upload times are read, and a version a sent assessment was created
@@ -269,12 +288,28 @@ export async function handleOrgLogoRemove(
           throw new OrgLogoError(404, 'organization_missing', 'Organization not found.');
         }
         const previous = parseOrgLogoPath(orgSnap.data()?.logoUrl);
+        // Recorded only when there was a logo to remove. The id is the same for
+        // the retry below, so one removal is one entry.
+        const preparedAudit = previous
+          ? await prepareMaterialAuditIntent(tx, db, {
+              eventId: materialAuditEventId([organizationId, 'organization.logo_changed', 'removed', previous.version, at]),
+              tenantId: organizationId,
+              eventType: 'organization.logo_changed',
+              actorId: uid,
+              actorType: 'user',
+              objectType: 'organization',
+              objectId: organizationId,
+              createdAt: at,
+              payload: { change: 'removed', logoVersion: null, previousLogoVersion: previous.version },
+            })
+          : null;
         // Take the image itself down unless a questionnaire already sent carries it.
         if (takeDown && previous && previous.organizationId === organizationId) {
           const inUse = await tx.get(logoInUseQuery(db, organizationId, previous.version));
           if (inUse.empty) tx.delete(versionsRef(db, organizationId).doc(previous.version));
         }
         tx.update(orgRef, { logoUrl: null, logoUpdatedAt: at, logoUpdatedBy: uid });
+        if (preparedAudit) commitPreparedMaterialAuditIntent(tx, preparedAudit);
       });
     try {
       await clear(true);
