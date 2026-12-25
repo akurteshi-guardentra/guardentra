@@ -33,6 +33,7 @@ import {
   chooseParserLimit,
   measureIdleAddressKb,
   proveAddressLimit,
+  proveParserLimitAtStart,
   liveReviewFileDownload,
   readReviewFiles,
   type PdfTextResult,
@@ -680,6 +681,29 @@ describe('parsing in a separate process', () => {
       resetKernelLimitProofForTests();
     }
   }, 60_000);
+
+  it('keeps a start-up proof that holds, and lets the first review prove afresh when it did not', async () => {
+    const pdf = await makePdf([PAGE_1]);
+    try {
+      // At start the proof gave no answer (for example no CPU outside a request): nothing is kept,
+      // so the first review proves the limit itself and reads the file.
+      resetKernelLimitProofForTests();
+      expect(await proveParserLimitAtStart(async () => null)).toBeNull();
+      expect(await proveParserLimitAtStart(() => Promise.reject(new Error('no')))).toBeNull();
+      expect((await extractPdfTextInChild(pdf)).ok).toBe(true);
+      // A proof that holds is kept for the reviews that follow.
+      resetKernelLimitProofForTests();
+      const planted = { kind: 'data' as const, limitKb: PARSE_DATA_LIMIT_KB };
+      expect(await proveParserLimitAtStart(async () => planted)).toEqual(planted);
+      expect(await kernelLimitEnforced()).toBe(true);
+      // It never replaces a proof a review already made.
+      resetKernelLimitProofForTests({ at: Date.now(), enforced: false });
+      await proveParserLimitAtStart(async () => planted);
+      expect(await kernelLimitEnforced()).toBe(false);
+    } finally {
+      resetKernelLimitProofForTests();
+    }
+  }, 40_000);
 
   it('reads no file while the limit is unproven, and tries the proof again after a minute', async () => {
     const pdf = await makePdf([PAGE_1]);

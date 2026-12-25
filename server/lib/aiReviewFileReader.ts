@@ -147,6 +147,21 @@ export function provenParserLimit(now: () => number = Date.now): Promise<ParserL
   return limitProof.result;
 }
 
+/**
+ * For server start: proves the limit once so that the log says which limit holds here.
+ * A proof that holds is kept. One that does not is not kept: at start the instance may have
+ * had no CPU for it, and the first review must prove the limit itself, not wait out a minute.
+ * Never rejects.
+ */
+export async function proveParserLimitAtStart(
+  find: () => Promise<ParserLimit | null> = findParserLimit,
+  now: () => number = Date.now,
+): Promise<ParserLimit | null> {
+  const limit = await find().catch(() => null);
+  if (limit && !limitProof) limitProof = { at: now(), result: Promise.resolve(limit) };
+  return limit;
+}
+
 export function kernelLimitEnforced(
   dataLimitKb: number = PARSE_DATA_LIMIT_KB,
   now: () => number = Date.now,
