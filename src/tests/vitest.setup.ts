@@ -62,6 +62,14 @@ vi.mock('firebase/firestore', () => ({
   addDoc: vi.fn(),
   setDoc: vi.fn(() => Promise.resolve()),
   updateDoc: vi.fn(() => Promise.resolve()),
+  // The vendor portal saves one field per changed question (#436 B8).
+  FieldPath: class FieldPath {
+    segments: string[];
+    constructor(...segments: string[]) {
+      this.segments = segments;
+    }
+  },
+  deleteField: vi.fn(() => ({ __deleteField: true })),
   doc: vi.fn((db, coll, id) => ({ id, collection: coll, path: `${coll}/${id}` })),
   getDocs: vi.fn(() => Promise.resolve({ docs: [], size: 0, empty: true })),
   getDoc: vi.fn(() => Promise.resolve({ exists: () => true, data: () => ({}) })),

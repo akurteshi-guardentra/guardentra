@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePageTitle } from '../lib/pageTitle';
 import { PortalAiFileNotice, portalAiFileNoticeShown } from '../components/portal/PortalAiFileNotice';
 import { useParams } from 'react-router-dom';
-import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { FieldPath, deleteField, doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { signInWithCustomToken } from 'firebase/auth';
 import { 
   Shield, 
@@ -34,7 +34,7 @@ import {
   type PortalQuestion,
 } from '../lib/vendor/questionBank';
 import { uploadPortalEvidence, requestPortalEvidenceValidate, fetchPortalEvidenceDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
-import { UPLOADS_OFF_NOTICE, portalDraftWrite } from '../lib/uploadsSwitch';
+import { UPLOADS_OFF_NOTICE } from '../lib/uploadsSwitch';
 import { AI_NEEDS_CHECKED_FILE, uploadErrorForPeople } from '../lib/vendor/evidenceStatusCopy';
 import { PortalEvidenceFiles } from '../components/portal/PortalEvidenceFiles';
 import { uploadEvidenceBatch } from '../lib/vendor/evidenceBatch';
@@ -83,6 +83,21 @@ import {
   type PreviousAnswers,
 } from '../lib/vendor/previousAnswers';
 import { PreviousAnswerHint } from '../components/portal/PreviousAnswerHint';
+import { PortalKeepAndShare } from '../components/portal/PortalKeepAndShare';
+import {
+  DRAFT_MAP_NAMES,
+  baselineAfterWrite,
+  draftFieldChanges,
+  mergeRemoteDraft,
+  toDraftMaps,
+  type DraftMaps,
+} from '../lib/vendor/portalSharedDraft';
+import {
+  buildColleagueLink,
+  buildColleagueMailto,
+  colleagueQuestionFromLocation,
+} from '../lib/vendor/portalColleague';
+import { downloadAnswersCopyPdf, submissionTimeOnRecord } from '../lib/vendor/portalAnswersCopy';
 
 type AnswersMap = Record<string, AnswerValue | string | string[] | undefined>;
 type CommentsMap = Record<string, string>;
@@ -155,6 +170,31 @@ export function VendorPortal() {
   evidenceRef.current = evidence;
   const assessmentIdRef = useRef(assessmentId);
   assessmentIdRef.current = assessmentId;
+  // What the server last held, as far as this browser knows (#436 B8). A save
+  // writes only what differs from it, so a colleague working on the same link
+  // in another browser does not lose answers to this one, and the other way round.
+  const draftBaseline = useRef<DraftMaps>(toDraftMaps(null));
+  // The questions that were changed from another browser since the vendor last looked.
+  const [changedElsewhere, setChangedElsewhere] = useState<string[]>([]);
+  const lastSharedRefreshAt = useRef(0);
+  // Saves of this browser the server has confirmed. A check for answers saved
+  // elsewhere is only compared when none was confirmed while it was under way.
+  const draftSavesConfirmed = useRef(0);
+  // One check at a time: a second caller gets the result of the one under way.
+  const sharedRefreshInFlight = useRef<Promise<'unchanged' | 'changed' | 'submitted' | 'failed'> | null>(null);
+  // Answers arrived from elsewhere since the person last opened the review step.
+  const unseenFromElsewhere = useRef(false);
+  const submitUnderWay = useRef(false);
+  // The page holds a submitted record: a check that began before that must not change it.
+  const submittedHeld = useRef(false);
+  // Entries in a save that the server has not confirmed yet ("map/key" -> saves under way).
+  const draftKeysInFlight = useRef<Map<string, number>>(new Map());
+  const refreshSharedDraftRef = useRef<(() => Promise<'unchanged' | 'changed' | 'submitted' | 'failed'>) | null>(null);
+  const persistDraftRef = useRef<(() => Promise<void>) | null>(null);
+  // The record's status as last read, for a save that is already running when it changes.
+  const recordStatus = useRef<string | undefined>(undefined);
+  recordStatus.current = typeof assessment?.status === 'string' ? assessment.status : undefined;
+  const [copyFailed, setCopyFailed] = useState(false);
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
   // survives a reload (#124 acceptance finding 1).
@@ -238,6 +278,11 @@ export function VendorPortal() {
     setQuestionIndex(0);
     setReviewStep(false);
     setUploadError('');
+    draftBaseline.current = toDraftMaps(null);
+    setChangedElsewhere([]);
+    unseenFromElsewhere.current = false;
+    submittedHeld.current = false;
+    sharedRefreshInFlight.current = null;
     /**
      * Establish a session scoped to THIS assessment before reading anything.
      *
@@ -343,6 +388,7 @@ export function VendorPortal() {
         }
 
         setQuestions(qs);
+        draftBaseline.current = toDraftMaps(data);
         setGapExempt(
           exemptGapAnswers(
             assessmentId,
@@ -401,6 +447,20 @@ export function VendorPortal() {
           }
           // Reopened with every answer in place: start at question 1 so the vendor
           // looks at the answers again instead of landing on Submit.
+        }
+        // A link passed on by a colleague names the question it is about (#436 B8).
+        const sharedQuestionId = isFeatureEnabled('portalKeepAndShare')
+          ? colleagueQuestionFromLocation(window.location)
+          : '';
+        const sharedQuestion =
+          sharedQuestionId && !isReceiptMode(data) ? qs.find((q) => q.id === sharedQuestionId) : undefined;
+        if (sharedQuestion) {
+          setStarted(true);
+          setReviewStep(false);
+          setActiveCategory(sharedQuestion.category);
+          setQuestionIndex(
+            Math.max(0, qs.filter((q) => q.category === sharedQuestion.category).findIndex((q) => q.id === sharedQuestion.id)),
+          );
         }
       } catch (err) {
         console.error('Failed to load assessment', err);
@@ -484,35 +544,110 @@ export function VendorPortal() {
   const progress = overallProgressPct(questions, progressAnswers);
   const catStats = categoryProgress(questions, progressAnswers);
 
+  // A save always sends what the page holds at the moment it runs, never a copy
+  // taken when it was scheduled: answers taken in from a colleague in between
+  // (#436 B8) must not be undone by a save that was already waiting.
   const persistDraft = useCallback(
-    async (
-      nextAnswers: AnswersMap,
-      nextComments: CommentsMap,
-      nextEvidence: EvidenceMap,
-      nextProposals?: Record<string, AnswerProposal>
-    ) => {
+    async () => {
       if (!assessmentId || !assessment) return;
+      let filesHeldBack = false;
+      // A question's files are saved as one list. Before a changed list goes
+      // out, files a colleague attached meanwhile are taken in, so the list
+      // written holds both people's files.
+      if (
+        uploadsOn &&
+        draftFieldChanges(
+          draftBaseline.current,
+          toDraftMaps({ evidenceByQuestion: evidenceRef.current }),
+          ['evidenceByQuestion'],
+        ).length > 0
+      ) {
+        // A check already under way may have read the server before a colleague's
+        // file arrived there: let it finish, then ask afresh.
+        if (sharedRefreshInFlight.current) await sharedRefreshInFlight.current;
+        const shared = await refreshSharedDraftRef.current?.();
+        if (assessmentIdRef.current !== assessmentId || shared === 'submitted') return;
+        // Without an answer the stored list is unknown: everything else is saved
+        // now, the file list waits for the next try.
+        filesHeldBack = shared !== 'unchanged' && shared !== 'changed';
+      }
+      const mapsToSave = uploadsOn && !filesHeldBack
+        ? DRAFT_MAP_NAMES
+        : DRAFT_MAP_NAMES.filter((name) => name !== 'evidenceByQuestion');
+      const nextAnswers = answersRef.current;
+      const nextComments = commentsRef.current;
+      const nextEvidence = evidenceRef.current;
       if (savingLabelTimer.current) clearTimeout(savingLabelTimer.current);
       // Only show "Saving…" if the write takes longer than a short beat — avoids
       // flashing the label on every answer click.
       savingLabelTimer.current = setTimeout(() => setShowSavingLabel(true), 700);
       setSaveState('saving');
       try {
-        const props = nextProposals || proposals;
+        const props = proposalsRef.current;
         const effective = effectiveAnswersForProgress(nextAnswers, props);
         const patch = buildPortalAutosavePatch({
           questions,
           answers: effective,
           comments: nextComments,
           evidenceByQuestion: nextEvidence,
-          currentStatus: assessment?.status,
+          currentStatus: recordStatus.current,
         });
-        await updateDoc(doc(getPortalDb(), 'assessments', assessmentId), {
-          // No-upload launch: evidence is left out so stored rows stay untouched.
-          ...portalDraftWrite(patch, uploadsOn),
-          answers: nextAnswers,
-          answerProposals: props,
-        });
+        // Only the questions this browser changed are written (#436 B8), each as
+        // its own field, so answers saved from another browser on the same link stay.
+        // No-upload launch: evidence is left out so stored rows stay untouched.
+        const changes = draftFieldChanges(
+          draftBaseline.current,
+          toDraftMaps({
+            answers: nextAnswers,
+            comments: nextComments,
+            evidenceByQuestion: nextEvidence,
+            answerProposals: props,
+          }),
+          mapsToSave,
+        );
+        const fieldWrites: unknown[] = changes.flatMap((change) => [
+          new FieldPath(change.map, change.key),
+          change.value === undefined ? deleteField() : change.value,
+        ]);
+        const inFlight = draftKeysInFlight.current;
+        const flightKeys = changes.map((change) => `${change.map}/${change.key}`);
+        for (const key of flightKeys) inFlight.set(key, (inFlight.get(key) || 0) + 1);
+        try {
+          await updateDoc(
+            doc(getPortalDb(), 'assessments', assessmentId),
+            'progressPct', patch.progressPct,
+            'progress', patch.progress,
+            'status', patch.status,
+            'updatedAt', patch.updatedAt,
+            ...fieldWrites,
+          );
+          // Baseline and "no longer under way" change together, with nothing awaited between.
+          draftBaseline.current = baselineAfterWrite(draftBaseline.current, changes);
+          draftSavesConfirmed.current += 1;
+          // The person may have changed an answer back while this save was on
+          // its way; then nothing looked different to the save after it. What
+          // the page holds now is compared once more and saved if it differs.
+          const stillDiffers = draftFieldChanges(
+            draftBaseline.current,
+            toDraftMaps({
+              answers: answersRef.current,
+              comments: commentsRef.current,
+              evidenceByQuestion: evidenceRef.current,
+              answerProposals: proposalsRef.current,
+            }),
+            uploadsOn ? DRAFT_MAP_NAMES : DRAFT_MAP_NAMES.filter((name) => name !== 'evidenceByQuestion'),
+          ).length > 0;
+          if (stillDiffers && assessmentIdRef.current === assessmentId) {
+            if (saveTimer.current) clearTimeout(saveTimer.current);
+            saveTimer.current = setTimeout(() => void persistDraftRef.current?.(), filesHeldBack ? 10_000 : 300);
+          }
+        } finally {
+          for (const key of flightKeys) {
+            const count = (inFlight.get(key) || 1) - 1;
+            if (count > 0) inFlight.set(key, count);
+            else inFlight.delete(key);
+          }
+        }
         if (patch.progressPct > 0 && assessment.vendorId && assessment.organizationId) {
           void syncVendorAfterAssessmentProgress(
             assessment.organizationId,
@@ -522,6 +657,10 @@ export function VendorPortal() {
         }
         if (savingLabelTimer.current) clearTimeout(savingLabelTimer.current);
         setShowSavingLabel(false);
+        if (filesHeldBack) {
+          setSaveState('error');
+          return;
+        }
         setSaveState('saved');
         if (savedClearTimer.current) clearTimeout(savedClearTimer.current);
         savedClearTimer.current = setTimeout(() => setSaveState('idle'), 1600);
@@ -532,30 +671,181 @@ export function VendorPortal() {
         setSaveState('error');
       }
     },
-    [assessmentId, assessment, questions, proposals, uploadsOn]
+    [assessmentId, assessment, questions, uploadsOn]
   );
 
+  persistDraftRef.current = persistDraft;
+
+  // Callers put the new value in its ref first; the save reads the refs when it runs.
   const scheduleSave = useCallback(
-    (
-      nextAnswers: AnswersMap,
-      nextComments: CommentsMap,
-      nextEvidence: EvidenceMap,
-      nextProposals?: Record<string, AnswerProposal>
-    ) => {
+    () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
       // Longer debounce so rapid answer changes coalesce into one write.
       saveTimer.current = setTimeout(() => {
-        void persistDraft(nextAnswers, nextComments, nextEvidence, nextProposals);
+        void persistDraftRef.current?.();
       }, 1200);
     },
-    [persistDraft]
+    []
   );
+
+  // From here on the page shows, and copies, exactly what was submitted.
+  const holdSubmitted = useCallback((sent: DraftMaps) => {
+    submittedHeld.current = true;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    draftBaseline.current = sent;
+    answersRef.current = sent.answers as AnswersMap;
+    commentsRef.current = sent.comments as CommentsMap;
+    evidenceRef.current = sent.evidenceByQuestion as EvidenceMap;
+    proposalsRef.current = sent.answerProposals as Record<string, AnswerProposal>;
+    setAnswers(answersRef.current);
+    setComments(commentsRef.current);
+    setEvidence(evidenceRef.current);
+    setProposals(proposalsRef.current);
+  }, []);
+
+  /**
+   * Takes in what was saved from another browser on this same link (#436 B8):
+   * a colleague the vendor passed the questionnaire to, or the vendor's own
+   * second device. An answer this browser changed and has not saved yet is kept.
+   */
+  const checkSharedDraft = useCallback(async (): Promise<'unchanged' | 'changed' | 'submitted' | 'failed'> => {
+    if (!assessmentId) return 'failed';
+    lastSharedRefreshAt.current = Date.now();
+    try {
+      let remote: Record<string, unknown> | undefined;
+      // The reply is only compared when no save of this browser was confirmed
+      // while it was under way; otherwise an answer just saved here could look
+      // removed elsewhere. Entries in a save still under way are left out of
+      // the comparison altogether: the reply may or may not hold them yet.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const confirmedBefore = draftSavesConfirmed.current;
+        // Submit waits for this answer, so it must not wait for ever: the limit
+        // covers the reply's body too, not only its first bytes.
+        const giveUp = new AbortController();
+        const giveUpTimer = setTimeout(() => giveUp.abort(), 15_000);
+        let body: { assessment?: Record<string, unknown> } | null;
+        try {
+          const res = await fetch('/api/portal/assessment-view', {
+            method: 'POST',
+            headers: await getPortalAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ assessmentId }),
+            signal: giveUp.signal,
+          });
+          if (!res.ok) return 'failed';
+          body = (await res.json().catch(() => null)) as { assessment?: Record<string, unknown> } | null;
+        } finally {
+          clearTimeout(giveUpTimer);
+        }
+        const candidate = body?.assessment;
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return 'failed';
+        if (draftSavesConfirmed.current === confirmedBefore) {
+          remote = candidate;
+          break;
+        }
+      }
+      if (!remote) return 'failed';
+      if (assessmentIdRef.current !== assessmentId) return 'failed';
+      if (submittedHeld.current) return 'submitted';
+      if (typeof remote.status === 'string' && isReceiptMode(remote)) {
+        // Somebody else on this link submitted it: this browser shows the receipt
+        // too, and holds what was submitted, not its own draft, so the copy of the
+        // answers matches the record.
+        holdSubmitted(toDraftMaps({
+          answers: remote.answers ?? answersRef.current,
+          comments: remote.comments ?? commentsRef.current,
+          evidenceByQuestion: remote.evidenceByQuestion ?? evidenceRef.current,
+          answerProposals: remote.answerProposals ?? proposalsRef.current,
+        }));
+        const signed = remote.attestations as { attestedByName?: unknown } | undefined;
+        setAttestedByName(typeof signed?.attestedByName === 'string' ? signed.attestedByName : '');
+        setAssessment((current: Record<string, unknown> | null) =>
+          current ? { ...current, ...remote, id: assessmentId } : current);
+        setIsSuccess(true);
+        return 'submitted';
+      }
+      // Once anyone has started, the record is "In Progress" and never goes back:
+      // a save from here that still said "Sent" would be refused.
+      if (remote.status === 'In Progress') {
+        recordStatus.current = 'In Progress';
+        setAssessment((current: Record<string, unknown> | null) =>
+          current && current.status !== 'In Progress' ? { ...current, status: 'In Progress' } : current);
+      }
+      // A map the answer does not carry is treated as unchanged, never as emptied.
+      const baseline = draftBaseline.current;
+      const remoteMaps = toDraftMaps({
+        answers: remote.answers ?? baseline.answers,
+        comments: remote.comments ?? baseline.comments,
+        evidenceByQuestion: remote.evidenceByQuestion ?? baseline.evidenceByQuestion,
+        answerProposals: remote.answerProposals ?? baseline.answerProposals,
+      });
+      const result = mergeRemoteDraft({
+        local: toDraftMaps({
+          answers: answersRef.current,
+          comments: commentsRef.current,
+          evidenceByQuestion: evidenceRef.current,
+          answerProposals: proposalsRef.current,
+        }),
+        baseline,
+        remote: remoteMaps,
+        skip: (map, key) => draftKeysInFlight.current.has(`${map}/${key}`),
+      });
+      draftBaseline.current = result.baseline;
+      if (!result.takenQuestionIds.length) return 'unchanged';
+      answersRef.current = result.merged.answers as AnswersMap;
+      commentsRef.current = result.merged.comments as CommentsMap;
+      evidenceRef.current = result.merged.evidenceByQuestion as EvidenceMap;
+      proposalsRef.current = result.merged.answerProposals as Record<string, AnswerProposal>;
+      setAnswers(answersRef.current);
+      setComments(commentsRef.current);
+      setEvidence(evidenceRef.current);
+      setProposals(proposalsRef.current);
+      const trust = remote.evidenceTrustByStoragePath;
+      if (trust && typeof trust === 'object' && !Array.isArray(trust)) setTrustMap(trust as EvidenceTrustMap);
+      setChangedElsewhere((ids) => [...new Set([...ids, ...result.takenQuestionIds])]);
+      unseenFromElsewhere.current = true;
+      return 'changed';
+    } catch (err) {
+      console.error('Could not check for answers saved elsewhere', err);
+      return 'failed';
+    }
+  }, [assessmentId, holdSubmitted]);
+  const refreshSharedDraft = useCallback(() => {
+    if (!sharedRefreshInFlight.current) {
+      const check = checkSharedDraft().finally(() => {
+        if (sharedRefreshInFlight.current === check) sharedRefreshInFlight.current = null;
+      });
+      sharedRefreshInFlight.current = check;
+    }
+    return sharedRefreshInFlight.current;
+  }, [checkSharedDraft]);
+  refreshSharedDraftRef.current = refreshSharedDraft;
+
+  // Coming back to the tab is when a colleague's answers are most likely waiting.
+  const sharedRefreshActive = assessment?.id === assessmentId && started && !isSuccess && portalAccess === 'ready';
+  useEffect(() => {
+    if (!sharedRefreshActive) return;
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastSharedRefreshAt.current < 15_000) return;
+      void refreshSharedDraft();
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    // And twice a minute while the page is being looked at, so two people
+    // working at the same time see each other's answers without leaving the tab.
+    const every = window.setInterval(onReturn, 30_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+      window.clearInterval(every);
+    };
+  }, [sharedRefreshActive, refreshSharedDraft]);
 
   const setAnswer = (questionId: string, value: AnswerValue | string | string[]) => {
     const next = { ...answersRef.current, [questionId]: value };
     answersRef.current = next;
     setAnswers(next);
-    scheduleSave(next, commentsRef.current, evidenceRef.current);
+    scheduleSave();
   };
 
   const toggleMultiChoice = (questionId: string, option: string) => {
@@ -569,7 +859,7 @@ export function VendorPortal() {
     const next = { ...commentsRef.current, [questionId]: value };
     commentsRef.current = next;
     setComments(next);
-    scheduleSave(answersRef.current, next, evidenceRef.current);
+    scheduleSave();
   };
 
   // The vendor chose to reuse an earlier answer. The earlier note comes along only
@@ -634,7 +924,7 @@ export function VendorPortal() {
           const next = { ...evidenceRef.current, [question.id]: list };
           evidenceRef.current = next;
           setEvidence(next);
-          scheduleSave(answersRef.current, commentsRef.current, next, proposalsRef.current);
+          scheduleSave();
           if (assessment?.organizationId) {
             portalAudit.enqueue({
               tenantId: assessment.organizationId,
@@ -709,9 +999,10 @@ export function VendorPortal() {
         status: 'proposed',
         proposedAt: new Date().toISOString(),
       };
-      const nextProps = { ...proposals, [currentQuestion.id]: proposal };
+      const nextProps = { ...proposalsRef.current, [currentQuestion.id]: proposal };
+      proposalsRef.current = nextProps;
       setProposals(nextProps);
-      scheduleSave(answers, comments, evidence, nextProps);
+      scheduleSave();
       if (assessment?.organizationId) {
         portalAudit.enqueue({
           tenantId: assessment.organizationId,
@@ -734,7 +1025,7 @@ export function VendorPortal() {
 
   const confirmProposal = (status: 'accepted' | 'edited' | 'rejected', editedAnswer?: string) => {
     if (!currentQuestion) return;
-    const existing = proposals[currentQuestion.id];
+    const existing = proposalsRef.current[currentQuestion.id];
     if (!existing) return;
     const nextProp: AnswerProposal = {
       ...existing,
@@ -742,17 +1033,18 @@ export function VendorPortal() {
       confirmedAt: new Date().toISOString(),
       proposedAnswer: status === 'edited' && editedAnswer ? editedAnswer : existing.proposedAnswer,
     };
-    const nextProps = { ...proposals, [currentQuestion.id]: nextProp };
+    const nextProps = { ...proposalsRef.current, [currentQuestion.id]: nextProp };
+    proposalsRef.current = nextProps;
     setProposals(nextProps);
-    let nextAnswers = { ...answers };
     if (status === 'accepted' || status === 'edited') {
-      nextAnswers = {
-        ...answers,
+      const nextAnswers = {
+        ...answersRef.current,
         [currentQuestion.id]: nextProp.proposedAnswer,
       };
+      answersRef.current = nextAnswers;
       setAnswers(nextAnswers);
     }
-    scheduleSave(nextAnswers, comments, evidence, nextProps);
+    scheduleSave();
     if (assessment?.organizationId && assessmentId) {
       portalAudit.enqueue({
         tenantId: assessment.organizationId,
@@ -765,7 +1057,44 @@ export function VendorPortal() {
   };
 
   const handleSubmit = async () => {
+    if (!assessmentId || submitUnderWay.current) return;
+    submitUnderWay.current = true;
+    // Busy from the first moment: the check before sending can take a second.
+    setIsSubmitting(true);
+    try {
+      await submitChecked();
+    } finally {
+      submitUnderWay.current = false;
+      setIsSubmitting(false);
+    }
+  };
+  const submitChecked = async () => {
     if (!assessmentId) return;
+    // The person who submits confirms every answer, so answers a colleague saved
+    // while this page was open are shown first and never sent unseen (#436 B8).
+    // A check already under way may have read the server before a colleague's
+    // last save: let it finish, then ask afresh.
+    if (sharedRefreshInFlight.current) await sharedRefreshInFlight.current;
+    const shared = await refreshSharedDraft();
+    if (shared === 'submitted') return;
+    if (shared === 'failed') {
+      setUploadError(
+        'Could not check for answers saved from another browser. Nothing was sent. Wait a moment, then press Submit again.'
+      );
+      return;
+    }
+    if (shared === 'changed' || unseenFromElsewhere.current) {
+      unseenFromElsewhere.current = false;
+      setUploadError(
+        'Answers were added from another browser while this page was open, for example by a colleague. Check the questions listed at the top of the page, then submit again.'
+      );
+      return;
+    }
+    // What the page holds now, not what it held when the button was drawn.
+    const answers = answersRef.current;
+    const comments = commentsRef.current;
+    const evidence = evidenceRef.current;
+    const proposals = proposalsRef.current;
     const effective = effectiveAnswersForProgress(answers, proposals);
     const missing = questions.filter((q) => q.required && !isAnswered(effective[q.id]));
     if (missing.length) {
@@ -817,10 +1146,33 @@ export function VendorPortal() {
       const submitted = await response.json().catch(() => null);
       if (submitted?.ok !== true) throw new Error('Submission acknowledgement unavailable.');
       const completedAt = typeof submitted.patch?.completedAt === 'string' ? submitted.patch.completedAt : null;
+      if (!completedAt) {
+        // The server recorded nothing for this request: a submission was already
+        // there. The receipt is shown only if the record really is a submitted
+        // one, with the answers it holds; otherwise nothing may look sent.
+        if (sharedRefreshInFlight.current) await sharedRefreshInFlight.current;
+        if ((await refreshSharedDraft()) !== 'submitted') {
+          setUploadError(
+            'Your submission could not be confirmed, so it is not marked as sent. Wait a moment, then press Submit again. If this message stays, contact the company that sent you the questionnaire.'
+          );
+        }
+        return;
+      }
+      // An edit made while the submission was on its way is not part of it.
+      // What the server says it stored comes first (it keeps its own file list
+      // while uploads are off).
+      const recorded = submitted.patch as Record<string, unknown>;
+      holdSubmitted(toDraftMaps({
+        answers: recorded.answers ?? effective,
+        comments: recorded.comments ?? comments,
+        evidenceByQuestion: recorded.evidenceByQuestion ?? evidence,
+        answerProposals: recorded.answerProposals ?? proposals,
+      }));
       setAssessment((current: Record<string, unknown> | null) => current ? {
-        ...current, status: 'Under Review', portalOpen: false,
-        ...(completedAt ? { completedAt } : {}),
+        ...current, status: 'Under Review', portalOpen: false, completedAt,
+        attestations: { ...attestationPayload, attestedAt: completedAt },
       } : current);
+      setAttestedByName(attestationPayload.attestedByName);
       setIsSuccess(true);
     } catch (err) {
       console.error(err);
@@ -846,6 +1198,25 @@ export function VendorPortal() {
     }
   };
 
+  // The vendor's own copy (#436 B8): what this page already shows them, nothing more.
+  // Closed by the customer with no time of submission on record: nothing here may claim one.
+  const closedUnsent = assessment?.status === 'Completed' && !submissionTimeOnRecord(assessment);
+  const downloadAnswersCopy = () =>
+    downloadAnswersCopyPdf({
+      vendorName: typeof assessment?.vendorName === 'string' ? assessment.vendorName : undefined,
+      requesterOrgName: branding.requesterOrgName,
+      assessmentId,
+      submittedAt: isSuccess ? submissionTimeOnRecord(assessment) : undefined,
+      closed: isSuccess,
+      dueAt: assessmentDueDay(assessment || {}) || undefined,
+      attestedByName: attestedByName.trim() || undefined,
+      questions: orderPortalQuestions(questions),
+      // An AI suggestion the vendor has not confirmed is not their answer yet.
+      answers: effectiveAnswersForProgress(answersRef.current, proposalsRef.current),
+      comments: commentsRef.current,
+      evidenceByQuestion: evidenceRef.current,
+    });
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center" role="status">
@@ -857,10 +1228,9 @@ export function VendorPortal() {
 
   if (!assessment || isSuccess) {
     const downloadReceipt = () => {
-      const submittedAt =
-        (assessment?.completedAt && String(assessment.completedAt)) || 'Unknown';
+      const submittedAt = submissionTimeOnRecord(assessment) || 'Unknown';
       const body = [
-        'Guardentra vendor assessment — submission receipt',
+        closedUnsent ? 'Guardentra vendor assessment — closed questionnaire' : 'Guardentra vendor assessment — submission receipt',
         '',
         `Requesting organization: ${branding.requesterOrgName}`,
         `Vendor: ${assessment?.vendorName || 'Vendor'}`,
@@ -868,7 +1238,9 @@ export function VendorPortal() {
         `Submitted at (UTC): ${submittedAt}`,
         `Status: ${assessment?.status || 'Under Review'}`,
         '',
-        'Your responses were received. The requesting organization will review them.',
+        closedUnsent
+          ? 'The requesting organization has closed this questionnaire. No time of submission is on record.'
+          : 'Your responses were received. The requesting organization will review them.',
         'You do not need a Guardentra account. Keep this receipt for your records.',
         'If they ask for more information, they will send you a new portal link.',
       ].join('\n');
@@ -896,11 +1268,23 @@ export function VendorPortal() {
                 <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/10">
                   <CheckCircle2 className="h-7 w-7 text-emerald-400" />
                 </div>
-                <h1 className="text-2xl font-semibold text-white">Submission received</h1>
-                <p className="mt-2 text-sm text-slate-400">
-                  Thank you. Your responses were sent to{' '}
-                  <span className="text-slate-200">{branding.requesterOrgName}</span> for review.
-                </p>
+                {closedUnsent ? (
+                  <>
+                    <h1 className="text-2xl font-semibold text-white">This questionnaire is closed</h1>
+                    <p className="mt-2 text-sm text-slate-400">
+                      <span className="text-slate-200">{branding.requesterOrgName}</span> has closed it. Answers can no
+                      longer be changed.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h1 className="text-2xl font-semibold text-white">Submission received</h1>
+                    <p className="mt-2 text-sm text-slate-400">
+                      Thank you. Your responses were sent to{' '}
+                      <span className="text-slate-200">{branding.requesterOrgName}</span> for review.
+                    </p>
+                  </>
+                )}
                 <p className="mt-4 break-all font-mono text-xs text-slate-400">Ref: {assessmentId}</p>
                 <p className="mt-6 text-sm text-slate-400">
                   You can close this window or return to Guardentra. This link stays available as a receipt.
@@ -915,6 +1299,24 @@ export function VendorPortal() {
                     <Download className="mr-2 h-4 w-4" />
                     Download receipt
                   </Button>
+                  {isFeatureEnabled('portalKeepAndShare') && questions.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="border-white/10 text-slate-200"
+                      data-testid="portal-receipt-download-copy"
+                      onClick={() => {
+                        setCopyFailed(false);
+                        void downloadAnswersCopy().catch((err) => {
+                          console.error('Answer copy could not be created', err);
+                          setCopyFailed(true);
+                        });
+                      }}
+                    >
+                      <Download className="mr-2 h-4 w-4" />
+                      Download a copy of your answers
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     className="bg-primary text-white hover:bg-primary/90"
@@ -923,6 +1325,11 @@ export function VendorPortal() {
                     Close window
                   </Button>
                 </div>
+                {copyFailed && (
+                  <p className="mt-3 text-sm text-rose-300" role="alert">
+                    The copy could not be created. Please try again.
+                  </p>
+                )}
                 {/* A vendor has no account, so this goes to the public homepage, not the app. */}
                 <a
                   href="/"
@@ -1124,10 +1531,16 @@ export function VendorPortal() {
   const openReviewStep = () => {
     setReviewStep(true);
     setUploadError('');
+    // The list about to be shown holds everything taken in so far; anything a
+    // check still brings marks itself as unseen again.
+    unseenFromElsewhere.current = false;
+    void refreshSharedDraft();
     // No save here: answers are saved as they change, and a waiting save still goes out.
     focusAfterRender('portal-review-heading');
   };
   const attestationReady = attestationsComplete(attestations) && Boolean(attestedByName.trim());
+  const keepAndShareOn = isFeatureEnabled('portalKeepAndShare');
+  const colleagueLink = buildColleagueLink(window.location, reviewStep ? undefined : currentQuestion?.id);
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
 
   return (
@@ -1260,6 +1673,61 @@ export function VendorPortal() {
         </aside>
 
         <main className="space-y-4">
+          {changedElsewhere.length > 0 && (
+            <div
+              className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-slate-200"
+              role="status"
+              data-testid="portal-answers-from-elsewhere"
+            >
+              <div className="min-w-0 flex-1">
+                <p>
+                  {changedElsewhere.length === 1
+                    ? '1 question was updated from another browser, for example by a colleague:'
+                    : `${changedElsewhere.length} questions were updated from another browser, for example by a colleague:`}
+                </p>
+                <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+                  {orderedQuestions
+                    .filter((q) => changedElsewhere.includes(q.id))
+                    .map((q) => (
+                      <li key={q.id}>
+                        <button
+                          type="button"
+                          className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                          onClick={() => goToQuestion(q)}
+                        >
+                          <span className="sr-only">Check: </span>
+                          {q.question}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                className="min-h-[44px] rounded-lg border border-white/10 px-3 text-sm font-medium text-slate-200 hover:bg-white/5"
+                onClick={() => {
+                  setChangedElsewhere([]);
+                  unseenFromElsewhere.current = false;
+                }}
+              >
+                OK
+              </button>
+            </div>
+          )}
+          {keepAndShareOn && (
+            <PortalKeepAndShare
+              colleagueLink={colleagueLink}
+              mailtoHref={buildColleagueMailto({
+                link: colleagueLink,
+                requesterOrgName: branding.requesterOrgName,
+                questionText: reviewStep ? undefined : currentQuestion?.question,
+              })}
+              questionLabel={
+                reviewStep || !currentQuestion ? 'the place you left off' : `question ${Math.max(1, globalIndex + 1)}`
+              }
+              onDownloadCopy={downloadAnswersCopy}
+            />
+          )}
           {reviewStep && (
             <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6" data-testid="portal-review-step">
               <h2 id="portal-review-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none">
@@ -1336,6 +1804,7 @@ export function VendorPortal() {
                     type="checkbox"
                     className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
                     checked={attestations.accuracy}
+                    disabled={isSubmitting}
                     onChange={(e) => setAttestations((a) => ({ ...a, accuracy: e.target.checked }))}
                   />
                   I attest that the answers and evidence provided are accurate to the best of my knowledge.
@@ -1345,6 +1814,7 @@ export function VendorPortal() {
                     type="checkbox"
                     className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
                     checked={attestations.authority}
+                    disabled={isSubmitting}
                     onChange={(e) => setAttestations((a) => ({ ...a, authority: e.target.checked }))}
                   />
                   I attest that I am authorized to respond on behalf of this vendor.
@@ -1353,6 +1823,7 @@ export function VendorPortal() {
                   Full name
                   <input
                     value={attestedByName}
+                    disabled={isSubmitting}
                     onChange={(e) => setAttestedByName(e.target.value)}
                     autoComplete="name"
                     className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
@@ -1600,7 +2071,7 @@ export function VendorPortal() {
                     const next = { ...evidenceRef.current, [currentQuestion.id]: list };
                     evidenceRef.current = next;
                     setEvidence(next);
-                    scheduleSave(answersRef.current, commentsRef.current, next);
+                    scheduleSave();
                   }}
                 />
                 {(uploadsOn || (evidence[currentQuestion.id] || []).length > 0) && (
@@ -1676,7 +2147,7 @@ export function VendorPortal() {
                   <Button
                     variant="outline"
                     className="border-white/10 text-slate-300"
-                    onClick={() => void persistDraft(answers, comments, evidence)}
+                    onClick={() => void persistDraft()}
                   >
                     Save Draft
                   </Button>

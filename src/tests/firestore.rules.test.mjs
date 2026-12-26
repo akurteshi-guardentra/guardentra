@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { FieldPath, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '../..');
@@ -2326,6 +2326,54 @@ async function main() {
     assertFails(portalSave(uplPortalEv, UPL_EV, {
       q1: [...existingEvidence.q1, ...newEvidence(UPL_EV).q1],
     })),
+  );
+  // #436 B8: the portal now saves one field per changed question, so two people
+  // on one link do not overwrite each other. Same session, same four fields.
+  const perQuestionSave = (fs, id, ...fields) =>
+    updateDoc(
+      doc(fs, 'assessments', id),
+      'progressPct', 50, 'progress', 50, 'status', 'In Progress', 'updatedAt', '2026-12-26T12:00:00.000Z',
+      ...fields,
+    );
+  await check('per-question portal save: one answer and its note are accepted', () =>
+    assertSucceeds(perQuestionSave(uplPortal, UPL,
+      new FieldPath('answers', 'q2'), 'No', new FieldPath('comments', 'q2'), 'Planned'))
+  );
+  await check('per-question portal save: the answer saved before is still there', async () => {
+    const snap = await assertSucceeds(getDoc(doc(uplPortal, 'assessments', UPL)));
+    const answers = snap.data().answers;
+    if (answers.q1 !== 'Yes' || answers.q2 !== 'No') throw new Error(`answers were ${JSON.stringify(answers)}`);
+  });
+  await check('per-question portal save: a question id with a dot is one field, not a path', async () => {
+    await assertSucceeds(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'soc2.cc6.1'), 'Yes'));
+    const snap = await getDoc(doc(uplPortal, 'assessments', UPL));
+    if (snap.data().answers['soc2.cc6.1'] !== 'Yes') throw new Error('dotted id was split');
+  });
+  await check('per-question portal save: clearing one answer leaves the others', async () => {
+    await assertSucceeds(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'soc2.cc6.1'), deleteField()));
+    const answers = (await getDoc(doc(uplPortal, 'assessments', UPL))).data().answers;
+    if ('soc2.cc6.1' in answers || answers.q1 !== 'Yes' || answers.q2 !== 'No') {
+      throw new Error(`answers were ${JSON.stringify(answers)}`);
+    }
+  });
+  await check('per-question portal save: a session for another assessment is refused', () =>
+    assertFails(perQuestionSave(uplPortal, UPL_EV, new FieldPath('answers', 'q2'), 'No'))
+  );
+  await check('per-question portal save: a signed-out caller is refused', () =>
+    assertFails(perQuestionSave(testEnv.unauthenticatedContext().firestore(), UPL, new FieldPath('answers', 'q2'), 'Yes'))
+  );
+  await check('per-question portal save: CANNOT carry a decision along', () =>
+    assertFails(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'q2'), 'Yes', 'decisionOutcome', 'approved'))
+  );
+  await check('per-question portal save: CANNOT reopen or close the portal', () =>
+    assertFails(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'q2'), 'Yes', 'portalOpen', false))
+  );
+  await check('uploads off: per-question portal save CANNOT attach a file reference', () =>
+    assertFails(perQuestionSave(uplPortal, UPL, new FieldPath('evidenceByQuestion', 'q1'), newEvidence(UPL).q1))
+  );
+  await check('uploads off: per-question portal save CANNOT add a reference next to existing evidence', () =>
+    assertFails(perQuestionSave(uplPortalEv, UPL_EV,
+      new FieldPath('evidenceByQuestion', 'q1'), [...existingEvidence.q1, ...newEvidence(UPL_EV).q1]))
   );
   await check('uploads off: org member CANNOT attach a file reference to an assessment', () =>
     assertFails(updateDoc(doc(memberDb, 'assessments', UPL), { evidenceByQuestion: newEvidence(UPL) })),
