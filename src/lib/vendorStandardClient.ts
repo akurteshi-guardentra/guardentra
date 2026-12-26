@@ -76,7 +76,8 @@ export async function saveVendorStandard(
 }
 
 /**
- * Null where the feature is off (the route answers 404). Any other failure throws, so a
+ * Null where there is nothing to show: the feature is off (`check: null`) or the assessment
+ * is gone (404). Any other failure throws, so a
  * screen never mistakes "could not be loaded" for "this workspace has no standard".
  */
 export async function loadStandardCheck(assessmentId: string): Promise<StandardCheckView | null> {

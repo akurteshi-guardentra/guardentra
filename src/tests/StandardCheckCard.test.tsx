@@ -39,7 +39,7 @@ const check = (items: any[], over: Record<string, unknown> = {}) => ({
 });
 const TWO = [item(), item({ id: 'r-breach', text: 'We are told about a security incident within 72 hours.' })];
 
-function serve(get: unknown | 404, post?: (call: Call) => { status: number; body: unknown }, afterPostGet?: unknown) {
+function serve(get: unknown | 404 | null, post?: (call: Call) => { status: number; body: unknown }, afterPostGet?: unknown) {
   const calls: Call[] = [];
   let posted = false;
   vi.stubGlobal(
@@ -66,7 +66,7 @@ describe('#436 B11: "Your vendor standard" on the review screen', () => {
   });
 
   it('renders nothing where the feature is off, where there is no standard, and for a local demo assessment', async () => {
-    for (const get of [404, check([])] as const) {
+    for (const get of [404, null, check([])] as const) {
       const calls = serve(get);
       const { container, unmount } = render(<StandardCheckCard assessmentId="a1" isLocal={false} hasAnswers />);
       await waitFor(() => expect(calls).toHaveLength(1));

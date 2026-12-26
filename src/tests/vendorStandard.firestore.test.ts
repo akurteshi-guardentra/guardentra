@@ -172,5 +172,20 @@ describe.skipIf(!host)('#436 B11: vendor standard stores against real Firestore 
     );
     expect(late.statusCode).toBe(409);
     expect(await journal('standard_check.requirement_judged')).toHaveLength(1);
+
+    // No verdict without its journal entry: the stored check is lost while its history stays,
+    // so the count would start again at an entry id that is in use. Nothing is written.
+    const current = await store().read(ORG);
+    await db.collection(STANDARD_CHECK_COLLECTION).doc('vs-asm').delete();
+    const refused = mockRes();
+    await handleStandardCheckVerdict(
+      request({ assessmentId: 'vs-asm', requirementId: current.requirements[0].id, standardVersion: current.version, verdict: 'met' }),
+      refused,
+      deps,
+    );
+    expect(refused.statusCode).toBe(409);
+    expect(refused.body.error).toContain('out of step');
+    expect((await db.collection(STANDARD_CHECK_COLLECTION).doc('vs-asm').get()).exists).toBe(false);
+    expect(await journal('standard_check.requirement_judged')).toHaveLength(1);
   });
 });

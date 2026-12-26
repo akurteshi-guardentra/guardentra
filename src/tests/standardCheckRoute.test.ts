@@ -490,6 +490,22 @@ describe('#436 B11: the AI draft', () => {
     expect(w.audits).toHaveLength(1);
   });
 
+  it('a draft whose write is run a second time is stored once, with one journal entry and no error', async () => {
+    const w = world();
+    const d = deps(w);
+    const twice: StandardCheckDeps = {
+      ...d,
+      transact: async (id, fn) => {
+        await d.transact(id, fn);
+        return d.transact(id, fn);
+      },
+    };
+    const res = await draft(w, member, 'a1', twice);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.check.items.some((i: any) => i.draft)).toBe(true);
+    expect(w.audits.filter((a) => a.eventType === 'standard_check.ai_drafted')).toHaveLength(1);
+  });
+
   it('keeps verdicts when drafts are made, and records what the AI said when a verdict follows a draft', async () => {
     const w = world();
     await judge(w, { requirementId: 'r-pen', verdict: 'not_applicable' });

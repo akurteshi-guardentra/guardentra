@@ -319,7 +319,7 @@ export function toCheckView(
 export type StandardCheckView = ReturnType<typeof toCheckView>;
 
 function requireEnabled(deps: Pick<StandardCheckDeps, 'enabled'>) {
-  // Off means the routes do not exist, for every caller.
+  // Off means the two write routes do not exist, for every caller. The read answers "nothing to show".
   if (!deps.enabled()) throw new HttpError(404, 'Not found.');
 }
 
@@ -541,6 +541,9 @@ export async function handleStandardCheckGenerate(req: Request, res: Response, d
           throw new HttpError(409, 'This assessment already has a recorded decision.');
         }
         const check = checkForAssessment(stored, assessmentId, latest) || emptyCheck(assessmentId, tenantOf(latest));
+        // This run is already stored: the first write went through but its answer was lost and
+        // the transaction ran again. Saved once, journal entry once, and no error for the reviewer.
+        if (check.ai?.runId === runId) return { result: toCheckView(check, latest, latestStandard, flags) };
         const ai: StoredAiDrafts = {
           runId,
           createdAt: nowIso,
@@ -644,7 +647,9 @@ export function liveStandardCheckStore(getDb: () => Firestore): Pick<
         const preparedAudit = outcome.audit ? await prepareMaterialAuditIntent(tx, db, outcome.audit) : null;
         // Never a verdict or a draft without its journal entry: an entry id that is already
         // taken means the stored count and the journal disagree, so nothing is written.
-        if (preparedAudit?.exists) throw new HttpError(409, 'Another change was saved at the same moment. Try again.');
+        if (preparedAudit?.exists) {
+          throw new HttpError(409, 'This could not be recorded: the stored check and its history are out of step. Contact support.');
+        }
         if (outcome.check) tx.set(checkRef, outcome.check);
         if (preparedAudit) commitPreparedMaterialAuditIntent(tx, preparedAudit);
         return outcome.result;
