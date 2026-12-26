@@ -286,7 +286,8 @@ jobs:
   remediation:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.suite == 'remediation' && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 15 waiting for the release, 15 for the run, the rest for the install.
+    timeout-minutes: 45
     environment: staging-e2e
     defaults:
       run:

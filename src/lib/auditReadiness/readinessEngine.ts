@@ -15,6 +15,7 @@
  * AI may add plain-language notes on top, but never changes these numbers.
  */
 import { FRAMEWORK_PACKS, buildQuestionsForPackIds } from '../vendor/frameworkPacks';
+import { isBackWithVendorForRemediation, isResubmittedAfterRemediation } from '../vendor/assessmentLifecycle';
 import type { FrameworkId, RiskLevel } from '../vendor/types';
 
 /** 'Not asked' = no submitted questionnaire contained the control (tier cap, older pack). */
@@ -33,6 +34,7 @@ export interface ReadinessAssessmentInput {
   createdAt?: string;
   completedAt?: string;
   decisionOutcome?: string | null;
+  portalOpen?: boolean;
   questions?: unknown[];
   answers?: Record<string, unknown>;
   submittedSnapshot?: { answers?: Record<string, unknown> } | null;
@@ -249,7 +251,9 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     // An assessment reopened for correction goes back to In Progress but keeps its
     // submitted snapshot; that snapshot is still the last submitted evidence.
     const submitted =
-      SUBMITTED_STATUSES.has(a.status || '') || Boolean(a.submittedSnapshot && a.submittedSnapshot.answers);
+      SUBMITTED_STATUSES.has(a.status || '') ||
+      isBackWithVendorForRemediation(a) ||
+      Boolean(a.submittedSnapshot && a.submittedSnapshot.answers);
     const target = submitted ? latestSubmitted : latestOpen;
     const prev = target.get(vendorId);
     const stamp = (x: ReadinessAssessmentInput) => time(x.completedAt) || time(x.createdAt);
@@ -375,10 +379,12 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
     const openIsNewer = open && (!submitted || time(open.createdAt) > time(submitted.completedAt || submitted.createdAt));
     let state: VendorCoverageState;
     if (submitted) {
-      const decided = Boolean(submitted.decisionOutcome);
+      // Submitted again after a "remediate" decision: the new answers wait for a decision.
+      const resubmitted = isResubmittedAfterRemediation(submitted);
+      const decided = Boolean(submitted.decisionOutcome) && !resubmitted;
       state = decided ? 'Assessed' : 'Awaiting decision';
       if (!decided) pendingDecisions += 1;
-      if (submitted.decisionOutcome === 'remediate' || submitted.decisionOutcome === 'rejected') {
+      if ((submitted.decisionOutcome === 'remediate' && !resubmitted) || submitted.decisionOutcome === 'rejected') {
         remediateOrRejected += 1;
       }
     } else if (open) {

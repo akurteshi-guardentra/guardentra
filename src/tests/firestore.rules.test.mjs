@@ -1157,6 +1157,42 @@ async function main() {
       }),
     ),
   );
+  // #481: what a "remediate" decision leaves behind, and what the portal session
+  // turns it into on the vendor's next visit.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const returned = {
+      ...terminalShape,
+      decisionOutcome: 'remediate',
+      status: 'Under Review',
+      portalOpen: true,
+      submittedSnapshot: { answers: { q1: 'No' }, earlierSubmissions: [{ answers: { q1: 'No' } }] },
+    };
+    await setDoc(doc(ctx.firestore(), 'assessments/asm-returned'), returned);
+    await setDoc(doc(ctx.firestore(), 'assessments/asm-correcting'), { ...returned, status: 'In Progress' });
+  });
+  const returnedPortal = (id) => testEnv.authenticatedContext(`portal-${id}`, { portalAssessmentId: id }).firestore();
+  const saveCorrection = (id) =>
+    updateDoc(
+      doc(returnedPortal(id), 'assessments', id),
+      'progressPct', 100, 'progress', 100, 'status', 'In Progress', 'updatedAt', '2026-12-26T12:00:00.000Z',
+      new FieldPath('answers', 'q1'), 'Corrected',
+    );
+  await check('portal draft on a returned assessment is refused until the server moved it on', () =>
+    assertFails(saveCorrection('asm-returned')),
+  );
+  await check('portal draft on a returned assessment is accepted once it is In Progress', () =>
+    assertSucceeds(saveCorrection('asm-correcting')),
+  );
+  for (const [who, fs] of [['portal session', returnedPortal('asm-correcting')], ['org admin', db]]) {
+    await check(`${who} CANNOT change the submissions kept from earlier rounds`, () =>
+      assertFails(
+        updateDoc(doc(fs, 'assessments', 'asm-correcting'), {
+          'submittedSnapshot.earlierSubmissions': [],
+          updatedAt: '2026-12-26T12:00:00.000Z',
+        }),
+      ),
+    );
+  }
   await check('org member CAN change a working field after a nonterminal remediate decision', () =>
     assertSucceeds(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {

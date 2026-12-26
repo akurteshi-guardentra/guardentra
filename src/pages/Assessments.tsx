@@ -74,6 +74,7 @@ import {
   decisionRequiresNotes,
   decisionRequiresRemediationPlan,
   hasTerminalOrgDecision,
+  isResubmittedAfterRemediation,
   normalizeRemediationDueAt,
   recordedDecisionOutcome,
   decisionNextReviewAt,
@@ -478,6 +479,7 @@ export function Assessments() {
       if (openConditionsOnly) {
         const outcome = a.decisionOutcome;
         if (outcome !== 'conditional' && outcome !== 'remediate') return false;
+        if (isResubmittedAfterRemediation(a)) return false;
       }
       if (!q) return true;
       const hay = `${a.vendorName || ''} ${frameworkLabel(a)} ${a.status || ''} ${a.decisionOutcome || ''}`.toLowerCase();

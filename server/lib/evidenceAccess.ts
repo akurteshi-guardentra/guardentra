@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { Request, Response } from 'express';
 import { getAuth } from 'firebase-admin/auth';
@@ -159,6 +160,9 @@ export class HttpError extends Error {
 export function portalSubmissionAlreadyRecorded(
   current: Record<string, unknown>,
 ): boolean {
+  // Sent back with a "remediate" decision and the portal still open: the stored
+  // submission is the one the reviewer returned, so the next one is new (#481).
+  if (current.decisionOutcome === 'remediate' && current.portalOpen === true) return false;
   const submittedSnapshot =
     current.submittedSnapshot && typeof current.submittedSnapshot === 'object'
       ? current.submittedSnapshot
@@ -184,6 +188,37 @@ export function portalSubmissionPatchApplied(
     patch.portalOpen === false &&
     Boolean(snapshot && typeof snapshot === 'object')
   );
+}
+
+/**
+ * The submissions a new one replaces, oldest first (#481). They are kept inside
+ * submittedSnapshot because firestore.rules lets no browser change that field.
+ */
+function submissionsBefore(current: Record<string, unknown>): Record<string, unknown>[] {
+  if (!current.submittedSnapshot || typeof current.submittedSnapshot !== 'object') return [];
+  const { earlierSubmissions, ...replaced } = current.submittedSnapshot as Record<string, unknown>;
+  return [...(Array.isArray(earlierSubmissions) ? earlierSubmissions : []), replaced];
+}
+
+/**
+ * True when a returned assessment holds edits the vendor has not submitted (#481).
+ * Approving would put the decision on a draft while the record keeps the older,
+ * signed answers. A vendor who only opened the link has changed nothing.
+ */
+function hasUnsentCorrection(current: Record<string, unknown>): boolean {
+  if (current.decisionOutcome !== 'remediate' || current.portalOpen !== true) return false;
+  const submitted = current.submittedSnapshot;
+  if (!submitted || typeof submitted !== 'object') return false;
+  return (['answers', 'comments', 'evidenceByQuestion'] as const).some(
+    (field) => !isDeepStrictEqual(current[field] ?? {}, (submitted as Record<string, unknown>)[field] ?? {}),
+  );
+}
+
+/** The vendor's browser needs the submission it just made, not the ones before it. */
+function withoutEarlierSubmissions(patch: Record<string, unknown>): Record<string, unknown> {
+  if (!patch.submittedSnapshot || typeof patch.submittedSnapshot !== 'object') return patch;
+  const { earlierSubmissions: _before, ...submittedSnapshot } = patch.submittedSnapshot as Record<string, unknown>;
+  return { ...patch, submittedSnapshot };
 }
 
 /**
@@ -896,7 +931,7 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
         const { buildPortalSubmitPatch } = await import(
           '../../src/lib/vendor/assessmentLifecycle.ts'
         );
-        return buildPortalSubmitPatch({
+        const patch = buildPortalSubmitPatch({
           answers: effectiveAnswers,
           comments: rawComments,
           evidenceByQuestion: uploadsOn
@@ -907,7 +942,15 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
           nowIso,
           attestations: serverAttestations,
           answerProposals: rawProposals,
-        }) as unknown as Record<string, unknown>;
+        });
+        const earlierSubmissions = submissionsBefore(current);
+        return {
+          ...patch,
+          submittedSnapshot: {
+            ...patch.submittedSnapshot,
+            ...(earlierSubmissions.length ? { earlierSubmissions } : {}),
+          },
+        } as unknown as Record<string, unknown>;
       },
       (current, submitPatch) => {
         const tenantId = String(current.organizationId || '').trim();
@@ -919,8 +962,11 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
           );
         }
 
+        // One audit entry per round: a submit after a "remediate" decision belongs
+        // to that decision, not to the first sending.
         const cycleToken = String(
-          current.correctionReopenedAt ||
+          (current.decisionOutcome === 'remediate' && current.decidedAt) ||
+            current.correctionReopenedAt ||
             current.sentAt ||
             current.createdAt ||
             'initial',
@@ -999,7 +1045,7 @@ export async function handlePortalSubmit(req: Request, res: Response, deps: Evid
     res.json({
       ok: true,
       deduplicated: !portalSubmissionPatchApplied(patch),
-      patch,
+      patch: withoutEarlierSubmissions(patch),
     });
   } catch (err) {
     sendError(res, err, 'Could not submit assessment.');
@@ -1222,6 +1268,12 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       ) {
         throw new HttpError(409, 'Assessment has not been started and cannot be decided yet.');
       }
+      if ((outcome === 'approved' || outcome === 'conditional') && hasUnsentCorrection(current)) {
+        throw new HttpError(
+          409,
+          'The vendor is correcting the answers and has not submitted them again yet. Wait for the new submission, or reject.',
+        );
+      }
       const questions = Array.isArray(current.questions) ? current.questions : [];
       // Drafts saved while uploads are off carry no evidence map. Here that means
       // "no files", never "evidence not tracked" (#304 third finding).
@@ -1299,7 +1351,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           }
         }
       }
-      return buildOrgDecisionPatch({
+      const decisionPatch = buildOrgDecisionPatch({
         outcome,
         decidedBy: decoded.uid,
         // A partner person's email address is never written into the client's
@@ -1313,6 +1365,11 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         residualRiskLevel,
         approvalBasis,
       }) as unknown as Record<string, unknown>;
+      // Sending it back again while the vendor is working must not stop their draft
+      // from saving: firestore.rules saves drafts only while it is "In Progress".
+      return outcome === 'remediate' && current.portalOpen === true && current.status === 'In Progress'
+        ? { ...decisionPatch, status: 'In Progress' }
+        : decisionPatch;
       },
       (current, decisionPatch) => {
         const tenantId = String(current.organizationId || '').trim();
