@@ -24,9 +24,13 @@ export function listenForInstallPrompt(target: Window = window): void {
   });
 }
 
+/** Opened from the home screen of an iPhone or iPad (only Apple sets this value). */
+export function isAppleHomeScreenApp(): boolean {
+  return (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
 function openedAsApp(): boolean {
-  const nav = navigator as Navigator & { standalone?: boolean };
-  return nav.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+  return isAppleHomeScreenApp() || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
 }
 
 function isAppleTouchDevice(): boolean {

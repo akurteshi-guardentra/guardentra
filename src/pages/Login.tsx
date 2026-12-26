@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
 import { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } from '../lib/firebase-utils';
+import { isAppleHomeScreenApp } from '../lib/installApp';
 import { BootstrapRecoveryPanel } from '../components/BootstrapRecoveryPanel';
 import { ProfileLoadErrorPanel } from '../components/ProfileLoadErrorPanel';
 import { Button } from '../components/ui/button';
@@ -198,12 +199,17 @@ export function Login() {
 
   const handleGoogleSignIn = async () => {
     setError('');
-    setIsLoading(true);
+    // In the iPhone home-screen app the sign-in library is never told that its window
+    // was closed, so the attempt can stay open for ever: the form must stay usable.
+    const mayNeverEnd = isAppleHomeScreenApp();
+    if (!mayNeverEnd) setIsLoading(true);
     // Read before the attempt: the attempt itself finishes loading the frame.
     const wasReady = isGoogleSignInReady();
     try {
       await signInWithGoogle();
     } catch (err: any) {
+      // A second tap on Google ended this attempt and started the next one.
+      if (mayNeverEnd && err?.code === 'auth/cancelled-popup-request') return;
       if (askForTwoStepCode(err)) return;
       console.error('Google Auth Error:', err);
       if (err?.code === 'auth/popup-blocked' && !wasReady) {
@@ -217,7 +223,7 @@ export function Login() {
         setError(err?.message || 'Google Sign-In failed. Please try again.');
       }
     } finally {
-      setIsLoading(false);
+      if (!mayNeverEnd) setIsLoading(false);
     }
   };
 

@@ -224,7 +224,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
-        <InstallApp />
+        <InstallApp onAsk={() => setSidebarOpen(false)} />
         {(FEATURES.aiCopilot || FEATURES.voiceStudio) && (
           <div className="mt-auto space-y-2 border-t border-white/5 p-4">
             {FEATURES.aiCopilot && (

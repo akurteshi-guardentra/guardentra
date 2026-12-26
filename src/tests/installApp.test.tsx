@@ -25,12 +25,14 @@ afterEach(() => {
 
 describe('Install app', () => {
   it('appears once the browser offers it, asks once, and goes away', async () => {
-    render(<InstallApp />);
+    const onAsk = vi.fn();
+    render(<InstallApp onAsk={onAsk} />);
     expect(button()).toBeNull();
     const { prompt, event } = offer();
     expect(event.defaultPrevented).toBe(true);
     fireEvent.click(button()!);
     expect(prompt).toHaveBeenCalledTimes(1);
+    expect(onAsk).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(button()).toBeNull());
   });
 
