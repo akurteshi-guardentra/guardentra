@@ -115,7 +115,10 @@ export function TwoStepSignInCard() {
               </a>
               .
             </p>
-            <p className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 font-mono text-slate-100 break-all select-all">
+            <p
+              data-testid="two-step-key"
+              className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 font-mono text-slate-100 break-all select-all"
+            >
               {setup.key}
             </p>
             <p className="text-slate-400">Keep the code and the key to yourself: they create your sign-in codes.</p>
