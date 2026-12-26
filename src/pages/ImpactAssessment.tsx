@@ -91,6 +91,15 @@ export function ImpactAssessment() {
           return;
         }
         const data = { id: snap.id, ...snap.data() } as Vendor;
+        // A record opened by its address must belong to the organization on screen.
+        // Partner staff may be allowed to READ a client's vendor (partner workspaces);
+        // this page always works for the person's own organization, so another
+        // organization's record is treated exactly like one that does not exist.
+        if (!profile?.organizationId || data.organizationId !== profile.organizationId) {
+          setError('Vendor not found.');
+          setVendor(null);
+          return;
+        }
         setVendor(data);
         if (data.impactLevel) setImpactLevel(data.impactLevel);
         if (data.impactNotes) setNotes(data.impactNotes);
@@ -115,7 +124,7 @@ export function ImpactAssessment() {
     return () => {
       cancelled = true;
     };
-  }, [vendorId]);
+  }, [vendorId, profile?.organizationId]);
 
   const preview = useMemo(() => {
     const security = securityLevelFromScore(vendor?.riskScore);
