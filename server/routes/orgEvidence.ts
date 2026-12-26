@@ -21,6 +21,12 @@ import { handleOrgPortalLink, handleOrgPortalLinkRecipient } from '../lib/portal
 import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts';
 import { handleOrgMemberInvite, handleOrgMemberInviteRevoke } from '../lib/orgInvites.ts';
 import { handleAiFileReadingRead, handleOrgSettings } from '../lib/orgSettings.ts';
+import {
+  handleVendorSignalsCheck,
+  handleVendorSignalsDetail,
+  handleVendorSignalsList,
+  handleVendorSignalsWebsite,
+} from '../lib/vendorSignals/routes.ts';
 import { createOrgLogoRouter } from './orgLogo.ts';
 
 const router = Router();
@@ -66,6 +72,18 @@ router.get('/settings/ai-file-reading', limiter, (req, res) => handleAiFileReadi
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)
 );
+
+// Outside checks between reviews (#472). Off unless VENDOR_SIGNALS_ENABLED is true.
+// "Check now" makes outbound requests, so it has its own, tighter limit.
+// The list is asked for on every visit to the vendor list, so reading has a
+// limit of its own: it must never use up the limit the actions above share.
+const signalsReadLimiter = createRateLimiter({ windowMs: 60_000, max: 60 });
+const signalsWriteLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
+const checkNowLimiter = createRateLimiter({ windowMs: 60_000, max: 6 });
+router.get('/vendor-signals', signalsReadLimiter, (req, res) => handleVendorSignalsList(req, res, vendorContactDeps));
+router.get('/vendor-signals/vendor', signalsReadLimiter, (req, res) => handleVendorSignalsDetail(req, res, vendorContactDeps));
+router.post('/vendor-signals/website', signalsWriteLimiter, (req, res) => handleVendorSignalsWebsite(req, res, vendorContactDeps));
+router.post('/vendor-signals/check', checkNowLimiter, (req, res) => handleVendorSignalsCheck(req, res, vendorContactDeps));
 
 // Company logo upload and removal (#359).
 router.use('/logo', createOrgLogoRouter());
