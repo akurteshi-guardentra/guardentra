@@ -138,6 +138,42 @@ function reviewEvidence(a: StoredAssessment, local: boolean): Record<string, unk
   return a.evidenceByQuestion ?? (local || decidedEarlier ? undefined : {});
 }
 
+function exceptionsOf(a: StoredAssessment, localMode: boolean) {
+  const questions = ((a.questions || []) as {
+    id?: string;
+    question?: string;
+    category?: string;
+    required?: boolean;
+  }[]).map((q) => ({
+    id: q.id || '',
+    question: q.question,
+    category: q.category,
+    required: q.required,
+  }));
+  return listAssessmentExceptions({
+    questions,
+    answers: a.answers,
+    evidenceByQuestion: reviewEvidence(a, localMode || a.id.startsWith('local_')),
+    evidenceTrustByStoragePath: a.evidenceTrustByStoragePath,
+  });
+}
+
+/**
+ * The record with the answers as submitted. An export carries the submission
+ * date, so it must not print edits the vendor is still making after a
+ * "remediate" decision (#481). Older records without a stored copy keep theirs.
+ */
+function asSubmitted(a: StoredAssessment): StoredAssessment {
+  const submitted = a.submittedSnapshot;
+  if (!submitted) return a;
+  return {
+    ...a,
+    answers: submitted.answers || a.answers,
+    comments: submitted.comments || a.comments,
+    evidenceByQuestion: a.evidenceByQuestion && (submitted.evidenceByQuestion || a.evidenceByQuestion),
+  };
+}
+
 function withRecoveredQuestions(
   listed: StoredAssessment,
   recovered: StoredAssessment | null,
@@ -595,29 +631,10 @@ export function Assessments() {
     }
   };
 
-  const reviewExceptions = useMemo(() => {
-    if (!reviewAssessment) return [];
-    const questions = ((reviewAssessment.questions || []) as {
-      id?: string;
-      question?: string;
-      category?: string;
-      required?: boolean;
-    }[]).map((q) => ({
-      id: q.id || '',
-      question: q.question,
-      category: q.category,
-      required: q.required,
-    }));
-    return listAssessmentExceptions({
-      questions,
-      answers: reviewAssessment.answers,
-      evidenceByQuestion: reviewEvidence(
-        reviewAssessment,
-        mode === 'local' || reviewAssessment.id.startsWith('local_'),
-      ),
-      evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
-    });
-  }, [reviewAssessment, mode]);
+  const reviewExceptions = useMemo(
+    () => (reviewAssessment ? exceptionsOf(reviewAssessment, mode === 'local') : []),
+    [reviewAssessment, mode],
+  );
 
   /**
    * Exports the reviewed assessment: the print packet, or the PDF vendor report.
@@ -651,6 +668,9 @@ export function Assessments() {
         });
         return;
       }
+      const statement = asSubmitted(withRecoveredQuestions(current, recoveredAssessment));
+      const allExceptions = exceptionsOf(statement, mode === 'local');
+      const listedExceptions = exceptionsForReviewDisplay(allExceptions, displayUploads);
       const packet: DecisionPacketInput = {
         vendorName: current.vendorName || 'Vendor',
         assessmentId: current.id,
@@ -675,8 +695,8 @@ export function Assessments() {
               }),
             }
           : { outcome: null }),
-        exceptionsNote: noFileEvidenceNote(reviewExceptions.length - shownExceptions.length) || undefined,
-        exceptions: groupExceptionsByQuestion(shownExceptions).map((e) => ({
+        exceptionsNote: noFileEvidenceNote(allExceptions.length - listedExceptions.length) || undefined,
+        exceptions: groupExceptionsByQuestion(listedExceptions).map((e) => ({
           question: e.question,
           reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
           answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
@@ -698,12 +718,9 @@ export function Assessments() {
       };
       if (kind === 'report') {
         const vendor = vendors.find((v) => v.id === current.vendorId);
-        // The report carries the submission date, so it prints what was submitted,
-        // not edits the vendor is still making after a "remediate" decision.
-        const submitted = current.submittedSnapshot;
-        const answers = submitted?.answers || current.answers || {};
-        const comments = submitted?.comments || current.comments || {};
-        const evidence = submitted?.evidenceByQuestion || current.evidenceByQuestion || {};
+        const answers = statement.answers || {};
+        const comments = statement.comments || {};
+        const evidence = statement.evidenceByQuestion || {};
         const questions = (current.questions || []) as {
           id?: string;
           question?: string;

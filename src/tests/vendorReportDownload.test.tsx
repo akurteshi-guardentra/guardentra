@@ -119,6 +119,8 @@ describe('PDF vendor report download from the review panel', () => {
           expect.objectContaining({ answer: 'Yes', comment: 'as submitted', evidenceCount: 2 }),
           expect.objectContaining({ answer: undefined }),
         ],
+        // The exceptions belong to the same answers, so none rests on the unsent "No".
+        exceptions: expect.not.arrayContaining([expect.objectContaining({ answer: 'No' })]),
       }),
     );
   });

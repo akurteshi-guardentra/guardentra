@@ -127,6 +127,18 @@ describe('useOrgAssessments — promotion and merge', () => {
     expect(result.current.assessments[0].id).toBe('cloud_1');
   });
 
+  it('hands on the submitted answers beside the live ones (#481)', async () => {
+    const submittedSnapshot = { answers: { q1: 'Yes' }, submittedAt: '2026-11-20T10:00:00.000Z' };
+    const { result } = renderHook(() => useOrgAssessments(ORG));
+    await act(async () => {
+      onNext?.(snapshot([
+        { id: 'cloud_1', data: { organizationId: ORG, portalOpen: true, answers: { q1: 'No' }, submittedSnapshot } },
+      ]));
+      await flush();
+    });
+    expect(result.current.assessments[0]).toMatchObject({ answers: { q1: 'No' }, submittedSnapshot });
+  });
+
   it('keeps an unpromotable row visible instead of silently dropping it', async () => {
     // This is the merge earning its keep: if the write fails, the user must still see
     // what they created rather than have it vanish behind an authoritative-looking
