@@ -82,6 +82,7 @@ export function createAiGenerateOrgLimiter() {
     max: AI_GENERATE_ORG_MAX,
     errorMessage: AI_GENERATE_ORG_LIMIT_MESSAGE,
     keyFn: aiGenerateOrgKey,
+    shared: 'ai-generate-org',
   });
   return function aiGenerateOrgLimit(req: Request, res: Response, next: NextFunction) {
     return limit(req, res, next);

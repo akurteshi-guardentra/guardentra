@@ -18,7 +18,7 @@ import scannerRoutes from "./server/routes/scanner.ts";
 import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
 import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/types.ts";
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
-import { requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
+import { ensureAdmin, requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
 import { startAuditWorker } from "./server/lib/audit/worker.ts";
 import { startAuditTamperCheck } from "./server/lib/audit/tamperCheck.ts";
 import { assertAuditRuntimeConfig, closeAuditPool } from "./server/lib/audit/pool.ts";
@@ -32,6 +32,10 @@ import { aiReviewFilesEnabled } from "./server/lib/aiFileReviewQuota.ts";
 import { proveParserLimitAtStart } from "./server/lib/aiReviewFileReader.ts";
 import { apiNotFound, applyEdgeSecurity } from "./server/middleware/edgeSecurity.ts";
 import { mountSpaStatic } from "./server/lib/spaStatic.ts";
+import { configureSharedRateLimitStore } from "./server/middleware/rateLimit.ts";
+import { createFirestoreRateLimitStore, sharedRateLimitStoreEnabled } from "./server/lib/sharedRateLimitStore.ts";
+import { getAdminDb } from "./server/lib/adminDb.ts";
+import { getApps } from "firebase-admin/app";
 
 /** Cloud Run / Firebase App Hosting: always prefer process.env.PORT, fallback 8080. */
 export function resolvePort(): number {
@@ -56,6 +60,19 @@ export async function createApp() {
   // (20 sessions/min) become one global bucket shared by all vendors.
   // Hop count is environment-specific — verify req.ip in staging before relying on it.
   app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
+
+  // #436 B12: AI and email limits counted once for all server processes. Off unless
+  // RATE_LIMIT_SHARED_STORE=firestore; a store failure falls back to per-process counting.
+  const sharedLimits = sharedRateLimitStoreEnabled(process.env);
+  configureSharedRateLimitStore(
+    sharedLimits
+      ? createFirestoreRateLimitStore(() => {
+          if (getApps().length === 0) ensureAdmin();
+          return getAdminDb();
+        })
+      : null,
+  );
+  console.log(`[BOOT] Shared rate limits: ${sharedLimits ? "firestore" : "off (per process)"}`);
 
   // Security headers, /api CORS allowlist and security.txt (#219). Must precede all routes.
   applyEdgeSecurity(app);

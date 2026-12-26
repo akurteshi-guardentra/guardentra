@@ -97,6 +97,7 @@ router.use(
     max: 30,
     errorMessage: 'Too many AI requests, please slow down.',
     keyFn: aiRateLimitKey,
+    shared: 'ai-user',
   })
 );
 

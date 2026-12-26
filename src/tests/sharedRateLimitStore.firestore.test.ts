@@ -1,0 +1,70 @@
+// @vitest-environment node
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import {
+  RATE_LIMIT_COLLECTION,
+  createFirestoreRateLimitStore,
+  rateLimitDocId,
+} from '../../server/lib/sharedRateLimitStore';
+
+const host = process.env.FIRESTORE_EMULATOR_HOST;
+// Hard guard against any live Firebase/GCP access from this suite.
+if (host && !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) throw new Error('Local emulator required');
+
+describe.skipIf(!host)('shared rate limit counter, real Firestore transaction (local emulator only)', () => {
+  let appA: App;
+  let appB: App;
+  let dbA: Firestore;
+  let dbB: Firestore;
+  beforeAll(() => {
+    // Two admin apps stand in for two server processes.
+    appA = initializeApp({ projectId: 'demo-guardentra-firestore-rules' }, 'rate-limit-a');
+    appB = initializeApp({ projectId: 'demo-guardentra-firestore-rules' }, 'rate-limit-b');
+    dbA = getFirestore(appA);
+    dbB = getFirestore(appB);
+  });
+  afterAll(async () => {
+    await dbA.terminate();
+    await dbB.terminate();
+    await deleteApp(appA);
+    await deleteApp(appB);
+  });
+
+  const key = () => `uid:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const t0 = Date.UTC(2026, 11, 26, 12, 0, 5);
+
+  it('counts simultaneous requests from two processes exactly once each', async () => {
+    const a = createFirestoreRateLimitStore(() => dbA);
+    const b = createFirestoreRateLimitStore(() => dbB);
+    const k = key();
+    const hits = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => (i % 2 ? b : a).hit('ai-user', k, 60_000, t0)),
+    );
+    expect(hits.map((h) => h.count).sort((x, y) => x - y)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(new Set(hits.map((h) => h.resetAt))).toEqual(new Set([Date.UTC(2026, 11, 26, 12, 1, 0)]));
+  });
+
+  it('starts again in the next window and keeps one record per key', async () => {
+    const store = createFirestoreRateLimitStore(() => dbA);
+    const k = key();
+    expect((await store.hit('notify', k, 60_000, t0)).count).toBe(1);
+    expect((await store.hit('notify', k, 60_000, t0 + 1_000)).count).toBe(2);
+    expect((await store.hit('notify', k, 60_000, t0 + 60_000)).count).toBe(1);
+    const snap = await dbA.collection(RATE_LIMIT_COLLECTION).doc(rateLimitDocId('notify', k)).get();
+    expect(snap.data()).toEqual({
+      bucket: 'notify',
+      windowStart: Date.UTC(2026, 11, 26, 12, 1, 0),
+      windowMs: 60_000,
+      count: 1,
+    });
+    expect(JSON.stringify(snap.data())).not.toContain(k);
+  });
+
+  it('keeps limits with different names apart', async () => {
+    const store = createFirestoreRateLimitStore(() => dbA);
+    const k = key();
+    await store.hit('ai-user', k, 60_000, t0);
+    expect((await store.hit('notify', k, 60_000, t0)).count).toBe(1);
+  });
+});
