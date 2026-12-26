@@ -17,6 +17,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
+import { inviteSeatUnclaimed } from '../inviteSeat.ts';
 import { DAY_MS } from './plan.ts';
 import {
   cleanLabel,
@@ -149,7 +150,8 @@ export async function adminRecipients(
     .get();
   const out: Array<{ uid: string; email: string }> = [];
   const admins = snap.docs
-    .filter((d) => (d.data() || {}).role === 'admin')
+    // An invited administrator who has not taken the seat yet is not a member yet.
+    .filter((d) => (d.data() || {}).role === 'admin' && !inviteSeatUnclaimed(d.data()))
     .map((d) => d.id)
     .sort();
   for (const uid of admins) {

@@ -99,6 +99,29 @@ owner's approval first, because text from uploaded documents is sent to the AI p
 (see [AI evidence review](AI_EVIDENCE_REVIEW.md)). Optional `AI_FILE_REVIEWS_PER_DAY`
 (default 25 per organization and UTC day).
 
+## Weekly summary email (#436 B9)
+
+`server/lib/reminders/weeklySummary.ts` runs inside the app server next to the
+workers above. On Monday from 13:00 UTC (`WEEKLY_SUMMARY_HOUR_UTC`) it queues one
+plain-text email per workspace to the customer's admins (up to 5, verified
+sign-in address only): answers waiting for a decision, questionnaires overdue
+or due in the next 7 days, vendor reviews due, and counts for the last 7 days.
+It is **off unless** `WEEKLY_SUMMARY_ENABLED=true` (optional
+`WEEKLY_SUMMARY_POLL_MS`, default 15 minutes). It also needs `PUBLIC_APP_URL`.
+It is **set in no environment**. Staging goes through the release lane; production
+needs the owner's approval, because it is a new recurring customer email.
+
+- Nothing is sent to a workspace with nothing open and no activity in the last 7 days.
+- An administrator can turn it off for the workspace in Settings (the card shows
+  only where the switch above is on). The choice and the "sent for this week"
+  marker live in `organizations/{orgId}/serverSettings/notifications`, which no
+  browser can read or write; a change is recorded in the audit journal. A change made
+  after Monday's summaries went out takes effect the following Monday.
+- A summary missed because the server was not running is caught up for 36 hours
+  after Monday's hour, then that week is skipped.
+- The email carries vendor names, question set names, dates and counts only.
+- Rollback: unset the switch (queued documents stay, nothing new is queued).
+
 ## Vendor review reminder (#431)
 
 `server/lib/reminders/reviewDue.ts` runs inside the app server next to the two

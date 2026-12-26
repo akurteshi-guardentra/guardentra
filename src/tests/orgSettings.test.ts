@@ -6,10 +6,12 @@ import {
   cleanFrameworkPackDefaults,
   handleAiFileReadingRead,
   handleOrgSettings,
+  handleWeeklySummaryRead,
   orgAllowsAiFileReading,
   parseOrgSettingsInput,
   type OrgSettingsStore,
 } from '../../server/lib/orgSettings';
+import { orgWantsWeeklySummary, weeklySummaryEnabled } from '../../server/lib/reminders/weeklySummarySettings';
 
 const pack = FRAMEWORK_PACKS[0];
 const otherFrameworkPack = FRAMEWORK_PACKS.find((p) => p.frameworkId !== pack.frameworkId)!;
@@ -144,6 +146,82 @@ describe('#436 B4: POST /api/org/settings', () => {
     await handleOrgSettings(req(good), res, deps, store, now);
     expect(res.statusCode).toBe(500);
     expect(JSON.stringify(res.body)).not.toContain('secret');
+  });
+});
+
+describe('#436 B9: the workspace switch for the weekly summary email', () => {
+  const now = () => new Date('2026-12-26T12:00:00.000Z');
+  function setup(user: Record<string, unknown> | null = { organizationId: 'org-a', role: 'member' }, token: Record<string, unknown> = {}) {
+    const store: OrgSettingsStore = { apply: vi.fn(async () => ({ outcome: 'changed' as const, changed: ['weeklySummaryEmail'] })) };
+    const deps = {
+      verifyIdToken: vi.fn(async () => ({ uid: 'a1', ...token }) as any),
+      getUser: vi.fn(async () => user),
+    };
+    return { store, deps };
+  }
+
+  it('is on unless an exact false is stored', () => {
+    for (const value of [undefined, null, true, 'false', 0, {}]) {
+      expect(orgWantsWeeklySummary({ weeklySummaryEmail: value }), String(value)).toBe(true);
+    }
+    expect(orgWantsWeeklySummary(null)).toBe(true);
+    expect(orgWantsWeeklySummary({ weeklySummaryEmail: false })).toBe(false);
+  });
+
+  it('the deployment switch is off unless set', () => {
+    expect(weeklySummaryEnabled({})).toBe(false);
+    expect(weeklySummaryEnabled({ WEEKLY_SUMMARY_ENABLED: 'false' })).toBe(false);
+    expect(weeklySummaryEnabled({ WEEKLY_SUMMARY_ENABLED: 'yes' })).toBe(false);
+    expect(weeklySummaryEnabled({ WEEKLY_SUMMARY_ENABLED: 'TRUE' })).toBe(true);
+  });
+
+  it('accepts only a plain true or false and passes it to the store', async () => {
+    expect(parseOrgSettingsInput({ weeklySummaryEmail: false })).toEqual({ weeklySummaryEmail: false });
+    for (const value of ['false', 1, 0, null, {}, []]) {
+      expect(status(() => parseOrgSettingsInput({ weeklySummaryEmail: value })), String(value)).toBe(400);
+    }
+    const a = setup();
+    const res = mockRes();
+    await handleOrgSettings(req({ weeklySummaryEmail: false }), res, a.deps, a.store, now);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ changed: true, weeklySummaryEmail: false });
+    expect(a.store.apply).toHaveBeenLastCalledWith({
+      actorUid: 'a1',
+      settings: { weeklySummaryEmail: false },
+      at: '2026-12-26T12:00:00.000Z',
+    });
+  });
+
+  it('tells a member the state of the own workspace and reads nothing where no summary is sent', async () => {
+    const a = setup();
+    const read = vi.fn(async () => false);
+    const on = mockRes();
+    await handleWeeklySummaryRead(req(undefined), on, a.deps, read, () => true);
+    expect(on.body).toEqual({ available: true, enabled: false });
+    expect(read).toHaveBeenCalledWith('org-a');
+
+    const off = mockRes();
+    const unread = vi.fn(async () => true);
+    await handleWeeklySummaryRead(req(undefined), off, a.deps, unread, () => false);
+    expect(off.body).toEqual({ available: false, enabled: false });
+    expect(unread).not.toHaveBeenCalled();
+  });
+
+  it('refuses a vendor portal session, a visitor and someone without a workspace', async () => {
+    const read = vi.fn(async () => true);
+    const portal = setup(undefined, { portalAssessmentId: 'asm_1' });
+    const resA = mockRes();
+    await handleWeeklySummaryRead(req(undefined), resA, portal.deps, read, () => true);
+    expect(resA.statusCode).toBe(404);
+    const resB = mockRes();
+    await handleWeeklySummaryRead(req(undefined, null), resB, setup().deps, read, () => true);
+    expect(resB.statusCode).toBe(401);
+    for (const user of [null, { role: 'admin' }, { organizationId: 'org-a', role: 'member', seatCountApplied: false }]) {
+      const res = mockRes();
+      await handleWeeklySummaryRead(req(undefined), res, setup(user).deps, read, () => true);
+      expect(res.statusCode, JSON.stringify(user)).toBe(403);
+    }
+    expect(read).not.toHaveBeenCalled();
   });
 });
 
