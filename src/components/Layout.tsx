@@ -27,6 +27,7 @@ import { UserGuide } from './UserGuide';
 import { useFirstVisitGuide } from '../lib/firstVisitGuide';
 import { titleForPath, usePageTitle } from '../lib/pageTitle';
 import { BackButton } from './BackButton';
+import { PhoneTabBar } from './PhoneTabBar';
 import { AICopilotPanel } from './AICopilotPanel';
 import { FEATURES, isFeatureEnabled, type FeatureKey } from '../lib/featureFlags';
 
@@ -138,6 +139,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
     }))
     .filter((group) => group.items.length > 0);
 
+  // The five pages people move between, in the order of the menu.
+  const TAB_PATHS = ['/dashboard', '/vendors', '/assessments', '/audit-readiness', '/settings'];
+  const phoneTabs = navGroups
+    .flatMap((group) => group.items)
+    .filter((item) => TAB_PATHS.includes(item.href));
+
   const orgLogoUrl = orgBranding?.logoUrl && !orgLogoFailed ? orgBranding.logoUrl : null;
   const showOrgLogo = orgLogoUrl !== null;
 
@@ -157,7 +164,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <div
         inert={!isDesktop && !sidebarOpen}
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-background text-slate-300 transition-transform duration-300 ease-in-out lg:sticky lg:top-0 lg:z-0 lg:translate-x-0 lg:bg-card/60',
+          'fixed inset-y-0 left-0 z-50 flex h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-background pl-[env(safe-area-inset-left)] text-slate-300 transition-transform duration-300 ease-in-out lg:sticky lg:top-0 lg:z-0 lg:translate-x-0 lg:bg-card/60',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
@@ -327,7 +334,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8">
+        {/* Below lg the bottom padding leaves room for the bar with the main pages. */}
+        <main className="flex-1 overflow-y-auto p-3 max-lg:pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-6 sm:max-lg:pb-[calc(6rem+env(safe-area-inset-bottom))] lg:p-8">
           <VerificationBanner />
           {showBackButton && <BackButton className="mb-2 sm:mb-4" />}
           <div className="mx-auto max-w-7xl">
@@ -335,6 +343,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <WorkspaceGate>{children}</WorkspaceGate>
           </div>
         </main>
+        {!isDesktop && <PhoneTabBar tabs={phoneTabs} pathname={location.pathname} />}
       </div>
 
       {FEATURES.aiCopilot && (

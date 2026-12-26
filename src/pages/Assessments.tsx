@@ -74,6 +74,7 @@ import {
   decisionRequiresNotes,
   decisionRequiresRemediationPlan,
   hasTerminalOrgDecision,
+  isResubmittedAfterRemediation,
   normalizeRemediationDueAt,
   recordedDecisionOutcome,
   decisionNextReviewAt,
@@ -135,6 +136,42 @@ export function sameOrgReviewRecord(
 function reviewEvidence(a: StoredAssessment, local: boolean): Record<string, unknown[]> | undefined {
   const decidedEarlier = hasTerminalOrgDecision(a) && a.approvalBasis !== 'answers_only';
   return a.evidenceByQuestion ?? (local || decidedEarlier ? undefined : {});
+}
+
+function exceptionsOf(a: StoredAssessment, localMode: boolean) {
+  const questions = ((a.questions || []) as {
+    id?: string;
+    question?: string;
+    category?: string;
+    required?: boolean;
+  }[]).map((q) => ({
+    id: q.id || '',
+    question: q.question,
+    category: q.category,
+    required: q.required,
+  }));
+  return listAssessmentExceptions({
+    questions,
+    answers: a.answers,
+    evidenceByQuestion: reviewEvidence(a, localMode || a.id.startsWith('local_')),
+    evidenceTrustByStoragePath: a.evidenceTrustByStoragePath,
+  });
+}
+
+/**
+ * The record with the answers as submitted. An export carries the submission
+ * date, so it must not print edits the vendor is still making after a
+ * "remediate" decision (#481). Older records without a stored copy keep theirs.
+ */
+function asSubmitted(a: StoredAssessment): StoredAssessment {
+  const submitted = a.submittedSnapshot;
+  if (!submitted) return a;
+  return {
+    ...a,
+    answers: submitted.answers || a.answers,
+    comments: submitted.comments || a.comments,
+    evidenceByQuestion: a.evidenceByQuestion && (submitted.evidenceByQuestion || a.evidenceByQuestion),
+  };
 }
 
 function withRecoveredQuestions(
@@ -478,6 +515,7 @@ export function Assessments() {
       if (openConditionsOnly) {
         const outcome = a.decisionOutcome;
         if (outcome !== 'conditional' && outcome !== 'remediate') return false;
+        if (isResubmittedAfterRemediation(a)) return false;
       }
       if (!q) return true;
       const hay = `${a.vendorName || ''} ${frameworkLabel(a)} ${a.status || ''} ${a.decisionOutcome || ''}`.toLowerCase();
@@ -593,29 +631,10 @@ export function Assessments() {
     }
   };
 
-  const reviewExceptions = useMemo(() => {
-    if (!reviewAssessment) return [];
-    const questions = ((reviewAssessment.questions || []) as {
-      id?: string;
-      question?: string;
-      category?: string;
-      required?: boolean;
-    }[]).map((q) => ({
-      id: q.id || '',
-      question: q.question,
-      category: q.category,
-      required: q.required,
-    }));
-    return listAssessmentExceptions({
-      questions,
-      answers: reviewAssessment.answers,
-      evidenceByQuestion: reviewEvidence(
-        reviewAssessment,
-        mode === 'local' || reviewAssessment.id.startsWith('local_'),
-      ),
-      evidenceTrustByStoragePath: reviewAssessment.evidenceTrustByStoragePath,
-    });
-  }, [reviewAssessment, mode]);
+  const reviewExceptions = useMemo(
+    () => (reviewAssessment ? exceptionsOf(reviewAssessment, mode === 'local') : []),
+    [reviewAssessment, mode],
+  );
 
   /**
    * Exports the reviewed assessment: the print packet, or the PDF vendor report.
@@ -649,6 +668,9 @@ export function Assessments() {
         });
         return;
       }
+      const statement = asSubmitted(withRecoveredQuestions(current, recoveredAssessment));
+      const allExceptions = exceptionsOf(statement, mode === 'local');
+      const listedExceptions = exceptionsForReviewDisplay(allExceptions, displayUploads);
       const packet: DecisionPacketInput = {
         vendorName: current.vendorName || 'Vendor',
         assessmentId: current.id,
@@ -673,8 +695,8 @@ export function Assessments() {
               }),
             }
           : { outcome: null }),
-        exceptionsNote: noFileEvidenceNote(reviewExceptions.length - shownExceptions.length) || undefined,
-        exceptions: groupExceptionsByQuestion(shownExceptions).map((e) => ({
+        exceptionsNote: noFileEvidenceNote(allExceptions.length - listedExceptions.length) || undefined,
+        exceptions: groupExceptionsByQuestion(listedExceptions).map((e) => ({
           question: e.question,
           reason: exceptionReasonsLabel(e.reasons, e.evidenceStatus),
           answer: Array.isArray(e.answer) ? e.answer.join(', ') : e.answer,
@@ -696,9 +718,9 @@ export function Assessments() {
       };
       if (kind === 'report') {
         const vendor = vendors.find((v) => v.id === current.vendorId);
-        const answers = current.answers || {};
-        const comments = current.comments || {};
-        const evidence = current.evidenceByQuestion || {};
+        const answers = statement.answers || {};
+        const comments = statement.comments || {};
+        const evidence = statement.evidenceByQuestion || {};
         const questions = (current.questions || []) as {
           id?: string;
           question?: string;
@@ -1148,7 +1170,7 @@ export function Assessments() {
         <div
           role={toast.tone === 'err' ? 'alert' : 'status'}
           className={cn(
-            'fixed bottom-4 left-4 right-4 z-[200] flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xl sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-md',
+            'fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 right-4 z-[200] flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xl sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6',
             toast.tone === 'ok' && 'border-emerald-500/40 text-emerald-100',
             toast.tone === 'warn' && 'border-amber-500/40 text-amber-100',
             toast.tone === 'err' && 'border-rose-500/50 text-rose-100'
