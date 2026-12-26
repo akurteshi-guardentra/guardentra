@@ -178,9 +178,9 @@ env:
   # on release day (release pre-check E7 with -AiFileReadingRollout -AiFileReadingFirst
   # refuses a moment that is not 30 minutes to 24 hours ahead). Never move it earlier.
   # An unreadable value reads no file at all.
-  # UNTIL RELEASE DAY this is a placeholder far in the future: shipped by mistake it reads
-  # no file, and the first-release pre-check refuses it, so the real moment must be set.
+  # Set on 26 Dec 2026 for Release 7: the rollout must be live before 18:00 UTC that day.
+  # If the rollout slips past it, ship a later moment in a reviewed change first.
   - variable: AI_REVIEW_FILES_NOTICE_FROM
-    value: "2099-01-01T00:00:00Z"
+    value: "2026-12-26T18:00:00Z"
     availability:
       - RUNTIME

@@ -1790,8 +1790,9 @@ describe('reruns never cost more or cover less than they should', () => {
       const from = value(text, 'AI_REVIEW_FILES_NOTICE_FROM');
       expect(from, name).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
       expect(Number.isFinite(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })), name).toBe(true);
-      // The notice reached production code on 25 Dec 2026; no moment may lie before that.
-      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })! >= Date.parse('2026-12-26T00:00:00Z'), name).toBe(true);
+      // The moment set for the first production release (26 Dec 2026, 18:00 UTC). It may
+      // move later if that rollout slips, never earlier.
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })! >= Date.parse('2026-12-26T18:00:00Z'), name).toBe(true);
       return from;
     });
     expect(moments[0]).toBe(moments[1]);
