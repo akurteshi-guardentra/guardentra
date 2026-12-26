@@ -201,6 +201,9 @@ foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $
   }
 }
 if ($AiFileReadingFirst -and -not $AiFileReadingRollout) { $e7bad += '-AiFileReadingFirst needs -AiFileReadingRollout' }
+if ($AiFileReadingRollout -and $prodYaml -and $productionYaml -and ((Get-YamlValue $prodYaml 'AI_REVIEW_FILES_NOTICE_FROM') -cne (Get-YamlValue $productionYaml 'AI_REVIEW_FILES_NOTICE_FROM'))) {
+  $e7bad += 'AI_REVIEW_FILES_NOTICE_FROM differs between apphosting.prod.yaml and apphosting.production.yaml'
+}
 if ($ScannerRollout -and $prodYaml -and $productionYaml -and (($prodYaml -replace '(?m)^\s*#.*\r?\n', '') -ne ($productionYaml -replace '(?m)^\s*#.*\r?\n', ''))) {
   $e7bad += 'apphosting.prod.yaml and apphosting.production.yaml differ outside comments'
 }

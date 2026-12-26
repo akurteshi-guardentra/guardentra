@@ -72,7 +72,7 @@ export function aiReviewFilesNoticeFrom(env: Record<string, string | undefined> 
   const wall = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
   const real =
     wall.getUTCFullYear() === year && wall.getUTCMonth() === month - 1 && wall.getUTCDate() === day &&
-    hour < 24 && minute < 60 && second < 60;
+    wall.getUTCHours() === hour && wall.getUTCMinutes() === minute && wall.getUTCSeconds() === second;
   return real ? Date.parse(raw) : NaN;
 }
 
