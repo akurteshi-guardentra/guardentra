@@ -19,7 +19,7 @@ These are known gaps in release candidate 5cc8f69, found in the 17 Dec 2026 gap 
 | 28 | Production malware scanning of uploads is off, so production must stay in no-upload mode. | #73 |
 | 29 | guardentra.com mail authentication (SPF, DKIM, DMARC) is not complete, so invite mail may land in spam. | #221 |
 | 30 | No automatic post-release checks run against production; `src/tests/e2e.test.ts` and `src/tests/regression.test.ts` are placeholders; no browser tests cover signup, teammate invite, plan limits or checkout. | #124 |
-| 31 | Request validation is hand-written (no shared schema library) and the per-organization AI cap is not merged. | #291 |
+| 31 | Request validation: a shared schema module (`server/lib/requestValidation.ts`) now covers nine AI routes (#436 B12). Routes with their own hand-written parsers (audit, notify, portal, scanner, partner, Stripe checkout) have not been moved onto it yet. | #436 |
 | 32 | 17 older modules are switched off by feature flag in `src/lib/featureFlags.ts` but still ship in the bundle. | — |
 | 33 | `TEST_PLAN.md` describes the old Risks/Policies modules and is out of date. | — |
 

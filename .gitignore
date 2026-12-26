@@ -53,6 +53,7 @@ GoogleService-Info.plist
 !*.tfvars.example
 .terraform.lock.hcl
 !infra/envs/named-staging/.terraform.lock.hcl
+!infra/envs/prod/.terraform.lock.hcl
 !infra/bootstrap/named-staging-state/.terraform.lock.hcl
 !infra/bootstrap/isolated-staging-state/.terraform.lock.hcl
 infra/bootstrap/isolated-staging-state/*.tfplan
