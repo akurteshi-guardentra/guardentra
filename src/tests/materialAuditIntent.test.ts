@@ -13,7 +13,10 @@ import {
 
 type Stored = Map<string, Record<string, any>>;
 
-function fakeFirestore(initial: Record<string, Record<string, any>> = {}) {
+function fakeFirestore(
+  initial: Record<string, Record<string, any>> = {},
+  options: { missingIndex?: boolean } = {},
+) {
   const rows: Stored = new Map(Object.entries(initial));
 
   const makeRef = (id: string) => ({
@@ -37,14 +40,26 @@ function fakeFirestore(initial: Record<string, Record<string, any>> = {}) {
           expect(field).toBe('state');
           expect(op).toBe('in');
           return {
-            limit(limit: number) {
+            orderBy(orderField: string, direction: string) {
+              expect(orderField).toBe('createdAt');
+              expect(direction).toBe('asc');
               return {
-                async get() {
-                  const docs = [...rows.entries()]
-                    .filter(([, data]) => values.includes(String(data.state)))
-                    .slice(0, limit)
-                    .map(([id]) => ({ ref: makeRef(id) }));
-                  return { docs };
+                limit(limit: number) {
+                  return {
+                    async get() {
+                      if (options.missingIndex) {
+                        throw Object.assign(new Error('9 FAILED_PRECONDITION: The query requires an index.'), {
+                          code: 9,
+                        });
+                      }
+                      const docs = [...rows.entries()]
+                        .filter(([, data]) => values.includes(String(data.state)))
+                        .sort(([, a], [, b]) => String(a.createdAt).localeCompare(String(b.createdAt)))
+                        .slice(0, limit)
+                        .map(([id]) => ({ ref: makeRef(id) }));
+                      return { docs };
+                    },
+                  };
                 },
               };
             },
@@ -249,5 +264,81 @@ describe('#156 durable material audit intent', () => {
 
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ eventId }));
     expect(rows.get(eventId)?.state).toBe('relayed');
+  });
+  it('relays a backlog oldest first, whatever the document ids are', async () => {
+    vi.stubEnv('AUDIT_SPINE_ENABLED', 'true');
+    vi.stubEnv('AUDIT_DATABASE_URL', 'postgres://audit.invalid/db');
+    const make = (objectId: string, createdAt: string) => {
+      const eventId = materialAuditEventId(['org-1', 'vendor.created', objectId]);
+      const doc = buildMaterialAuditIntentDocument({
+        eventId,
+        tenantId: 'org-1',
+        eventType: 'vendor.created',
+        objectType: 'vendor',
+        objectId,
+      });
+      return [eventId, { ...doc, createdAt }] as const;
+    };
+    // Insertion order is deliberately not time order.
+    const entries = [
+      make('third', '2026-12-03T10:00:00.000Z'),
+      make('first', '2026-12-01T10:00:00.000Z'),
+      make('fourth', '2026-12-04T10:00:00.000Z'),
+      make('second', '2026-12-02T10:00:00.000Z'),
+    ];
+    const { db, rows } = fakeFirestore(Object.fromEntries(entries));
+    const relayedObjects: string[] = [];
+    const emit = vi.fn(async (envelope: any) => {
+      relayedObjects.push(envelope.objectId);
+      return { accepted: true } as any;
+    });
+
+    // Two per tick: the order has to hold across ticks as well.
+    expect(await processMaterialAuditIntentBatch(2, { db, emit })).toBe(2);
+    expect(await processMaterialAuditIntentBatch(2, { db, emit })).toBe(2);
+
+    expect(relayedObjects).toEqual(['first', 'second', 'third', 'fourth']);
+    expect([...rows.values()].every((row) => row.state === 'relayed')).toBe(true);
+  });
+
+  it('relays nothing and counts no attempt while the replay index is missing', async () => {
+    vi.stubEnv('AUDIT_SPINE_ENABLED', 'true');
+    vi.stubEnv('AUDIT_DATABASE_URL', 'postgres://audit.invalid/db');
+    const eventId = materialAuditEventId(['org-1', 'vendor.created', 'v-1']);
+    const doc = buildMaterialAuditIntentDocument({
+      eventId,
+      tenantId: 'org-1',
+      eventType: 'vendor.created',
+      objectType: 'vendor',
+      objectId: 'v-1',
+    });
+    const { db, rows } = fakeFirestore({ [eventId]: doc }, { missingIndex: true });
+    const emit = vi.fn();
+    const logError = vi.fn();
+    const now = () => new Date('2026-12-26T10:00:00.000Z');
+
+    expect(await processMaterialAuditIntentBatch(20, { db, emit, logError, now })).toBe(0);
+    expect(await processMaterialAuditIntentBatch(20, { db, emit, logError, now })).toBe(0);
+
+    expect(emit).not.toHaveBeenCalled();
+    expect(rows.get(eventId)).toMatchObject({ state: 'pending', attempts: 0 });
+    // Said once, not on every poll.
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError.mock.calls[0][0]).toContain('index is missing');
+  });
+
+  it('declares the replay index next to the code that needs it', () => {
+    const indexes = JSON.parse(readFileSync(resolve(process.cwd(), 'firestore.indexes.json'), 'utf8'));
+    const match = indexes.indexes.find(
+      (index: any) =>
+        index.collectionGroup === MATERIAL_AUDIT_COLLECTION &&
+        index.queryScope === 'COLLECTION' &&
+        JSON.stringify(index.fields) ===
+          JSON.stringify([
+            { fieldPath: 'state', order: 'ASCENDING' },
+            { fieldPath: 'createdAt', order: 'ASCENDING' },
+          ]),
+    );
+    expect(match).toBeTruthy();
   });
 });

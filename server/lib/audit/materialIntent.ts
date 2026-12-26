@@ -137,12 +137,21 @@ export type MaterialAuditRelayDeps = {
   db?: Firestore;
   emit?: typeof emitAuditIntent;
   now?: () => Date;
+  logError?: (message: string) => void;
 };
 
 type ClaimedMaterialIntent = {
   ref: DocumentReference;
   data: MaterialAuditIntentDocument;
 };
+
+let missingIndexLoggedAtMs = Number.NEGATIVE_INFINITY;
+
+/** Firestore answers FAILED_PRECONDITION (gRPC code 9) when a query has no index. */
+function isMissingIndexError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 9 || code === 'failed-precondition' || code === 'FAILED_PRECONDITION';
+}
 
 /**
  * Relay the durable Firestore journal into the existing Postgres audit_outbox.
@@ -167,11 +176,31 @@ export async function processMaterialAuditIntentBatch(
   const now = deps.now || (() => new Date());
   const nowMs = now().getTime();
 
-  const snapshot = await db
-    .collection(MATERIAL_AUDIT_COLLECTION)
-    .where('state', 'in', ['pending', 'processing'])
-    .limit(Math.max(1, limit))
-    .get();
+  // Oldest first, so a backlog (for example the entries that collect while the
+  // audit database is off) enters the hash chain in the order the actions
+  // happened. Chain positions cannot be corrected afterwards. The query needs
+  // the (state, createdAt) index from firestore.indexes.json. Without it nothing
+  // is relayed and the entries stay pending: relaying in an arbitrary order
+  // would be worse than waiting.
+  let snapshot;
+  try {
+    snapshot = await db
+      .collection(MATERIAL_AUDIT_COLLECTION)
+      .where('state', 'in', ['pending', 'processing'])
+      .orderBy('createdAt', 'asc')
+      .limit(Math.max(1, limit))
+      .get();
+  } catch (err) {
+    if (!isMissingIndexError(err)) throw err;
+    // The worker polls every few seconds; say it once every ten minutes.
+    if (nowMs - missingIndexLoggedAtMs >= 10 * 60_000) {
+      missingIndexLoggedAtMs = nowMs;
+      (deps.logError || console.error)(
+        '[audit-worker] journal replay is waiting: the audit_material_intents (state, createdAt) index is missing',
+      );
+    }
+    return 0;
+  }
 
   let relayed = 0;
 
