@@ -684,22 +684,23 @@ export function VendorPortal() {
       // the comparison altogether: the reply may or may not hold them yet.
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const confirmedBefore = draftSavesConfirmed.current;
-        // Submit waits for this answer, so it must not wait for ever.
+        // Submit waits for this answer, so it must not wait for ever: the limit
+        // covers the reply's body too, not only its first bytes.
         const giveUp = new AbortController();
         const giveUpTimer = setTimeout(() => giveUp.abort(), 15_000);
-        let res: Response;
+        let body: { assessment?: Record<string, unknown> } | null;
         try {
-          res = await fetch('/api/portal/assessment-view', {
+          const res = await fetch('/api/portal/assessment-view', {
             method: 'POST',
             headers: await getPortalAuthHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ assessmentId }),
             signal: giveUp.signal,
           });
+          if (!res.ok) return 'failed';
+          body = (await res.json().catch(() => null)) as { assessment?: Record<string, unknown> } | null;
         } finally {
           clearTimeout(giveUpTimer);
         }
-        if (!res.ok) return 'failed';
-        const body = (await res.json().catch(() => null)) as { assessment?: Record<string, unknown> } | null;
         const candidate = body?.assessment;
         if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return 'failed';
         if (draftSavesConfirmed.current === confirmedBefore) {
