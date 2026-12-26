@@ -47,13 +47,13 @@ export function PlanGrid({
           <div key={plan.id} className="relative">
             {popular && (
               <div className="absolute -top-4 left-0 right-0 z-10 flex justify-center">
-                <span className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white">
+                <span className="rounded-full bg-gradient-to-r from-blue-600 to-emerald-700 px-3 py-1 text-xs font-bold text-white shadow-[0_0_15px_rgba(37,99,235,0.5)]">
                   Recommended
                 </span>
               </div>
             )}
             <Card
-              className={`relative flex h-full flex-col overflow-hidden ${popular ? 'border-blue-500/50' : ''}`}
+              className={`relative flex h-full flex-col overflow-hidden ${popular ? 'border-blue-500/50 bg-blue-950/20 shadow-[0_0_30px_rgba(37,99,235,0.15)]' : ''}`}
             >
               <CardHeader>
                 <CardTitle className="text-xl text-white">{plan.name}</CardTitle>
