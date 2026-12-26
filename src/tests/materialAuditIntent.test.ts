@@ -15,7 +15,7 @@ type Stored = Map<string, Record<string, any>>;
 
 function fakeFirestore(
   initial: Record<string, Record<string, any>> = {},
-  options: { missingIndex?: boolean } = {},
+  options: { missingIndex?: boolean; queryError?: Error } = {},
 ) {
   const rows: Stored = new Map(Object.entries(initial));
 
@@ -47,6 +47,7 @@ function fakeFirestore(
                 limit(limit: number) {
                   return {
                     async get() {
+                      if (options.queryError) throw options.queryError;
                       if (options.missingIndex) {
                         throw Object.assign(new Error('9 FAILED_PRECONDITION: The query requires an index.'), {
                           code: 9,
@@ -340,5 +341,95 @@ describe('#156 durable material audit intent', () => {
           ]),
     );
     expect(match).toBeTruthy();
+  });
+  it('lets nothing newer pass an entry that failed, and resumes in order', async () => {
+    vi.stubEnv('AUDIT_SPINE_ENABLED', 'true');
+    vi.stubEnv('AUDIT_DATABASE_URL', 'postgres://audit.invalid/db');
+    const make = (objectId: string, createdAt: string) => {
+      const eventId = materialAuditEventId(['org-1', 'vendor.created', objectId]);
+      const doc = buildMaterialAuditIntentDocument({
+        eventId,
+        tenantId: 'org-1',
+        eventType: 'vendor.created',
+        objectType: 'vendor',
+        objectId,
+      });
+      return [eventId, { ...doc, createdAt }] as const;
+    };
+    const { db, rows } = fakeFirestore(
+      Object.fromEntries([
+        make('first', '2026-12-01T10:00:00.000Z'),
+        make('second', '2026-12-02T10:00:00.000Z'),
+        make('third', '2026-12-03T10:00:00.000Z'),
+      ]),
+    );
+    const relayedObjects: string[] = [];
+    let failSecondOnce = true;
+    const emit = vi.fn(async (envelope: any) => {
+      if (envelope.objectId === 'second' && failSecondOnce) {
+        failSecondOnce = false;
+        throw new Error('database briefly away');
+      }
+      relayedObjects.push(envelope.objectId);
+      return { accepted: true } as any;
+    });
+    let clock = new Date('2026-12-26T10:00:00.000Z').getTime();
+    const now = () => new Date(clock);
+
+    expect(await processMaterialAuditIntentBatch(20, { db, emit, now })).toBe(1);
+    expect(relayedObjects).toEqual(['first']);
+
+    // Still backing off: the queue waits behind it.
+    expect(await processMaterialAuditIntentBatch(20, { db, emit, now })).toBe(0);
+    expect(relayedObjects).toEqual(['first']);
+
+    clock += 60 * 60_000;
+    expect(await processMaterialAuditIntentBatch(20, { db, emit, now })).toBe(2);
+    expect(relayedObjects).toEqual(['first', 'second', 'third']);
+    expect([...rows.values()].every((row) => row.state === 'relayed')).toBe(true);
+  });
+
+  it('lets nothing newer pass an entry another instance is holding', async () => {
+    vi.stubEnv('AUDIT_SPINE_ENABLED', 'true');
+    vi.stubEnv('AUDIT_DATABASE_URL', 'postgres://audit.invalid/db');
+    const nowMs = new Date('2026-12-26T10:00:00.000Z').getTime();
+    const older = materialAuditEventId(['org-1', 'vendor.created', 'older']);
+    const newer = materialAuditEventId(['org-1', 'vendor.created', 'newer']);
+    const base = (eventId: string, objectId: string) =>
+      buildMaterialAuditIntentDocument({
+        eventId,
+        tenantId: 'org-1',
+        eventType: 'vendor.created',
+        objectType: 'vendor',
+        objectId,
+      });
+    const { db, rows } = fakeFirestore({
+      [newer]: { ...base(newer, 'newer'), createdAt: '2026-12-02T10:00:00.000Z' },
+      [older]: {
+        ...base(older, 'older'),
+        createdAt: '2026-12-01T10:00:00.000Z',
+        state: 'processing',
+        leaseUntilMs: nowMs + 30_000,
+      },
+    });
+    const emit = vi.fn();
+
+    expect(await processMaterialAuditIntentBatch(20, { db, emit, now: () => new Date(nowMs) })).toBe(0);
+    expect(emit).not.toHaveBeenCalled();
+    expect(rows.get(newer)?.state).toBe('pending');
+  });
+
+  it('still throws query errors that are not a missing index', async () => {
+    vi.stubEnv('AUDIT_SPINE_ENABLED', 'true');
+    vi.stubEnv('AUDIT_DATABASE_URL', 'postgres://audit.invalid/db');
+    const unavailable = Object.assign(new Error('14 UNAVAILABLE'), { code: 14 });
+    const { db } = fakeFirestore({}, { queryError: unavailable });
+    await expect(processMaterialAuditIntentBatch(20, { db, emit: vi.fn() })).rejects.toThrow('UNAVAILABLE');
+
+    const otherPrecondition = Object.assign(new Error('9 FAILED_PRECONDITION: something else'), { code: 9 });
+    const second = fakeFirestore({}, { queryError: otherPrecondition });
+    await expect(
+      processMaterialAuditIntentBatch(20, { db: second.db, emit: vi.fn() }),
+    ).rejects.toThrow('something else');
   });
 });
