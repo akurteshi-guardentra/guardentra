@@ -220,7 +220,7 @@ describe('two browsers on one link (#436 B8)', () => {
   it('a reply that crossed a save of this browser is not compared: the check is repeated', async () => {
     page();
     await screen.findByText('Access reviewed quarterly?');
-    // The save of q2 finishes only after the first reply (without q2) has left the server.
+    // The first reply left the server before the save of q2 arrived there.
     let finishSave: () => void = () => {};
     vi.mocked(updateDoc).mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve; }));
     boundary.view.mockImplementationOnce(async () => {
@@ -228,7 +228,9 @@ describe('two browsers on one link (#436 B8)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
       await waitFor(() => expect(updateDoc).toHaveBeenCalled(), { timeout: 4000 });
       boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes' } });
-      setTimeout(finishSave, 0);
+      // The save is confirmed while the stale reply is still on its way.
+      finishSave();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       return stale;
     });
     await act(async () => {
@@ -240,16 +242,83 @@ describe('two browsers on one link (#436 B8)', () => {
     expect(screen.queryByTestId('portal-answers-from-elsewhere')).toBeNull();
   });
 
-  it('a failed check changes nothing and does not block the submit', async () => {
+  it('a check that fails sends nothing: the vendor is asked to press Submit again', async () => {
     boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
     page();
     await screen.findByTestId('portal-review-step');
     attest();
-    boundary.view.mockResolvedValue({ ok: false, status: 429, json: async () => ({}) });
+    boundary.view.mockResolvedValueOnce({ ok: false, status: 429, json: async () => ({}) });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check for answers saved from another browser');
+    expect(boundary.submit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
     await waitFor(() => expect(boundary.submit).toHaveBeenCalledTimes(1));
     const sent = JSON.parse((boundary.submit.mock.calls[0][1] as { body: string }).body);
     expect(sent.answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'Yes' });
+  });
+
+  it("a save that was already waiting does not undo a colleague's answer taken in meanwhile", async () => {
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    // This browser answers q2; its save waits 1.2 s. Within that time the review
+    // step is opened, which takes in the colleague's q3 and their changed q1.
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    boundary.assessment = draft({ answers: { q1: 'No', q3: 'No' }, comments: { q1: 'Changed by a colleague' } });
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    await screen.findByTestId('portal-answers-from-elsewhere');
+    await waitFor(() => expect(allSaves().some((s) => 'answers/q2' in s)).toBe(true), { timeout: 4000 });
+    for (const save of allSaves()) {
+      expect(save).not.toHaveProperty('answers/q1');
+      expect(save).not.toHaveProperty('answers/q3');
+      expect(save).not.toHaveProperty('comments/q1');
+    }
+    expect(allSaves().find((s) => 'answers/q2' in s)!['answers/q2']).toBe('Yes');
+  });
+
+  it('returning to the tab by pressing Submit: the two checks are one, and nothing unseen is sent', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
+    // The click that brings the tab back fires focus first, then the button.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Answers were added from another browser');
+    expect(boundary.view).toHaveBeenCalledTimes(1);
+    expect(boundary.submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(boundary.submit).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse((boundary.submit.mock.calls[0][1] as { body: string }).body);
+    expect(sent.answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'No' });
+    expect(sent.comments).toEqual({ q3: 'Not yet' });
+  });
+
+  it('answers taken in a moment before Submit is pressed are still shown first', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
+    await comeBackToTab();
+    await screen.findByTestId('portal-answers-from-elsewhere');
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Answers were added from another browser');
+    expect(boundary.submit).not.toHaveBeenCalled();
+  });
+
+  it('a double press on Submit sends once', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    const submit = screen.getByRole('button', { name: 'Submit' });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await screen.findByText('Submission received');
+    expect(boundary.submit).toHaveBeenCalledTimes(1);
   });
 
   it('an answer without its answer lists (older server reply) empties nothing', async () => {
