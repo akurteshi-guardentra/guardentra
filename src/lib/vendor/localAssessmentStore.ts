@@ -1,4 +1,5 @@
 import type { AssessmentStatus, FrameworkId, VendorAssessment } from './types';
+import { isBackWithVendorForRemediation } from './assessmentLifecycle';
 import type { EvidenceTrustMap } from './evidenceTrust';
 
 const STORAGE_KEY = 'guardentra.localAssessments.v1';
@@ -131,6 +132,8 @@ export function removeLocalAssessment(orgId: string, id: string): void {
 export function deriveStatusFromAssessments(
   assessments: (Pick<StoredAssessment, 'status' | 'dueAt' | 'dueDate' | 'progress'> & {
     progressPct?: number;
+    decisionOutcome?: unknown;
+    portalOpen?: unknown;
   })[]
 ): AssessmentStatus | undefined {
   if (!assessments.length) return undefined;
@@ -147,6 +150,8 @@ export function deriveStatusFromAssessments(
 
     // Under Review wins over progressPct 100 — portal submit sets both intentionally.
     if (a.status === 'Under Review') return 'Under Review' as const;
+    // Returned with "remediate": the vendor is correcting; the first due date no longer applies.
+    if (a.status === 'In Progress' && isBackWithVendorForRemediation(a)) return 'In Progress' as const;
     if (a.status === 'Completed' || progress >= 100) return 'Completed' as const;
     if (a.status === 'Overdue' || (open && dueValid && dueMs < Date.now())) return 'Overdue' as const;
     // FastTrack reminder window: flag Due Soon within 7 days of due (Sent or in-progress).

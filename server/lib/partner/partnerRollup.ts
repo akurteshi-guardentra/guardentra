@@ -19,6 +19,7 @@
  *   limit is marked, so the screen never shows a cut-off number as exact.
  */
 import { inviteSeatUnclaimed } from '../inviteSeat.ts';
+import { isBackWithVendorForRemediation } from '../../../src/lib/vendor/assessmentLifecycle.ts';
 import {
   isSafeWorkspaceId,
   resolveWorkspaceAccess,
@@ -36,7 +37,7 @@ export const ROLLUP_SCAN_LIMIT = 500;
 
 /** The few fields the counts need; the store returns nothing else. */
 export const ROLLUP_VENDOR_FIELDS = ['status'] as const;
-export const ROLLUP_ASSESSMENT_FIELDS = ['status', 'decisionOutcome', 'dueDate', 'dueAt'] as const;
+export const ROLLUP_ASSESSMENT_FIELDS = ['status', 'decisionOutcome', 'portalOpen', 'dueDate', 'dueAt'] as const;
 
 export interface RollupStore {
   /** Up to `limit` vendor records of the organization, reduced to ROLLUP_VENDOR_FIELDS. */
@@ -73,7 +74,7 @@ function dueDay(row: Data): string | null {
 /**
  * The counts for one client, by the same rules as the client's own overview
  * (src/lib/dashboardAttention.ts): archived vendors are left out; a row that is
- * Under Review after a "remediate" decision is back with the vendor; a row is
+ * with the vendor after a "remediate" decision is not late; any other row is
  * late from the UTC day after its due day. `today` is a UTC day (YYYY-MM-DD).
  */
 export function summarizeClient(vendors: Data[], assessments: Data[], today: string): ClientCounts {
@@ -84,12 +85,13 @@ export function summarizeClient(vendors: Data[], assessments: Data[], today: str
   for (const row of assessments) {
     const status = text(row.status) || 'Sent';
     if (status === 'Completed') continue;
-    if (status === 'Under Review' && row.decisionOutcome !== 'remediate') {
+    const returned = isBackWithVendorForRemediation(row);
+    if (status === 'Under Review' && !returned) {
       counts.toReview += 1;
       continue;
     }
     counts.withVendor += 1;
-    if (status === 'Under Review') continue;
+    if (returned) continue;
     const due = dueDay(row);
     if (due && due < today) counts.overdue += 1;
   }

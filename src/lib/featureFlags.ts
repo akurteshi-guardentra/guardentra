@@ -47,6 +47,11 @@ export const FEATURES = {
   // Vendor answer reuse: the sender may let a vendor see the answers that vendor
   // gave this same organization before. Off. Server switch: VENDOR_ANSWER_REUSE_ENABLED.
   vendorAnswerReuse: envOverride('VENDOR_ANSWER_REUSE', false),
+
+  // Vendor portal (#436 B8): "Download a copy of your answers" and "Ask a
+  // colleague". Both run in the vendor's browser with the link they already
+  // hold, so there is no server switch. On; set to false to hide the buttons.
+  portalKeepAndShare: envOverride('PORTAL_KEEP_AND_SHARE', true),
 } as const;
 
 export type FeatureKey = keyof typeof FEATURES;

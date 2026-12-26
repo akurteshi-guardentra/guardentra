@@ -24,6 +24,7 @@ import {
   deriveStatusFromAssessments,
   type StoredAssessment,
 } from '../../lib/vendor/localAssessmentStore';
+import { isBackWithVendorForRemediation, isResubmittedAfterRemediation } from '../../lib/vendor/assessmentLifecycle';
 import { FRAMEWORK_CATALOG } from '../../lib/vendor/constants';
 import { canChangeDueDate } from '../../lib/vendor/changeDueDate';
 import { hasEmptyQuestionSnapshot } from '../../lib/vendor/emptyAssessmentRecovery';
@@ -76,11 +77,18 @@ function rowStatus(a: StoredAssessment): string {
         status: a.status,
         dueAt: a.dueAt,
         dueDate: a.dueDate,
+        decisionOutcome: a.decisionOutcome,
+        portalOpen: a.portalOpen,
         progressPct: progressOf(a),
         progress: progressOf(a),
       },
     ]) || a.status
   );
+}
+
+/** The reminder names the first due date, so it is not for a vendor who is correcting after "remediate". */
+function canSendReminder(a: StoredAssessment): boolean {
+  return a.status !== 'Completed' && a.status !== 'Under Review' && !isBackWithVendorForRemediation(a);
 }
 
 const DECISION_LABELS: Record<string, { label: string; className: string }> = {
@@ -91,6 +99,7 @@ const DECISION_LABELS: Record<string, { label: string; className: string }> = {
 };
 
 function decisionLabel(a: StoredAssessment): { label: string; className: string } | null {
+  if (isResubmittedAfterRemediation(a)) return null;
   const outcome = typeof a.decisionOutcome === 'string' ? a.decisionOutcome : '';
   return DECISION_LABELS[outcome] ?? null;
 }
@@ -280,7 +289,7 @@ export function AssessmentTrackerTable({
                     <ExternalLink className="mr-1.5 h-4 w-4" aria-hidden="true" />
                     Portal
                   </Button>
-                  {a.status !== 'Completed' && a.status !== 'Under Review' && (
+                  {canSendReminder(a) && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -464,7 +473,7 @@ export function AssessmentTrackerTable({
                       >
                         <ExternalLink className="h-4 w-4" aria-hidden="true" />
                       </Button>
-                      {a.status !== 'Completed' && a.status !== 'Under Review' && (
+                      {canSendReminder(a) && (
                         <Button
                           variant="ghost"
                           size="sm"
