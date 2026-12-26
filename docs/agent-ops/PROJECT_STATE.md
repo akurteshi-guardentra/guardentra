@@ -6,9 +6,10 @@
 Release rollout created 26 Dec 2026 13:58:19Z, finished 14:01:26Z (revision
 `guardentra-prod-build-2026-12-26-001`). The same commit was rolled out again
 for the key replacement below; production serves revision
-`guardentra-prod-build-2026-12-26-002` since 16:35:27Z. Owner approval for the
-release typed on 26 Dec 11:35Z, naming the commit, the security rules publish
-and AI file reading. Evidence: #124 comments 8094983003 and 8098585083.
+`guardentra-prod-build-2026-12-26-002`, seen live at 16:35:27Z. Owner approval
+for the release typed on 26 Dec 11:35Z, naming the commit, the security rules
+publish and AI file reading. Evidence: #124 comments 8094983003 and
+8098585083.
 
 - Contents since Release 6 (`84ef497`): #457, #460, #461, #462 (audit record:
   uploaded files, workspace settings, scheduled tamper check, AI provenance),
@@ -22,23 +23,28 @@ and AI file reading. Evidence: #124 comments 8094983003 and 8098585083.
   `e85f6746-520b-4455-a396-1a18a011e053` (content unchanged); both read back
   equal to the files at the commit. No index change.
 - Switches in production: uploads on; assessment emails on; AI file reading
-  available (`AI_REVIEW_FILES_ENABLED`), off for each workspace until its admin
-  turns it on, only for files uploaded from 26 Dec 18:00Z
+  available (`AI_REVIEW_FILES_ENABLED`), off for each workspace until its
+  admin turns it on, only for files uploaded from 26 Dec 18:00Z
   (`AI_REVIEW_FILES_NOTICE_FROM`). Not set, so off: the vendor review reminder
-  and the legal pages build switch. The audit database stays off.
-- AI provider key: new key created and tested, stored as secret version 3, the
-  same commit rolled out again, old key deleted 17:06:56Z. Owner approval typed
-  16:20Z.
+  and the legal pages build switch. The audit database stays off, so the
+  scheduled tamper check (#461) does not run in production and recorded
+  actions stay in the Firestore journal.
+- AI provider key: new key created, accepted by the provider in two test
+  calls, stored as secret version 3, the same commit rolled out again, old key
+  deleted 17:06:56Z. Owner approval typed 16:20Z.
 - Checks: staging push QA run 51927815650 and journey run 51929055964 on the
-  commit; production smoke runs 51958293640 (old rules), 51958774604 (new
-  rules) and 51976467820 (new key); production log 14:01Z to 14:09Z and 16:35Z
-  to 17:04Z with 0 ERROR entries and 0 responses with a 5xx status.
+  commit, journey run 51861398790 on the same rules file; read-only production
+  pre-checks PASS (known stale pins excepted); production smoke runs
+  51958293640 (old rules), 51958774604 (new rules) and 51976467820 (new key);
+  production log 14:01Z to 14:09Z and 16:35Z to 17:04Z with 0 ERROR entries
+  and 0 responses with a 5xx status.
 - Limitations: AI file reading is not proven in production. Both revisions
-  logged `[ai] evidence file reader limit: none` at start, and without that
-  proof no file is read; the review uses the written answers (#437). No AI
-  answer with the new key, no test upload and no signed-in check was made on
-  production after the release. #481 (a vendor's corrections after a
-  "remediate" decision are not saved) is present in this release.
+  logged `[ai] evidence file reader limit: none` at start. No file is read
+  unless that proof passes; the first file review tries it again, and until
+  then a review uses the written answers (#437). No AI answer with the new
+  key, no test upload and no signed-in check was made on production after the
+  release. #481 (a vendor's corrections after a "remediate" decision are not
+  saved) is present in this release.
 - Rollback (not used): rulesets first (Firestore
   `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d`, Storage
   `58d616ac-b79f-42bd-b917-0538685ef4d3`), then the kept build
