@@ -225,7 +225,11 @@ export function answersHashOf(assessment: Record<string, unknown>): {
 }
 
 /** True when stored drafts were made from these answers, for this standard, with the current method. */
-function draftsCurrent(ai: StoredAiDrafts, answersHash: string, standard: StoredVendorStandard): boolean {
+function draftsCurrent(
+  ai: StoredAiDrafts,
+  answersHash: string,
+  standard: Pick<StoredVendorStandard, 'requirements'>,
+): boolean {
   return (
     ai.promptVersion === STANDARD_CHECK_PROMPT_VERSION &&
     ai.sourceHash === answersHash &&
@@ -266,9 +270,12 @@ export function toCheckView(
   const requirements = locked ? check?.requirements || [] : standard.requirements;
   const version = locked ? check?.standardVersion || 0 : standard.version;
   const ai = check?.ai || null;
-  // A closed record shows the drafts it had. An open one shows them only while they still
-  // describe these answers and this standard.
-  const aiShown = ai && (locked || draftsCurrent(ai, answers.hash, standard)) ? ai : null;
+  // Drafts are shown only while they describe the answers as stored now and the standard on
+  // screen. For a closed record that is the standard as it was judged: a draft that was already
+  // out of date when the decision was recorded stays hidden, because its quote may no longer be
+  // in the vendor's answers.
+  const shownStandard = locked ? { requirements } : standard;
+  const aiShown = ai && draftsCurrent(ai, answers.hash, shownStandard) ? ai : null;
   const draftsById = new Map((aiShown?.drafts || []).map((d) => [d.requirementId, d]));
   const items = requirements.map((requirement) => {
     const stored = check?.verdicts?.[requirement.id];
@@ -389,7 +396,14 @@ export async function handleStandardCheckVerdict(req: Request, res: Response, de
       const answers = answersHashOf(assessment);
       const previous = check.verdicts[requirementId] || null;
       const previousCurrent = previous && previous.requirementText === requirement.text ? previous : null;
-      if (clear ? !previousCurrent : previousCurrent && previousCurrent.verdict === verdictRaw && previousCurrent.note === note) {
+      // The same verdict and reason again changes nothing, unless the vendor changed the answers
+      // since: then pressing it again is the reviewer saying it still holds, and is recorded.
+      const sameAgain =
+        previousCurrent &&
+        previousCurrent.verdict === verdictRaw &&
+        previousCurrent.note === note &&
+        previousCurrent.sourceHash === answers.hash;
+      if (clear ? !previousCurrent : sameAgain) {
         return { result: toCheckView(check, assessment, standard, flags) };
       }
       const draft =

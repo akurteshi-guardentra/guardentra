@@ -377,6 +377,47 @@ describe('#436 B11: recording a verdict', () => {
     expect(w.audits).toHaveLength(1);
   });
 
+  it('a closed record shows drafts only if they still describe the stored answers and the judged standard', async () => {
+    // Current at the decision: the drafts stay with the record.
+    const kept = world();
+    await draft(kept);
+    await judge(kept, { requirementId: 'r-mfa', verdict: 'not_met' });
+    kept.assessments.a1 = { ...baseAssessment(), status: 'Completed', decisionOutcome: 'approved' };
+    kept.standards['org-a'] = { ...standardA(), version: 5, requirements: [{ id: 'r-new', text: 'A completely new requirement.' }] };
+    const keptView = (await get(kept)).body.check;
+    expect(keptView.locked).toBe(true);
+    expect(keptView.ai.stale).toBe(false);
+    expect(keptView.items.some((i: any) => i.draft)).toBe(true);
+
+    // Out of date before the decision (the vendor changed an answer): the quote may no longer
+    // be in the answers, so the closed record does not show it as if it were.
+    const stale = world();
+    await draft(stale);
+    stale.assessments.a1 = {
+      ...baseAssessment(),
+      comments: { q1: 'Everyone uses two-step sign-in now.' },
+      status: 'Completed',
+      decisionOutcome: 'approved',
+    };
+    const staleView = (await get(stale)).body.check;
+    expect(staleView.locked).toBe(true);
+    expect(staleView.ai.stale).toBe(true);
+    expect(staleView.items.every((i: any) => i.draft === null)).toBe(true);
+  });
+
+  it('the same verdict again is recorded when the vendor changed the answers since, and clears the warning', async () => {
+    const w = world();
+    await judge(w, { requirementId: 'r-mfa', verdict: 'not_met', note: 'contractors' });
+    w.assessments.a1 = { ...baseAssessment(), answers: { q1: 'Yes', q2: 'Yes' } };
+    expect((await get(w)).body.check.items[0].answersChangedSince).toBe(true);
+    const again = await judge(w, { requirementId: 'r-mfa', verdict: 'not_met', note: 'contractors' });
+    expect(again.statusCode).toBe(200);
+    expect(again.body.check.items[0]).toMatchObject({ verdict: 'not_met', note: 'contractors', answersChangedSince: false });
+    expect(w.audits).toHaveLength(2);
+    await judge(w, { requirementId: 'r-mfa', verdict: 'not_met', note: 'contractors' });
+    expect(w.audits).toHaveLength(2);
+  });
+
   it('a stored check of another organization or assessment is never used', async () => {
     const w = world();
     await judge(w, { requirementId: 'r-mfa', verdict: 'met' });
@@ -640,5 +681,34 @@ describe('#436 B11: reading and saving the standard', () => {
       updatedBy: '',
       updatedByName: '',
     });
+  });
+});
+
+describe('#436 B11: how the routes are limited', () => {
+  it('reading the check and recording a verdict do not use the AI request limit; the draft route does', async () => {
+    const { default: aiRoutes, isStandardCheckWithoutModel } = await import('../../server/routes/ai');
+    expect(isStandardCheckWithoutModel({ method: 'GET', path: '/standard-check' })).toBe(true);
+    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/standard-check-verdict' })).toBe(true);
+    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/standard-check-verdict/' })).toBe(true);
+    // The model call stays under the AI limit, and so does everything else.
+    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/standard-check' })).toBe(false);
+    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/assessment-review' })).toBe(false);
+    expect(isStandardCheckWithoutModel({ method: 'GET', path: '/assessment-review' })).toBe(false);
+    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/generate' })).toBe(false);
+
+    const stack = (aiRoutes as unknown as {
+      stack: { route?: { path: string; methods: Record<string, boolean>; stack: { handle: { name: string } }[] } }[];
+    }).stack;
+    const names = (path: string, method: 'get' | 'post') =>
+      stack.find((l) => l.route?.path === path && l.route.methods[method])?.route?.stack.map((l) => l.handle.name) || [];
+    // The switch is checked before the organization's AI budget is counted.
+    expect(names('/standard-check', 'post').slice(0, 3)).toEqual([
+      'standardAiSwitchedOn',
+      'resolveGenerateOrganization',
+      'aiGenerateOrgLimit',
+    ]);
+    // The two routes without a model call each have a limit of their own in front of the handler.
+    expect(names('/standard-check', 'get')).toHaveLength(2);
+    expect(names('/standard-check-verdict', 'post')).toHaveLength(2);
   });
 });

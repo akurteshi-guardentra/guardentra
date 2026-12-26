@@ -64,22 +64,27 @@ export async function loadVendorStandard(): Promise<VendorStandardView> {
 export async function saveVendorStandard(
   requirements: Array<{ id?: string; text: string }>,
   expectedVersion: number,
-): Promise<VendorStandardView> {
+): Promise<VendorStandardView & { changed: boolean }> {
   const response = await fetch('/api/org/standard', {
     method: 'POST',
     headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ requirements, expectedVersion }),
   });
   if (!response.ok) throw await failure(response, 'The vendor standard could not be saved.');
-  return ((await response.json()) as { standard: VendorStandardView }).standard;
+  const body = (await response.json()) as { standard: VendorStandardView; changed?: boolean };
+  return { ...body.standard, changed: body.changed === true };
 }
 
-/** Null where the feature is off (the route answers 404) or the check cannot be loaded. */
+/**
+ * Null where the feature is off (the route answers 404). Any other failure throws, so a
+ * screen never mistakes "could not be loaded" for "this workspace has no standard".
+ */
 export async function loadStandardCheck(assessmentId: string): Promise<StandardCheckView | null> {
   const response = await fetch(`/api/ai/standard-check?assessmentId=${encodeURIComponent(assessmentId)}`, {
     headers: await authHeaders(),
   });
-  if (!response.ok) return null;
+  if (response.status === 404) return null;
+  if (!response.ok) throw await failure(response, 'The check against your vendor standard could not be loaded.');
   return ((await response.json()) as { check?: StandardCheckView }).check || null;
 }
 

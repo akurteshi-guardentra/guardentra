@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { Button } from './ui/button';
 import { useAuth } from '../lib/AuthContext';
 import { loadVendorStandard, saveVendorStandard, type VendorStandardView } from '../lib/vendorStandardClient';
-import { MAX_REQUIREMENTS, MAX_REQUIREMENT_CHARS } from '../lib/vendorStandard/standard';
+import { MAX_REQUIREMENTS, MAX_REQUIREMENT_CHARS, cleanRequirementText } from '../lib/vendorStandard/standard';
 
 /**
  * Settings, "Your vendor standard" (#436 B11). An administrator writes the
@@ -62,7 +62,7 @@ export function VendorStandardCard() {
   const canEdit = standard.canEdit;
   const stored = standard.requirements;
   const dirty =
-    rows.length !== stored.length || rows.some((row, i) => row.id !== stored[i]?.id || row.text.trim() !== stored[i]?.text);
+    rows.length !== stored.length || rows.some((row, i) => row.id !== stored[i]?.id || cleanRequirementText(row.text) !== stored[i]?.text);
 
   const edit = (key: string, text: string) => {
     setMessage('');
@@ -91,9 +91,11 @@ export function VendorStandardCard() {
       setStandard(next);
       setRows(rowsOf(next));
       setMessage(
-        next.requirements.length === 0
-          ? 'Saved. Your workspace has no vendor standard now.'
-          : `Saved as version ${next.version}. Reviewers see it on every open assessment.`,
+        !next.changed
+          ? 'Nothing changed, so no new version was saved.'
+          : next.requirements.length === 0
+            ? 'Saved. Your workspace has no vendor standard now.'
+            : `Saved as version ${next.version}. Reviewers see it when they review a vendor’s answers.`,
       );
     } catch (err: any) {
       if (err?.status === 409 && err?.standard) {
@@ -205,7 +207,7 @@ export function VendorStandardCard() {
         {canEdit && stored.length > 0 ? (
           <p className="text-xs text-slate-400">
             If you reword a requirement, verdicts already recorded for it on open assessments are asked for again.
-            Assessments with a recorded decision keep the standard they were judged against.
+            Assessments with a recorded decision keep the verdicts they have.
           </p>
         ) : null}
         {standard.aiAvailable ? (

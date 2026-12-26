@@ -74,8 +74,8 @@ export type StandardCheckCardProps = {
   isLocal: boolean;
   /** Nothing is asked of the server while the vendor has answered nothing: there is nothing to judge yet. */
   hasAnswers: boolean;
-  /** Appends the reviewer's verdicts to the decision notes. */
-  onAddToNotes?: (text: string) => void;
+  /** Puts the reviewer's verdicts into the decision notes; `replaces` is the text this card added before, if any. */
+  onAddToNotes?: (text: string, replaces: string) => void;
 };
 
 export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNotes }: StandardCheckCardProps) {
@@ -87,12 +87,21 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [noteOpen, setNoteOpen] = useState('');
   const [notesAdded, setNotesAdded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const lastAdded = useRef('');
   const current = useRef(assessmentId);
   current.current = assessmentId;
 
   const reload = useCallback(async () => {
-    const next = await loadStandardCheck(assessmentId).catch(() => null);
-    if (current.current === assessmentId) setCheck(next);
+    try {
+      const next = await loadStandardCheck(assessmentId);
+      if (current.current !== assessmentId) return;
+      setCheck(next);
+      setLoadFailed(false);
+    } catch {
+      // Not loaded is said out loud: a reviewer must not take silence for "no standard".
+      if (current.current === assessmentId) setLoadFailed(true);
+    }
   }, [assessmentId]);
 
   useEffect(() => {
@@ -102,6 +111,10 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
     setNotes({});
     setNoteOpen('');
     setNotesAdded(false);
+    setLoadFailed(false);
+    setBusy('');
+    setRunning(false);
+    lastAdded.current = '';
     if (isLocal || !hasAnswers) return;
     void reload();
   }, [assessmentId, isLocal, hasAnswers, reload]);
@@ -118,7 +131,8 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
           requirementId: item.id,
           standardVersion: check.standardVersion,
           verdict,
-          ...(verdict === 'clear' ? {} : { note: note ?? item.note }),
+          // A reason belongs to the verdict it was written for: a different verdict starts without one.
+          ...(verdict === 'clear' ? {} : { note: note ?? (verdict === item.verdict ? item.note : '') }),
         });
         if (current.current !== assessmentId) return;
         setCheck(next);
@@ -129,7 +143,7 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
         // The standard changed, the decision was recorded, or the requirement is gone: show the real state.
         if (err?.status === 409 || err?.status === 404) await reload();
       } finally {
-        setBusy('');
+        if (current.current === assessmentId) setBusy('');
       }
     },
     [assessmentId, check, reload],
@@ -146,11 +160,25 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
       if (err?.status === 503 && err?.code === 'manual_review') setAiGone(true);
       else setError(err?.message || 'The AI check did not finish. Nothing was saved.');
     } finally {
-      setRunning(false);
+      if (current.current === assessmentId) setRunning(false);
     }
   }, [assessmentId]);
 
-  if (isLocal || !hasAnswers || !check || check.items.length === 0) return null;
+  if (isLocal || !hasAnswers) return null;
+  if (loadFailed && !check) {
+    return (
+      <section data-testid="standard-check-load-failed" className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-100">
+        <p role="alert">
+          The check against your vendor standard could not be loaded. Your workspace may have requirements that are not
+          shown here.
+        </p>
+        <Button size="sm" variant="outline" className="mt-2" onClick={() => void reload()}>
+          Try again
+        </Button>
+      </section>
+    );
+  }
+  if (!check || check.items.length === 0) return null;
 
   const { locked, items, ai } = check;
   const canRunAi = check.aiAvailable && check.hasAnswers && !aiGone && (!ai || ai.stale);
@@ -170,7 +198,7 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
           </h3>
           <p className="mt-1 text-xs text-slate-400">
             {locked
-              ? `The standard this vendor was judged against (version ${check.standardVersion}), as recorded before the decision.`
+              ? `Your vendor standard as it stood when this vendor was last judged (version ${check.standardVersion}). The decision is recorded, so nothing here can be changed.`
               : `Your company’s own requirements (version ${check.standardVersion}). Mark each one for this vendor. You still record the decision yourself.`}
           </p>
           <p className="mt-1 text-xs text-slate-300" data-testid="standard-check-summary">
@@ -246,9 +274,17 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
                 This requirement was reworded after it was judged for this vendor. Mark it again.
               </p>
             ) : null}
-            {item.answersChangedSince ? (
+            {item.answersChangedSince && item.verdict ? (
               <p className="mt-2 text-xs text-amber-200">
-                The vendor changed their answers after this was marked. Check that it still holds.
+                The vendor changed their answers after this was marked. Check that it still holds.{' '}
+                <button
+                  type="button"
+                  className="min-h-10 underline underline-offset-2 hover:text-white disabled:opacity-60"
+                  disabled={Boolean(busy)}
+                  onClick={() => void judge(item, item.verdict as StandardVerdict, item.note)}
+                >
+                  It still holds
+                </button>
               </p>
             ) : null}
 
@@ -268,7 +304,8 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
                     key={verdict}
                     type="button"
                     aria-pressed={item.verdict === verdict}
-                    disabled={busy === item.id}
+                    // One request at a time, so an answer that arrives late never overwrites a newer one.
+                    disabled={Boolean(busy)}
                     onClick={() => void judge(item, item.verdict === verdict ? 'clear' : verdict)}
                     className={cn(
                       'min-h-10 rounded-md border px-3 text-xs font-semibold transition-colors disabled:opacity-60',
@@ -318,7 +355,7 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
                 <div className="flex gap-2">
                   <Button
                     size="sm"
-                    disabled={busy === item.id}
+                    disabled={Boolean(busy)}
                     onClick={() => void judge(item, item.verdict as StandardVerdict, (notes[item.id] ?? '').trim())}
                   >
                     Save reason
@@ -339,7 +376,9 @@ export function StandardCheckCard({ assessmentId, isLocal, hasAnswers, onAddToNo
             size="sm"
             variant="outline"
             onClick={() => {
-              onAddToNotes(verdictsAsNotes(check.standardVersion, items));
+              const text = verdictsAsNotes(check.standardVersion, items);
+              onAddToNotes(text, lastAdded.current);
+              lastAdded.current = text;
               setNotesAdded(true);
             }}
           >

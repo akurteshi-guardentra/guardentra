@@ -173,7 +173,7 @@ describe('#436 B11: "Your vendor standard" on the review screen', () => {
     serve(check(closed, { locked: true }));
     const onAdd = vi.fn();
     render(<StandardCheckCard assessmentId="a1" isLocal={false} hasAnswers onAddToNotes={onAdd} />);
-    await screen.findByText(/as recorded before the decision/);
+    await screen.findByText(/as it stood when this vendor was last judged/);
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByText('Not judged')).toBeInTheDocument();
   });
@@ -189,6 +189,58 @@ describe('#436 B11: "Your vendor standard" on the review screen', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add the result to the decision notes' }));
     expect(onAdd).toHaveBeenCalledWith(
       'Our vendor standard (version 2): 2 of 2 requirements judged: 1 met, 1 not met.\n- Not met: We are told about a security incident within 72 hours. (five business days)',
+      '',
     );
+  });
+
+  it('says so and offers a retry when the check cannot be loaded, instead of vanishing', async () => {
+    let fail = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        fail
+          ? { ok: false, status: 429, json: async () => ({ error: 'Too many requests, please slow down.' }) }
+          : { ok: true, status: 200, json: async () => ({ check: check(TWO) }) },
+      ),
+    );
+    render(<StandardCheckCard assessmentId="a1" isLocal={false} hasAnswers />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded');
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(TWO[0].text)).toBeInTheDocument();
+    expect(screen.queryByTestId('standard-check-load-failed')).toBeNull();
+  });
+
+  it('a different verdict starts without the old reason, and every row waits while one is saved', async () => {
+    const judged = [item({ verdict: 'not_met', note: 'contractors' }), TWO[1]];
+    let release: (v: unknown) => void = () => undefined;
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method || 'GET';
+        calls.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined });
+        if (method === 'GET') return { ok: true, status: 200, json: async () => ({ check: check(judged) }) };
+        await new Promise((resolve) => (release = resolve));
+        return { ok: true, status: 200, json: async () => ({ check: check([item({ verdict: 'met' }), TWO[1]]) }) };
+      }),
+    );
+    render(<StandardCheckCard assessmentId="a1" isLocal={false} hasAnswers />);
+    const met = await screen.findAllByRole('button', { name: 'Met' });
+    fireEvent.click(met[0]);
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ requirementId: 'r-mfa', verdict: 'met', note: '' });
+    for (const button of screen.getAllByRole('button', { name: 'Met' })) expect(button).toBeDisabled();
+    release(undefined);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Met' })[1]).not.toBeDisabled());
+  });
+
+  it('lets the reviewer confirm a verdict after the vendor changed the answers', async () => {
+    const changed = [item({ verdict: 'not_met', note: 'contractors', answersChangedSince: true }), TWO[1]];
+    const calls = serve(check(changed), () => ({ status: 200, body: { check: check([item({ verdict: 'not_met', note: 'contractors' }), TWO[1]]) } }));
+    render(<StandardCheckCard assessmentId="a1" isLocal={false} hasAnswers />);
+    fireEvent.click(await screen.findByRole('button', { name: 'It still holds' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'It still holds' })).toBeNull());
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ requirementId: 'r-mfa', verdict: 'not_met', note: 'contractors' });
   });
 });

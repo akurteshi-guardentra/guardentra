@@ -365,15 +365,14 @@ export function AssessmentReviewPanel({
                   assessmentId={reviewAssessment.id}
                   isLocal={isLocal}
                   hasAnswers={buildReviewSources(reviewAssessment).sources.length > 0}
-                  onAddToNotes={(text) => {
-                    // The summary line changes as verdicts are added, so an earlier copy is replaced.
-                    const kept = decisionNotes
-                      .split('\n')
-                      .filter((line) => !line.startsWith('Our vendor standard (version ') && !line.startsWith('- Not met: '))
-                      .join('\n')
-                      .trimEnd();
-                    if (!text) return;
-                    onDecisionNotesChange(kept ? `${kept}\n${text}` : text);
+                  onAddToNotes={(text, replaces) => {
+                    if (!text || decisionNotes.includes(text)) return;
+                    // Only the block this card added itself is replaced; lines the reviewer typed stay.
+                    if (replaces && decisionNotes.includes(replaces)) {
+                      onDecisionNotesChange(decisionNotes.replace(replaces, text));
+                      return;
+                    }
+                    onDecisionNotesChange(decisionNotes.trim() ? `${decisionNotes.trimEnd()}\n${text}` : text);
                   }}
                 />
               )}

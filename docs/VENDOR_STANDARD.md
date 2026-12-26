@@ -28,6 +28,9 @@ The reviewer still records the assessment decision. Nothing here records or chan
 | Vendor text and requirement text are data, not instructions | the prompt passes both as JSON and says so. A model can still be steered; what holds is that it can only produce drafts tied to real quotes, and that only a person records a verdict |
 | The same answers and standard are not sent to the model twice | hash check before the model call; one run per assessment at a time in a server process |
 | Shared per-organization AI limit (#291) | `resolveGenerateOrganization` and `aiGenerateOrgLimit` on the route |
+| A switched-off draft route uses none of that limit | `standardAiSwitchedOn` runs first on `POST /api/ai/standard-check` |
+| Reading the check and recording a verdict make no model call and have a limit of their own (120 a minute per user), so judging 30 requirements never runs into the AI request limit | `isStandardCheckWithoutModel`, `standardCheckLimit` in `server/routes/ai.ts` |
+| A closed record shows AI drafts only if they still describe the stored answers and the judged standard | `toCheckView` |
 
 ## Data
 

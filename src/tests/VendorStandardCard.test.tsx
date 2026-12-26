@@ -84,7 +84,7 @@ describe('#436 B11: Settings card "Your vendor standard"', () => {
     expect(saveButton).toBeEnabled();
     fireEvent.click(saveButton);
 
-    await screen.findByText('Saved as version 3. Reviewers see it on every open assessment.');
+    await screen.findByText('Saved as version 3. Reviewers see it when they review a vendor’s answers.');
     const post = calls.find((c) => c.method === 'POST')!;
     expect(post.url).toBe('/api/org/standard');
     expect(post.body).toEqual({
@@ -95,6 +95,16 @@ describe('#436 B11: Settings card "Your vendor standard"', () => {
       ],
     });
     expect(screen.getByRole('button', { name: 'Save standard' })).toBeDisabled();
+  });
+
+  it('an edit that only adds spaces is not a change, and an unchanged save does not claim a new version', async () => {
+    const calls = serve(view(), () => ({ status: 200, body: { changed: false, standard: view() } }));
+    render(<VendorStandardCard />);
+    const first = (await screen.findByLabelText('Requirement 1')) as HTMLTextAreaElement;
+    const saveButton = screen.getByRole('button', { name: 'Save standard' });
+    fireEvent.change(first, { target: { value: first.value.replace(' ', '   ') } });
+    expect(saveButton).toBeDisabled();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
   it('offers examples for an empty standard and says the AI note only where the AI is on', async () => {

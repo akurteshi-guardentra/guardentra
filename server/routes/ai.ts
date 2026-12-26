@@ -87,14 +87,22 @@ export function aiRateLimitKey(req: Request): string {
   const uid = (req as Request & { user?: { uid?: string } }).user?.uid;
   return uid ? `uid:${uid}` : '';
 }
-router.use(
-  createRateLimiter({
-    windowMs: 60_000,
-    max: 30,
-    errorMessage: 'Too many AI requests, please slow down.',
-    keyFn: aiRateLimitKey,
-  })
-);
+const aiUserLimit = createRateLimiter({
+  windowMs: 60_000,
+  max: 30,
+  errorMessage: 'Too many AI requests, please slow down.',
+  keyFn: aiRateLimitKey,
+});
+/**
+ * Reading the check against the vendor standard and recording a verdict make no model
+ * call (#436 B11). A standard has up to 30 requirements and each press is one request,
+ * so they get a limit of their own instead of using up the AI one.
+ */
+export function isStandardCheckWithoutModel(req: Pick<Request, 'method' | 'path'>): boolean {
+  const path = String(req.path || '').replace(/\/+$/, '');
+  return (req.method === 'GET' && path === '/standard-check') || (req.method === 'POST' && path === '/standard-check-verdict');
+}
+router.use((req, res, next) => (isStandardCheckWithoutModel(req) ? next() : aiUserLimit(req, res, next)));
 
 // #17: after the seat check and the rate limiter, before every handler. A model
 // result is written to the audit journal before it is returned.
@@ -1504,11 +1512,26 @@ const standardCheckDeps: StandardCheckDeps = {
   },
 };
 
-router.get('/standard-check', (req, res) => handleStandardCheckGet(req, res, standardCheckDeps));
-router.post('/standard-check', resolveGenerateOrganization, aiGenerateOrgLimit, (req, res) =>
+const standardCheckLimit = createRateLimiter({
+  windowMs: 60_000,
+  max: 120,
+  errorMessage: 'Too many requests, please slow down.',
+  keyFn: aiRateLimitKey,
+});
+/** Off means off before anything is counted: a switched-off draft route uses none of the organization's AI budget. */
+function standardAiSwitchedOn(_req: Request, res: Response, next: () => void) {
+  if (!vendorStandardAiEnabled()) {
+    res.status(404).json({ error: 'Not found.' });
+    return;
+  }
+  next();
+}
+
+router.get('/standard-check', standardCheckLimit, (req, res) => handleStandardCheckGet(req, res, standardCheckDeps));
+router.post('/standard-check', standardAiSwitchedOn, resolveGenerateOrganization, aiGenerateOrgLimit, (req, res) =>
   handleStandardCheckGenerate(req, res, standardCheckDeps),
 );
-router.post('/standard-check-verdict', (req, res) =>
+router.post('/standard-check-verdict', standardCheckLimit, (req, res) =>
   handleStandardCheckVerdict(req, res, standardCheckDeps),
 );
 
