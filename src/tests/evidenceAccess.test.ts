@@ -765,6 +765,8 @@ describe('#158 durable portal submit', () => {
           decidedAt: '2026-08-20T12:00:00.000Z',
           questions: [answeredQuestion],
           sentAt: '2026-10-07T10:00:00.000Z',
+          completedAt: '2026-08-19T12:00:00.000Z',
+          submittedSnapshot: { answers: { q1: 'No' }, submittedAt: '2026-08-19T12:00:00.000Z' },
         }),
       ),
     });

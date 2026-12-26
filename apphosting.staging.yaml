@@ -193,8 +193,9 @@ env:
   # to be on and reads only files the scan marked clean, so with staging uploads off nothing
   # changes. Rollback: set this to "false" or remove it (stored reviews stay; reviews that read
   # files are then shown as out of date).
-  # Production: not set. Text from uploaded documents goes to the AI provider, so switching it
-  # on there needs the owner's approval of the privacy wording first (docs/AI_EVIDENCE_REVIEW.md).
+  # Production sets it in its own files together with AI_REVIEW_FILES_NOTICE_FROM (owner
+  # decision 25 Dec 2026, docs/AI_EVIDENCE_REVIEW.md). Staging sets no such moment: it holds
+  # no files uploaded by real vendors.
   - variable: AI_REVIEW_FILES_ENABLED
     value: "true"
     availability:
