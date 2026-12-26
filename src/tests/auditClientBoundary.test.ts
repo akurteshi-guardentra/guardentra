@@ -10,7 +10,7 @@ vi.mock('../../server/lib/audit/pool.ts', () => ({
   isAuditSpineEnabled: () => true,
   getAuditPool: () => ({ connect: async () => {
     h.connects += 1;
-    return { query: h.query, release: vi.fn() };
+    return { query: h.query, release: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
   } }),
 }));
 vi.mock('../../server/lib/adminDb.ts', () => ({

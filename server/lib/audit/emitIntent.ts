@@ -1,3 +1,4 @@
+import { checkoutAuditConnection } from './connection.ts';
 import { getAuditPool, isAuditSpineEnabled } from './pool.ts';
 import { redactAuditPayload } from './redact.ts';
 import {
@@ -90,7 +91,7 @@ export async function emitAuditIntent(input: AuditEmitEnvelope): Promise<EmitRes
   const supplied = input.eventId?.trim() || '';
   const identity = supplied ? resolveAuditEventIdentity(supplied) : nativeIdentity(newEventId());
   const envelope = buildEnvelope(input, identity);
-  const client = await db.connect();
+  const { client, rollback, release } = await checkoutAuditConnection(db);
   try {
     await client.query('BEGIN');
     const inserted = await client.query(
@@ -127,9 +128,9 @@ export async function emitAuditIntent(input: AuditEmitEnvelope): Promise<EmitRes
       sourceEventId: envelope.sourceEventId,
     };
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    await rollback();
     throw err;
   } finally {
-    client.release();
+    release();
   }
 }
