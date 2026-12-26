@@ -102,6 +102,8 @@ export function activityAction(item: ActivityItem): string {
     case 'organization.settings_changed':
       if (d.change === 'ai_file_reading_on') return 'turned on AI reading of uploaded files';
       if (d.change === 'ai_file_reading_off') return 'turned off AI reading of uploaded files';
+      if (d.change === 'weekly_summary_on') return 'turned on the weekly summary email';
+      if (d.change === 'weekly_summary_off') return 'turned off the weekly summary email';
       return 'changed the workspace settings';
     case 'member.invited':
       return `invited ${d.memberEmail || 'a teammate'} as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;

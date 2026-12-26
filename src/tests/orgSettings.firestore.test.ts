@@ -9,6 +9,7 @@ import {
   readOrgAiFileReading,
   type OrgSettingsInput,
 } from '../../server/lib/orgSettings';
+import { readOrgWeeklySummary, weeklySummarySettingsRef } from '../../server/lib/reminders/weeklySummarySettings';
 import { MATERIAL_AUDIT_COLLECTION } from '../../server/lib/audit/materialIntent';
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
@@ -165,5 +166,46 @@ describe.skipIf(!host)('#436 B4: saving workspace settings, real Firestore trans
     }
     expect(await readOrgAiFileReading(db, `missing-${run}`)).toBe(false);
     expect(await readOrgAiFileReading(db, other.org)).toBe(true);
+  });
+
+  it('#436 B9: turns the weekly summary off and on in the server-only document, each with its own entry, and keeps the worker\'s marker', async () => {
+    const { org, person } = await workspace({ weeklySummaryEmail: false });
+    const a = await person('admin');
+    const m = await person('member');
+    const ref = weeklySummarySettingsRef(db, org);
+    // A field of that name on the organization itself (which a browser could write) counts for nothing.
+    expect(await readOrgWeeklySummary(db, org)).toBe(true);
+    expect((await apply(m, { weeklySummaryEmail: false })).outcome).toBe('not_admin');
+    expect((await apply(a, { weeklySummaryEmail: true })).outcome).toBe('unchanged');
+    expect((await ref.get()).exists).toBe(false);
+    expect(await journal(org)).toHaveLength(0);
+
+    // The worker's marker is already there when the administrator changes the choice.
+    await ref.set({ weeklySummaryFor: '2026-12-21' });
+    expect(await apply(a, { weeklySummaryEmail: false })).toEqual({ outcome: 'changed', changed: ['weeklySummaryEmail'] });
+    expect((await ref.get()).data()).toEqual({
+      weeklySummaryFor: '2026-12-21',
+      weeklySummaryEmail: false,
+      weeklySummaryEmailUpdatedAt: '2026-12-23T12:00:00.000Z',
+      weeklySummaryEmailUpdatedBy: a,
+    });
+    expect(await readOrgWeeklySummary(db, org)).toBe(false);
+    expect(await orgDoc(org)).toMatchObject({ name: 'Old Name', planId: 'starter', dataRegion: 'eu', autoCreated: true });
+    expect((await apply(a, { weeklySummaryEmail: false }, '2026-12-23T12:01:00.000Z')).outcome).toBe('unchanged');
+    expect((await apply(a, { weeklySummaryEmail: true }, '2026-12-23T12:02:00.000Z')).outcome).toBe('changed');
+    expect(await readOrgWeeklySummary(db, org)).toBe(true);
+    expect((await ref.get()).data()).toMatchObject({ weeklySummaryFor: '2026-12-21', weeklySummaryEmail: true });
+
+    const entries = (await journal(org)).map((e) => e.envelope.payload);
+    expect(entries).toHaveLength(2);
+    expect(entries).toContainEqual({
+      changed: ['weeklySummaryEmail'], previousWeeklySummaryEmail: true, weeklySummaryEmail: false, change: 'weekly_summary_off',
+    });
+    expect(entries).toContainEqual({
+      changed: ['weeklySummaryEmail'], previousWeeklySummaryEmail: false, weeklySummaryEmail: true, change: 'weekly_summary_on',
+    });
+    // Another organization's choice is its own.
+    const other = await workspace();
+    expect(await readOrgWeeklySummary(db, other.org)).toBe(true);
   });
 });

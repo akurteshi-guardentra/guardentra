@@ -30,6 +30,7 @@ import { AuditTrailSection } from '../components/AuditTrailSection';
 import { DataRegionCard } from '../components/DataRegionCard';
 import { OrgBrandingCard } from '../components/OrgBrandingCard';
 import { AiFileReadingCard } from '../components/AiFileReadingCard';
+import { WeeklySummaryCard } from '../components/WeeklySummaryCard';
 import { PlanUsageCard } from '../components/PlanUsageCard';
 import { TwoStepSignInCard } from '../components/TwoStepSignInCard';
 import { twoStepSettingsEnabled } from '../lib/twoStep';
@@ -356,6 +357,7 @@ export function Settings() {
         <Section id="frameworks"><FrameworkPacksCard /></Section>
         {/* No own entry in the section links: the card shows only where files can be read. */}
         <AiFileReadingCard />
+        <WeeklySummaryCard />
         <Section id="data-region"><DataRegionCard /></Section>
         <Section id="audit-trail">
           <AuditTrailSection />

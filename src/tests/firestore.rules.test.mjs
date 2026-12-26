@@ -72,6 +72,15 @@ async function main() {
   await check('nobody reads it from a browser', () =>
     assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/aiReview`))),
   );
+  await check('the weekly summary choice and marker (#436 B9) cannot be written from a browser', () =>
+    Promise.all([
+      assertFails(setDoc(doc(db, `organizations/${ORG}/serverSettings/notifications`), { weeklySummaryEmail: false })),
+      assertFails(setDoc(doc(memberDb, `organizations/${ORG}/serverSettings/notifications`), { weeklySummaryFor: '2026-12-28' })),
+    ]),
+  );
+  await check('nor read', () =>
+    assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/notifications`))),
+  );
 
   console.log('Accepts real document shapes:');
 
