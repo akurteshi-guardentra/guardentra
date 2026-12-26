@@ -2856,6 +2856,20 @@ async function main() {
     // Member-like, never more: the limits a client member has also bind partner staff.
     await check('partner staff CANNOT move a client vendor to another organization', () =>
       assertFails(updateDoc(doc(pStaff, PV), { organizationId: P_ORG })));
+    // #409 point 19: the server writes "<name> (partner staff)" as the owner of a vendor
+    // that partner staff add. They cannot rewrite or drop that name from a browser,
+    // alone or inside another allowed change. A client member still can.
+    await admin((fs) => updateDoc(doc(fs, PV), { ownerName: 'Pat Partner (partner staff)' }));
+    await check('partner staff CANNOT change the owner name on a client vendor', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client' })));
+    await check('partner staff CANNOT change the owner name inside another allowed change', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client', riskScore: 41 })));
+    await check('partner staff CANNOT remove the owner name from a client vendor', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: deleteField() })));
+    await check('partner staff CAN still change another vendor field (risk score)', () =>
+      assertSucceeds(updateDoc(doc(pStaff, PV), { riskScore: 42 })));
+    await check('client member CAN still change the owner name on its own vendor', () =>
+      assertSucceeds(updateDoc(doc(clientMember, PV), { ownerName: 'Casey Client' })));
     await check('partner staff CANNOT move a client assessment to another organization', () =>
       assertFails(updateDoc(doc(pStaff, 'assessments', PA), { organizationId: P_ORG })));
     await check('partner staff CANNOT write a decision or completion onto a client assessment', async () => {

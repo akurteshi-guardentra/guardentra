@@ -603,7 +603,11 @@ service cloud.firestore {
         && orgIdUnchanged()
         && vendorFieldsValid()
         && vendorArchiveFieldsUnchanged()
-        && vendorAttachmentsAllowed();
+        && vendorAttachmentsAllowed()
+        // The owner name of a vendor added by partner staff is written by the server
+        // with a "(partner staff)" mark. Only the client's own members may change it.
+        && (isDocOrgMember()
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerName']));
       // Hard delete is forbidden; use POST /api/org/vendor-archive (#226).
       allow delete: if false;
     }
