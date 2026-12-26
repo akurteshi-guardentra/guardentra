@@ -61,9 +61,22 @@ describe('outside checks: what changed', () => {
     expect(diffChecks([], [c('https', 'alert')], 'T')).toEqual([]);
   });
   it('keeps the last known answer when a check could not be repeated, and marks it', () => {
-    const merged = mergeWithPrevious([c('https', 'alert', 'cert_expired')], [c('https', 'unknown', 'unreachable'), c('spf', 'unknown', 'lookup_failed')]);
-    expect(merged[0]).toMatchObject({ id: 'https', status: 'alert', code: 'cert_expired', facts: { stale: 1 } });
+    const merged = mergeWithPrevious([c('https', 'alert', 'cert_expired')], [c('https', 'unknown', 'unreachable'), c('spf', 'unknown', 'lookup_failed')], '2026-12-26T00:00:00.000Z');
+    expect(merged[0]).toMatchObject({ id: 'https', status: 'alert', code: 'cert_expired', facts: { stale: 1, staleSince: '2026-12-26T00:00:00.000Z' } });
     expect(merged[1]).toMatchObject({ id: 'spf', status: 'unknown' });
+  });
+  it('a last known answer stands for three days of failed checks, then becomes "could not check"', () => {
+    const silent = [c('https', 'unknown', 'unreachable')];
+    let kept = mergeWithPrevious([c('https', 'ok', 'valid')], silent, '2026-12-26T00:00:00.000Z');
+    kept = mergeWithPrevious(kept, silent, '2026-12-27T00:00:00.000Z');
+    kept = mergeWithPrevious(kept, silent, '2026-12-29T00:00:00.000Z');
+    expect(kept[0]).toMatchObject({ status: 'ok', facts: { stale: 1, staleSince: '2026-12-26T00:00:00.000Z' } });
+    kept = mergeWithPrevious(kept, silent, '2026-12-29T00:00:01.000Z');
+    expect(kept[0]).toEqual({ id: 'https', status: 'unknown', code: 'unreachable' });
+  });
+  it('a certificate day count is never kept: it would go out of date by itself', () => {
+    const merged = mergeWithPrevious([{ id: 'cert_expiry', status: 'ok', code: 'plenty', facts: { daysLeft: 40 } }], [c('cert_expiry', 'unknown', 'not_checked')], '2026-12-26T00:00:00.000Z');
+    expect(merged[0]).toEqual({ id: 'cert_expiry', status: 'unknown', code: 'not_checked' });
   });
 });
 
@@ -165,17 +178,34 @@ describe('outside checks: looking at the website', () => {
     const { deps } = site({ 'www.vendor.com/': page(), 'www.vendor.com/.well-known/security.txt': page({ status: 404, body: 'Not found' }) }, { 'vendor.com': 'none' });
     expect(await observeWebsite('vendor.com', deps)).toMatchObject({ reach: 'ok', answeredHost: 'www.vendor.com', hsts: false, securityTxt: 'missing' });
   });
-  it('follows a redirect, and vets the new name too', async () => {
+  it('follows a redirect to another host for the same path, and vets the new name too', async () => {
     const { deps, calls } = site({
       'vendor.com/': page({ status: 301, headers: { location: 'https://www.vendor.com/home' } }),
-      'www.vendor.com/home': page({ headers: { 'strict-transport-security': 'max-age=600' } }),
+      'www.vendor.com/': page({ headers: { 'strict-transport-security': 'max-age=600' } }),
     });
     expect(await observeWebsite('vendor.com', deps)).toMatchObject({ reach: 'ok', hsts: true });
-    expect(calls).toContain('www.vendor.com/home@93.184.216.34');
+    expect(calls).toContain('www.vendor.com/@93.184.216.34');
+  });
+  it('never requests a path that a redirect names', async () => {
+    const { deps, calls } = site({
+      'vendor.com/': page({ status: 302, headers: { location: 'https://victim.example.org/admin/delete?id=1' } }),
+      'vendor.com/.well-known/security.txt': page({ status: 302, headers: { location: 'https://victim.example.org/api/reset' } }),
+      'victim.example.org/': page(),
+    });
+    await observeWebsite('vendor.com', deps);
+    expect(calls.map((call) => call.split('@')[0]).sort()).toEqual([
+      'vendor.com/', 'vendor.com/.well-known/security.txt', 'victim.example.org/', 'victim.example.org/.well-known/security.txt',
+    ]);
+  });
+  it('a redirect to another page of the same site is taken as the answer', async () => {
+    const { deps, calls } = site({ 'vendor.com/': page({ status: 302, headers: { location: '/en/', 'strict-transport-security': 'max-age=600' } }) });
+    const out = await fetchFollowing('vendor.com', '/', deps);
+    expect(out.ok && out.response.status).toBe(302);
+    expect(calls).toEqual(['vendor.com/@93.184.216.34']);
   });
   it('never follows a redirect into a private network', async () => {
     const { deps, calls } = site(
-      { 'vendor.com/': page({ status: 302, headers: { location: 'https://inside.vendor.com/admin' } }), 'inside.vendor.com/admin': page() },
+      { 'vendor.com/': page({ status: 302, headers: { location: 'https://inside.vendor.com/admin' } }), 'inside.vendor.com/': page() },
       { 'inside.vendor.com': ['10.0.0.8'] },
     );
     const out = await fetchFollowing('vendor.com', '/', deps);
@@ -188,8 +218,10 @@ describe('outside checks: looking at the website', () => {
     expect(calls).toEqual([]);
   });
   it('stops after a few redirects', async () => {
-    const loop = page({ status: 302, headers: { location: '/again' } });
-    const { deps, calls } = site({ 'vendor.com/': loop, 'vendor.com/again': loop });
+    const { deps, calls } = site({
+      'vendor.com/': page({ status: 302, headers: { location: 'https://www.vendor.com/' } }),
+      'www.vendor.com/': page({ status: 302, headers: { location: 'https://vendor.com/' } }),
+    });
     expect(await fetchFollowing('vendor.com', '/', deps)).toEqual({ ok: false, failure: 'bad_redirect' });
     expect(calls).toHaveLength(4);
   });

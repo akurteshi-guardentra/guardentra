@@ -234,6 +234,31 @@ export async function setVendorWebsite(input: {
   });
 }
 
+/** The longest one vendor's check may take; must stay well under CLAIM_MS. */
+export const CHECK_DEADLINE_MS = 60 * 1000;
+
+const ALL_UNKNOWN: OutsideCheckResult[] = [
+  { id: 'https', status: 'unknown', code: 'unreachable' },
+  { id: 'cert_expiry', status: 'unknown', code: 'not_checked' },
+  { id: 'hsts', status: 'unknown', code: 'not_checked' },
+  { id: 'security_txt', status: 'unknown', code: 'not_checked' },
+  { id: 'spf', status: 'unknown', code: 'lookup_failed' },
+  { id: 'dmarc', status: 'unknown', code: 'lookup_failed' },
+  { id: 'breach', status: 'unknown', code: 'list_unavailable' },
+];
+
+/** The checks, or "could not be checked" for all of them when they take too long. */
+export function withDeadline(run: Promise<OutsideCheckResult[]>, ms: number): Promise<OutsideCheckResult[]> {
+  return new Promise((resolve) => {
+    const stop = setTimeout(() => resolve(ALL_UNKNOWN.map((c) => ({ ...c }))), ms);
+    stop.unref?.();
+    run.then(
+      (results) => { clearTimeout(stop); resolve(results); },
+      () => { clearTimeout(stop); resolve(ALL_UNKNOWN.map((c) => ({ ...c }))); },
+    );
+  });
+}
+
 export type CheckOutcome = 'checked' | 'no_website' | 'removed' | 'busy' | 'too_soon' | 'superseded';
 
 /**
@@ -313,10 +338,11 @@ export async function checkVendor(input: {
   });
   if (claim.outcome !== 'claimed') return claim.outcome;
 
-  const fresh = await runOutsideChecks(claim.domain, deps, nowMs);
+  // One check has a hard end well inside the claim, so a claim never runs out under a live check.
+  const fresh = await withDeadline(runOutsideChecks(claim.domain, deps, nowMs), CHECK_DEADLINE_MS);
   const doneMs = Math.max(nowMs, clock());
   const doneIso = new Date(doneMs).toISOString();
-  const checks = mergeWithPrevious(claim.previous, fresh);
+  const checks = mergeWithPrevious(claim.previous, fresh, doneIso);
   const changes = [...diffChecks(claim.previous, fresh, doneIso), ...claim.previousChanges].slice(0, MAX_KEPT_CHANGES);
 
   return db.runTransaction(async (tx) => {

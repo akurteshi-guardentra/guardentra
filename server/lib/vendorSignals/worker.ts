@@ -28,7 +28,7 @@ type Db = ReturnType<typeof getAdminDb>;
 
 export async function processVendorSignals(
   nowMs: number = Date.now(),
-  options: { db?: Db; deps?: CheckDeps; enabled?: boolean } = {},
+  options: { db?: Db; deps?: CheckDeps; enabled?: boolean; clock?: () => number } = {},
 ): Promise<number> {
   if (!(options.enabled ?? vendorSignalsEnabled())) return 0;
   // A slow pass (many sites that do not answer) must not pile up behind itself.
@@ -45,6 +45,8 @@ export async function processVendorSignals(
       .limit(BATCH_SIZE)
       .get();
     const ids = due.docs.map((d) => d.id);
+    const clock = options.clock ?? Date.now;
+    const startedMs = clock();
     let checked = 0;
     let next = 0;
     const one = async (): Promise<void> => {
@@ -52,7 +54,10 @@ export async function processVendorSignals(
         const vendorId = ids[next];
         next += 1;
         try {
-          const outcome: CheckOutcome = await checkVendor({ db, vendorId, deps, nowMs });
+          // The time this vendor is reached, not the time the pass began: a
+          // claim made late in a slow pass must still last its full length.
+          const reachedMs = Math.max(nowMs, nowMs + (clock() - startedMs));
+          const outcome: CheckOutcome = await checkVendor({ db, vendorId, deps, nowMs: reachedMs, clock: () => nowMs + (clock() - startedMs) });
           if (outcome === 'checked') checked += 1;
         } catch (err) {
           // One vendor must not stop the ones behind it. Ids only in the log, never a domain.

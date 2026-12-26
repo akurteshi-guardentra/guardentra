@@ -44,7 +44,7 @@ score that argues with the reviewer's own.
 
 4. **One switch, off by default:** `VENDOR_SIGNALS_ENABLED`. It is in no
    apphosting file. Off means: the list route answers `enabled: false` without
-   reading anything, the other routes answer 404, no worker timer runs and no
+   reading any vendor or check record (the caller's sign-in is still verified), the other routes answer 404, no worker timer runs and no
    request leaves the server. The screens then show nothing new.
 
 5. **Which name is checked.** The domain of the vendor's contact email, unless
@@ -60,7 +60,9 @@ score that argues with the reviewer's own.
      address (private, loopback, link-local and metadata ranges, carrier NAT,
      documentation and reserved ranges are refused), and the connection goes
      to the vetted address, with the name used only to verify the certificate;
-   - a redirect is followed at most three times and every hop is vetted again;
+   - a redirect to another host is followed at most three times, every hop is
+     vetted again, and the same fixed path is asked for there: a path named
+     by a redirect is never requested;
    - GET only, fixed paths, no cookies or credentials, 6 s timeout, 16 KB read;
    - the certificate is always verified. A failed verification is a finding;
    - nothing fetched from a vendor's site is stored or shown, only the verdict.
@@ -80,8 +82,10 @@ score that argues with the reviewer's own.
    Guardentra.
 
 9. **A check that could not be completed is never a weakness.** A site that
-   did not answer keeps its last known answer, marked as such, and is not
-   recorded as a change.
+   did not answer keeps its last known answer for at most three days, marked
+   as such, and is not recorded as a change. After that it reads "could not
+   be checked". A certificate's day count is never kept. One vendor's check
+   ends after 60 seconds at the latest.
 
 ## Not in this slice
 

@@ -13,7 +13,7 @@ import {
   handleVendorSignalsWebsite,
   type VendorSignalsRouteDeps,
 } from '../../server/lib/vendorSignals/routes';
-import { liveCheckDeps, vendorSignalsEnabled } from '../../server/lib/vendorSignals/service';
+import { liveCheckDeps, vendorSignalsEnabled, withDeadline, CHECK_DEADLINE_MS, CLAIM_MS } from '../../server/lib/vendorSignals/service';
 import { runOutsideChecks } from '../../server/lib/vendorSignals/checks';
 import { processVendorSignals } from '../../server/lib/vendorSignals/worker';
 import { classifyRequestError, makeRawHttpsGet, MAX_BODY_BYTES } from '../../server/lib/vendorSignals/web';
@@ -255,6 +255,19 @@ describe.skipIf(!haveOpenssl())('outside checks: the real HTTPS request, against
     await new Promise((resolve) => closed.close(() => resolve(null)));
     const get = makeRawHttpsGet({ port: closedPort, ca: cert });
     expect(await get({ host: 'vendor.test', address: '127.0.0.1', path: '/' })).toEqual({ ok: false, failure: 'refused' });
+  });
+});
+
+describe('outside checks: one check has a hard end', () => {
+  it('a check that hangs ends as "could not be checked" for all seven, well inside its claim', async () => {
+    const results = await withDeadline(new Promise(() => {}), 20);
+    expect(results).toHaveLength(7);
+    expect(results.every((r) => r.status === 'unknown')).toBe(true);
+    expect(CHECK_DEADLINE_MS * 2).toBeLessThanOrEqual(CLAIM_MS);
+  });
+  it('a check that throws ends the same way, and a normal one passes through', async () => {
+    expect((await withDeadline(Promise.reject(new Error('x')), 1000)).every((r) => r.status === 'unknown')).toBe(true);
+    expect(await withDeadline(Promise.resolve([{ id: 'spf', status: 'ok', code: 'present' }]), 1000)).toEqual([{ id: 'spf', status: 'ok', code: 'present' }]);
   });
 });
 

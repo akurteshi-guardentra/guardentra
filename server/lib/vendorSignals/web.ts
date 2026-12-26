@@ -5,8 +5,9 @@
  *  - The name is resolved once and vetted (netGuard.ts); the connection then
  *    goes to that address, with the name used only for the certificate check.
  *  - Port 443 only, fixed paths only, GET only, no cookies, no credentials.
- *  - Short timeouts and a small body limit. A redirect is followed a few
- *    times, and every hop goes through the same vetting.
+ *  - Short timeouts and a small body limit. A redirect to another host is
+ *    followed a few times for the same path; every hop goes through the
+ *    same vetting, and a path named by a redirect is never requested.
  *  - The certificate is always verified. A failed verification is a finding,
  *    never a reason to retry without it.
  */
@@ -169,24 +170,25 @@ export function redirectTarget(location: string | undefined, currentHost: string
   return { host, path: path.slice(0, 1024) };
 }
 
-/** GET https://host/path, following a few redirects, every hop vetted. */
+/** GET https://host/path. A redirect to another host is followed a few times, every hop vetted, always for the same path. */
 export async function fetchFollowing(host: string, path: string, deps: WebDeps): Promise<FetchOutcome> {
   let currentHost = host;
-  let currentPath = path;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const resolved = await resolvePublicAddress(currentHost, deps.resolve4);
     if (!resolved.ok) return { ok: false, failure: resolved.reason };
-    const result = await deps.rawGet({ host: currentHost, address: resolved.address, path: currentPath });
+    const result = await deps.rawGet({ host: currentHost, address: resolved.address, path });
     if (!result.ok) return { ok: false, failure: result.failure };
     if (result.status >= 300 && result.status < 400 && result.headers.location) {
       const next = redirectTarget(result.headers.location, currentHost);
-      if (!next) {
-        // A redirect to plain http or to somewhere unusable: the encrypted
-        // answer we did get is still the answer for this host.
+      // A redirect to plain http, to somewhere unusable, or to another page
+      // of the same site: the encrypted answer we did get is the answer.
+      if (!next || next.host === currentHost) {
         return { ok: true, response: result, finalHost: currentHost };
       }
+      // Another host (typically "www."): ask it for the same fixed path. The
+      // path a site names in its redirect is never requested, so a site
+      // cannot steer this server to a page of its choosing elsewhere.
       currentHost = next.host;
-      currentPath = next.path;
       continue;
     }
     return { ok: true, response: result, finalHost: currentHost };

@@ -90,22 +90,31 @@ export function diffChecks(
   return changes;
 }
 
+/** How long a last known answer stands in for a check that cannot be repeated. */
+export const MAX_STALE_MS = 3 * 24 * 60 * 60 * 1000;
+
 /**
- * A check that could not be completed keeps the last known answer, marked as
- * such by the caller's `checkedAt`. Without this, one timeout would wipe a
- * known finding from the screen.
+ * A check that could not be completed keeps the last known answer for a few
+ * days, marked as such. Without this, one timeout would wipe a known finding
+ * from the screen; without the limit, a site that went silent would look
+ * fine for ever.
  */
 export function mergeWithPrevious(
   previous: readonly OutsideCheckResult[],
   next: readonly OutsideCheckResult[],
+  atIso: string,
 ): OutsideCheckResult[] {
   const before = new Map(previous.map((c) => [c.id, c]));
+  const atMs = Date.parse(atIso);
   return next.map((now) => {
     const was = before.get(now.id);
-    if (now.status === 'unknown' && was && was.status !== 'unknown') {
-      return { ...was, facts: { ...(was.facts || {}), stale: 1 } };
-    }
-    return now;
+    if (now.status !== 'unknown' || !was || was.status === 'unknown') return now;
+    // A day count goes out of date by itself: never keep it.
+    if (now.id === 'cert_expiry') return now;
+    const since = typeof was.facts?.staleSince === 'string' ? was.facts.staleSince : atIso;
+    // Kept only for a few days. After that nobody knows, and the screen says so.
+    if (!(atMs - Date.parse(since) <= MAX_STALE_MS)) return now;
+    return { ...was, facts: { ...(was.facts || {}), stale: 1, staleSince: since } };
   });
 }
 
