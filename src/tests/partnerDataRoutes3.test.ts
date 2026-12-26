@@ -190,6 +190,15 @@ describe('vendor risk rating by partner staff', () => {
     expect(again.statusCode).toBe(200);
     expect(partnerEntries()).toHaveLength(2);
     expect(rows.get('vendor_triage/vendor-1')?.completedBy).toBe(UID);
+
+    // #406: a repeat of that save by the same person (a double click) adds no third entry and moves no date.
+    const before = rows.get('vendor_triage/vendor-1');
+    const repeat = mockRes();
+    await handleOrgVendorTriage(triageReq('vendor-1', CLIENT), repeat, { ...triageDeps(db), now: () => new Date('2026-12-21T09:31:00.000Z') });
+    expect(repeat.statusCode).toBe(200);
+    expect(repeat.body.deduplicated).toBe(true);
+    expect(partnerEntries()).toHaveLength(2);
+    expect(rows.get('vendor_triage/vendor-1')?.completedAt).toBe(before?.completedAt);
   });
 
   it('a home rating keeps its exact audit payload and reads no partner record', async () => {

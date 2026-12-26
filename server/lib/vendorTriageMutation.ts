@@ -208,7 +208,10 @@ export async function saveVendorTriageWithDurableAudit(input: {
     }
 
     const existing = triageSnap.exists ? triageSnap.data() || {} : {};
-    if (String(existing.auditEventId || '') === eventId) {
+    // An exact retry: the stored rating was saved from these same answers (and, for
+    // partner staff, by this same person). `auditBaseEventId` is the id made from the
+    // answers; `auditEventId` differs from it when the entry needed an id of its own.
+    if (String(existing.auditEventId || '') === eventId || String(existing.auditBaseEventId || '') === eventId) {
       return {
         deduplicated: true,
         completedAt: String(existing.completedAt || completedAt),
@@ -241,10 +244,11 @@ export async function saveVendorTriageWithDurableAudit(input: {
     });
     let auditEventId = eventId;
     let preparedAudit = await prepareMaterialAuditIntent(tx, db, auditInput(auditEventId));
-    if (partner && preparedAudit.exists) {
-      // The same person saved these answers before and the rating changed in
-      // between. This write still changes the client's data, so it gets its own
-      // entry (the exact retry was already answered above).
+    if (preparedAudit.exists) {
+      // These answers were saved before and the rating changed in between (A, B,
+      // then A again). This write changes the stored rating, so it gets an entry
+      // of its own that says who went back and when (#406). The exact retry was
+      // already answered above.
       auditEventId = materialAuditEventId([eventId, completedAt]);
       preparedAudit = await prepareMaterialAuditIntent(tx, db, auditInput(auditEventId));
     }
@@ -266,6 +270,7 @@ export async function saveVendorTriageWithDurableAudit(input: {
         updatedAt: completedAt,
         nextReviewAt,
         auditEventId,
+        auditBaseEventId: eventId,
       },
       { merge: true },
     );
