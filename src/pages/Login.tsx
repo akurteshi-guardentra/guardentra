@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { isProfileBootstrapped } from '../lib/bootstrapGate';
@@ -37,6 +37,8 @@ export function Login() {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
+  /** Raised by every sign-in attempt, so an older one that fails late is not heard. */
+  const latestAttempt = useRef(0);
   // Set while a sign-in waits for the code from the person's authenticator app.
   const [twoStep, setTwoStep] = useState<MultiFactorResolver | null>(null);
   const [twoStepCode, setTwoStepCode] = useState('');
@@ -120,6 +122,7 @@ export function Login() {
       return;
     }
 
+    latestAttempt.current += 1;
     setIsLoading(true);
 
     try {
@@ -202,14 +205,15 @@ export function Login() {
     // In the iPhone home-screen app the sign-in library is never told that its window
     // was closed, so the attempt can stay open for ever: the form must stay usable.
     const mayNeverEnd = isAppleHomeScreenApp();
+    latestAttempt.current += 1;
+    const attempt = latestAttempt.current;
     if (!mayNeverEnd) setIsLoading(true);
     // Read before the attempt: the attempt itself finishes loading the frame.
     const wasReady = isGoogleSignInReady();
     try {
       await signInWithGoogle();
     } catch (err: any) {
-      // A second tap on Google ended this attempt and started the next one.
-      if (mayNeverEnd && err?.code === 'auth/cancelled-popup-request') return;
+      if (attempt !== latestAttempt.current) return;
       if (askForTwoStepCode(err)) return;
       console.error('Google Auth Error:', err);
       if (err?.code === 'auth/popup-blocked' && !wasReady) {
