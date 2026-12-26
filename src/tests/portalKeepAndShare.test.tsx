@@ -424,23 +424,64 @@ describe('two browsers on one link (#436 B8)', () => {
     expect(allSaves().find((s) => 'comments/q2' in s)!.status).toBe('In Progress');
   });
 
-  it('uploads on: one file removed here and one added by a colleague are both kept in the saved list', async () => {
-    const file = (name: string) => ({ fileName: name, storagePath: `synthetic/${name}`, contentType: 'application/pdf', size: 10 });
-    boundary.assessment = draft({ answers: { q1: 'Yes' }, evidenceByQuestion: { q2: [file('a.pdf')] } });
+  const file = (name: string) => ({ fileName: name, storagePath: `synthetic/${name}`, contentType: 'application/pdf', size: 10 });
+  const withFiles = (...names: string[]) =>
+    draft({ answers: { q1: 'Yes' }, evidenceByQuestion: { q2: names.map(file) } });
+  const uploadsOn = () => {
     const plain = boundary.fetch.getMockImplementation()!;
     boundary.fetch.mockImplementation(async (url: string, init: unknown) => {
       const res = await plain(url, init);
       if (url === '/api/portal/assessment-view' || url === '/api/portal/submit') return res;
       return { ...res, json: async () => ({ ...(await res.json()), uploadsEnabled: true }) };
     });
+  };
+  const savedLists = () => allSaves().filter((s) => 'evidenceByQuestion/q2' in s)
+    .map((s) => (s['evidenceByQuestion/q2'] as Array<{ fileName: string }>).map((row) => row.fileName));
+
+  it('uploads on: one file removed here and one added by a colleague are both kept in the saved list', async () => {
+    uploadsOn();
+    boundary.assessment = withFiles('a.pdf');
     page();
     await screen.findByText('a.pdf');
-    boundary.assessment = draft({ answers: { q1: 'Yes' }, evidenceByQuestion: { q2: [file('a.pdf'), file('b.pdf')] } });
+    boundary.assessment = withFiles('a.pdf', 'b.pdf');
     fireEvent.click(screen.getByRole('button', { name: /remove.*a\.pdf/i }));
-    await waitFor(() => expect(allSaves().some((s) => 'evidenceByQuestion/q2' in s)).toBe(true), { timeout: 4000 });
-    const list = allSaves().filter((s) => 'evidenceByQuestion/q2' in s).at(-1)!['evidenceByQuestion/q2'] as Array<{ fileName: string }>;
-    expect(list.map((row) => row.fileName)).toEqual(['b.pdf']);
+    await waitFor(() => expect(savedLists().at(-1)).toEqual(['b.pdf']), { timeout: 4000 });
+    expect(savedLists().every((list) => list.includes('b.pdf'))).toBe(true);
   });
+
+  it("uploads on: a check that began before the colleague's file arrived is not trusted for a file list", async () => {
+    uploadsOn();
+    boundary.assessment = withFiles('a.pdf');
+    page();
+    await screen.findByText('a.pdf');
+    let early: (value: unknown) => void = () => {};
+    boundary.view.mockImplementationOnce(() => new Promise((resolve) => { early = resolve; }));
+    await comeBackToTab();
+    fireEvent.click(screen.getByRole('button', { name: /remove.*a\.pdf/i }));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(savedLists()).toEqual([]);
+    boundary.assessment = withFiles('a.pdf', 'b.pdf');
+    await act(async () => { early(viewAnswer(withFiles('a.pdf'))); });
+    await waitFor(() => expect(savedLists().length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(savedLists().every((list) => list.includes('b.pdf'))).toBe(true);
+  });
+
+  it('uploads on: when the check fails, answers are saved and the file list waits for the next try', async () => {
+    uploadsOn();
+    boundary.assessment = withFiles('a.pdf');
+    page();
+    await screen.findByText('a.pdf');
+    boundary.view.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) });
+    fireEvent.click(screen.getByRole('button', { name: /remove.*a\.pdf/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    boundary.assessment = withFiles('a.pdf', 'b.pdf');
+    await waitFor(() => expect(allSaves().some((s) => s['answers/q2'] === 'Yes')).toBe(true), { timeout: 4000 });
+    expect(savedLists()).toEqual([]);
+    // It is tried again without the vendor doing anything.
+    boundary.assessment = { ...withFiles('a.pdf', 'b.pdf'), answers: { q1: 'Yes', q2: 'Yes' } };
+    await waitFor(() => expect(savedLists().at(-1)).toEqual(['b.pdf']), { timeout: 14_000 });
+    expect(savedLists().every((list) => list.includes('b.pdf'))).toBe(true);
+  }, 20_000);
 
   it('a reply that crossed a save of this browser is not compared: the check is repeated', async () => {
     page();

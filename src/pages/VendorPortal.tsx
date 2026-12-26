@@ -189,7 +189,7 @@ export function VendorPortal() {
   const submittedHeld = useRef(false);
   // Entries in a save that the server has not confirmed yet ("map/key" -> saves under way).
   const draftKeysInFlight = useRef<Map<string, number>>(new Map());
-  const refreshSharedDraftRef = useRef<(() => Promise<unknown>) | null>(null);
+  const refreshSharedDraftRef = useRef<(() => Promise<'unchanged' | 'changed' | 'submitted' | 'failed'>) | null>(null);
   const persistDraftRef = useRef<(() => Promise<void>) | null>(null);
   // The record's status as last read, for a save that is already running when it changes.
   const recordStatus = useRef<string | undefined>(undefined);
@@ -550,6 +550,7 @@ export function VendorPortal() {
   const persistDraft = useCallback(
     async () => {
       if (!assessmentId || !assessment) return;
+      let filesHeldBack = false;
       // A question's files are saved as one list. Before a changed list goes
       // out, files a colleague attached meanwhile are taken in, so the list
       // written holds both people's files.
@@ -561,9 +562,18 @@ export function VendorPortal() {
           ['evidenceByQuestion'],
         ).length > 0
       ) {
-        await refreshSharedDraftRef.current?.();
-        if (assessmentIdRef.current !== assessmentId) return;
+        // A check already under way may have read the server before a colleague's
+        // file arrived there: let it finish, then ask afresh.
+        if (sharedRefreshInFlight.current) await sharedRefreshInFlight.current;
+        const shared = await refreshSharedDraftRef.current?.();
+        if (assessmentIdRef.current !== assessmentId || shared === 'submitted') return;
+        // Without an answer the stored list is unknown: everything else is saved
+        // now, the file list waits for the next try.
+        filesHeldBack = shared !== 'unchanged' && shared !== 'changed';
       }
+      const mapsToSave = uploadsOn && !filesHeldBack
+        ? DRAFT_MAP_NAMES
+        : DRAFT_MAP_NAMES.filter((name) => name !== 'evidenceByQuestion');
       const nextAnswers = answersRef.current;
       const nextComments = commentsRef.current;
       const nextEvidence = evidenceRef.current;
@@ -593,7 +603,7 @@ export function VendorPortal() {
             evidenceByQuestion: nextEvidence,
             answerProposals: props,
           }),
-          uploadsOn ? DRAFT_MAP_NAMES : DRAFT_MAP_NAMES.filter((name) => name !== 'evidenceByQuestion'),
+          mapsToSave,
         );
         const fieldWrites: unknown[] = changes.flatMap((change) => [
           new FieldPath(change.map, change.key),
@@ -629,7 +639,7 @@ export function VendorPortal() {
           ).length > 0;
           if (stillDiffers && assessmentIdRef.current === assessmentId) {
             if (saveTimer.current) clearTimeout(saveTimer.current);
-            saveTimer.current = setTimeout(() => void persistDraftRef.current?.(), 300);
+            saveTimer.current = setTimeout(() => void persistDraftRef.current?.(), filesHeldBack ? 10_000 : 300);
           }
         } finally {
           for (const key of flightKeys) {
@@ -647,6 +657,10 @@ export function VendorPortal() {
         }
         if (savingLabelTimer.current) clearTimeout(savingLabelTimer.current);
         setShowSavingLabel(false);
+        if (filesHeldBack) {
+          setSaveState('error');
+          return;
+        }
         setSaveState('saved');
         if (savedClearTimer.current) clearTimeout(savedClearTimer.current);
         savedClearTimer.current = setTimeout(() => setSaveState('idle'), 1600);
@@ -1790,6 +1804,7 @@ export function VendorPortal() {
                     type="checkbox"
                     className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
                     checked={attestations.accuracy}
+                    disabled={isSubmitting}
                     onChange={(e) => setAttestations((a) => ({ ...a, accuracy: e.target.checked }))}
                   />
                   I attest that the answers and evidence provided are accurate to the best of my knowledge.
@@ -1799,6 +1814,7 @@ export function VendorPortal() {
                     type="checkbox"
                     className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
                     checked={attestations.authority}
+                    disabled={isSubmitting}
                     onChange={(e) => setAttestations((a) => ({ ...a, authority: e.target.checked }))}
                   />
                   I attest that I am authorized to respond on behalf of this vendor.
@@ -1807,6 +1823,7 @@ export function VendorPortal() {
                   Full name
                   <input
                     value={attestedByName}
+                    disabled={isSubmitting}
                     onChange={(e) => setAttestedByName(e.target.value)}
                     autoComplete="name"
                     className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
