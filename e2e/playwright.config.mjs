@@ -67,7 +67,7 @@ export default defineConfig({
       name: 'two-step',
       testDir: './tests/two-step',
       retries: 0,
-      timeout: 8 * 60 * 1000,
+      timeout: 14 * 60 * 1000,
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 45_000, navigationTimeout: 60_000 },
     },
     {

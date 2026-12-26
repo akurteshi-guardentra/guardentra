@@ -49,11 +49,23 @@ async function turnOff(page) {
   await expect(page.getByText(OFF)).toBeVisible({ timeout: 30_000 });
 }
 
+async function turnOffIfOn(page, key) {
+  await typePassword(page);
+  const field = page.getByLabel('Code from your authenticator app');
+  await expect(field.or(page.getByRole('navigation', { name: 'Main navigation' }))).toBeVisible({ timeout: 45_000 });
+  if (!(await field.isVisible())) return; // It was never turned on, or is off already.
+  await signInWithCode(page, key);
+  await turnOff(page);
+}
+
 test('two-step sign-in: turn on, sign in with a code, turn off', async ({ browser }) => {
   let key = '';
   let mayBeOn = false;
+  let failure = null;
   const inNewSession = async (work) => {
     const context = await browser.newContext();
+    // The first-visit guide would cover the page and catch the clicks.
+    await context.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
     try {
       return await work(await context.newPage());
     } finally {
@@ -113,18 +125,24 @@ test('two-step sign-in: turn on, sign in with a code, turn off', async ({ browse
         await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
       });
     });
-  } finally {
-    if (mayBeOn) {
-      await test.step('clean up: turn the second step off', () =>
-        inNewSession(async (page) => {
-          await typePassword(page);
-          const field = page.getByLabel('Code from your authenticator app');
-          await expect(field.or(page.getByRole('navigation').first())).toBeVisible({ timeout: 45_000 });
-          if (!(await field.isVisible())) return; // It was never turned on.
-          await signInWithCode(page, key);
-          await turnOff(page);
-        }),
-      );
+  } catch (error) {
+    failure = error;
+  }
+
+  // The other suites use this account, so it must not keep a second step.
+  let cleanUpError = null;
+  for (let attempt = 1; mayBeOn && attempt <= 2; attempt += 1) {
+    try {
+      await test.step(`clean up, attempt ${attempt}: turn the second step off`, () => inNewSession((page) => turnOffIfOn(page, key)));
+      mayBeOn = false;
+    } catch (error) {
+      cleanUpError = error;
     }
   }
+  if (mayBeOn) {
+    console.log('CLEAN_UP_FAILED: the synthetic admin may still have a second step. Remove it with the Admin SDK.');
+    if (failure) console.log('The clean-up failed after the first failure, which is reported below.');
+  }
+  if (failure) throw failure;
+  if (mayBeOn) throw cleanUpError;
 });
