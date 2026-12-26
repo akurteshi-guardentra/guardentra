@@ -463,7 +463,7 @@ export function Assessments() {
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
       setToast({
         tone: 'err',
-        text: 'The reminder could not be sent. Check that you are still signed in, then try again.',
+        text: 'The email could not be sent. Check that you are still signed in, then try again.',
       });
     }
   };

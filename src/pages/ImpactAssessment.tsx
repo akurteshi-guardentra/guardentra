@@ -332,7 +332,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
       description={
         <span>
           How much would it hurt if <span className="text-white">{vendor.name}</span> failed or lost your data?
-          Your answer and the security questionnaire together give the vendor’s final rating.
+          The level you choose is saved as this vendor’s business impact.
         </span>
       }
       className="max-w-4xl"

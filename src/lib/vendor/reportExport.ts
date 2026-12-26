@@ -20,7 +20,7 @@ export function buildVendorRegisterMarkdown(
     `Generated: ${new Date().toISOString()}`,
     `Vendors: ${vendors.length}`,
     '',
-    '| Vendor | Category | Criticality | Risk score | Assessment | Contact |',
+    '| Vendor | Category | Risk level | Risk score | Assessment | Contact |',
     '| --- | --- | --- | --- | --- | --- |',
   ];
 
@@ -39,7 +39,8 @@ export function buildVendorRegisterMarkdown(
   lines.push('', '## Notes', '');
   lines.push(
     '- Risk bands: Critical ≥85, High ≥70, Medium ≥50, Low below 50 (when a score is set).',
-    '- Criticality is how much the business depends on the vendor. The score comes from the assessment, when there is one.',
+    '- The risk level is the one recorded with the latest review decision. Without a decision it comes from the rating, score, impact or criticality saved for the vendor.',
+    '- A dash under risk score means that no score is saved. Recording a review decision does not set one.',
     '- For one vendor, use the report on its impact assessment page.',
     ''
   );

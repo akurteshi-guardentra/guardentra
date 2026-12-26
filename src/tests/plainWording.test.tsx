@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BackButton } from '../components/BackButton';
+import { buildVendorRegisterMarkdown } from '../lib/vendor/reportExport';
 import { questionnaireSizeNote } from '../lib/vendor/questionnaireSizeNote';
 import { buildQuestionsForPackIds } from '../lib/vendor/frameworkPacks';
 import { PlanGrid } from '../components/pricing/PlanGrid';
@@ -22,6 +23,18 @@ describe('customer and vendor screens use plain words', () => {
     expect(readFileSync(path, 'utf8')).not.toMatch(
       /snapshotted|authoritative (vendor )?contact|delivery proof|tenant bootstrap|into your tenant|FastTrack decision|deduplicated from|&lt;50|Empty Snapshot|stamped from/i,
     );
+  });
+});
+
+describe('vendor register export', () => {
+  it('shows the level from the review decision and does not call it criticality', () => {
+    const md = buildVendorRegisterMarkdown([
+      { id: 'v1', name: 'Acme', category: 'SaaS', criticality: 'Critical', residualRiskLevel: 'Low', riskScore: 0, assessmentStatus: 'Completed' } as any,
+    ]);
+    expect(md).toContain('| Vendor | Category | Risk level | Risk score |');
+    expect(md).toContain('| Acme | SaaS | Low | — | Completed |');
+    expect(md).toContain('recorded with the latest review decision');
+    expect(md).not.toMatch(/criticality is/i);
   });
 });
 
