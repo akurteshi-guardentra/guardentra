@@ -164,6 +164,28 @@ export async function proveParserLimitAtStart(
   return limit;
 }
 
+/** How long a start may wait for the proof. With normal CPU the proof takes about half a second. */
+export const START_PROOF_WAIT_MS = 10_000;
+
+/**
+ * Runs the start-up proof BEFORE the server accepts requests. The hosting gives an instance
+ * its CPU while it starts and while it serves a request, and next to none in between: a proof
+ * begun after the server listened ran into its time limits there (production, 26 Dec 2026).
+ * A start never waits longer than `waitMs`; the proof then goes on beside the server.
+ * Never rejects.
+ */
+export async function proveParserLimitBeforeListen(
+  prove: () => Promise<unknown> = proveParserLimitAtStart,
+  waitMs: number = START_PROOF_WAIT_MS,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, waitMs);
+  });
+  await Promise.race([Promise.resolve().then(prove).catch(() => null), waited]);
+  clearTimeout(timer);
+}
+
 export function kernelLimitEnforced(
   dataLimitKb: number = PARSE_DATA_LIMIT_KB,
   now: () => number = Date.now,
@@ -255,20 +277,21 @@ function findParserLimit(): Promise<ParserLimit | null> {
 /**
  * Writes one line per proof, with fixed words and numbers only, so the server log says which
  * limit holds here. "unknown" in it means a run gave no answer (for example it timed out),
- * not that the limit failed. The wrappers are parameters for tests only.
+ * not that the limit failed; "ms" is how long the whole proof took. The wrappers are parameters for tests only.
  */
 export async function chooseParserLimit(
   dataWrapper: string,
   addressWrapper: string,
   measure: () => Promise<number> = measureIdleAddressKb,
 ): Promise<ParserLimit | null> {
+  const startedAt = Date.now();
   const data = await dataProof(PARSE_DATA_LIMIT_KB, dataWrapper);
   if (proofHolds(data)) {
     console.info('[ai] evidence file reader limit: data');
     return { kind: 'data', limitKb: PARSE_DATA_LIMIT_KB };
   }
   const address = await addressProof(addressWrapper, measure);
-  const tried = `data=${data.under}/${data.control} address=${address.seen.under}/${address.seen.control} idle_kb=${address.idleKb}`;
+  const tried = `data=${data.under}/${data.control} address=${address.seen.under}/${address.seen.control} idle_kb=${address.idleKb} ms=${Date.now() - startedAt}`;
   if (address.limit) console.info(`[ai] evidence file reader limit: address (${tried})`);
   else console.warn(`[ai] evidence file reader limit: none (${tried})`);
   return address.limit;

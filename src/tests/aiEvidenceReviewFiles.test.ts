@@ -36,6 +36,7 @@ import {
   measureIdleAddressKb,
   proveAddressLimit,
   proveParserLimitAtStart,
+  proveParserLimitBeforeListen,
   liveReviewFileDownload,
   readReviewFiles,
   type PdfTextResult,
@@ -705,11 +706,11 @@ describe('parsing in a separate process', () => {
       const address = await chooseParserLimit(IGNORES_LIMIT, 'ulimit -c 0; ulimit -v "$0" || exit 97; exec "$@"');
       expect(address?.kind).toBe('address');
       expect(info.mock.calls.at(-1)?.[0]).toMatch(
-        /^\[ai\] evidence file reader limit: address \(data=survived\/not_run address=stopped\/survived idle_kb=\d+\)$/,
+        /^\[ai\] evidence file reader limit: address \(data=survived\/not_run address=stopped\/survived idle_kb=\d+ ms=\d+\)$/,
       );
       expect(await chooseParserLimit(IGNORES_LIMIT, IGNORES_LIMIT)).toBeNull();
       expect(warn.mock.calls.at(-1)?.[0]).toMatch(
-        /^\[ai\] evidence file reader limit: none \(data=survived\/not_run address=survived\/not_run idle_kb=\d+\)$/,
+        /^\[ai\] evidence file reader limit: none \(data=survived\/not_run address=survived\/not_run idle_kb=\d+ ms=\d+\)$/,
       );
     } finally {
       info.mockRestore();
@@ -791,6 +792,29 @@ describe('parsing in a separate process', () => {
       resetKernelLimitProofForTests();
     }
   }, 40_000);
+
+  it('waits for the start-up proof before the server listens, but never longer than the cap', async () => {
+    const order: string[] = [];
+    await proveParserLimitBeforeListen(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      order.push('proved');
+    }, 10_000);
+    order.push('listen');
+    expect(order).toEqual(['proved', 'listen']);
+    // A proof that hangs, rejects or throws does not hold up or stop the start.
+    const before = Date.now();
+    await proveParserLimitBeforeListen(() => new Promise(() => undefined), 50);
+    expect(Date.now() - before).toBeLessThan(5_000);
+    await proveParserLimitBeforeListen(() => Promise.reject(new Error('no')), 10_000);
+    await proveParserLimitBeforeListen(() => {
+      throw new Error('no');
+    }, 10_000);
+    // The server awaits it before listening, and only where file reading is deployed.
+    const server = readFileSync('server.ts', 'utf8');
+    const call = server.indexOf('if (aiReviewFilesEnabled()) await proveParserLimitBeforeListen();');
+    expect(call).toBeGreaterThan(0);
+    expect(call).toBeLessThan(server.indexOf('app.listen('));
+  });
 
   it('reads no file while the limit is unproven, and tries the proof again after a minute', async () => {
     const pdf = await makePdf([PAGE_1]);
