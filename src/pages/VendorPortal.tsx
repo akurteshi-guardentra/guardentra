@@ -1185,6 +1185,8 @@ export function VendorPortal() {
   };
 
   // The vendor's own copy (#436 B8): what this page already shows them, nothing more.
+  // Closed by the customer with no time of submission on record: nothing here may claim one.
+  const closedUnsent = assessment?.status === 'Completed' && !submissionTimeOnRecord(assessment);
   const downloadAnswersCopy = () =>
     downloadAnswersCopyPdf({
       vendorName: typeof assessment?.vendorName === 'string' ? assessment.vendorName : undefined,
@@ -1212,10 +1214,9 @@ export function VendorPortal() {
 
   if (!assessment || isSuccess) {
     const downloadReceipt = () => {
-      const submittedAt =
-        (assessment?.completedAt && String(assessment.completedAt)) || 'Unknown';
+      const submittedAt = submissionTimeOnRecord(assessment) || 'Unknown';
       const body = [
-        'Guardentra vendor assessment — submission receipt',
+        closedUnsent ? 'Guardentra vendor assessment — closed questionnaire' : 'Guardentra vendor assessment — submission receipt',
         '',
         `Requesting organization: ${branding.requesterOrgName}`,
         `Vendor: ${assessment?.vendorName || 'Vendor'}`,
@@ -1223,7 +1224,9 @@ export function VendorPortal() {
         `Submitted at (UTC): ${submittedAt}`,
         `Status: ${assessment?.status || 'Under Review'}`,
         '',
-        'Your responses were received. The requesting organization will review them.',
+        closedUnsent
+          ? 'The requesting organization has closed this questionnaire. No time of submission is on record.'
+          : 'Your responses were received. The requesting organization will review them.',
         'You do not need a Guardentra account. Keep this receipt for your records.',
         'If they ask for more information, they will send you a new portal link.',
       ].join('\n');
@@ -1251,7 +1254,7 @@ export function VendorPortal() {
                 <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/10">
                   <CheckCircle2 className="h-7 w-7 text-emerald-400" />
                 </div>
-                {assessment?.status === 'Completed' && !submissionTimeOnRecord(assessment) ? (
+                {closedUnsent ? (
                   <>
                     <h1 className="text-2xl font-semibold text-white">This questionnaire is closed</h1>
                     <p className="mt-2 text-sm text-slate-400">

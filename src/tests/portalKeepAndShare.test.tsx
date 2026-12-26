@@ -79,7 +79,11 @@ function page() {
     <Route path="/portal/:assessmentId" element={<VendorPortal />} />
   </Routes></MemoryRouter>);
 }
+// The page starts listening for the tab's focus in an effect, a moment after the
+// question is drawn: an event sent before that would reach nobody.
+const pageIsListening = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const comeBackToTab = async () => {
+  await pageIsListening();
   await act(async () => { window.dispatchEvent(new Event('focus')); });
 };
 const attest = () => {
@@ -334,6 +338,18 @@ describe('two browsers on one link (#436 B8)', () => {
       completedAt: '2026-12-26T10:00:00Z' });
     await comeBackToTab();
     expect(await screen.findByText('This questionnaire is closed')).toBeInTheDocument();
+    let receipt = '';
+    vi.stubGlobal('Blob', class { constructor(parts: unknown[]) { receipt = parts.join(''); } });
+    const OriginalURL = URL;
+    vi.stubGlobal('URL', class extends OriginalURL {
+      static createObjectURL() { return 'blob:synthetic'; }
+      static revokeObjectURL() {}
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Download receipt' }));
+    expect(receipt).toContain('has closed this questionnaire');
+    expect(receipt).toContain('Submitted at (UTC): Unknown');
+    expect(receipt).not.toContain('Your responses were received');
     expect(screen.queryByText('Submission received')).toBeNull();
     fireEvent.click(screen.getByTestId('portal-receipt-download-copy'));
     await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
@@ -365,6 +381,20 @@ describe('two browsers on one link (#436 B8)', () => {
     expect(input.answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'No' });
     expect(input.comments).toEqual({ q3: 'Not yet' });
     expect(input.submittedAt).toBe('2026-12-26T12:00:00Z');
+  });
+
+  it('the copy after a submit holds what the server says it stored', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    const kept = { q1: [{ fileName: 'kept-by-server.pdf', storagePath: 'synthetic/kept-by-server.pdf' }] };
+    boundary.submit.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, patch: {
+      completedAt: '2026-12-26T12:00:00Z', answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, comments: {}, evidenceByQuestion: kept } }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(await screen.findByTestId('portal-receipt-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    expect(boundary.copy.mock.calls[0][0].evidenceByQuestion).toEqual(kept);
   });
 
   it('names the questions a colleague changed, and each one opens', async () => {
@@ -428,6 +458,7 @@ describe('two browsers on one link (#436 B8)', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       return stale;
     });
+    await pageIsListening();
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
       await waitFor(() => expect(boundary.view).toHaveBeenCalledTimes(2), { timeout: 6000 });
@@ -477,6 +508,7 @@ describe('two browsers on one link (#436 B8)', () => {
     attest();
     boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
     // The click that brings the tab back fires focus first, then the button.
+    await pageIsListening();
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
       fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
@@ -517,6 +549,7 @@ describe('two browsers on one link (#436 B8)', () => {
       await new Promise((resolve) => { release = resolve; });
       return early;
     });
+    await pageIsListening();
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
