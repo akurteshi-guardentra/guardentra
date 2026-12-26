@@ -109,6 +109,32 @@ export function baselineAfterWrite(baseline: DraftMaps, changes: readonly DraftF
   return next;
 }
 
+const fileRows = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const fileRowId = (row: unknown): string => {
+  const item = asMap(row);
+  return String(item.storagePath || item.fileName || '');
+};
+
+/**
+ * One question's file list changed in both browsers. Starts from this
+ * browser's list, drops what the other person removed, and adds what the
+ * other person attached.
+ */
+function mergeFileRows(local: unknown, before: unknown, remote: unknown): { list: unknown[]; tookFromRemote: boolean } {
+  const beforeIds = new Set(fileRows(before).map(fileRowId));
+  const remoteIds = new Set(fileRows(remote).map(fileRowId));
+  const localIds = new Set(fileRows(local).map(fileRowId));
+  const kept = fileRows(local).filter((row) => {
+    const id = fileRowId(row);
+    return !(beforeIds.has(id) && !remoteIds.has(id));
+  });
+  const added = fileRows(remote).filter((row) => {
+    const id = fileRowId(row);
+    return id !== '' && !beforeIds.has(id) && !localIds.has(id);
+  });
+  return { list: [...kept, ...added], tookFromRemote: added.length > 0 || kept.length !== fileRows(local).length };
+}
+
 export type RemoteMergeResult = {
   /** What this browser should now show. */
   merged: DraftMaps;
@@ -131,6 +157,11 @@ export function mergeRemoteDraft(input: {
   local: DraftMaps;
   baseline: DraftMaps;
   remote: DraftMaps;
+  /**
+   * Entries this browser is saving right now. The reply may or may not hold
+   * that save yet, so they are left exactly as they are until a later check.
+   */
+  skip?: (map: DraftMapName, key: string) => boolean;
 }): RemoteMergeResult {
   const merged = toDraftMaps(input.local);
   const baseline = toDraftMaps(input.baseline);
@@ -142,6 +173,7 @@ export function mergeRemoteDraft(input: {
     const remote = input.remote[map] || {};
     for (const key of new Set([...Object.keys(local), ...Object.keys(before), ...Object.keys(remote)])) {
       if (!key) continue;
+      if (input.skip?.(map, key)) continue;
       if (sameDraftValue(map, remote[key], before[key])) continue;
       // The server holds something this browser has not seen.
       if (Object.hasOwn(remote, key)) baseline[map][key] = remote[key];
@@ -151,6 +183,13 @@ export function mergeRemoteDraft(input: {
         if (Object.hasOwn(remote, key)) merged[map][key] = remote[key];
         else delete merged[map][key];
         taken.add(key);
+      } else if (map === 'evidenceByQuestion') {
+        // Both people changed the files of one question: neither list replaces
+        // the other. Each person's added and removed files are both applied.
+        const rows = mergeFileRows(local[key], before[key], remote[key]);
+        merged[map][key] = rows.list;
+        if (rows.tookFromRemote) taken.add(key);
+        else kept.add(key);
       } else {
         kept.add(key);
       }

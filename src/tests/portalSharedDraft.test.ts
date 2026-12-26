@@ -133,6 +133,55 @@ describe('portal draft: answers saved in another browser are taken in (#436 B8)'
     expect(draftFieldChanges(result.baseline, result.merged)).toEqual([]);
   });
 
+  it('both attached files to one question: the list holds both, and is written', () => {
+    const f = (name: string) => ({ storagePath: `portal/a/${name}`, fileName: name });
+    const result = mergeRemoteDraft({
+      local: toDraftMaps({ evidenceByQuestion: { q1: [f('old.pdf'), f('mine.pdf')] } }),
+      baseline: toDraftMaps({ evidenceByQuestion: { q1: [f('old.pdf')] } }),
+      remote: toDraftMaps({ evidenceByQuestion: { q1: [f('old.pdf'), f('theirs.pdf')] } }),
+    });
+    const names = (rows: unknown) => (rows as { fileName: string }[]).map((r) => r.fileName);
+    expect(names(result.merged.evidenceByQuestion.q1)).toEqual(['old.pdf', 'mine.pdf', 'theirs.pdf']);
+    expect(result.takenQuestionIds).toEqual(['q1']);
+    const writes = draftFieldChanges(result.baseline, result.merged);
+    expect(writes.map((w) => `${w.map}/${w.key}`)).toEqual(['evidenceByQuestion/q1']);
+    expect(names(writes[0].value)).toEqual(['old.pdf', 'mine.pdf', 'theirs.pdf']);
+  });
+
+  it('one removed a file while the other attached one: both happen', () => {
+    const f = (name: string) => ({ storagePath: `portal/a/${name}`, fileName: name });
+    const names = (rows: unknown) => (rows as { fileName: string }[]).map((r) => r.fileName);
+    const theyRemoved = mergeRemoteDraft({
+      local: toDraftMaps({ evidenceByQuestion: { q1: [f('old.pdf'), f('mine.pdf')] } }),
+      baseline: toDraftMaps({ evidenceByQuestion: { q1: [f('old.pdf')] } }),
+      remote: toDraftMaps({ evidenceByQuestion: { q1: [] } }),
+    });
+    expect(names(theyRemoved.merged.evidenceByQuestion.q1)).toEqual(['mine.pdf']);
+    const iRemoved = mergeRemoteDraft({
+      local: toDraftMaps({ evidenceByQuestion: { q1: [] } }),
+      baseline: toDraftMaps({ evidenceByQuestion: { q1: [f('old.pdf')] } }),
+      remote: toDraftMaps({ evidenceByQuestion: { q1: [f('old.pdf'), f('theirs.pdf')] } }),
+    });
+    // The file this browser removed stays removed; the colleague's new file is kept.
+    expect(names(iRemoved.merged.evidenceByQuestion.q1)).toEqual(['theirs.pdf']);
+  });
+
+  it('an entry this browser is saving right now is left alone until a later check', () => {
+    // Stored: Yes. This browser sent "No" (not confirmed yet) and then chose "Yes" again.
+    const input = {
+      local: maps({ q1: 'Yes', q2: 'Yes' }),
+      baseline: maps({ q1: 'Yes' }),
+      remote: maps({ q1: 'No', q2: 'No' }),
+    };
+    const during = mergeRemoteDraft({ ...input, skip: (map, key) => map === 'answers' && key === 'q1' });
+    expect(during.merged.answers.q1).toBe('Yes');
+    expect(during.baseline.answers.q1).toBe('Yes');
+    expect(during.takenQuestionIds).toEqual([]);
+    expect(during.keptQuestionIds).toEqual(['q2']);
+    // Without the exemption the reply would have reverted the person's own answer.
+    expect(mergeRemoteDraft(input).merged.answers.q1).toBe('No');
+  });
+
   it('survives odd input: arrays, nulls and an empty key are ignored', () => {
     const result = mergeRemoteDraft({
       local: toDraftMaps({ answers: ['x'] as never }),

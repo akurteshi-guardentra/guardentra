@@ -185,6 +185,9 @@ export function VendorPortal() {
   // Answers arrived from elsewhere since the person last opened the review step.
   const unseenFromElsewhere = useRef(false);
   const submitUnderWay = useRef(false);
+  // Entries in a save that the server has not confirmed yet ("map/key" -> saves under way).
+  const draftKeysInFlight = useRef<Map<string, number>>(new Map());
+  const refreshSharedDraftRef = useRef<(() => Promise<unknown>) | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
@@ -540,6 +543,20 @@ export function VendorPortal() {
   const persistDraft = useCallback(
     async () => {
       if (!assessmentId || !assessment) return;
+      // A question's files are saved as one list. Before a changed list goes
+      // out, files a colleague attached meanwhile are taken in, so the list
+      // written holds both people's files.
+      if (
+        uploadsOn &&
+        draftFieldChanges(
+          draftBaseline.current,
+          toDraftMaps({ evidenceByQuestion: evidenceRef.current }),
+          ['evidenceByQuestion'],
+        ).length > 0
+      ) {
+        await refreshSharedDraftRef.current?.();
+        if (assessmentIdRef.current !== assessmentId) return;
+      }
       const nextAnswers = answersRef.current;
       const nextComments = commentsRef.current;
       const nextEvidence = evidenceRef.current;
@@ -575,16 +592,28 @@ export function VendorPortal() {
           new FieldPath(change.map, change.key),
           change.value === undefined ? deleteField() : change.value,
         ]);
-        await updateDoc(
-          doc(getPortalDb(), 'assessments', assessmentId),
-          'progressPct', patch.progressPct,
-          'progress', patch.progress,
-          'status', patch.status,
-          'updatedAt', patch.updatedAt,
-          ...fieldWrites,
-        );
-        draftBaseline.current = baselineAfterWrite(draftBaseline.current, changes);
-        draftSavesConfirmed.current += 1;
+        const inFlight = draftKeysInFlight.current;
+        const flightKeys = changes.map((change) => `${change.map}/${change.key}`);
+        for (const key of flightKeys) inFlight.set(key, (inFlight.get(key) || 0) + 1);
+        try {
+          await updateDoc(
+            doc(getPortalDb(), 'assessments', assessmentId),
+            'progressPct', patch.progressPct,
+            'progress', patch.progress,
+            'status', patch.status,
+            'updatedAt', patch.updatedAt,
+            ...fieldWrites,
+          );
+          // Baseline and "no longer under way" change together, with nothing awaited between.
+          draftBaseline.current = baselineAfterWrite(draftBaseline.current, changes);
+          draftSavesConfirmed.current += 1;
+        } finally {
+          for (const key of flightKeys) {
+            const count = (inFlight.get(key) || 1) - 1;
+            if (count > 0) inFlight.set(key, count);
+            else inFlight.delete(key);
+          }
+        }
         if (patch.progressPct > 0 && assessment.vendorId && assessment.organizationId) {
           void syncVendorAfterAssessmentProgress(
             assessment.organizationId,
@@ -631,8 +660,8 @@ export function VendorPortal() {
       let remote: Record<string, unknown> | undefined;
       // The reply is only compared when no save of this browser was confirmed
       // while it was under way; otherwise an answer just saved here could look
-      // removed elsewhere. (A save not confirmed yet is harmless: the comparison
-      // still starts from what was confirmed before it.)
+      // removed elsewhere. Entries in a save still under way are left out of
+      // the comparison altogether: the reply may or may not hold them yet.
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const confirmedBefore = draftSavesConfirmed.current;
         const res = await fetch('/api/portal/assessment-view', {
@@ -675,6 +704,7 @@ export function VendorPortal() {
         }),
         baseline,
         remote: remoteMaps,
+        skip: (map, key) => draftKeysInFlight.current.has(`${map}/${key}`),
       });
       draftBaseline.current = result.baseline;
       if (!result.takenQuestionIds.length) return 'unchanged';
@@ -705,6 +735,7 @@ export function VendorPortal() {
     }
     return sharedRefreshInFlight.current;
   }, [checkSharedDraft]);
+  refreshSharedDraftRef.current = refreshSharedDraft;
 
   // Coming back to the tab is when a colleague's answers are most likely waiting.
   const sharedRefreshActive = assessment?.id === assessmentId && started && !isSuccess && portalAccess === 'ready';
@@ -717,9 +748,13 @@ export function VendorPortal() {
     };
     document.addEventListener('visibilitychange', onReturn);
     window.addEventListener('focus', onReturn);
+    // And twice a minute while the page is being looked at, so two people
+    // working at the same time see each other's answers without leaving the tab.
+    const every = window.setInterval(onReturn, 30_000);
     return () => {
       document.removeEventListener('visibilitychange', onReturn);
       window.removeEventListener('focus', onReturn);
+      window.clearInterval(every);
     };
   }, [sharedRefreshActive, refreshSharedDraft]);
 
@@ -951,6 +986,9 @@ export function VendorPortal() {
     if (!assessmentId) return;
     // The person who submits confirms every answer, so answers a colleague saved
     // while this page was open are shown first and never sent unseen (#436 B8).
+    // A check already under way may have read the server before a colleague's
+    // last save: let it finish, then ask afresh.
+    if (sharedRefreshInFlight.current) await sharedRefreshInFlight.current;
     const shared = await refreshSharedDraft();
     if (shared === 'submitted') return;
     if (shared === 'failed') {

@@ -287,7 +287,8 @@ describe('two browsers on one link (#436 B8)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
     });
     expect(await screen.findByRole('alert')).toHaveTextContent('Answers were added from another browser');
-    expect(boundary.view).toHaveBeenCalledTimes(1);
+    // The check from returning to the tab, then a fresh one for Submit: never two at once.
+    expect(boundary.view).toHaveBeenCalledTimes(2);
     expect(boundary.submit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
     await waitFor(() => expect(boundary.submit).toHaveBeenCalledTimes(1));
@@ -305,6 +306,26 @@ describe('two browsers on one link (#436 B8)', () => {
     await comeBackToTab();
     await screen.findByTestId('portal-answers-from-elsewhere');
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Answers were added from another browser');
+    expect(boundary.submit).not.toHaveBeenCalled();
+  });
+
+  it('Submit does not rely on a check that began before a colleague saved', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    // A check from returning to the tab reads the server, and only then the colleague saves.
+    let release: (value: unknown) => void = () => {};
+    boundary.view.mockImplementationOnce(async () => {
+      const early = viewAnswer(boundary.assessment);
+      await new Promise((resolve) => { release = resolve; });
+      return early;
+    });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await act(async () => { release(null); });
     expect(await screen.findByRole('alert')).toHaveTextContent('Answers were added from another browser');
     expect(boundary.submit).not.toHaveBeenCalled();
   });
