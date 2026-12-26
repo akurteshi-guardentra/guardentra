@@ -189,6 +189,9 @@ export function VendorPortal() {
   const draftKeysInFlight = useRef<Map<string, number>>(new Map());
   const refreshSharedDraftRef = useRef<(() => Promise<unknown>) | null>(null);
   const persistDraftRef = useRef<(() => Promise<void>) | null>(null);
+  // The record's status as last read, for a save that is already running when it changes.
+  const recordStatus = useRef<string | undefined>(undefined);
+  recordStatus.current = typeof assessment?.status === 'string' ? assessment.status : undefined;
   const [copyFailed, setCopyFailed] = useState(false);
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
@@ -574,7 +577,7 @@ export function VendorPortal() {
           answers: effective,
           comments: nextComments,
           evidenceByQuestion: nextEvidence,
-          currentStatus: assessment?.status,
+          currentStatus: recordStatus.current,
         });
         // Only the questions this browser changed are written (#436 B8), each as
         // its own field, so answers saved from another browser on the same link stay.
@@ -668,6 +671,20 @@ export function VendorPortal() {
     []
   );
 
+  // From here on the page shows, and copies, exactly what was submitted.
+  const holdSubmitted = useCallback((sent: DraftMaps) => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    draftBaseline.current = sent;
+    answersRef.current = sent.answers as AnswersMap;
+    commentsRef.current = sent.comments as CommentsMap;
+    evidenceRef.current = sent.evidenceByQuestion as EvidenceMap;
+    proposalsRef.current = sent.answerProposals as Record<string, AnswerProposal>;
+    setAnswers(answersRef.current);
+    setComments(commentsRef.current);
+    setEvidence(evidenceRef.current);
+    setProposals(proposalsRef.current);
+  }, []);
+
   /**
    * Takes in what was saved from another browser on this same link (#436 B8):
    * a colleague the vendor passed the questionnaire to, or the vendor's own
@@ -714,22 +731,12 @@ export function VendorPortal() {
         // Somebody else on this link submitted it: this browser shows the receipt
         // too, and holds what was submitted, not its own draft, so the copy of the
         // answers matches the record.
-        if (saveTimer.current) clearTimeout(saveTimer.current);
-        const sent = toDraftMaps({
+        holdSubmitted(toDraftMaps({
           answers: remote.answers ?? answersRef.current,
           comments: remote.comments ?? commentsRef.current,
           evidenceByQuestion: remote.evidenceByQuestion ?? evidenceRef.current,
           answerProposals: remote.answerProposals ?? proposalsRef.current,
-        });
-        draftBaseline.current = sent;
-        answersRef.current = sent.answers as AnswersMap;
-        commentsRef.current = sent.comments as CommentsMap;
-        evidenceRef.current = sent.evidenceByQuestion as EvidenceMap;
-        proposalsRef.current = sent.answerProposals as Record<string, AnswerProposal>;
-        setAnswers(answersRef.current);
-        setComments(commentsRef.current);
-        setEvidence(evidenceRef.current);
-        setProposals(proposalsRef.current);
+        }));
         const signed = remote.attestations as { attestedByName?: unknown } | undefined;
         setAttestedByName(typeof signed?.attestedByName === 'string' ? signed.attestedByName : '');
         setAssessment((current: Record<string, unknown> | null) =>
@@ -740,6 +747,7 @@ export function VendorPortal() {
       // Once anyone has started, the record is "In Progress" and never goes back:
       // a save from here that still said "Sent" would be refused.
       if (remote.status === 'In Progress') {
+        recordStatus.current = 'In Progress';
         setAssessment((current: Record<string, unknown> | null) =>
           current && current.status !== 'In Progress' ? { ...current, status: 'In Progress' } : current);
       }
@@ -781,7 +789,7 @@ export function VendorPortal() {
       console.error('Could not check for answers saved elsewhere', err);
       return 'failed';
     }
-  }, [assessmentId]);
+  }, [assessmentId, holdSubmitted]);
   const refreshSharedDraft = useCallback(() => {
     if (!sharedRefreshInFlight.current) {
       const check = checkSharedDraft().finally(() => {
@@ -1119,13 +1127,27 @@ export function VendorPortal() {
       const submitted = await response.json().catch(() => null);
       if (submitted?.ok !== true) throw new Error('Submission acknowledgement unavailable.');
       const completedAt = typeof submitted.patch?.completedAt === 'string' ? submitted.patch.completedAt : null;
+      if (!completedAt) {
+        // The server recorded nothing for this request: a submission was already
+        // there. The receipt is shown only if the record really is a submitted
+        // one, with the answers it holds; otherwise nothing may look sent.
+        if (sharedRefreshInFlight.current) await sharedRefreshInFlight.current;
+        if ((await refreshSharedDraft()) !== 'submitted') {
+          setUploadError(
+            'Your submission could not be confirmed, so it is not marked as sent. Wait a moment, then press Submit again. If this message stays, contact the company that sent you the questionnaire.'
+          );
+        }
+        return;
+      }
+      // An edit made while the submission was on its way is not part of it.
+      holdSubmitted(toDraftMaps({
+        answers: effective, comments, evidenceByQuestion: evidence, answerProposals: proposals,
+      }));
       setAssessment((current: Record<string, unknown> | null) => current ? {
-        ...current, status: 'Under Review', portalOpen: false,
-        ...(completedAt ? { completedAt } : {}),
+        ...current, status: 'Under Review', portalOpen: false, completedAt,
+        attestations: { ...attestationPayload, attestedAt: completedAt },
       } : current);
-      // No time of submission: somebody else's submit came first and theirs is the
-      // record. Read it, so this page shows and copies what was really submitted.
-      if (!completedAt) await refreshSharedDraft();
+      setAttestedByName(attestationPayload.attestedByName);
       setIsSuccess(true);
     } catch (err) {
       console.error(err);
@@ -1162,8 +1184,12 @@ export function VendorPortal() {
       vendorName: typeof assessment?.vendorName === 'string' ? assessment.vendorName : undefined,
       requesterOrgName: branding.requesterOrgName,
       assessmentId,
-      submittedAt:
-        isSuccess && typeof assessment?.completedAt === 'string' ? assessment.completedAt : undefined,
+      // A closing decision moves completedAt; the attestation keeps the submit time.
+      submittedAt: !isSuccess
+        ? undefined
+        : typeof assessment?.attestations?.attestedAt === 'string'
+          ? assessment.attestations.attestedAt
+          : assessment?.completedAt,
       dueAt: assessmentDueDay(assessment || {}) || undefined,
       attestedByName: attestedByName.trim() || undefined,
       questions: orderPortalQuestions(questions),

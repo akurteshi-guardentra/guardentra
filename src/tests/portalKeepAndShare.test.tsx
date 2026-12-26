@@ -275,6 +275,55 @@ describe('two browsers on one link (#436 B8)', () => {
     await expectCopyOfColleaguesSubmission();
   });
 
+  it.each([
+    ['sent back for remediation', { status: 'Under Review', decisionOutcome: 'remediate' }],
+    ['reopened for a correction', { status: 'In Progress', correctionReopenedAt: '2026-12-10T09:00:00Z' }],
+  ])('%s and not recorded by the server: no receipt and no "submitted" copy', async (_name, over) => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100,
+      completedAt: '2026-12-01T09:00:00Z', ...over });
+    page();
+    await screen.findByText('Synthetic Org');
+    fireEvent.click(await screen.findByTestId('portal-review-step-link'));
+    await screen.findByTestId('portal-review-step');
+    attest();
+    boundary.submit.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, patch: {} }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be confirmed');
+    expect(screen.queryByText('Submission received')).toBeNull();
+    fireEvent.click(screen.getByTestId('portal-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    expect(boundary.copy.mock.calls[0][0].submittedAt).toBeUndefined();
+  });
+
+  it('an answer changed while the submission is on its way is not in the submitted copy', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    let answer: (value: unknown) => void = () => {};
+    boundary.submit.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(boundary.submit).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to questions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'No' }));
+    await act(async () => {
+      answer({ ok: true, json: async () => ({ ok: true, patch: { completedAt: '2026-12-26T12:00:00Z' } }) });
+    });
+    fireEvent.click(await screen.findByTestId('portal-receipt-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    expect(boundary.copy.mock.calls[0][0].answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'Yes' });
+    expect(boundary.copy.mock.calls[0][0].submittedAt).toBe('2026-12-26T12:00:00Z');
+  });
+
+  it('after a decision the copy still carries the time of the submission', async () => {
+    boundary.assessment = { ...submittedByColleague(), status: 'Completed', completedAt: '2026-12-30T08:00:00Z',
+      attestations: { accuracy: true, authority: true, attestedByName: 'Colleague Person', attestedAt: '2026-12-26T11:00:00Z' } };
+    page();
+    fireEvent.click(await screen.findByTestId('portal-receipt-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    expect(boundary.copy.mock.calls[0][0].submittedAt).toBe('2026-12-26T11:00:00Z');
+  });
+
   it('names the questions a colleague changed, and each one opens', async () => {
     boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
     page();
