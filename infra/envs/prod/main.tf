@@ -56,7 +56,8 @@ data "google_compute_network" "default" {
 }
 
 # ---------------------------------------------------------------------------
-# Outbound internet for the scanner VM only (virus signature updates). No inbound.
+# Outbound internet for VMs without an external address in the us-central1 default
+# subnet. Today that is only the scanner VM (virus signature updates). No inbound.
 # ---------------------------------------------------------------------------
 
 resource "google_compute_router" "nat" {
@@ -64,6 +65,11 @@ resource "google_compute_router" "nat" {
   name    = "guardentra-prod-nat-router"
   region  = var.region
   network = data.google_compute_network.default.id
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
+  }
 }
 
 resource "google_compute_router_nat" "nat" {
@@ -82,6 +88,11 @@ resource "google_compute_router_nat" "nat" {
   log_config {
     enable = true
     filter = "ERRORS_ONLY"
+  }
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
   }
 }
 
@@ -104,6 +115,11 @@ resource "google_compute_firewall" "scanner_allow_app" {
     protocol = "tcp"
     ports    = [local.scanner_port]
   }
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
+  }
 }
 
 resource "google_compute_firewall" "scanner_deny_other" {
@@ -119,6 +135,11 @@ resource "google_compute_firewall" "scanner_deny_other" {
   deny {
     protocol = "tcp"
     ports    = [local.scanner_port]
+  }
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
   }
 }
 
@@ -136,16 +157,28 @@ resource "google_compute_firewall" "scanner_iap_ssh" {
     protocol = "tcp"
     ports    = ["22"]
   }
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
+  }
 }
 
 # ---------------------------------------------------------------------------
-# Scanner VM: no external address, own identity that can only write logs and metrics.
+# Scanner VM: no external address. Its identity holds only the log and metric
+# writer roles; the broad cloud-platform scope is what the VM was created with,
+# so IAM, not the scope, is what limits it.
 # ---------------------------------------------------------------------------
 
 resource "google_service_account" "scanner_vm" {
   project      = var.project_id
   account_id   = "clamav-vm"
   display_name = "GuardEntra ClamAV VM (logs/metrics only)"
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
+  }
 }
 
 resource "google_project_iam_member" "scanner_vm_logs" {
@@ -167,6 +200,11 @@ resource "google_compute_address" "scanner" {
   address_type = "INTERNAL"
   subnetwork   = local.default_subnet_link
   address      = var.scanner_internal_ip
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
+  }
 }
 
 resource "google_compute_instance" "scanner" {
@@ -257,6 +295,11 @@ resource "google_service_account" "scan_task" {
   project      = var.project_id
   account_id   = "evidence-scan-task"
   display_name = "GuardEntra evidence scan task OIDC identity (no roles)"
+
+  lifecycle {
+    # Replacing this would open a gap in the scanner's protection or drop grants.
+    prevent_destroy = true
+  }
 }
 
 # The app may add tasks to this one queue. No project-wide Cloud Tasks role.

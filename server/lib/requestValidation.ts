@@ -73,8 +73,8 @@ export function validateBody<S extends z.ZodType>(schema: S) {
 export const SHORT_TEXT_MAX = 300;
 /** A sentence or a paragraph typed into a form field. */
 export const MEDIUM_TEXT_MAX = 4_000;
-/** Pasted document text. The JSON parser already stops a body at 100 KB. */
-export const LONG_TEXT_MAX = 90_000;
+/** Pasted document text. The JSON parser already stops a whole body at 100 KB. */
+export const LONG_TEXT_MAX = 100_000;
 
 /** Optional text: absent, null or a string up to `max` characters. */
 export const optionalText = (max: number) => z.string().max(max).nullish();
@@ -87,8 +87,15 @@ export const idText = z
   .max(200)
   .regex(/^[^/\s]+$/);
 
-/** A 0-100 score. Absent and null are allowed, text and NaN are not. */
-export const optionalScore = z.number().min(0).max(100).nullish();
+/**
+ * A 0-100 score. Absent and null are allowed, text and NaN are not. The app
+ * computes scores from stored records, so a number outside the range is pulled
+ * back into it instead of failing the whole request.
+ */
+export const optionalScore = z
+  .number()
+  .transform((n) => Math.min(100, Math.max(0, n)))
+  .nullish();
 
 // ---------------------------------------------------------------------------
 // Request bodies of the AI routes
@@ -160,8 +167,9 @@ export const analyzeEmailsBody = z.object({
     .array(
       z.object({
         id: optionalText(SHORT_TEXT_MAX),
-        subject: optionalText(1_000),
-        from: optionalText(SHORT_TEXT_MAX + 200),
+        // Raw mail headers: longer than a form field.
+        subject: optionalText(MEDIUM_TEXT_MAX),
+        from: optionalText(MEDIUM_TEXT_MAX),
         date: optionalText(SHORT_TEXT_MAX),
         snippet: optionalText(MEDIUM_TEXT_MAX),
       }),

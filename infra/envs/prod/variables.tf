@@ -70,7 +70,7 @@ variable "scanner_internal_ip" {
   default     = "10.128.0.2"
 
   validation {
-    condition     = can(regex("^10\\.128\\.(0|[1-9]|1[0-5])\\.[0-9]{1,3}$", var.scanner_internal_ip))
+    condition     = can(cidrhost("${var.scanner_internal_ip}/32", 0)) && can(regex("^10\\.128\\.(0|[1-9]|1[0-5])\\.", var.scanner_internal_ip)) && !contains(["10.128.0.0", "10.128.0.1", "10.128.15.255"], var.scanner_internal_ip)
     error_message = "The scanner address must be inside the us-central1 default subnet 10.128.0.0/20."
   }
 }

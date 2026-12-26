@@ -29,13 +29,17 @@ export interface SharedRateLimitStore {
 
 /** A slow store must not hold a request up; past this the local count decides. */
 export const SHARED_RATE_LIMIT_TIMEOUT_MS = 1_500;
+/** After a failure or a timeout the store is left alone for this long, so an outage costs one wait, not one per request. */
+export const SHARED_RATE_LIMIT_PAUSE_MS = 30_000;
 
 let sharedStore: SharedRateLimitStore | null = null;
 let lastStoreWarningAt = 0;
+let storePausedUntil = 0;
 
 /** Called once at start-up. `null` (the default) keeps every limiter per process. */
 export function configureSharedRateLimitStore(store: SharedRateLimitStore | null) {
   sharedStore = store;
+  storePausedUntil = 0;
 }
 
 function warnStoreFailure(bucket: string, err: unknown) {
@@ -106,31 +110,33 @@ export function createRateLimiter({ windowMs, max, keyFn, errorMessage, shared }
   }
 
   return function rateLimit(req: Request, res: Response, next: NextFunction) {
-    const key =
-      (keyFn && keyFn(req)) ||
-      (req as Request & { user?: { uid?: string } }).user?.uid ||
-      req.ip ||
-      'unknown';
+    const identity = (keyFn && keyFn(req)) || (req as Request & { user?: { uid?: string } }).user?.uid || '';
+    const key = identity || req.ip || 'unknown';
     const now = Date.now();
     const local = hitLocal(key, now);
     const store = shared ? sharedStore : null;
 
-    if (!store || !shared) {
-      decide(local, now, res, next);
-      return;
-    }
-    // This process already knows the caller is over the limit: no need to ask.
-    if (local.count > max) {
+    // Per process when: no shared name or store; the caller is only known by IP
+    // address (the store keeps one record per key, and addresses are unbounded);
+    // this process already knows the caller is over the limit; or the store
+    // failed a moment ago.
+    if (!store || !shared || !identity || local.count > max || now < storePausedUntil) {
       decide(local, now, res, next);
       return;
     }
 
-    withTimeout(store.hit(shared, key, windowMs, now), SHARED_RATE_LIMIT_TIMEOUT_MS).then(
-      (hit) => decide(hit, Date.now(), res, next),
-      (err) => {
-        warnStoreFailure(shared, err);
-        decide(local, now, res, next);
-      },
-    );
+    withTimeout(
+      Promise.resolve().then(() => store.hit(shared, key, windowMs, now)),
+      SHARED_RATE_LIMIT_TIMEOUT_MS,
+    )
+      .then(
+        (hit) => decide(hit, Date.now(), res, next),
+        (err) => {
+          storePausedUntil = Date.now() + SHARED_RATE_LIMIT_PAUSE_MS;
+          warnStoreFailure(shared, err);
+          decide(local, now, res, next);
+        },
+      )
+      .catch(next);
   };
 }

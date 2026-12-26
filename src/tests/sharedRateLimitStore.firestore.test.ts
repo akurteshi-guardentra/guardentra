@@ -52,12 +52,14 @@ describe.skipIf(!host)('shared rate limit counter, real Firestore transaction (l
     expect((await store.hit('notify', k, 60_000, t0 + 1_000)).count).toBe(2);
     expect((await store.hit('notify', k, 60_000, t0 + 60_000)).count).toBe(1);
     const snap = await dbA.collection(RATE_LIMIT_COLLECTION).doc(rateLimitDocId('notify', k)).get();
-    expect(snap.data()).toEqual({
+    const { expireAt, ...rest } = snap.data() as Record<string, any>;
+    expect(rest).toEqual({
       bucket: 'notify',
       windowStart: Date.UTC(2026, 11, 26, 12, 1, 0),
       windowMs: 60_000,
       count: 1,
     });
+    expect(expireAt.toMillis()).toBe(Date.UTC(2026, 11, 27, 12, 2, 0));
     expect(JSON.stringify(snap.data())).not.toContain(k);
   });
 

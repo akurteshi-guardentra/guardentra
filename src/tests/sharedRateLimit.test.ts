@@ -1,6 +1,8 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  SHARED_RATE_LIMIT_PAUSE_MS,
   SHARED_RATE_LIMIT_TIMEOUT_MS,
   configureSharedRateLimitStore,
   createRateLimiter,
@@ -124,6 +126,61 @@ describe('rate limits shared across server processes (#436 B12)', () => {
     const limiter = createRateLimiter({ windowMs: 60_000, max: 2, shared: 'ai-user' });
     for (let i = 0; i < 6; i++) await call(limiter, 'user-1');
     expect(store.calls).toBe(2);
+  });
+
+  it('after a store failure it leaves the store alone for a while, then tries again', async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 26, 12, 0, 1) });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let calls = 0;
+    let broken = true;
+    const good = memoryStore();
+    configureSharedRateLimitStore({
+      hit: (...args) => {
+        calls += 1;
+        return broken ? Promise.reject(new Error('down')) : good.hit(...args);
+      },
+    });
+    const limiter = createRateLimiter({ windowMs: 600_000, max: 50, shared: 'ai-user' });
+    await call(limiter, 'user-1');
+    await call(limiter, 'user-1');
+    await call(limiter, 'user-2');
+    expect(calls).toBe(1);
+    broken = false;
+    await vi.advanceTimersByTimeAsync(SHARED_RATE_LIMIT_PAUSE_MS + 1);
+    expect((await call(limiter, 'user-1')).allowed).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it('a store that throws instead of rejecting is treated as a failure, not a crash', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    configureSharedRateLimitStore({
+      hit: () => {
+        throw new Error('sync failure');
+      },
+    });
+    const limiter = createRateLimiter({ windowMs: 60_000, max: 1, shared: 'notify' });
+    expect((await call(limiter, 'user-1')).allowed).toBe(true);
+    expect((await call(limiter, 'user-1')).status).toBe(429);
+  });
+
+  it('a caller known only by IP address is counted per process, never in the store', async () => {
+    const store = memoryStore();
+    configureSharedRateLimitStore(store);
+    const limiter = createRateLimiter({ windowMs: 60_000, max: 1, shared: 'notify' });
+    const anonymous = () =>
+      new Promise<boolean>((resolve) => {
+        const res: any = { setHeader: () => {}, status: () => ({ json: () => resolve(false) }) };
+        limiter({ ip: '203.0.113.7' } as any, res, () => resolve(true));
+      });
+    expect(await anonymous()).toBe(true);
+    expect(await anonymous()).toBe(false);
+    expect(store.calls).toBe(0);
+  });
+
+  it('the email and per-organization AI limits are shared ones too', () => {
+    const read = (file: string) => readFileSync(new URL(`../../server/${file}`, import.meta.url), 'utf8');
+    expect(read('routes/notify.ts')).toContain("shared: 'notify'");
+    expect(read('lib/aiGenerateGuard.ts')).toContain("shared: 'ai-generate-org'");
   });
 
   it('is off unless the environment asks for firestore', () => {
