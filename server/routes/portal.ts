@@ -1,3 +1,4 @@
+import { needsRemediationReopen, reopenForRemediation } from '../lib/portalRemediation.ts';
 import { Router } from 'express';
 import { getAuth } from 'firebase-admin/auth';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
@@ -82,7 +83,15 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
       return;
     }
 
-    const data = snap.data() || {};
+    let data = snap.data() || {};
+    if (needsRemediationReopen(data)) {
+      try {
+        data = (await reopenForRemediation(getAdminDb(), assessmentId)) || data;
+      } catch (err) {
+        // The vendor still gets in and can submit; only draft saving waits for the next visit.
+        console.error('[portal] Could not move a returned assessment back to In Progress', err);
+      }
+    }
     const status = String(data.status || '');
     const open = data.portalOpen === true;
     const submitted =
