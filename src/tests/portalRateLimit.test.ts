@@ -107,6 +107,26 @@ describe('#124 mounted portal rate-limit isolation', () => {
     expect((await on.json()).uploadsEnabled).toBe(true);
   });
 
+  it('#437: session tells the vendor screen that AI review may read files only with uploads and the deployment switch on', async () => {
+    const session = async (uploads: boolean) => {
+      boundary.read
+        .mockResolvedValueOnce({ exists: true, data: () => current })
+        .mockResolvedValueOnce({ exists: true, data: () => ({ enabled: uploads }) });
+      return (await (await call('/session')).json()).aiFileReading;
+    };
+    const before = process.env.AI_REVIEW_FILES_ENABLED;
+    try {
+      delete process.env.AI_REVIEW_FILES_ENABLED;
+      expect(await session(true)).toBe(false);
+      process.env.AI_REVIEW_FILES_ENABLED = 'true';
+      expect(await session(true)).toBe(true);
+      expect(await session(false)).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.AI_REVIEW_FILES_ENABLED;
+      else process.env.AI_REVIEW_FILES_ENABLED = before;
+    }
+  });
+
   it('preserves the independent session allowance of 20/minute', async () => {
     for (let i = 0; i < 20; i++) expect((await call('/session')).status).toBe(200);
     expect((await call('/session')).status).toBe(429);

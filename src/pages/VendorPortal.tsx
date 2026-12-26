@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
+import { PortalAiFileNotice, portalAiFileNoticeShown } from '../components/portal/PortalAiFileNotice';
 import { useParams } from 'react-router-dom';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { signInWithCustomToken } from 'firebase/auth';
@@ -129,6 +130,8 @@ export function VendorPortal() {
   // Comes from the server (no extra Firestore listener in the #124 projected portal).
   // The rules and evidence routes enforce the switch; this only drives the UI.
   const [uploadsOn, setUploadsOn] = useState(false);
+  // The requesting company's AI review may read uploaded files (#437): said beside the upload button.
+  const [aiFileReading, setAiFileReading] = useState(false);
   const [questions, setQuestions] = useState<PortalQuestion[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [portalAccess, setPortalAccess] = useState<PortalSessionFailure | 'ready'>('ready');
@@ -271,6 +274,7 @@ export function VendorPortal() {
         assessment?: Record<string, unknown>;
         assessmentReadMode?: 'direct' | 'projected';
         uploadsEnabled?: boolean;
+        aiFileReading?: boolean;
         branding?: {
           requesterOrgName?: string;
           requesterLogoUrl?: string | null;
@@ -283,6 +287,7 @@ export function VendorPortal() {
         return null;
       }
       setUploadsOn(body.uploadsEnabled === true);
+      setAiFileReading(portalAiFileNoticeShown(body));
       if (body.branding?.requesterOrgName) {
         setBranding({
           requesterOrgName: body.branding.requesterOrgName,
@@ -1524,6 +1529,7 @@ export function VendorPortal() {
                 <p className="text-xs text-slate-400">
                   PDF, DOCX, XLSX, PNG or JPG, under 25 MB each. Every file is checked for viruses before the reviewer can open it.
                 </p>
+                {aiFileReading ? <PortalAiFileNotice requesterOrgName={branding.requesterOrgName} /> : null}
                 <input
                   ref={fileInputRef}
                   type="file"

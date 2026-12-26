@@ -55,12 +55,61 @@ export function aiReviewFilesEnabled(env: Record<string, string | undefined> = p
 }
 
 /**
+ * The moment from which vendors have been told that an AI review may read their files
+ * (#437), as epoch milliseconds: AI_REVIEW_FILES_NOTICE_FROM, an ISO time with a zone
+ * ("2027-01-05T00:00:00Z"). Files the scanner checked before it are never read, because
+ * they were uploaded without the notice. Not set: null, no time condition. Set to anything
+ * that is not such a time: NaN, and no file is read, so a typing mistake cannot widen it.
+ */
+export function aiReviewFilesNoticeFrom(env: Record<string, string | undefined> = process.env): number | null {
+  const raw = String(env.AI_REVIEW_FILES_NOTICE_FROM || '').trim();
+  if (!raw) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.exec(raw);
+  if (!m) return NaN;
+  // Date.parse rolls an impossible day ("02-31") or hour ("24:00") forward instead of
+  // refusing it; such a value is a typing mistake and reads no file either.
+  const [year, month, day, hour, minute, second] = [m[1], m[2], m[3], m[4], m[5], m[6] || '0'].map(Number);
+  const wall = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  const real =
+    wall.getUTCFullYear() === year && wall.getUTCMonth() === month - 1 && wall.getUTCDate() === day &&
+    wall.getUTCHours() === hour && wall.getUTCMinutes() === minute && wall.getUTCSeconds() === second;
+  return real ? Date.parse(raw) : NaN;
+}
+
+/**
+ * Whether the vendor's upload screen says that an AI review may read the files (#437).
+ * A notice, not a permission, and deliberately wider than the reading condition: it does
+ * not look at the workspace's own choice. A file uploaded while that choice is off is read
+ * once an administrator turns it on, so the vendor is told wherever the deployment can read
+ * files at all. It also keeps the customer's choice from link holders.
+ */
+export function vendorAiFileNotice(
+  uploadsEnabled: boolean,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return uploadsEnabled === true && aiReviewFilesEnabled(env);
+}
+
+/**
  * What the AI review is told about uploads. With file reading switched off it is always
  * 'off' and system/uploads is not even read, so the review behaves as it did before files.
  */
 export async function aiReviewUploadsState(
   readSwitch: () => Promise<'on' | 'off' | 'unknown'>,
   env: Record<string, string | undefined> = process.env,
+  /**
+   * The workspace's own choice (Settings, off unless an administrator turned it on).
+   * Asked only when the deployment reads files and uploads are on. A failed read is
+   * 'unknown', never 'on'. Required: a caller that has no workspace to ask gets 'off'.
+   */
+  workspaceAllows: () => Promise<boolean> = async () => false,
 ): Promise<'on' | 'off' | 'unknown'> {
-  return aiReviewFilesEnabled(env) ? readSwitch() : 'off';
+  if (!aiReviewFilesEnabled(env)) return 'off';
+  const uploads = await readSwitch();
+  if (uploads !== 'on') return uploads;
+  try {
+    return (await workspaceAllows()) === true ? 'on' : 'off';
+  } catch {
+    return 'unknown';
+  }
 }

@@ -2,13 +2,14 @@ import { cn } from '../lib/utils';
 import { SelectMenu } from './ui/SelectMenu';
 import React, { useEffect, useRef, useState } from 'react';
 import { Building2, Loader2 } from 'lucide-react';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { useAuth } from '../lib/AuthContext';
 import { db } from '../firebase';
 import { safeOrgLogoPath } from '../lib/orgLogo';
+import { saveOrgSettings } from '../lib/orgSettingsClient';
 import {
   announceOrgName,
   orgLogoFileProblem,
@@ -100,19 +101,17 @@ export function OrgBrandingCard() {
     setSaving(true);
     setMessage('');
     try {
-      await updateDoc(doc(db, 'organizations', orgId), {
-        name: trimmedName,
-        industry,
-        autoCreated: false,
-      });
+      await saveOrgSettings({ profile: { name: trimmedName, industry } });
       announceOrgName(trimmedName);
       setMessage('Organization profile saved.');
     } catch (err: any) {
       console.error('Save organization profile failed:', err);
       setMessage(
-        err?.code === 'permission-denied'
+        err?.status === 403
           ? 'Only an admin of this organization can change the profile.'
-          : 'Could not save the organization profile. Check your connection and try again.'
+          : err?.status === 400 && err?.message
+            ? err.message
+            : 'Could not save the organization profile. Check your connection and try again.'
       );
     } finally {
       setSaving(false);

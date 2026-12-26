@@ -22,7 +22,7 @@ export const ACTIVITY_FILTERS = {
   vendors: ['vendor.%', 'triage.%'],
   assessments: ['assessment.%', 'answer.%', 'evidence.%'],
   decisions: ['decision.%', 'exception.%'],
-  ai: ['ai_review.%'],
+  ai: ['ai_review.%', 'ai.%'],
   reports: ['report.%', 'audit.%'],
 } as const satisfies Record<string, readonly string[] | null>;
 
@@ -66,7 +66,7 @@ export function clampActivityLimit(raw: unknown): number {
 }
 
 /** Payload fields that may be shown as plain text. Everything else stays in the export. */
-const DETAIL_KEYS = ['outcome', 'decision', 'tier', 'triageTier', 'fileName', 'memberEmail', 'toRole', 'contactEmail', 'contactChange', 'impactLevel', 'validation', 'verdict'] as const;
+const DETAIL_KEYS = ['outcome', 'decision', 'tier', 'triageTier', 'fileName', 'memberEmail', 'toRole', 'contactEmail', 'contactChange', 'impactLevel', 'validation', 'verdict', 'change'] as const;
 export type ActivityDetail = Partial<Record<(typeof DETAIL_KEYS)[number], string>>;
 
 export function activityDetail(payload: unknown): ActivityDetail {

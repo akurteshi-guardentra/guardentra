@@ -31,6 +31,7 @@ import {
 } from './audit/materialIntent.ts';
 import type { AuditEmitEnvelope } from './audit/types.ts';
 import { HttpError, requireOrgAssessmentAccess } from './evidenceAccess.ts';
+import { aiReviewFilesNoticeFrom } from './aiFileReviewQuota.ts';
 
 /**
  * AI evidence review for the live assessment review screen.
@@ -127,10 +128,17 @@ export type AiReviewDeps = {
   /** `withFiles` is set when the prompt carries file pages (larger input, file citations). */
   generate: (prompt: string, options?: { withFiles?: boolean }) => Promise<{ text: string; model: string }>;
   /**
-   * The system/uploads switch. 'unknown' means it could not be read. Absent
-   * means off, so no file is ever read.
+   * Whether files may be read for this organization: the deployment's switch, the
+   * system/uploads switch and the workspace's own choice. 'unknown' means it could
+   * not be read. Absent means off, so no file is ever read.
    */
-  uploadsState?: () => Promise<'on' | 'off' | 'unknown'>;
+  uploadsState?: (organizationId: string) => Promise<'on' | 'off' | 'unknown'>;
+  /**
+   * Whether this deployment can read files at all (AI_REVIEW_FILES_ENABLED). Only used to
+   * word the reviewer's notice: where it can, a workspace that is off now may be on by the
+   * time the button is pressed. Absent means it cannot.
+   */
+  fileReadingDeployed?: () => boolean;
   /** Fetches and parses eligible files. Absent means no file is read. */
   readFiles?: (files: EligibleReviewFile[]) => Promise<ExtractedReviewFile[]>;
   /**
@@ -229,28 +237,30 @@ function hasRetryableFile(review: Pick<StoredAiReview, 'files' | 'fileRetries'>)
 
 async function uploadsStateFor(
   deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>,
+  organizationId: string,
 ): Promise<'on' | 'off' | 'unknown'> {
   if (!deps.uploadsState || !deps.readFiles) return 'off';
+  // No organization, no workspace choice to go by: no file is read.
+  if (!organizationId) return 'off';
   try {
-    const state = await deps.uploadsState();
+    const state = await deps.uploadsState(organizationId);
     return state === 'on' || state === 'off' ? state : 'unknown';
   } catch {
     return 'unknown';
   }
 }
 
-/** For reading a stored review or deciding a finding: only a clear 'on' counts as on. */
-async function uploadsOnFor(deps: Pick<AiReviewDeps, 'uploadsState' | 'readFiles'>): Promise<boolean> {
-  return (await uploadsStateFor(deps)) === 'on';
-}
-
-/** The files this review may read right now. Empty whenever the uploads switch is off. */
+/**
+ * The files this review may read right now. Empty whenever the uploads switch is off, and
+ * without the files uploaded before the vendor notice existed where the deployment names
+ * that moment (AI_REVIEW_FILES_NOTICE_FROM).
+ */
 function reviewFilesOf(
   assessmentId: string,
   assessment: Record<string, unknown>,
   uploadsOn: boolean,
 ): EligibleReviewFile[] {
-  return eligibleReviewFiles(assessmentId, assessment, uploadsOn);
+  return eligibleReviewFiles(assessmentId, assessment, uploadsOn, aiReviewFilesNoticeFrom());
 }
 
 function caller(req: Request): DecodedIdToken {
@@ -417,8 +427,14 @@ export async function handleAiReviewGet(req: Request, res: Response, deps: AiRev
     const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const review = reviewForAssessment(await deps.getReview(assessmentId), assessmentId, assessment);
+    const filesState = await uploadsStateFor(deps, tenantOf(assessment));
     res.json({
-      review: review ? toReviewView(review, assessment, await uploadsOnFor(deps)) : null,
+      review: review ? toReviewView(review, assessment, filesState === 'on') : null,
+      // Lets the screen say before the first run that uploaded files will be read (#437).
+      // true: the next run reads files. false: this deployment reads none. null: it may,
+      // because the switches cannot be read just now or the workspace's choice, off at this
+      // moment, can change before the button is pressed; the screen then says "may".
+      filesOn: filesState === 'on' ? true : filesState === 'unknown' || deps.fileReadingDeployed?.() === true ? null : false,
     });
   } catch (err) {
     sendError(res, err, deps);
@@ -434,7 +450,7 @@ export async function handleAiReviewGenerate(req: Request, res: Response, deps: 
     if (hasTerminalOrgDecision(assessment)) {
       throw new HttpError(409, 'This assessment already has a recorded decision.');
     }
-    const uploadsState = await uploadsStateFor(deps);
+    const uploadsState = await uploadsStateFor(deps, tenantOf(assessment));
     // Not knowing whether files may be read is no basis for a paid run: a review made
     // without them would go out of date as soon as the switch can be read again.
     if (uploadsState === 'unknown') {
@@ -678,9 +694,9 @@ export async function handleAiReviewDecision(req: Request, res: Response, deps: 
       throw new HttpError(400, `note must be ${MAX_DECISION_NOTE_CHARS} characters or fewer.`);
     }
     // Refuse a foreign or missing assessment before opening a transaction.
-    await loadAuthorizedAssessment(decoded, assessmentId, deps);
+    const authorized = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     // Whether the review is still current depends on the switch: without it, record nothing.
-    const uploadsState = await uploadsStateFor(deps);
+    const uploadsState = await uploadsStateFor(deps, tenantOf(authorized));
     if (uploadsState === 'unknown') {
       res.status(503).json({ error: 'Your choice could not be saved just now. Try again in a moment.' });
       return;

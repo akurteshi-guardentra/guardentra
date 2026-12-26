@@ -18,7 +18,9 @@ import {
   DEFAULT_AI_FILE_REVIEWS_PER_DAY,
   aiFileReviewsPerDay,
   aiReviewFilesEnabled,
+  aiReviewFilesNoticeFrom,
   aiReviewUploadsState,
+  vendorAiFileNotice,
   reserveAiFileReview,
 } from '../../server/lib/aiFileReviewQuota';
 import {
@@ -164,6 +166,87 @@ describe('which files a review may read', () => {
         questionNumber: 3,
       },
     ]);
+  });
+
+  describe('#437: files uploaded before the vendor notice existed', () => {
+    const scanned = (at: unknown) => {
+      const a = baseAssessment();
+      (a.evidenceTrustByStoragePath as any)[encodeTrustMapKey(CLEAN)].scanner = {
+        engine: 'clamav', verdict: 'clean', scannedAt: at,
+      };
+      return a;
+    };
+    const from = Date.parse('2027-01-05T00:00:00Z');
+    // CLEAN's stored name carries an upload time in 2023, so a later file is needed for "after".
+    const LATER = `portal/a1/${Date.parse('2027-01-06T09:00:00Z')}_soc2.pdf`;
+    const later = (at: unknown, path = LATER) => {
+      const a = baseAssessment();
+      a.evidenceByQuestion = { q3: [{ fileName: 'soc2.pdf', storagePath: path, scanStatus: 'clean' }] };
+      a.evidenceTrustByStoragePath = trust(path, 'clean', { scanner: { engine: 'clamav', verdict: 'clean', scannedAt: at } });
+      return a;
+    };
+
+    it('reads every clean file where no moment is set', () => {
+      expect(eligibleReviewFiles('a1', baseAssessment(), true, null)).toHaveLength(1);
+      expect(eligibleReviewFiles('a1', scanned('2026-12-24T22:00:00.000Z'), true)).toHaveLength(1);
+    });
+
+    it('reads a file the scanner checked at or after the moment, and none checked before it', () => {
+      expect(eligibleReviewFiles('a1', later('2027-01-06T09:00:05.000Z'), true, from)).toHaveLength(1);
+      expect(eligibleReviewFiles('a1', later('2027-01-05T00:00:00.000Z', `portal/a1/${from}_soc2.pdf`), true, from)).toHaveLength(1);
+      expect(eligibleReviewFiles('a1', later('2027-01-04T23:59:59.999Z'), true, from)).toEqual([]);
+    });
+
+    it('leaves out a file with no scanner time, an unreadable one, or an earlier upload time in its name', () => {
+      expect(eligibleReviewFiles('a1', baseAssessment(), true, from)).toEqual([]);
+      for (const at of [undefined, '', 'yesterday', 1798000000000, null]) {
+        expect(eligibleReviewFiles('a1', later(at), true, from)).toEqual([]);
+      }
+      // Uploaded in December, scanned again in January: still uploaded without the notice.
+      expect(eligibleReviewFiles('a1', scanned('2027-01-06T09:00:05.000Z'), true, from)).toEqual([]);
+    });
+
+    it('reads no file at all when the moment is not a time', () => {
+      for (const bad of [NaN, Infinity, -Infinity]) {
+        expect(eligibleReviewFiles('a1', later('2027-01-06T09:00:05.000Z'), true, bad)).toEqual([]);
+      }
+    });
+
+    it('takes the moment from AI_REVIEW_FILES_NOTICE_FROM and fails closed on a typing mistake', () => {
+      expect(aiReviewFilesNoticeFrom({})).toBeNull();
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '  ' })).toBeNull();
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T00:00:00Z' })).toBe(from);
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T01:00:00+01:00' })).toBe(from);
+      for (const bad of ['2027-01-05', '2027-01-05T00:00:00', 'true', '5 January 2027', '2027-13-45T00:00:00Z', '1798000000000', '2027-02-31T00:00:00Z', '2027-01-05T24:00:00Z', '2027-01-05T00:60:00Z', '2027-01-05T00:00:60Z', '2027-01-05T00:00:00+99:99']) {
+        expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: bad })).toBeNaN();
+      }
+    });
+
+    it('the review itself skips the earlier file: nothing is fetched and the model sees answers only', async () => {
+      const before = process.env.AI_REVIEW_FILES_NOTICE_FROM;
+      try {
+        process.env.AI_REVIEW_FILES_NOTICE_FROM = '2027-01-05T00:00:00Z';
+        const w = world({ modelText: '{"findings":[]}' });
+        expect((await generate(w)).statusCode).toBe(200);
+        expect(w.readCalls).toEqual([]);
+        expect(w.prompts).toEqual([expect.objectContaining({ withFiles: false })]);
+
+        process.env.AI_REVIEW_FILES_NOTICE_FROM = 'soon';
+        const typo = world({ modelText: '{"findings":[]}' });
+        typo.assessment = later('2027-01-06T09:00:05.000Z');
+        expect((await generate(typo)).statusCode).toBe(200);
+        expect(typo.readCalls).toEqual([]);
+
+        process.env.AI_REVIEW_FILES_NOTICE_FROM = '2027-01-05T00:00:00Z';
+        const after = world();
+        after.assessment = later('2027-01-06T09:00:05.000Z');
+        await generate(after);
+        expect(after.readCalls).toHaveLength(1);
+      } finally {
+        if (before === undefined) delete process.env.AI_REVIEW_FILES_NOTICE_FROM;
+        else process.env.AI_REVIEW_FILES_NOTICE_FROM = before;
+      }
+    });
   });
 
   it('ignores the scan status the browser saved and a record that names another path', () => {
@@ -1159,6 +1242,33 @@ describe('the review with the uploads switch off', () => {
     expect((await decide(w)).statusCode).toBe(503);
   });
 
+  it('#437: the stored-review answer says whether the next run will read files', async () => {
+    const w = world();
+    expect((await get(w)).body).toEqual({ review: null, filesOn: true });
+    w.uploadsOn = false;
+    expect((await get(w)).body).toEqual({ review: null, filesOn: false });
+    w.uploadsOn = 'unknown';
+    expect((await get(w)).body).toEqual({ review: null, filesOn: null });
+    // Where the deployment can read files, "off right now" is not a promise for the next
+    // run: the workspace's choice may change before the button is pressed.
+    const deployed = world();
+    const can = { fileReadingDeployed: () => true };
+    expect((await get(deployed, deps(deployed, can))).body).toEqual({ review: null, filesOn: true });
+    deployed.uploadsOn = false;
+    expect((await get(deployed, deps(deployed, can))).body).toEqual({ review: null, filesOn: null });
+    expect((await get(deployed, deps(deployed, { fileReadingDeployed: () => false }))).body).toEqual({ review: null, filesOn: false });
+  });
+
+  it('#437: the vendor notice follows the deployment and uploads switches, not the workspace choice', () => {
+    const on = { AI_REVIEW_FILES_ENABLED: 'true' };
+    expect(vendorAiFileNotice(true, on)).toBe(true);
+    expect(vendorAiFileNotice(true, { AI_REVIEW_FILES_ENABLED: '1' })).toBe(true);
+    expect(vendorAiFileNotice(false, on)).toBe(false);
+    expect(vendorAiFileNotice('true' as never, on)).toBe(false);
+    expect(vendorAiFileNotice(true, {})).toBe(false);
+    expect(vendorAiFileNotice(true, { AI_REVIEW_FILES_ENABLED: 'false' })).toBe(false);
+  });
+
   it('treats a missing switch reader and a missing file reader as off', async () => {
     for (const extra of [{ uploadsState: undefined }, { readFiles: undefined }] as Partial<AiReviewDeps>[]) {
       const w = world({ modelText: '{"findings":[]}' });
@@ -1582,9 +1692,68 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'false' })).toBe('off');
     expect(readSwitch).not.toHaveBeenCalled();
     // On: the uploads switch decides, including when it cannot be read.
-    expect(await aiReviewUploadsState(readSwitch, { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('on');
+    expect(await aiReviewUploadsState(readSwitch, { AI_REVIEW_FILES_ENABLED: 'true' }, async () => true)).toBe('on');
+    // Nobody to ask about the workspace's choice: off, never on.
+    expect(await aiReviewUploadsState(async () => 'on', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('off');
     expect(await aiReviewUploadsState(async () => 'off', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('off');
     expect(await aiReviewUploadsState(async () => 'unknown', { AI_REVIEW_FILES_ENABLED: 'true' })).toBe('unknown');
+
+    // The workspace's own choice (#437): asked only when the deployment reads files and
+    // uploads are on; only a true is on; a failed read is 'unknown', never 'on'.
+    const on = { AI_REVIEW_FILES_ENABLED: 'true' };
+    const asked = vi.fn(async () => true);
+    expect(await aiReviewUploadsState(async () => 'on', on, asked)).toBe('on');
+    expect(await aiReviewUploadsState(async () => 'on', on, async () => false)).toBe('off');
+    expect(await aiReviewUploadsState(async () => 'on', on, async () => 'yes' as never)).toBe('off');
+    expect(
+      await aiReviewUploadsState(async () => 'on', on, async () => {
+        throw new Error('firestore down');
+      }),
+    ).toBe('unknown');
+    asked.mockClear();
+    expect(await aiReviewUploadsState(async () => 'off', on, asked)).toBe('off');
+    expect(await aiReviewUploadsState(async () => 'unknown', on, asked)).toBe('unknown');
+    expect(await aiReviewUploadsState(async () => 'on', {}, asked)).toBe('off');
+    expect(asked).not.toHaveBeenCalled();
+
+    // Through the handlers: the choice of the assessment's own organization is the one asked,
+    // for making a review, showing it and deciding a finding; a workspace that did not turn
+    // file reading on gets the written-answers review.
+    {
+      const w = world();
+      const seen: string[] = [];
+      const allowed = new Set([String(w.assessment.organizationId)]);
+      const d = deps(w, {
+        uploadsState: (organizationId) => {
+          seen.push(organizationId);
+          return aiReviewUploadsState(async () => 'on', on, async () => allowed.has(organizationId));
+        },
+      });
+      expect((await generate(w, d)).statusCode).toBe(200);
+      expect(w.prompts[0].withFiles).toBe(true);
+      await get(w, d);
+      expect((await decide(w, 'f1', d)).statusCode).not.toBe(503);
+      expect(seen).toEqual(['org-a', 'org-a', 'org-a']);
+
+      allowed.clear();
+      const w2 = world({ modelText: '{"findings":[]}' });
+      const d2 = deps(w2, {
+        uploadsState: (organizationId) =>
+          aiReviewUploadsState(async () => 'on', on, async () => allowed.has(organizationId)),
+      });
+      expect((await generate(w2, d2)).statusCode).toBe(200);
+      expect(w2.readCalls).toEqual([]);
+      expect(w2.prompts[0].withFiles).toBe(false);
+      expect(w2.reviews.a1.files).toBeUndefined();
+
+      // An assessment without an organization never has files read.
+      const w3 = world({ modelText: '{"findings":[]}' });
+      (w3.assessment as Record<string, unknown>).organizationId = '';
+      const never = vi.fn(async () => 'on' as const);
+      await generate(w3, deps(w3, { uploadsState: never }));
+      expect(never).not.toHaveBeenCalled();
+      expect(w3.readCalls).toEqual([]);
+    }
 
     // End to end through the handler: uploads on, file reading off. No file is read and the
     // review is the written-answers review with the hash it had before files existed.
@@ -1599,17 +1768,34 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(w.reviews.a1.files).toBeUndefined();
   });
 
-  it('sets the file reading switch for staging only', () => {
-    const read = (name: string) => readFileSync(path.join(process.cwd(), name), 'utf8');
-    expect(read('apphosting.staging.yaml')).toMatch(/variable: AI_REVIEW_FILES_ENABLED\n\s+value: "true"/);
-    for (const name of ['apphosting.yaml', 'apphosting.prod.yaml', 'apphosting.production.yaml']) {
-      // Mentioned nowhere outside comments in the files production is built from.
-      const live = read(name)
+  it('sets file reading for staging, and for production only together with the moment the notice starts', () => {
+    const live = (name: string) =>
+      readFileSync(path.join(process.cwd(), name), 'utf8')
         .split('\n')
         .filter((line) => !line.trim().startsWith('#'))
         .join('\n');
-      expect(live, name).not.toContain('AI_REVIEW_FILES_ENABLED');
-    }
+    const value = (text: string, name: string) =>
+      new RegExp(`- variable: ${name}\\n\\s+value: "([^"\\n]*)"\\n\\s+availability:\\n\\s+- RUNTIME`).exec(text)?.[1];
+    expect(value(live('apphosting.staging.yaml'), 'AI_REVIEW_FILES_ENABLED')).toBe('true');
+    // Staging has no files uploaded by real vendors, so it sets no moment.
+    expect(live('apphosting.staging.yaml')).not.toContain('AI_REVIEW_FILES_NOTICE_FROM');
+    // The file every environment is built from never carries either.
+    expect(live('apphosting.yaml')).not.toContain('AI_REVIEW_FILES_');
+
+    // Production had uploads on before vendors were told (#437): file reading there is
+    // never on without a readable moment from which files may be read.
+    const moments = ['apphosting.prod.yaml', 'apphosting.production.yaml'].map((name) => {
+      const text = live(name);
+      expect(value(text, 'AI_REVIEW_FILES_ENABLED'), name).toBe('true');
+      const from = value(text, 'AI_REVIEW_FILES_NOTICE_FROM');
+      expect(from, name).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect(Number.isFinite(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })), name).toBe(true);
+      // The moment set for the first production release (26 Dec 2026, 18:00 UTC). It may
+      // move later if that rollout slips, never earlier.
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })! >= Date.parse('2026-12-26T18:00:00Z'), name).toBe(true);
+      return from;
+    });
+    expect(moments[0]).toBe(moments[1]);
   });
 
   it('reads the daily allowance from the environment and falls back on anything odd', () => {

@@ -17,7 +17,7 @@ export interface ActivityItem {
   objectType: string | null;
   objectName: string | null;
   detail: Partial<
-    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel' | 'validation' | 'verdict', string>
+    Record<'outcome' | 'decision' | 'tier' | 'triageTier' | 'fileName' | 'memberEmail' | 'toRole' | 'contactEmail' | 'contactChange' | 'impactLevel' | 'validation' | 'verdict' | 'change', string>
   >;
   sealed: boolean;
 }
@@ -97,6 +97,12 @@ export function activityAction(item: ActivityItem): string {
       return `queued a reminder email${forVendor(item)}`;
     case 'assessment.archived':
       return `archived an empty assessment${forVendor(item)}`;
+    case 'organization.logo_changed':
+      return d.change === 'removed' ? 'removed the company logo' : 'changed the company logo';
+    case 'organization.settings_changed':
+      if (d.change === 'ai_file_reading_on') return 'turned on AI reading of uploaded files';
+      if (d.change === 'ai_file_reading_off') return 'turned off AI reading of uploaded files';
+      return 'changed the workspace settings';
     case 'member.invited':
       return `invited ${d.memberEmail || 'a teammate'} as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.invite_revoked':
@@ -135,6 +141,8 @@ export function activityAction(item: ActivityItem): string {
       const decision = words(d.decision);
       return `${decision === 'accepted' || decision === 'rejected' ? decision : 'decided on'} an AI finding${forVendor(item)}`;
     }
+    case 'ai.result_generated':
+      return item.actorType === 'portal' ? 'received AI answer suggestions' : 'received an AI-assisted result';
     case 'report.exported':
       return `exported a report${forVendor(item)}`;
     case 'partner.accepted':

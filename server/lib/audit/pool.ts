@@ -92,6 +92,11 @@ export function getAuditPool(): pg.Pool | null {
   if (!isAuditSpineEnabled()) return null;
   if (!pool) {
     pool = new Pool(auditPoolConfig());
+    // node-postgres emits 'error' on the pool when an idle connection is dropped
+    // by the database. With no listener that ends the server process.
+    pool.on('error', (err) => {
+      console.error('[audit] idle database connection lost', err?.message || err);
+    });
   }
   return pool;
 }

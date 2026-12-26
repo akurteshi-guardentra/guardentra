@@ -16,6 +16,7 @@ import {
 } from '../../lib/journeyUploads.mjs';
 import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { classifyAiReviewResponse } from '../../lib/aiReviewProbe.mjs';
+import { describeRefusal } from '../../lib/refusalDetail.mjs';
 
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -77,8 +78,9 @@ function waitForPost(page, baseURL, path, timeout = 45_000) {
 // AI evidence review (#335): press the button once on the submitted assessment and print one
 // redacted line (fixed label and counts). It is a note, not one of the numbered journey steps: the
 // model being busy or switched off must not decide the release journey, so nothing here throws.
-// With uploads on (#437) the review also reads the uploaded files, which may take a few minutes.
-async function probeAiReview(page, baseURL, timeout = 45_000) {
+// The server gives the model 60 seconds for written answers. With uploads on (#437) the review
+// also reads the uploaded files, which may take a few minutes.
+async function probeAiReview(page, baseURL, timeout = 75_000) {
   try {
     const button = page.getByTestId('ai-evidence-review').getByRole('button', { name: /^(Review answers with AI|Run again)$/ });
     await button.waitFor({ timeout: 20_000 });
@@ -90,6 +92,34 @@ async function probeAiReview(page, baseURL, timeout = 45_000) {
     console.log(classifyAiReviewResponse(response.status(), body).line);
   } catch {
     console.log('AI_REVIEW NOT_RUN');
+  }
+}
+
+// Uploads rehearsal only (#437): a workspace reads files in AI reviews only after an
+// administrator turned that on in Settings. The journey first sets its workspace to off and
+// runs one review (the AI_REVIEW line must then show no file read), then turns it on and
+// leaves it on. Like the AI probe this never decides the journey: the line says what
+// happened, and the AI_REVIEW lines show whether files were read. Returns whether the
+// workspace is now in the wanted state.
+async function setAiFileReading(page, baseURL, want) {
+  const word = want ? 'on' : 'off';
+  try {
+    await page.goto('/settings');
+    const state = page.getByTestId('ai-file-reading-state');
+    await state.waitFor({ timeout: 30_000 });
+    if (/^On\./.test((await state.innerText()).trim()) === want) {
+      console.log(`AI_FILE_READING already_${word}`);
+      return true;
+    }
+    const [saved] = await Promise.all([
+      waitForPost(page, baseURL, '/api/org/settings', 30_000),
+      page.getByRole('button', { name: `Turn ${word} file reading`, exact: true }).click({ timeout: 15_000 }),
+    ]);
+    console.log(`AI_FILE_READING ${saved.status() === 200 ? `turned_${word}` : `refused status=${Number(saved.status()) || 0}`}`);
+    return saved.status() === 200;
+  } catch {
+    console.log('AI_FILE_READING not_available');
+    return false;
   }
 }
 
@@ -562,6 +592,12 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/notify/mail') dueMails += 1;
     };
     page.on('request', onDueMail);
+    // A navigation in the middle of the step (a reload, for one) would close the dialog and drop the notice.
+    let dueNavigations = 0;
+    const onDueNavigation = (frame) => {
+      if (frame === page.mainFrame()) dueNavigations += 1;
+    };
+    page.on('framenavigated', onDueNavigation);
     const [dueSaved] = await Promise.all([
       waitForPost(page, target.baseURL, '/api/org/assessment-due-date'),
       dueDialog.getByRole('button', { name: 'Save due date' }).click(),
@@ -570,10 +606,55 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       console.log(`STEP 5a detail: the due date save returned ${dueSaved.status()}`);
       mark('5a', 'FAIL');
     }
-    // The notice stays for a few seconds only, so it is read first.
-    await expect(page.getByRole('status').filter({ hasText: 'No email was sent to the vendor.' })).toBeVisible();
-    await expect(dueDialog).toBeHidden();
-    await expect(page.getByRole('row').filter({ hasText: vendorName })).toContainText(`Due ${newDueDay}`);
+    // Each wait names itself when it gives up, with what the screen showed at that
+    // moment (fixed words and counts only), so a stop here never ends without a reason.
+    const dueRow = page.getByRole('row').filter({ hasText: vendorName });
+    const dueNotices = page.getByRole('status');
+    const dueNoticeKind = async () =>
+      (await dueNotices.filter({ hasText: 'No email was sent to the vendor.' }).count()) ? 'no-email'
+        : (await dueNotices.filter({ hasText: 'The vendor is being emailed the new date.' }).count()) ? 'emailed'
+        : (await dueNotices.filter({ hasText: 'but the email was not sent' }).count()) ? 'email-failed'
+        : (await dueNotices.count()) ? 'other' : 'none';
+    const dueFail = async (reason) => {
+      // Reading the screen must never cost the detail line, so it has its own guard
+      // and uses counts only (no waiting, no single-match rule).
+      try {
+        const searchKept = (await page.getByPlaceholder('Search assessments...').inputValue({ timeout: 2_000 })) === vendorName;
+        console.log(
+          `STEP 5a detail: ${reason}; save=${dueSaved.status()} notice=${await dueNoticeKind()}` +
+          ` alerts=${await page.getByRole('alert').count()} dialogOpen=${(await dueDialog.count()) > 0}` +
+          ` saving=${await dueDialog.getByRole('button', { name: /Saving/ }).count()}` +
+          ` rows=${await dueRow.count()} rowHasNewDay=${(await dueRow.filter({ hasText: `Due ${newDueDay}` }).count()) > 0}` +
+          ` loadingList=${await page.getByText('Loading assessments').count()} searchKept=${searchKept}` +
+          ` mailRequests=${dueMails} navigations=${dueNavigations}`,
+        );
+      } catch {
+        console.log(`STEP 5a detail: ${reason}; the screen could not be read`);
+      }
+      mark('5a', 'FAIL');
+    };
+    const dueWait = async (label, wait) => {
+      try {
+        await wait();
+      } catch {
+        await dueFail(`gave up waiting for ${label}`);
+      }
+    };
+    // The notice stays for a few seconds only, so it is read first: any of the three
+    // notices ends the wait, and a wrong one is named at once instead of timing out.
+    await dueWait('a notice after the save', () => expect(dueNotices.filter({
+      hasText: /No email was sent to the vendor\.|The vendor is being emailed the new date\.|but the email was not sent/,
+    })).toBeVisible());
+    const shownNotice = await dueNoticeKind();
+    if (shownNotice !== 'no-email') await dueFail(`the notice after the save was ${shownNotice}, expected no-email`);
+    await dueWait('the dialog to close', () => expect(dueDialog).toBeHidden());
+    await dueWait('the new date in the list row', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
+    // The page shows the server's confirmed day at once, before the live list delivers
+    // it. A fresh load reads the stored record, so this is the check of what was saved.
+    await page.reload();
+    await page.getByPlaceholder('Search assessments...').fill(vendorName);
+    await dueWait('the new date after a reload', () => expect(dueRow).toContainText(`Due ${newDueDay}`));
+    page.off('framenavigated', onDueNavigation);
     page.off('request', onDueMail);
     if (dueMails !== 0) {
       console.log(`STEP 5a detail: mail requests during the due date change=${dueMails}, expected 0`);
@@ -759,15 +840,25 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
       // The server refuses evidence validation while uploads are off. The submit request
       // above is the portal's first Bearer call, so its token is used here.
       if (!portalAuth) mark('10', 'FAIL');
+      const refusedStarted = Date.now();
       const refused = await vendorPage.request.post('/api/portal/evidence-validate', {
         data: { assessmentId, storagePath: `portal/${assessmentId}/e2e-not-uploaded.pdf` },
         headers: { Authorization: portalAuth },
         failOnStatusCode: false,
       });
-      const refusedBody = await refused.json().catch(() => ({}));
-      if (refused.status() === 403 && refusedBody.code === 'UPLOADS_DISABLED') {
+      const refusedMs = Date.now() - refusedStarted;
+      const refusedBody = await refused.json().catch(() => null);
+      if (refused.status() === 403 && refusedBody?.code === 'UPLOADS_DISABLED') {
         mark('10', 'PASS');
       } else {
+        // Say what came back instead, so a failure explains itself. Only the status, the
+        // server's fixed code and message words are printed: no token, link, id or path.
+        console.log(`STEP 10 detail: ${describeRefusal({
+          tokenCaptured: Boolean(portalAuth),
+          status: refused.status(),
+          body: refusedBody,
+          ms: refusedMs,
+        })}`);
         mark('10', 'FAIL');
       }
     }
@@ -782,6 +873,20 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     }
 
     phase = '12';
+    if (uploadsRehearsal) {
+      // Workspace choice off: this review must read no file (#437). A note like the probe
+      // itself, so nothing in this round fails the journey.
+      try {
+        if (await setAiFileReading(page, target.baseURL, false)) {
+          await openReview(page, vendorName);
+          console.log('AI_REVIEW_ROUND workspace_off');
+          await probeAiReview(page, target.baseURL);
+        }
+      } catch {
+        console.log('AI_REVIEW_ROUND workspace_off not_run');
+      }
+      if (await setAiFileReading(page, target.baseURL, true)) console.log('AI_REVIEW_ROUND workspace_on');
+    }
     await openReview(page, vendorName);
     await expect(page.getByText('Your decision', { exact: true })).toBeVisible({ timeout: 45_000 });
     await probeAiReview(page, target.baseURL, uploadsRehearsal ? 4 * 60_000 : undefined);
@@ -849,9 +954,15 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     } else {
       mark('16', 'FAIL');
     }
-  } catch {
+  } catch (err) {
     aborted = true;
-    if (!steps.some((step) => step.status === 'FAIL')) steps.push({ id: phase, status: 'FAIL' });
+    if (!steps.some((step) => step.status === 'FAIL')) {
+      steps.push({ id: phase, status: 'FAIL' });
+      // A stop that no check recorded: say at least what kind it was. Fixed words only;
+      // the raw error can carry names and addresses and is never printed.
+      const kind = /timeout/i.test(`${err?.name || ''} ${err?.message || ''}`) ? 'a wait timed out' : 'an unexpected error';
+      console.log(`STEP ${phase} detail: stopped without a recorded check (${kind})`);
+    }
   } finally {
     // Archive this run's own vendor so repeated runs do not fill the plan vendor limit.
     // After a failed run the assessment may still be open; the server then keeps the vendor.

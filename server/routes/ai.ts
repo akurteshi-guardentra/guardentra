@@ -7,6 +7,7 @@ import {
   createResolveGenerateOrganization,
 } from '../lib/aiGenerateGuard';
 import {
+  GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
   GEMINI_FILE_REVIEW_TIMEOUT_MS,
   GEMINI_TIMEOUT_MS,
   geminiGenerateRequest,
@@ -30,8 +31,16 @@ import {
   liveReviewFileDownload,
   readReviewFiles,
 } from '../lib/aiReviewFileReader.ts';
-import { aiFileReviewsPerDay, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
+import { aiFileReviewsPerDay, aiReviewFilesEnabled, aiReviewUploadsState, reserveAiFileReview } from '../lib/aiFileReviewQuota.ts';
 import { readUploadsSwitchState } from '../lib/uploadsSwitch.ts';
+import { readOrgAiFileReading } from '../lib/orgSettings.ts';
+import {
+  createAiProvenance,
+  discardModelCalls,
+  liveAiProvenanceDeps,
+  reportModelCall,
+} from '../lib/aiProvenance';
+import { isProductionLike } from '../middleware/requireFirebaseAuth';
 
 const router = Router();
 
@@ -77,6 +86,20 @@ router.use(
     errorMessage: 'Too many AI requests, please slow down.',
     keyFn: aiRateLimitKey,
   })
+);
+
+// #17: after the seat check and the rate limiter, before every handler. A model
+// result is written to the audit journal before it is returned.
+router.use(
+  createAiProvenance(
+    liveAiProvenanceDeps(
+      () => {
+        if (getApps().length === 0) ensureAdmin();
+        return getAdminDb();
+      },
+      () => isProductionLike(),
+    ),
+  ),
 );
 
 const isPlaceholderKey = (key?: string) => {
@@ -146,7 +169,14 @@ async function generateGemini(params: {
   timeoutMs?: number;
 }) {
   if (!ai) throw new Error('AI not configured');
-  return ai.models.generateContent(geminiGenerateRequest(params));
+  const response = await ai.models.generateContent(geminiGenerateRequest(params));
+  // #17: the one place a model answers. Sizes only, never the text.
+  reportModelCall({
+    model: response.modelVersion || params.model,
+    promptChars: params.contents.length,
+    responseChars: (response.text || '').length,
+  });
+  return response;
 }
 
 async function loadGenerateOrganizationProfile(uid: string): Promise<object | null> {
@@ -473,6 +503,8 @@ Never invent controlKey values that are not in the added list.`;
     const parsed = JSON.parse(result.text || '{}');
     const aiMappings = Array.isArray(parsed.mappings) ? parsed.mappings : null;
     const useAi = Boolean(aiMappings && aiMappings.length > 0);
+    // #17: the rule-based mapping is returned, so there is no model result to record.
+    if (!useAi) discardModelCalls();
     return res.json({
       fromPackId,
       toPackId,
@@ -1401,12 +1433,17 @@ const aiReviewDeps: AiReviewDeps = {
     const result = await generateWithModelFallback({
       prompt,
       config: evidenceReviewConfig(withFiles),
-      timeoutMs: withFiles ? GEMINI_FILE_REVIEW_TIMEOUT_MS : undefined,
+      timeoutMs: withFiles ? GEMINI_FILE_REVIEW_TIMEOUT_MS : GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
     });
     return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
   },
-  // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on (#437).
-  uploadsState: () => aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview())),
+  // Files are read only while AI_REVIEW_FILES_ENABLED is set AND system/uploads is on AND
+  // an administrator of the workspace turned file reading on in Settings (#437).
+  fileReadingDeployed: () => aiReviewFilesEnabled(),
+  uploadsState: (organizationId) =>
+    aiReviewUploadsState(() => readUploadsSwitchState(adminDbForAiReview()), process.env, () =>
+      readOrgAiFileReading(adminDbForAiReview(), organizationId),
+    ),
   readFiles: (files) =>
     readReviewFiles(files, {
       download: liveReviewFileDownload(() => {
