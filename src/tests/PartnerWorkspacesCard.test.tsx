@@ -91,7 +91,9 @@ describe('partner client helpers', () => {
         'x',
         // A pending partner is never named, whatever the answer carries.
         { partnerOrgId: 'p2', status: 'pending', partnerName: 'Should not show', staffCount: 4 },
+        // An unknown status is shown as waiting, never as access, and is not named.
         { partnerOrgId: 'p3', status: 'something-else', partnerName: 'Known' },
+        { partnerOrgId: 'p4', status: 'declined', partnerName: 'Hidden too' },
       ],
       clients: [{ clientOrgId: 'c1', staff: [{ uid: 'u1' }, {}] }],
       requests: [{ clientOrgId: 'c9', clientName: 5 }, { clientName: 'no id' }, null],
@@ -101,7 +103,8 @@ describe('partner client helpers', () => {
     expect(parsed.partners).toEqual([
       { partnerOrgId: 'p1', status: 'active', partnerName: 'Partner organization', acceptedAt: null, staffCount: 0 },
       { partnerOrgId: 'p2', status: 'pending', partnerName: '', acceptedAt: null, staffCount: 4 },
-      { partnerOrgId: 'p3', status: 'active', partnerName: 'Known', acceptedAt: null, staffCount: 0 },
+      { partnerOrgId: 'p3', status: 'pending', partnerName: '', acceptedAt: null, staffCount: 0 },
+      { partnerOrgId: 'p4', status: 'declined', partnerName: '', acceptedAt: null, staffCount: 0 },
     ]);
     expect(parsed.requests).toEqual([{ clientOrgId: 'c9', clientName: 'Client organization', requestedAt: null }]);
     expect(parsed.clients).toEqual([
@@ -224,6 +227,19 @@ describe('PartnerWorkspacesCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Withdraw request to org-new' }));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/remove', body: { partnerOrgId: 'org-new' } });
+  });
+
+  it('tells the client that a partner declined, by code only, and lets it clear the row', async () => {
+    const calls = stubFetch(json(200, {
+      ...overview,
+      partners: [{ partnerOrgId: 'org-no', partnerName: null, status: 'declined', acceptedAt: null, staffCount: 0 }],
+    }));
+    render(<PartnerWorkspacesCard />);
+    expect(await screen.findByText(/This partner declined your request/)).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for the partner/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear request to org-no' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/remove', body: { partnerOrgId: 'org-no' } });
   });
 
   it('lets the partner confirm or decline a client request; a waiting client gets no staff controls', async () => {

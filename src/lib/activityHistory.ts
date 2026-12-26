@@ -148,9 +148,9 @@ export function activityAction(item: ActivityItem): string {
     case 'partner.accepted':
       return 'asked a partner organization to work in this workspace';
     case 'partner.confirmed':
-      return 'confirmed the connection as the partner organization';
+      return 'confirmed the connection to this workspace';
     case 'partner.declined':
-      return 'declined or ended the connection as the partner organization';
+      return 'declined or ended the connection to this workspace';
     case 'partner.removed':
       return 'removed a partner organization and ended its access';
     case 'partner.staff_assigned':
@@ -169,9 +169,12 @@ export function activityAction(item: ActivityItem): string {
 }
 
 export function activitySentence(item: ActivityItem): string {
-  // Staff are assigned and taken off by the partner's own admin, who is not a
-  // member here and so has no name in this trail: never call them "a team member".
-  const partnerAdmin = item.eventType.startsWith('partner.staff_') && item.actorType === 'user' && !item.actorName;
+  // Staff are assigned and taken off, and a connection is confirmed or declined, by the
+  // partner's own admin, who is not a member here and so has no name in this trail:
+  // never call them "a team member".
+  const partnerSide =
+    item.eventType.startsWith('partner.staff_') || item.eventType === 'partner.confirmed' || item.eventType === 'partner.declined';
+  const partnerAdmin = partnerSide && item.actorType === 'user' && !item.actorName;
   return `${partnerAdmin ? 'A partner administrator' : activityActor(item)} ${activityAction(item)}.`;
 }
 

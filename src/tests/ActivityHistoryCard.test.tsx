@@ -119,8 +119,9 @@ describe('activity wording', () => {
     const partner = (eventType: string, actorName: string | null) =>
       activitySentence(item({ eventType, actorName, objectType: 'org_membership', objectName: null }));
     expect(partner('partner.accepted', 'Ada Admin')).toBe('Ada Admin asked a partner organization to work in this workspace.');
-    expect(partner('partner.confirmed', 'Pat Partner')).toContain('confirmed the connection as the partner organization');
-    expect(partner('partner.declined', 'Pat Partner')).toContain('declined or ended the connection as the partner organization');
+    // The partner's admin is not a member of this workspace, so the trail has no name for them.
+    expect(partner('partner.confirmed', null)).toBe('A partner administrator confirmed the connection to this workspace.');
+    expect(partner('partner.declined', null)).toBe('A partner administrator declined or ended the connection to this workspace.');
     expect(partner('partner.removed', 'Ada Admin')).toBe('Ada Admin removed a partner organization and ended its access.');
     expect(partner('partner.staff_assigned', null)).toBe(
       'A partner administrator gave a partner team member access to this workspace.',

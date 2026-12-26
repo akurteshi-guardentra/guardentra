@@ -178,7 +178,14 @@ describe('partner links: the client decides', () => {
     expect((await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps)).status).toBe(404);
     await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps);
     expect(t.audits).toHaveLength(2);
+    // The client is told: the declined request stays in its list, by code only, until it clears it or asks again.
+    expect(((await partnerOverview(as('clientAdmin'), t.deps)).body.partners as Data[])).toEqual([
+      { partnerOrgId: 'partner1', partnerName: null, status: 'declined', acceptedAt: '2026-12-20T16:00:00.000Z', staffCount: 0 },
+    ]);
     expect((await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps)).body.status).toBe('pending');
+    // Asking again keeps when and by whom it was declined before.
+    expect(t.links.get('partner1_client1')).toMatchObject({ status: 'pending', lastDeclinedBy: 'partnerAdmin', lastDeclinedAt: '2026-12-20T16:00:00.000Z' });
+    expect(t.links.get('partner1_client1')).not.toHaveProperty('declinedAt');
 
     // The client withdraws its request: the partner can no longer confirm it.
     const withdrawn = await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
@@ -186,6 +193,14 @@ describe('partner links: the client decides', () => {
     expect((await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps)).status).toBe(404);
     expect((await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps)).status).toBe(404);
     expect(t.links.get('partner1_client1')).toMatchObject({ status: 'removed' });
+
+    // A declined request can be cleared from the client's list; that is recorded once.
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
+    expect(((await partnerOverview(as('clientAdmin'), t.deps)).body.partners as Data[])).toEqual([]);
+    expect(t.audits.map((a) => a.eventType).slice(-3)).toEqual(['partner.accepted', 'partner.declined', 'partner.removed']);
   });
 
   it('the partner ends an active connection from its side; every membership through it ends', async () => {
@@ -534,6 +549,19 @@ describe('the Firestore store: the journal entry and the change are one write', 
     expect(journal.map((j) => j.envelope.eventType).sort()).toEqual(['partner.accepted', 'partner.confirmed', 'partner.removed', 'partner.staff_assigned']);
     expect(journal.every((j) => j.state === 'pending' && j.envelope.tenantId === 'client1' && /^mat_[0-9a-f]{64}$/.test(j.eventId))).toBe(true);
     expect(f.rows.get('org_memberships/partnerStaff_client1')).toMatchObject({ status: 'removed' });
+
+    // Decline through the same store: an active link and its membership end in one write, with one entry.
+    await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, deps);
+    await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, deps);
+    await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps);
+    expect((await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, deps)).body).toMatchObject({ status: 'declined', membershipsEnded: 1 });
+    expect(f.rows.get('partner_links/partner1_client1')).toMatchObject({ status: 'declined', declinedBy: 'partnerAdmin' });
+    expect(f.rows.get('org_memberships/partnerStaff_client1')).toMatchObject({ status: 'removed' });
+    const all = journalOf(f.rows) as Array<{ envelope: Data }>;
+    expect(all.filter((j) => j.envelope.eventType === 'partner.declined')).toHaveLength(1);
+    expect((await partnerOverview(as('clientAdmin'), deps)).body.partners).toEqual([
+      expect.objectContaining({ partnerOrgId: 'partner1', partnerName: null, status: 'declined' }),
+    ]);
   });
 
   it('refuses a change whose journal entry already exists, and writes nothing', async () => {

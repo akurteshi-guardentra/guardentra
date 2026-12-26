@@ -170,8 +170,9 @@ collections then return to closed-by-default. No data migration is involved.
   A record that is made active again keeps when and by whom it was last ended.
 - A person who moves from one partner to another can be assigned by the new
   partner; the old record granted nothing once their home organization changed.
-- Known limits: a client admin who types a valid organization id learns that
-  organization's name; lists are capped at 100 active links.
+- Known limits: lists are capped at 100 links per status. (Until 26 Dec 2026 a
+  client admin who typed a valid organization id also learned that
+  organization's name; see "The partner confirms or declines".)
 - Open before the switch goes on anywhere: the partner has no trail entry of its
   own for these actions; the request limit is per address and per server process.
   (The missing confirm or decline step is built: see "The partner confirms or
@@ -339,7 +340,9 @@ Closes issue #409, point 16 (21 Dec security review): a client admin could conne
 - An admin of the partner organization answers: `POST /api/partner/links/confirm` (pending to active) or `POST /api/partner/links/decline` (pending or active to `declined`; an active link ends with every membership through it, in one transaction). Both take the partner from the caller's own organization, never from the request.
 - The client is not told the partner organization's name until the partner has confirmed: the accept answer and the client's list carry the code only while the link is pending. Left as it was: a wrong code is still answered differently from a right one (400), so a caller can tell that a code exists; codes are random organization ids.
 - The partner admins see the asking client's name with the request. That name is chosen by the client, so a stranger can put text in front of a partner's admins this way; the screen tells them to confirm only a client they know, and the list is capped at 100.
-- The client can withdraw a pending request (`links/remove`), and may ask again after a decline. A new request never brings old memberships back.
+- The client can withdraw a pending request (`links/remove`), and may ask again after a decline. A new request never brings old memberships back. A declined request stays in the client's list, by code, marked as declined, until the client clears it (`links/remove`) or asks again; the link keeps when and by whom it was last declined.
+- Not limited yet: a declined client may ask again any number of times, a pending request does not expire, and the partner's request list shows the first 100 in no set order, so many unknown requests could push a real one off the screen. Settle before large partners use it.
+- In the client's activity history the partner's steps read "A partner administrator confirmed (or declined or ended) the connection to this workspace": the partner's admin is not a member of the client and is not named there.
 - Trail, always the client's: `partner.accepted` (the client asked), `partner.confirmed`, `partner.declined` (with the earlier status and the number of memberships ended), `partner.removed`.
 - Screen (Settings, Partners card): the client sees "Waiting for the partner to confirm" with the code and a withdraw button; the partner sees the request with Confirm and Decline. Ending an active connection from the partner's side is a server route only; there is no button for it yet.
 - Links written before this change would be `active` already and stay so (there are none on a hosted environment: the feature has never been on).

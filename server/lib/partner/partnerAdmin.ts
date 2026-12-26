@@ -45,8 +45,9 @@ export const PARTNER_LIST_LIMIT = 100;
 const PAIR_SCAN_LIMIT = MAX_PARTNER_STAFF_PER_CLIENT * 2;
 
 /**
- * The list methods return ACTIVE records only (the store filters on status), so
- * ended records, which are kept, can never crowd active ones out of a capped list.
+ * The list methods return records of ONE status (the store filters on it; active
+ * unless said otherwise), so ended records, which are kept, can never crowd
+ * active ones out of a capped list.
  */
 export interface PartnerAuditEvent {
   eventType:
@@ -65,7 +66,7 @@ export interface PartnerAuditEvent {
   at: string;
 }
 
-export type PartnerListStatus = 'active' | 'pending';
+export type PartnerListStatus = 'active' | 'pending' | 'declined';
 
 export interface PartnerTx {
   /**
@@ -137,6 +138,8 @@ function history(previous: Data | null): Data {
   const kept: Data = {};
   if (previous.removedAt || previous.lastRemovedAt) kept.lastRemovedAt = previous.removedAt || previous.lastRemovedAt;
   if (previous.removedBy || previous.lastRemovedBy) kept.lastRemovedBy = previous.removedBy || previous.lastRemovedBy;
+  if (previous.declinedAt || previous.lastDeclinedAt) kept.lastDeclinedAt = previous.declinedAt || previous.lastDeclinedAt;
+  if (previous.declinedBy || previous.lastDeclinedBy) kept.lastDeclinedBy = previous.declinedBy || previous.lastDeclinedBy;
   return kept;
 }
 
@@ -334,8 +337,9 @@ export async function removePartner(principal: Principal, body: { partnerOrgId?:
     const memberships = await tx.listActiveMembershipsByPair(partnerOrgId, caller.organizationId, PAIR_SCAN_LIMIT);
     const ending = memberships.filter((m) => m.data.status === 'active');
     // Removing an already ended link with nothing left to end changes nothing and records nothing.
-    // A pending request is withdrawn the same way an active partner is removed.
-    if (link.status !== 'active' && link.status !== 'pending' && !ending.length) return 0;
+    // A pending request is withdrawn, and a declined one cleared from the client's list,
+    // the same way an active partner is removed.
+    if (!['active', 'pending', 'declined'].includes(text(link.status)) && !ending.length) return 0;
     await tx.audit({
       eventType: 'partner.removed',
       tenantId: caller.organizationId,
@@ -481,7 +485,8 @@ export async function unassignPartnerStaff(
 /**
  * What the caller may know about partner connections:
  * - `partners`: for an admin, the partners this organization asked for (as client), each
- *   `active` or still `pending`. A pending partner is shown by its code only.
+ *   `active`, still `pending`, or `declined` by the partner. Only an active partner is named;
+ *   the others are shown by their code.
  * - `clients`: for an admin, the clients this organization confirmed (as partner), with assigned staff.
  * - `requests`: for an admin, the clients that asked for this organization and wait for an answer.
  * - `workspaces`: for anyone, the client organizations this person may act in right now
@@ -502,11 +507,14 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
       .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'active');
     const waiting = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT, 'pending'))
       .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'pending');
-    partners.push(...waiting.map((link) => ({
+    // So the client learns the answer: a request the partner declined stays listed until the client clears it or asks again.
+    const refused = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT, 'declined'))
+      .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'declined');
+    partners.push(...[...waiting, ...refused].map((link) => ({
       partnerOrgId: text(link.partnerOrgId),
-      // Not named until the partner confirms.
+      // Not named unless the partner confirms.
       partnerName: null,
-      status: 'pending',
+      status: text(link.status),
       acceptedAt: text(link.acceptedAt) || null,
       staffCount: 0,
     })));

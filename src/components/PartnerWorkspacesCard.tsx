@@ -137,13 +137,15 @@ export function PartnerWorkspacesCard() {
                       className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/10 p-3"
                     >
                       <div>
-                        {p.status === 'pending' ? (
+                        {p.status !== 'active' ? (
                           <>
                             <p className="text-sm text-white">
                               Partner code <code className="rounded bg-white/10 px-1.5 py-0.5">{p.partnerOrgId}</code>
                             </p>
                             <p className="text-xs text-amber-200">
-                              Waiting for the partner to confirm. It has no access until it does.
+                              {p.status === 'declined'
+                                ? 'This partner declined your request. It has no access. You can ask again with the code.'
+                                : 'Waiting for the partner to confirm. It has no access until it does.'}
                             </p>
                           </>
                         ) : (
@@ -153,14 +155,14 @@ export function PartnerWorkspacesCard() {
                           </>
                         )}
                       </div>
-                      {p.status === 'pending' ? (
+                      {p.status !== 'active' ? (
                         <Button
                           size="sm"
                           variant="outline"
                           disabled={busy !== ''}
                           onClick={() => void change(`remove:${p.partnerOrgId}`, () => removePartner(p.partnerOrgId))}
                         >
-                          Withdraw request to {p.partnerOrgId}
+                          {p.status === 'declined' ? 'Clear' : 'Withdraw'} request to {p.partnerOrgId}
                         </Button>
                       ) : confirmRemove === p.partnerOrgId ? (
                         <div className="flex items-center gap-2">

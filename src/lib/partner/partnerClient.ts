@@ -11,8 +11,8 @@ export interface PartnerRow {
   partnerOrgId: string;
   /** Empty while the partner has not confirmed: the server does not name it before that. */
   partnerName: string;
-  /** `pending` until an admin of the partner company confirms; a pending partner has no access. */
-  status: 'active' | 'pending';
+  /** `pending` until an admin of the partner company confirms, `declined` if it said no; only `active` has access. */
+  status: 'active' | 'pending' | 'declined';
   acceptedAt: string | null;
   staffCount: number;
 }
@@ -61,6 +61,12 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 const list = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object') : [];
 
+/** A row without a status is from before the confirm step and is active; an unknown status is shown as waiting, never as access. */
+function partnerStatus(value: unknown): PartnerRow['status'] {
+  if (value === undefined || value === null || value === 'active') return 'active';
+  return value === 'declined' ? 'declined' : 'pending';
+}
+
 /** Reads the server answer defensively: a missing or odd field never breaks the screen. */
 export function parsePartnerOverview(body: unknown): PartnerOverview {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -70,9 +76,8 @@ export function parsePartnerOverview(body: unknown): PartnerOverview {
       .filter((p) => text(p.partnerOrgId))
       .map((p) => ({
         partnerOrgId: text(p.partnerOrgId),
-        // Anything but an explicit "pending" is read as active, as before the confirm step existed.
-        status: p.status === 'pending' ? ('pending' as const) : ('active' as const),
-        partnerName: p.status === 'pending' ? '' : text(p.partnerName) || 'Partner organization',
+        status: partnerStatus(p.status),
+        partnerName: partnerStatus(p.status) === 'active' ? text(p.partnerName) || 'Partner organization' : '',
         acceptedAt: text(p.acceptedAt) || null,
         staffCount: typeof p.staffCount === 'number' && p.staffCount >= 0 ? Math.floor(p.staffCount) : 0,
       })),
