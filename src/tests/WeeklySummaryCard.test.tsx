@@ -86,6 +86,6 @@ describe('#436 B9: Settings card for the weekly summary email', () => {
     expect(button).toBeDisabled();
     fireEvent.click(button);
     expect(calls).toHaveLength(1);
-    expect(screen.getByText('Only organization admins can change this setting.')).toBeInTheDocument();
+    expect(screen.getByText('Only admins of this workspace can change this setting.')).toBeInTheDocument();
   });
 });

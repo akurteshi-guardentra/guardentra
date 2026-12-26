@@ -46,11 +46,11 @@ export function WeeklySummaryCard() {
     try {
       await saveOrgSettings({ weeklySummaryEmail: enabled });
       setState({ available: true, enabled });
-      setMessage(enabled ? 'The weekly summary email is on again.' : 'The weekly summary email is off.');
+      setMessage(enabled ? 'The weekly summary email is on again, from next Monday.' : 'The weekly summary email is off.');
     } catch (err: any) {
       setMessage(
         err?.status === 403
-          ? 'Only an admin of this organization can change this setting.'
+          ? 'Only an admin of this workspace can change this setting.'
           : 'Could not save the setting. Check your connection and try again.',
       );
     } finally {
@@ -73,7 +73,7 @@ export function WeeklySummaryCard() {
         <p className="text-sm text-slate-300" data-testid="weekly-summary-state">
           {state.enabled ? 'On.' : 'Off.'}{' '}
           {state.enabled
-            ? 'It lists the answers waiting for your decision, the questionnaires that are overdue or due this week, and the vendor reviews that are due. In a week with nothing to report, no email is sent.'
+            ? 'It lists the answers waiting for your decision, the questionnaires that are overdue or due in the next 7 days, and the vendor reviews that are due. In a week with nothing to report, no email is sent.'
             : 'The admins of this workspace get no weekly summary. Emails about single events, such as “Answers are in”, are not affected.'}
         </p>
         <div className="flex flex-wrap items-center gap-3">
@@ -81,7 +81,7 @@ export function WeeklySummaryCard() {
             {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : null}
             {state.enabled ? 'Turn off the weekly summary' : 'Turn on the weekly summary'}
           </Button>
-          {!isAdmin ? <p className="text-xs text-slate-400">Only organization admins can change this setting.</p> : null}
+          {!isAdmin ? <p className="text-xs text-slate-400">Only admins of this workspace can change this setting.</p> : null}
         </div>
         {message ? (
           <p className="text-sm text-slate-300" role="status">

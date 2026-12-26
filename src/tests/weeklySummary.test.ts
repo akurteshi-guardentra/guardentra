@@ -38,7 +38,7 @@ const waiting = (o: Fields = {}) => ({
 });
 const open = (o: Fields = {}) => ({
   vendorId: 'v2', vendorName: 'Borealis Mail', frameworkName: 'Security basics',
-  status: 'In Progress', sentAt: at(-20), dueAt: at(-2), ...o,
+  status: 'In Progress', sentAt: at(-20), dueAt: at(-2), dueDate: undefined as string | undefined, ...o,
 });
 
 describe('#436 B9: when the weekly summary may be sent', () => {
@@ -82,6 +82,8 @@ describe('#436 B9: what the weekly summary says', () => {
         open({ vendorName: 'Never sent', status: 'Not Started', sentAt: undefined }),
         open({ vendorName: 'Archived', status: 'Archived', sentAt: at(-1) }),
         open({ vendorName: 'Done', status: 'Completed', completedAt: at(-2), decidedAt: at(-1) }),
+        // Answered weeks ago, decided this week: the decision moved completedAt, the snapshot keeps the submission.
+        open({ vendorName: 'Old answers', status: 'Completed', completedAt: at(-1), decidedAt: at(-1), submittedSnapshot: { submittedAt: at(-30) } }),
         open({ vendorName: 'Sent this week', status: 'Sent', sentAt: at(-1), dueAt: at(20) }),
       ],
       [],
@@ -94,7 +96,28 @@ describe('#436 B9: what the weekly summary says', () => {
     expect(s.overdue).toEqual([{ vendorName: 'Borealis Mail', detail: 'Security basics, due 2026-12-26, 2 days late' }]);
     expect(s.dueSoon).toEqual([{ vendorName: 'Due soon', detail: 'Security basics, due 2026-12-31' }]);
     // Archived assessments are counted nowhere; answers handed in and then reopened still count as answered.
-    expect(s.lastWeek).toEqual({ sent: 1, answered: 3, decided: 1 });
+    expect(s.lastWeek).toEqual({ sent: 1, answered: 3, decided: 2 });
+  });
+
+  it('counts overdue by calendar day and prefers the stored due day', () => {
+    // Due dates are stored at noon UTC; the summary goes out at 13:00 UTC.
+    const s = summarize(
+      [
+        open({ vendorName: 'Today', dueAt: '2026-12-28T12:00:00.000Z' }),
+        open({ vendorName: 'Yesterday', dueAt: '2026-12-27T12:00:00.000Z' }),
+        open({ vendorName: 'Stored day', dueAt: '2026-12-27T23:30:00.000Z', dueDate: '2026-12-28' }),
+        open({ vendorName: 'In a week', dueAt: '2027-01-04T12:00:00.000Z' }),
+        open({ vendorName: 'In eight days', dueAt: '2027-01-05T12:00:00.000Z' }),
+      ],
+      [],
+      NOW,
+    );
+    expect(s.overdue).toEqual([{ vendorName: 'Yesterday', detail: 'Security basics, due 2026-12-27, 1 day late' }]);
+    expect(s.dueSoon).toEqual([
+      { vendorName: 'Today', detail: 'Security basics, due today' },
+      { vendorName: 'Stored day', detail: 'Security basics, due today' },
+      { vendorName: 'In a week', detail: 'Security basics, due 2027-01-04' },
+    ]);
   });
 
   it('lists a vendor review as due only while no assessment of that vendor is under way', () => {
@@ -161,6 +184,7 @@ function fakeDb(seed: {
   const mail = new Map<string, Fields>();
   const reads = { assessments: 0, organizations: 0 };
   const fail = { org: '' };
+  const selected: Record<string, string[]> = {};
   const rows = (list: Fields[], orgId: string) => ({
     docs: list.filter((r) => r.organizationId === orgId).map((r, i) => ({ id: String(r.id ?? `a${i}`), data: () => r })),
   });
@@ -196,6 +220,9 @@ function fakeDb(seed: {
       if (name === 'assessments' || name === 'vendors') {
         return {
           where: (_f: string, _op: string, orgId: string) => ({
+            select: (...fields: string[]) => {
+              selected[name] = fields;
+              return {
             limit: () => ({
               get: async () => {
                 if (name === 'assessments') reads.assessments += 1;
@@ -203,6 +230,8 @@ function fakeDb(seed: {
                 return rows(name === 'assessments' ? seed.assessments ?? [] : seed.vendors ?? [], orgId);
               },
             }),
+              };
+            },
           }),
         };
       }
@@ -211,7 +240,12 @@ function fakeDb(seed: {
           where: (_f: string, _op: string, orgId: string) => ({
             where: () => ({
               limit: () => ({
-                get: async () => ({ docs: (seed.admins?.[orgId] ?? []).map((id) => ({ id, data: () => ({ role: 'admin' }) })) }),
+                get: async () => ({
+                  docs: (seed.admins?.[orgId] ?? []).map((id) => ({
+                    id,
+                    data: () => ({ role: 'admin', ...(id === 'u_invited' ? { seatCountApplied: false } : {}) }),
+                  })),
+                }),
               }),
             }),
           }),
@@ -239,7 +273,7 @@ function fakeDb(seed: {
       };
     },
   };
-  return { db, settings, mail, reads, fail };
+  return { db, settings, mail, reads, fail, selected };
 }
 
 const lookup: AdminLookup = async (uid) =>
@@ -249,6 +283,7 @@ const lookup: AdminLookup = async (uid) =>
     u_new: { email: 'new@northwind.example', emailVerified: false },
     u_gone: { email: 'gone@northwind.example', emailVerified: true, disabled: true },
     u_other: { email: 'kim@other.example', emailVerified: true },
+    u_invited: { email: 'invited@northwind.example', emailVerified: true },
   })[uid] ?? null;
 
 const seed = () => ({
@@ -259,7 +294,7 @@ const seed = () => ({
     { ...open({ status: 'Completed', completedAt: at(-60) }), organizationId: 'org_quiet' },
   ],
   vendors: [{ id: 'v7', organizationId: 'org_1', name: 'Cobalt', status: 'Active', nextReviewAt: at(-2) }],
-  admins: { org_1: ['u_a', 'u_b', 'u_new', 'u_gone'], org_2: ['u_other'], org_quiet: ['u_a'] },
+  admins: { org_1: ['u_a', 'u_b', 'u_new', 'u_gone', 'u_invited'], org_2: ['u_other'], org_quiet: ['u_a'] },
 });
 
 describe('#436 B9: the weekly summary worker', () => {
@@ -312,6 +347,10 @@ describe('#436 B9: the weekly summary worker', () => {
     expect(other.message.text).not.toContain('Acme');
     // Every workspace is marked, the quiet one too, so no pass does the work twice.
     for (const org of ['org_1', 'org_2', 'org_quiet']) expect(f.settings.get(org)).toEqual({ weeklySummaryFor: WEEK });
+    // Answers, findings and contact details are never read.
+    expect(f.selected.assessments).not.toContain('answers');
+    expect(f.selected.assessments).toContain('submittedSnapshot.submittedAt');
+    expect(f.selected.vendors).toEqual(['name', 'status', 'nextReviewAt']);
   });
 
   it('sends a week once: not on later passes, not from a restarted server, not when another instance was first', async () => {
@@ -360,7 +399,7 @@ describe('#436 B9: the weekly summary worker', () => {
   });
 
   it('a workspace without a verified admin gets no email and is not read further', async () => {
-    const f = fakeDb({ ...seed(), admins: { org_1: ['u_new', 'u_gone', 'u_unknown'] } });
+    const f = fakeDb({ ...seed(), admins: { org_1: ['u_new', 'u_gone', 'u_unknown', 'u_invited'] } });
     h.db = f.db;
     expect(await processWeeklySummaries(NOW, lookup)).toBe(0);
     expect(f.mail.size).toBe(0);
@@ -408,8 +447,9 @@ describe('#436 B9: the weekly summary worker', () => {
     const f = fakeDb({ orgs, assessments, admins });
     h.db = f.db;
     let t = 0;
-    expect(await processWeeklySummaries(NOW, lookup, () => (t += 200_000))).toBe(200);
-    expect(await processWeeklySummaries(NOW + HOUR, lookup)).toBe(50);
+    // The budget is checked before each workspace, so the pass stops inside the first page.
+    expect(await processWeeklySummaries(NOW, lookup, () => (t += 1_200))).toBe(99);
+    expect(await processWeeklySummaries(NOW + HOUR, lookup)).toBe(151);
     expect(f.mail.size).toBe(250);
   });
 });

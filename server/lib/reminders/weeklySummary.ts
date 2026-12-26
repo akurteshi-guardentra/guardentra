@@ -24,6 +24,7 @@ import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
 import { reviewDueState, REVIEW_DUE_LIST_PATH } from '../../../src/lib/vendor/reviewDue.ts';
+import { submittedTimeOf } from '../../../src/lib/vendor/submittedTime.ts';
 import { DAY_MS } from './plan.ts';
 import { adminRecipients, type AdminLookup } from './statusMail.ts';
 import { cleanLabel, isAlreadyExistsError, productionLike, type Db } from './worker.ts';
@@ -107,6 +108,16 @@ function time(value: unknown): number | null {
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 
+/** Midnight UTC of the due day: the stored day when there is one (as the reminder emails print it), else the day of `dueAt`. */
+function dueDayMs(a: Fields): number | null {
+  if (typeof a.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.dueDate.trim())) {
+    const at = Date.parse(`${a.dueDate.trim()}T00:00:00.000Z`);
+    if (Number.isFinite(at)) return at;
+  }
+  const at = time(a.dueAt);
+  return at === null ? null : Date.parse(`${day(at)}T00:00:00.000Z`);
+}
+
 /** What the email says, from one workspace's assessments and vendors. No I/O. */
 export function summarize(
   assessments: ReadonlyArray<Fields>,
@@ -114,7 +125,7 @@ export function summarize(
   nowMs: number,
 ): WeeklySummary {
   const since = nowMs - SUMMARY_DAYS * DAY_MS;
-  const until = nowMs + SUMMARY_DAYS * DAY_MS;
+  const today = Date.parse(`${day(nowMs)}T00:00:00.000Z`);
   const within = (at: number | null) => at !== null && at > since && at <= nowMs;
 
   const waiting: Array<[number, SummaryLine]> = [];
@@ -129,13 +140,14 @@ export function summarize(
     }
     if (a.status === 'Archived') continue;
     if (within(time(a.sentAt))) lastWeek.sent += 1;
-    if (within(time(a.completedAt))) lastWeek.answered += 1;
+    // The vendor's submission time: a closing decision moves `completedAt` to the decision.
+    const submitted = time(submittedTimeOf(a));
+    if (within(submitted)) lastWeek.answered += 1;
     if (within(time(a.decidedAt))) lastWeek.decided += 1;
 
     const vendorName = cleanLabel(a.vendorName, 'A vendor', 60);
     const what = cleanLabel(a.frameworkName, 'security assessment', 80);
     if (a.status === 'Under Review' && a.portalOpen === false) {
-      const submitted = time(a.completedAt);
       const waited = submitted === null ? null : Math.max(0, Math.floor((nowMs - submitted) / DAY_MS));
       waiting.push([
         submitted ?? nowMs,
@@ -147,13 +159,13 @@ export function summarize(
       continue;
     }
     if (typeof a.status !== 'string' || !WITH_VENDOR.has(a.status)) continue;
-    const due = time(a.dueAt);
+    const due = dueDayMs(a);
     if (due === null) continue;
-    if (due < nowMs) {
-      const late = Math.floor((nowMs - due) / DAY_MS);
-      overdue.push([due, { vendorName, detail: `${what}, due ${day(due)}${late > 0 ? `, ${days(late)} late` : ''}` }]);
-    } else if (due <= until) {
-      dueSoon.push([due, { vendorName, detail: `${what}, due ${day(due)}` }]);
+    // By calendar day, as the app does: a questionnaire due today is not overdue yet.
+    if (due < today) {
+      overdue.push([due, { vendorName, detail: `${what}, due ${day(due)}, ${days(Math.round((today - due) / DAY_MS))} late` }]);
+    } else if (due <= today + SUMMARY_DAYS * DAY_MS) {
+      dueSoon.push([due, { vendorName, detail: `${what}, due ${due === today ? 'today' : day(due)}` }]);
     }
   }
 
@@ -236,10 +248,20 @@ const authLookup: AdminLookup = async (uid) => {
   }
 };
 
+/** Only what the summary uses is read: never answers, findings or contact details. */
+const FIELDS = {
+  assessments: [
+    'vendorId', 'vendorName', 'frameworkName', 'status', 'portalOpen', 'sentAt', 'completedAt', 'decidedAt',
+    'dueAt', 'dueDate', 'submittedSnapshot.submittedAt',
+  ],
+  vendors: ['name', 'status', 'nextReviewAt'],
+} as const;
+
 async function orgRecords(db: Db, collection: 'assessments' | 'vendors', organizationId: string) {
   const snap = await db
     .collection(collection)
     .where('organizationId', '==', organizationId)
+    .select(...FIELDS[collection])
     .limit(MAX_RECORDS_PER_ORG)
     .get();
   if (snap.docs.length >= MAX_RECORDS_PER_ORG) {
@@ -260,6 +282,8 @@ async function summarizeOrganization(
   const settingsRef = weeklySummarySettingsRef(db, organizationId);
   const settingsSnap = await settingsRef.get();
   const settings = settingsSnap.exists ? ((settingsSnap.data() || {}) as Fields) : null;
+  // Read once per pass, outside the write below: a choice changed in the seconds
+  // between this read and the queue write takes effect from the next week.
   if (!orgWantsWeeklySummary(settings)) return 0;
   if (settings?.weeklySummaryFor === week) return 0;
 
@@ -331,11 +355,17 @@ export async function processWeeklySummaries(
     let complete = true;
     let cursor: unknown = null;
     const startedMs = clock();
+    let overBudget = false;
+    // Every pass starts at the first workspace; those already handled cost one small read each.
     for (let page = 0; ; page += 1) {
       let query = db.collection('organizations').orderBy(FieldPath.documentId()).limit(ORG_PAGE_SIZE);
       if (cursor) query = query.startAfter(cursor);
       const snap = await query.get();
       for (const orgSnap of snap.docs) {
+        if (clock() - startedMs >= SCAN_BUDGET_MS) {
+          overBudget = true;
+          break;
+        }
         try {
           queued += await summarizeOrganization(
             db,
@@ -352,12 +382,12 @@ export async function processWeeklySummaries(
           console.warn(`[weekly-summary] organization ${orgSnap.id} skipped (non-fatal)`, err);
         }
       }
-      if (snap.docs.length < ORG_PAGE_SIZE) break;
+      if (!overBudget && snap.docs.length < ORG_PAGE_SIZE) break;
       cursor = snap.docs[snap.docs.length - 1];
-      if (page + 1 >= MAX_ORG_PAGES || clock() - startedMs >= SCAN_BUDGET_MS) {
+      if (overBudget || page + 1 >= MAX_ORG_PAGES) {
         // Workspaces already handled carry this week's marker, so the next pass moves through them quickly.
         complete = false;
-        console.warn(`[weekly-summary] scan stopped after ${(page + 1) * ORG_PAGE_SIZE} workspaces; the rest follow on the next pass`);
+        console.warn('[weekly-summary] scan stopped at its limit; the remaining workspaces follow on the next pass');
         break;
       }
     }

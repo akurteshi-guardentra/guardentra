@@ -115,7 +115,8 @@ needs the owner's approval, because it is a new recurring customer email.
 - An administrator can turn it off for the workspace in Settings (the card shows
   only where the switch above is on). The choice and the "sent for this week"
   marker live in `organizations/{orgId}/serverSettings/notifications`, which no
-  browser can read or write; a change is recorded in the audit journal.
+  browser can read or write; a change is recorded in the audit journal. A change made
+  after Monday's summaries went out takes effect the following Monday.
 - A summary missed because the server was not running is caught up for 36 hours
   after Monday's hour, then that week is skipped.
 - The email carries vendor names, question set names, dates and counts only.
