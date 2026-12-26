@@ -199,4 +199,21 @@ describe('#436 outbox entries are chained in queue order on PostgreSQL 16', () =
     expect(await chained('org-a')).toEqual(range(1, 60));
     expect((await verifyTenantChain('org-a')).ok).toBe(true);
   }, 30000);
+
+  it('an instance frozen while it claims does not stop the others for good', async () => {
+    await queue('org-a', 1, 3);
+    const frozen = new pg.Client({ ...FIXTURE, user: APP_USER });
+    frozen.on('error', () => undefined);
+    await frozen.connect();
+    try {
+      await frozen.query('BEGIN');
+      // The limit the claim sets for itself, shortened for the test.
+      await frozen.query(`SET LOCAL idle_in_transaction_session_timeout = '1s'`);
+      await frozen.query('SELECT pg_advisory_xact_lock(15004036)');
+      await processAuditOutboxBatch(20);
+      expect(await chained('org-a')).toEqual([1, 2, 3]);
+    } finally {
+      await frozen.end().catch(() => undefined);
+    }
+  }, 15000);
 });

@@ -1,4 +1,5 @@
 import { assertOutboxProvenance, canonicalUuidText } from './eventIdentity.ts';
+import { checkoutAuditConnection } from './connection.ts';
 import { getAuditPool, isAuditSpineEnabled } from './pool.ts';
 import { persistOutboxPayload } from './hashChain.ts';
 import { processMaterialAuditIntentBatch } from './materialIntent.ts';
@@ -73,10 +74,13 @@ async function claimOutboxRows(
   db: NonNullable<ReturnType<typeof getAuditPool>>,
   limit: number,
 ): Promise<OutboxRow[]> {
-  const client = await db.connect();
-  let broken: Error | undefined;
+  const { client, rollback, release } = await checkoutAuditConnection(db);
   try {
     await client.query('BEGIN');
+    // An instance that is frozen in here must not stop the others: the database
+    // ends its transaction, which frees the lock, and nobody waits without limit.
+    await client.query(`SET LOCAL idle_in_transaction_session_timeout = '15s'`);
+    await client.query(`SET LOCAL lock_timeout = '10s'`);
     await client.query('SELECT pg_advisory_xact_lock($1)', [OUTBOX_CLAIM_LOCK_KEY]);
     const claimed = await client.query(
       `UPDATE audit_outbox
@@ -103,11 +107,10 @@ async function claimOutboxRows(
       BigInt(a.id) < BigInt(b.id) ? -1 : 1,
     );
   } catch (err) {
-    broken = err instanceof Error ? err : new Error(String(err));
+    await rollback();
     throw err;
   } finally {
-    // A failed claim may leave the transaction open; drop that connection.
-    client.release(broken);
+    release();
   }
 }
 
@@ -124,7 +127,7 @@ export async function processAuditOutboxBatch(limit = 20): Promise<number> {
   let ok = 0;
   for (const row of rows) {
     if (held.has(row.tenant_id)) continue;
-    const client = await db.connect();
+    const { client, rollback, release } = await checkoutAuditConnection(db);
     try {
       await client.query('BEGIN');
       const envelope = row.payload as AuditEmitEnvelope & { eventId?: string };
@@ -142,7 +145,7 @@ export async function processAuditOutboxBatch(limit = 20): Promise<number> {
       await client.query('COMMIT');
       ok += 1;
     } catch (err: any) {
-      await client.query('ROLLBACK');
+      await rollback();
       const attempts = Number(row.attempts || 0) + 1;
       const dead = attempts >= maxAttempts();
       const backoffSec = Math.min(3600, 2 ** Math.min(attempts, 10));
@@ -168,7 +171,7 @@ export async function processAuditOutboxBatch(limit = 20): Promise<number> {
       }
       console.error('[audit-worker] persist failed', row.event_id, err?.message || err);
     } finally {
-      client.release();
+      release();
     }
   }
   return ok;
