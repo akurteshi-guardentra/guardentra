@@ -13,6 +13,8 @@ export interface PartnerRow {
   partnerName: string;
   /** `pending` until an admin of the partner company confirms, `declined` if it said no; only `active` has access. */
   status: 'active' | 'pending' | 'declined';
+  /** Declined rows only: the partner had confirmed before and ended the connection itself. */
+  wasConnected: boolean;
   acceptedAt: string | null;
   staffCount: number;
 }
@@ -28,6 +30,8 @@ export interface PartnerRequestRow {
   clientOrgId: string;
   clientName: string;
   requestedAt: string | null;
+  /** This company declined an earlier request from the same client. */
+  declinedBefore: boolean;
 }
 
 export interface WorkspaceRow {
@@ -77,7 +81,13 @@ export function parsePartnerOverview(body: unknown): PartnerOverview {
       .map((p) => ({
         partnerOrgId: text(p.partnerOrgId),
         status: partnerStatus(p.status),
-        partnerName: partnerStatus(p.status) === 'active' ? text(p.partnerName) || 'Partner organization' : '',
+        wasConnected: partnerStatus(p.status) === 'declined' && p.wasConnected === true,
+        partnerName:
+          partnerStatus(p.status) === 'active'
+            ? text(p.partnerName) || 'Partner organization'
+            : partnerStatus(p.status) === 'declined' && p.wasConnected === true
+              ? text(p.partnerName)
+              : '',
         acceptedAt: text(p.acceptedAt) || null,
         staffCount: typeof p.staffCount === 'number' && p.staffCount >= 0 ? Math.floor(p.staffCount) : 0,
       })),
@@ -96,6 +106,7 @@ export function parsePartnerOverview(body: unknown): PartnerOverview {
         clientOrgId: text(r.clientOrgId),
         clientName: text(r.clientName) || 'Client organization',
         requestedAt: text(r.requestedAt) || null,
+        declinedBefore: r.declinedBefore === true,
       })),
     workspaces: list(b.workspaces)
       .filter((w) => text(w.organizationId))

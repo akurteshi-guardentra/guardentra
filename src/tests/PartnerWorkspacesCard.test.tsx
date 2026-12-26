@@ -101,12 +101,12 @@ describe('partner client helpers', () => {
     });
     expect(parsed.partnerCode).toBeNull();
     expect(parsed.partners).toEqual([
-      { partnerOrgId: 'p1', status: 'active', partnerName: 'Partner organization', acceptedAt: null, staffCount: 0 },
-      { partnerOrgId: 'p2', status: 'pending', partnerName: '', acceptedAt: null, staffCount: 4 },
-      { partnerOrgId: 'p3', status: 'pending', partnerName: '', acceptedAt: null, staffCount: 0 },
-      { partnerOrgId: 'p4', status: 'declined', partnerName: '', acceptedAt: null, staffCount: 0 },
+      { partnerOrgId: 'p1', status: 'active', wasConnected: false, partnerName: 'Partner organization', acceptedAt: null, staffCount: 0 },
+      { partnerOrgId: 'p2', status: 'pending', wasConnected: false, partnerName: '', acceptedAt: null, staffCount: 4 },
+      { partnerOrgId: 'p3', status: 'pending', wasConnected: false, partnerName: '', acceptedAt: null, staffCount: 0 },
+      { partnerOrgId: 'p4', status: 'declined', wasConnected: false, partnerName: '', acceptedAt: null, staffCount: 0 },
     ]);
-    expect(parsed.requests).toEqual([{ clientOrgId: 'c9', clientName: 'Client organization', requestedAt: null }]);
+    expect(parsed.requests).toEqual([{ clientOrgId: 'c9', clientName: 'Client organization', requestedAt: null, declinedBefore: false }]);
     expect(parsed.clients).toEqual([
       { clientOrgId: 'c1', clientName: 'Client organization', staff: [{ uid: 'u1', assignedAt: null }] },
     ]);
@@ -242,11 +242,22 @@ describe('PartnerWorkspacesCard', () => {
     expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/remove', body: { partnerOrgId: 'org-no' } });
   });
 
+  it('words a partner that ended an active connection differently, with the name the client already knew', async () => {
+    stubFetch(json(200, {
+      ...overview,
+      partners: [{ partnerOrgId: 'org-msp', partnerName: 'Northwind MSP', status: 'declined', wasConnected: true, acceptedAt: null, staffCount: 0 }],
+    }));
+    render(<PartnerWorkspacesCard />);
+    expect(await screen.findByText(/This partner ended the connection/)).toBeInTheDocument();
+    expect(screen.getByTestId('partner-list')).toHaveTextContent('Northwind MSP');
+    expect(screen.queryByText(/declined your request/)).toBeNull();
+  });
+
   it('lets the partner confirm or decline a client request; a waiting client gets no staff controls', async () => {
     const withRequest = {
       ...overview,
       clients: [],
-      requests: [{ clientOrgId: 'org-asks', clientName: 'Globex', requestedAt: '2026-12-26T09:00:00Z' }],
+      requests: [{ clientOrgId: 'org-asks', clientName: 'Globex', requestedAt: '2026-12-26T09:00:00Z', declinedBefore: true }],
     };
     const calls = stubFetch(json(200, withRequest));
     (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, init: RequestInit = {}) => {
@@ -256,6 +267,7 @@ describe('PartnerWorkspacesCard', () => {
     render(<PartnerWorkspacesCard />);
     expect(await screen.findByText('Globex')).toBeInTheDocument();
     expect(screen.queryByLabelText('Team member for Globex')).toBeNull();
+    expect(screen.getByText('Your company declined an earlier request from this client.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Globex' }));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/confirm', body: { clientOrgId: 'org-asks' } });

@@ -150,8 +150,10 @@ describe('partner links: the client decides', () => {
     const ok = await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps);
     expect(ok).toEqual({ status: 200, body: { ok: true, clientOrgId: 'client1', status: 'active' } });
     expect(t.links.get('partner1_client1')).toMatchObject({
-      status: 'active', acceptedBy: 'clientAdmin', confirmedBy: 'partnerAdmin', confirmedAt: '2026-12-20T16:00:00.000Z',
+      status: 'active', acceptedBy: 'clientAdmin', confirmedAt: '2026-12-20T16:00:00.000Z',
     });
+    // Admins of both sides can read the link: it never carries the partner admin's account id.
+    expect(JSON.stringify(t.links.get('partner1_client1'))).not.toContain('partnerAdmin');
     expect(t.audits.at(-1)).toMatchObject({
       eventType: 'partner.confirmed', tenantId: 'client1', actorId: 'partnerAdmin', objectId: 'partner1_client1',
       payload: { homeOrganizationId: 'partner1', actingOrganizationId: 'client1', partnerOrgId: 'partner1' },
@@ -172,8 +174,9 @@ describe('partner links: the client decides', () => {
     expect((await declinePartnerLink(as('otherPartnerAdmin'), { clientOrgId: 'client1' }, t.deps)).status).toBe(404);
     const declined = await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps);
     expect(declined.body).toEqual({ ok: true, clientOrgId: 'client1', status: 'declined', membershipsEnded: 0 });
-    expect(t.links.get('partner1_client1')).toMatchObject({ status: 'declined', declinedBy: 'partnerAdmin' });
-    expect(t.audits.at(-1)).toMatchObject({ eventType: 'partner.declined', tenantId: 'client1', payload: { previousStatus: 'pending' } });
+    expect(t.links.get('partner1_client1')).toMatchObject({ status: 'declined', declinedFrom: 'pending', declinedAt: '2026-12-20T16:00:00.000Z' });
+    expect(JSON.stringify(t.links.get('partner1_client1'))).not.toContain('partnerAdmin');
+    expect(t.audits.at(-1)).toMatchObject({ eventType: 'partner.declined', tenantId: 'client1', actorId: 'partnerAdmin', payload: { previousStatus: 'pending' } });
     // Declined: cannot be confirmed, a repeat records nothing, the client may ask again.
     expect((await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps)).status).toBe(404);
     await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps);
@@ -184,12 +187,18 @@ describe('partner links: the client decides', () => {
     ]);
     expect((await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps)).body.status).toBe('pending');
     // Asking again keeps when and by whom it was declined before.
-    expect(t.links.get('partner1_client1')).toMatchObject({ status: 'pending', lastDeclinedBy: 'partnerAdmin', lastDeclinedAt: '2026-12-20T16:00:00.000Z' });
+    expect(t.links.get('partner1_client1')).toMatchObject({ status: 'pending', lastDeclinedAt: '2026-12-20T16:00:00.000Z' });
     expect(t.links.get('partner1_client1')).not.toHaveProperty('declinedAt');
+    expect(t.links.get('partner1_client1')).not.toHaveProperty('declinedFrom');
+    // The partner's admins see that they said no before.
+    expect((await partnerOverview(as('partnerAdmin'), t.deps)).body.requests).toEqual([
+      { clientOrgId: 'client1', clientName: 'Client One', requestedAt: '2026-12-20T16:00:00.000Z', declinedBefore: true },
+    ]);
 
     // The client withdraws its request: the partner can no longer confirm it.
     const withdrawn = await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
     expect(withdrawn.body).toMatchObject({ ok: true, status: 'removed', membershipsEnded: 0 });
+    expect(t.audits.at(-1)).toMatchObject({ eventType: 'partner.removed', payload: { previousStatus: 'pending', change: 'request_withdrawn' } });
     expect((await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps)).status).toBe(404);
     expect((await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, t.deps)).status).toBe(404);
     expect(t.links.get('partner1_client1')).toMatchObject({ status: 'removed' });
@@ -201,6 +210,7 @@ describe('partner links: the client decides', () => {
     await removePartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, t.deps);
     expect(((await partnerOverview(as('clientAdmin'), t.deps)).body.partners as Data[])).toEqual([]);
     expect(t.audits.map((a) => a.eventType).slice(-3)).toEqual(['partner.accepted', 'partner.declined', 'partner.removed']);
+    expect(t.audits.at(-1)?.payload).toMatchObject({ previousStatus: 'declined', change: 'declined_cleared', membershipsEnded: 0 });
   });
 
   it('the partner ends an active connection from its side; every membership through it ends', async () => {
@@ -214,6 +224,10 @@ describe('partner links: the client decides', () => {
     expect(t.audits.at(-1)).toMatchObject({ eventType: 'partner.declined', payload: { previousStatus: 'active', membershipsEnded: 1 } });
     expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(false);
     expect(await canAct(t, 'partnerStaff', 'partner1', 'client2')).toBe(true);
+    // The client already knew this partner by name, and is told it ended the connection.
+    expect(((await partnerOverview(as('clientAdmin'), t.deps)).body.partners as Data[])).toEqual([
+      { partnerOrgId: 'partner1', partnerName: 'Partner One', status: 'declined', wasConnected: true, acceptedAt: '2026-12-20T16:00:00.000Z', staffCount: 0 },
+    ]);
     // A new request does not bring the old memberships back.
     await connect(t.deps, 'clientAdmin', 'partner1');
     expect(await canAct(t, 'partnerStaff', 'partner1', 'client1')).toBe(false);
@@ -434,7 +448,7 @@ describe('audit trail: every change is journalled with the change', () => {
       actorId: 'partnerAdmin', objectType: 'org_membership', objectId: 'partnerStaff_client1',
       payload: { homeOrganizationId: 'partner1', actingOrganizationId: 'client1', partnerOrgId: 'partner1', staffUid: 'partnerStaff', role: 'member' },
     });
-    expect(t.audits[5].payload).toMatchObject({ membershipsEnded: 1 });
+    expect(t.audits[5].payload).toMatchObject({ membershipsEnded: 1, previousStatus: 'active', change: 'partner_removed' });
     // The time of the action travels in the payload: the trail orders by arrival.
     expect(t.audits.every((a) => a.payload.occurredAt === '2026-12-20T16:00:00.000Z' && a.at === a.payload.occurredAt)).toBe(true);
   });
@@ -555,12 +569,12 @@ describe('the Firestore store: the journal entry and the change are one write', 
     await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, deps);
     await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, deps);
     expect((await declinePartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, deps)).body).toMatchObject({ status: 'declined', membershipsEnded: 1 });
-    expect(f.rows.get('partner_links/partner1_client1')).toMatchObject({ status: 'declined', declinedBy: 'partnerAdmin' });
+    expect(f.rows.get('partner_links/partner1_client1')).toMatchObject({ status: 'declined', declinedFrom: 'active' });
     expect(f.rows.get('org_memberships/partnerStaff_client1')).toMatchObject({ status: 'removed' });
     const all = journalOf(f.rows) as Array<{ envelope: Data }>;
     expect(all.filter((j) => j.envelope.eventType === 'partner.declined')).toHaveLength(1);
     expect((await partnerOverview(as('clientAdmin'), deps)).body.partners).toEqual([
-      expect.objectContaining({ partnerOrgId: 'partner1', partnerName: null, status: 'declined' }),
+      expect.objectContaining({ partnerOrgId: 'partner1', partnerName: 'Partner One', status: 'declined', wasConnected: true }),
     ]);
   });
 
@@ -608,7 +622,7 @@ describe('overview: each caller sees only its own side', () => {
     const partner = (await partnerOverview(as('partnerAdmin'), t.deps)).body as any;
     expect(partner.clients).toEqual([{ clientOrgId: 'client1', clientName: 'Client One', staff: [{ uid: 'partnerStaff', assignedAt: '2026-12-20T16:00:00.000Z' }] }]);
     // The waiting request is listed apart from the clients, and gives the partner nothing else.
-    expect(partner.requests).toEqual([{ clientOrgId: 'client2', clientName: 'Client Two', requestedAt: '2026-12-20T16:00:00.000Z' }]);
+    expect(partner.requests).toEqual([{ clientOrgId: 'client2', clientName: 'Client Two', requestedAt: '2026-12-20T16:00:00.000Z', declinedBefore: false }]);
     expect(partner.workspaces).toEqual([]);
     // The asking client sees the pending partner by its code only, never by name.
     const asking = (await partnerOverview(as('client2Admin'), t.deps)).body as any;

@@ -152,6 +152,9 @@ export function activityAction(item: ActivityItem): string {
     case 'partner.declined':
       return 'declined or ended the connection to this workspace';
     case 'partner.removed':
+      // Only an active partner had access to end; a request that was never confirmed did not.
+      if (d.change === 'request_withdrawn') return 'withdrew a request to a partner organization';
+      if (d.change === 'declined_cleared') return 'cleared a request that the partner organization had declined';
       return 'removed a partner organization and ended its access';
     case 'partner.staff_assigned':
       return 'gave a partner team member access to this workspace';

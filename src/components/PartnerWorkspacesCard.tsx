@@ -140,12 +140,15 @@ export function PartnerWorkspacesCard() {
                         {p.status !== 'active' ? (
                           <>
                             <p className="text-sm text-white">
-                              Partner code <code className="rounded bg-white/10 px-1.5 py-0.5">{p.partnerOrgId}</code>
+                              {p.partnerName ? `${p.partnerName} · ` : ''}Partner code{' '}
+                              <code className="rounded bg-white/10 px-1.5 py-0.5">{p.partnerOrgId}</code>
                             </p>
                             <p className="text-xs text-amber-200">
-                              {p.status === 'declined'
-                                ? 'This partner declined your request. It has no access. You can ask again with the code.'
-                                : 'Waiting for the partner to confirm. It has no access until it does.'}
+                              {p.status !== 'declined'
+                                ? 'Waiting for the partner to confirm. It has no access until it does.'
+                                : p.wasConnected
+                                  ? 'This partner ended the connection. It has no access. You can ask again with the code.'
+                                  : 'This partner declined your request. It has no access. You can ask again with the code.'}
                             </p>
                           </>
                         ) : (
@@ -248,6 +251,9 @@ export function PartnerWorkspacesCard() {
                           Asks your company to work on its vendors and assessments. Confirm only if you know this
                           client.
                         </p>
+                        {r.declinedBefore && (
+                          <p className="text-xs text-amber-200">Your company declined an earlier request from this client.</p>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
                         <Button
