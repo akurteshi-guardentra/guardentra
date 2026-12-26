@@ -15,7 +15,7 @@ export function buildVendorRegisterMarkdown(
   }
 
   const lines: string[] = [
-    '# Third-Party Risk Register',
+    '# Third-party risk register',
     '',
     `Generated: ${new Date().toISOString()}`,
     `Vendors: ${vendors.length}`,
@@ -38,9 +38,9 @@ export function buildVendorRegisterMarkdown(
 
   lines.push('', '## Notes', '');
   lines.push(
-    '- Risk bands: Critical ≥85, High ≥70, Medium ≥50, Low &lt;50 (when score is set).',
-    '- Criticality is the business impact tier; score reflects assessment outcomes when available.',
-    '- This register export is markdown; use the per-vendor PDF report (Impact page) for a single-vendor audit artifact.',
+    '- Risk bands: Critical ≥85, High ≥70, Medium ≥50, Low below 50 (when a score is set).',
+    '- Criticality is how much the business depends on the vendor. The score comes from the assessment, when there is one.',
+    '- For one vendor, use the report on its impact assessment page.',
     ''
   );
 
@@ -239,7 +239,7 @@ export function formatPacketTimestamp(value: string | undefined): string {
   return `${formatPacketDay(iso)}, ${iso.slice(11, 16)} UTC`;
 }
 
-/** FastTrack decision packet (print → Save as PDF) — distinct from Impact report. */
+/** Decision record (print → Save as PDF) — distinct from Impact report. */
 export function buildDecisionPacketHtml(input: DecisionPacketInput): string {
   const outcome = typeof input.outcome === 'string' ? input.outcome.trim() : '';
   const recorded = outcome.length > 0;
@@ -252,8 +252,8 @@ export function buildDecisionPacketHtml(input: DecisionPacketInput): string {
     )
     .join('');
   const heading = recorded
-    ? 'Guardentra FastTrack decision packet'
-    : 'Guardentra FastTrack pre-decision summary (DRAFT)';
+    ? 'Vendor decision record'
+    : 'Summary before a decision (DRAFT)';
   const title = recorded ? 'Decision packet' : 'Pre-decision summary (DRAFT)';
   // Without a recorded decision, every decision field is withheld: printing who
   // "decided", when, or the reviewer's unsaved selection would read as a decision.
@@ -298,7 +298,7 @@ ${decisionSection}
 <tbody>${rows || '<tr><td colspan="3">No exceptions flagged.</td></tr>'}</tbody></table>${
     input.exceptionsNote ? `\n<p class="meta">${escapeHtml(input.exceptionsNote)}</p>` : ''
   }
-<p class="meta" style="margin-top:28px">This packet is an org-side FastTrack artifact. Where enabled for your workspace, audit hash-chain verification is available in Settings.</p>
+<p class="meta" style="margin-top:28px">If the audit trail is on for your workspace, you can check in Settings that no record was altered.</p>
 </body></html>`;
 }
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Sparkles } from 'lucide-react';
+import { CheckCircle2, Clock } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../ui/card';
 import { FREE_PRICING_PLAN, PRICING_PLANS, formatPrice, type PricingPlan } from '../../lib/pricingPlans';
 
@@ -23,7 +23,7 @@ export function PlanGrid({
         <Card className="relative flex h-full flex-col overflow-hidden">
           <CardHeader>
             <CardTitle className="text-xl text-white">{FREE_PRICING_PLAN.name}</CardTitle>
-            <CardDescription className="min-h-10">{FREE_PRICING_PLAN.description}</CardDescription>
+            <CardDescription className="min-h-10 xl:min-h-15">{FREE_PRICING_PLAN.description}</CardDescription>
           </CardHeader>
           <CardContent className="flex-1">
             <div className="mb-6">
@@ -47,17 +47,17 @@ export function PlanGrid({
           <div key={plan.id} className="relative">
             {popular && (
               <div className="absolute -top-4 left-0 right-0 z-10 flex justify-center">
-                <span className="flex items-center gap-1 rounded-full bg-gradient-to-r from-blue-500 to-emerald-500 px-3 py-1 text-xs font-bold text-white shadow-[0_0_15px_rgba(37,99,235,0.5)]">
-                  <Sparkles className="h-3 w-3" aria-hidden="true" /> Recommended
+                <span className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white">
+                  Recommended
                 </span>
               </div>
             )}
             <Card
-              className={`relative flex h-full flex-col overflow-hidden ${popular ? 'border-blue-500/50 bg-blue-950/20 shadow-[0_0_30px_rgba(37,99,235,0.15)]' : ''}`}
+              className={`relative flex h-full flex-col overflow-hidden ${popular ? 'border-blue-500/50' : ''}`}
             >
               <CardHeader>
                 <CardTitle className="text-xl text-white">{plan.name}</CardTitle>
-                <CardDescription className="min-h-10">{plan.description}</CardDescription>
+                <CardDescription className="min-h-10 xl:min-h-15">{plan.description}</CardDescription>
               </CardHeader>
               <CardContent className="flex-1">
                 <div className="mb-6">
@@ -72,7 +72,12 @@ export function PlanGrid({
                 <ul className="space-y-3">
                   {plan.features.map((feature) => (
                     <li key={feature} className="flex items-start gap-3 text-sm text-slate-300">
-                      <CheckCircle2 className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+                      {/* A planned item is not in the plan yet, so it gets no tick. */}
+                      {feature.endsWith('(planned)') ? (
+                        <Clock className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+                      )}
                       <span>{feature}</span>
                     </li>
                   ))}

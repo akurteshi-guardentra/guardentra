@@ -292,7 +292,7 @@ describe('#167 vendor welcome queue coupled to durable invite audit', () => {
     expect(page).not.toContain("addDoc(collection(db, 'vendor_invites')");
     expect(page).not.toContain("'vendor.invite_queued'");
     expect(page).toContain("intentType: 'vendor_welcome'");
-    expect(page).toContain('Queue success is not delivery proof.');
+    expect(page).toContain('Guardentra cannot see whether an email arrives.');
   });
 
   it('Firestore rules deny client creation of vendor_invites', () => {

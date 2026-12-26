@@ -443,7 +443,7 @@ export function Assessments() {
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',
-        text: `${intentType === 'assessment_invite' ? 'Invitation' : 'Reminder'} queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
+        text: `${intentType === 'assessment_invite' ? 'Invitation' : 'Reminder'} to ${vendor.primaryContactEmail} is queued. Guardentra cannot see whether an email arrives.`,
       });
     } catch (e) {
       if (e instanceof NotificationRequestError && e.code === 'recipient_confirmation_required' && e.recipientChange) {
@@ -463,7 +463,7 @@ export function Assessments() {
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
       setToast({
         tone: 'err',
-        text: 'Reminder could not be queued. Confirm you are signed in with org access, then try again. Queue acceptance is not inbox delivery.',
+        text: 'The reminder could not be sent. Check that you are still signed in, then try again.',
       });
     }
   };
@@ -478,7 +478,7 @@ export function Assessments() {
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',
-        text: `New vendor link queued to ${to}. The earlier link no longer works. (Queue success is not delivery proof.)`,
+        text: `The email with the new link to ${to} is queued. The earlier link no longer works. Guardentra cannot see whether an email arrives.`,
       });
     } catch (e) {
       console.warn('Vendor link re-address failed', e);
@@ -572,7 +572,7 @@ export function Assessments() {
 
     if (hasEmptyQuestionSnapshot(assessment)) {
       setReviewAiError(
-        'This assessment has no snapshotted questions. Rebuild from framework packs or archive it with a reason.'
+        'This assessment has no questions. Rebuild it from its assessment packs, or archive it with a reason.'
       );
       return;
     }

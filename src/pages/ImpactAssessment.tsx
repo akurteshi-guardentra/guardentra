@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
-import { ArrowLeft, CheckCircle2, FileDown, Loader2, Paperclip, Sparkles, Trash2, Upload } from 'lucide-react';
+import { CheckCircle2, FileDown, Loader2, Paperclip, Sparkles, Trash2, Upload } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import { Button } from '../components/ui/button';
@@ -44,17 +44,17 @@ const IMPACT_PROMPTS: { id: string; label: string; hint: string }[] = [
   {
     id: 'data',
     label: 'What data does this vendor access?',
-    hint: 'None / non-sensitive → Low; confidential → High; regulated PII/PHI → Critical',
+    hint: 'None or nothing sensitive: Low. Confidential: High. Regulated personal or health data: Critical.',
   },
   {
     id: 'ops',
     label: 'How critical is this vendor to operations?',
-    hint: 'Nice-to-have → Low; core workflow → High; business stop if down → Critical',
+    hint: 'Nice to have: Low. Part of daily work: High. The business stops without it: Critical.',
   },
   {
     id: 'replace',
     label: 'How hard is it to replace this vendor?',
-    hint: 'Easy swap → Low; multi-month migration → High',
+    hint: 'Easy to swap: Low. Takes months to move: High.',
   },
 ];
 
@@ -328,12 +328,11 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
 
   return (
     <PageShell
-      eyebrow="Impact Review"
-      title="Impact Assessment"
+      title="Impact assessment"
       description={
         <span>
-          Business impact for <span className="text-white">{vendor.name}</span>. Combine operational impact
-          with the security questionnaire to produce the final vendor rating.
+          How much would it hurt if <span className="text-white">{vendor.name}</span> failed or lost your data?
+          Your answer and the security questionnaire together give the vendor’s final rating.
         </span>
       }
       className="max-w-4xl"
@@ -353,12 +352,8 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
         </Button>
       }
     >
-      <Link to="/vendors" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white">
-        <ArrowLeft className="h-4 w-4" /> Vendors
-      </Link>
-
       <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-        <h2 className="text-sm font-medium uppercase tracking-wide text-slate-400">Guidance</h2>
+        <h2 className="text-sm font-medium uppercase tracking-wide text-slate-400">How to choose</h2>
         <ul className="mt-3 space-y-3">
           {IMPACT_PROMPTS.map((p) => (
             <li key={p.id} className="text-sm">
@@ -397,7 +392,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           rows={4}
-          placeholder="Rationale for this impact band…"
+          placeholder="Why you chose this level…"
           className="w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-white placeholder:text-slate-600"
         />
       </div>
@@ -421,7 +416,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-medium text-white">
             <Sparkles className="h-4 w-4 text-primary-text" />
-            AI Risk Narrative
+            AI summary
           </div>
           <Button
             type="button"
@@ -455,7 +450,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
         )}
         {!narrative && !narrativeLoading && !narrativeError && (
           <p className="mt-2 text-xs text-slate-400">
-            Generate a 3-sentence executive summary of this vendor's risk posture.
+            Three sentences on this vendor’s risk, drafted by AI from the details on record.
           </p>
         )}
       </div>
@@ -469,7 +464,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
             </h2>
             <p className="text-xs text-slate-400">
               {uploadsOn
-                ? 'Vendor-level files (SOC reports, contracts). Max 20MB each.'
+                ? 'Files about the vendor as a whole, such as SOC reports or contracts. Up to 20 MB each.'
                 : UPLOADS_OFF_STAFF_NOTICE}
             </p>
           </div>
