@@ -474,10 +474,12 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
             onChange={setSelectedFramework}
             options={frameworkOptions.map((name) => ({ value: name, label: name }))}
           />
-          <p className="text-xs text-slate-400">
-            {complianceFrameworks.length > 0
-              ? 'These are the frameworks your organization tracks.'
-              : 'These are the Guardentra assessment packs.'}
+          <p
+            className="text-xs text-slate-400"
+            data-testid="audit-lab-framework-note"
+            data-compliance-rows={complianceFrameworks.length}
+          >
+            These are the Guardentra assessment packs.
           </p>
         </div>
 

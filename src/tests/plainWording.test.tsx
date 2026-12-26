@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BackButton } from '../components/BackButton';
+import { questionnaireSizeNote } from '../lib/vendor/questionnaireSizeNote';
+import { buildQuestionsForPackIds } from '../lib/vendor/frameworkPacks';
 import { PlanGrid } from '../components/pricing/PlanGrid';
 
 describe('customer and vendor screens use plain words', () => {
@@ -18,8 +20,37 @@ describe('customer and vendor screens use plain words', () => {
   ];
   it.each(screens)('%s shows no internal wording', (path) => {
     expect(readFileSync(path, 'utf8')).not.toMatch(
-      /snapshotted|authoritative (vendor )?contact|delivery proof|tenant bootstrap|into your tenant|FastTrack decision|deduplicated from|&lt;50/i,
+      /snapshotted|authoritative (vendor )?contact|delivery proof|tenant bootstrap|into your tenant|FastTrack decision|deduplicated from|&lt;50|Empty Snapshot|stamped from/i,
     );
+  });
+});
+
+describe('questionnaire size note', () => {
+  const note = (ids: string[], final?: number, tier?: string) => {
+    const merged = buildQuestionsForPackIds(ids).length;
+    return questionnaireSizeNote({
+      packCounts: ids.map((id) => buildQuestionsForPackIds([id]).length),
+      merged,
+      final: final ?? merged,
+      tier,
+    });
+  };
+  it('one pack: says the size and claims nothing was removed', () => {
+    expect(note(['soc2@current'])).toEqual({ title: 'Questionnaire size', text: 'The vendor gets 28 questions.' });
+  });
+  it('two packs that overlap: says what was removed', () => {
+    expect(note(['nist_csf_2@2.0', 'soc2@current'])).toEqual({
+      title: 'Duplicate questions removed',
+      text: 'The vendor gets 35 questions, down from 53 across 2 packs.',
+    });
+  });
+  it('says what the assessment tier leaves out', () => {
+    expect(note(['nist_csf_2@2.0', 'soc2@current'], 20, 'Lite').text).toBe(
+      'The vendor gets 20 questions. The 2 packs have 53 in total, 35 without duplicates. The Lite assessment leaves out 15.',
+    );
+  });
+  it('no pack: asks for one', () => {
+    expect(note([]).text).toBe('Pick at least one assessment pack.');
   });
 });
 

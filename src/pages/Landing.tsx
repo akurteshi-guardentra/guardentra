@@ -143,7 +143,7 @@ export function Landing() {
             {WORKFLOW.map((step, i) => (
               <li key={step.title} className="border-t-2 border-blue-500/40 pt-5">
                 <h3 className="text-xl font-bold mb-2">
-                  <span className="mr-2 text-primary-text">{i + 1}</span>
+                  <span className="mr-2 text-primary-text" aria-hidden="true">{i + 1}</span>
                   {step.title}
                 </h3>
                 <p className="text-sm text-slate-300 leading-relaxed">{step.desc}</p>

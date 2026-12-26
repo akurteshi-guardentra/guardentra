@@ -645,7 +645,7 @@ export function Assessments() {
     if (!reviewAssessment) return;
     // One PDF at a time: a second click must not start a second file or audit event.
     if (kind === 'report' && reportBusyRef.current) return;
-    const exportName = kind === 'report' ? 'PDF report' : 'complete decision packet';
+    const exportName = kind === 'report' ? 'PDF report' : 'decision record';
     const current = sameOrgReviewRecord(assessments, reviewId, orgId);
     if (!current) {
       setToast({
@@ -785,7 +785,7 @@ export function Assessments() {
         tone: 'err',
         text:
           err?.message ||
-          (kind === 'report' ? 'Could not create the PDF report.' : 'Could not open decision packet.'),
+          (kind === 'report' ? 'Could not create the PDF report.' : 'Could not open the decision record.'),
       });
     }
   };
@@ -990,7 +990,7 @@ export function Assessments() {
       setArchiveReason('');
       setToast({
         tone: 'ok',
-        text: `Questionnaire rebuilt — ${patch.questionCount} questions stamped from framework packs. Portal link is ready.`,
+        text: `Questionnaire rebuilt with ${patch.questionCount} questions. The vendor’s link is ready.`,
       });
       setReviewAiError('Waiting for vendor responses before AI analysis is available.');
     } catch (e) {

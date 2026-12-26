@@ -254,7 +254,7 @@ export function buildDecisionPacketHtml(input: DecisionPacketInput): string {
   const heading = recorded
     ? 'Vendor decision record'
     : 'Summary before a decision (DRAFT)';
-  const title = recorded ? 'Decision packet' : 'Pre-decision summary (DRAFT)';
+  const title = recorded ? 'Vendor decision record' : 'Summary before a decision (DRAFT)';
   // Without a recorded decision, every decision field is withheld: printing who
   // "decided", when, or the reviewer's unsaved selection would read as a decision.
   const decisionSection = recorded
@@ -298,7 +298,7 @@ ${decisionSection}
 <tbody>${rows || '<tr><td colspan="3">No exceptions flagged.</td></tr>'}</tbody></table>${
     input.exceptionsNote ? `\n<p class="meta">${escapeHtml(input.exceptionsNote)}</p>` : ''
   }
-<p class="meta" style="margin-top:28px">If the audit trail is on for your workspace, you can check in Settings that no record was altered.</p>
+<p class="meta" style="margin-top:28px">If the audit trail is on for your workspace, you can check in Settings that its entries were not altered.</p>
 </body></html>`;
 }
 
@@ -310,7 +310,7 @@ export function openDecisionPacketForPrint(input: DecisionPacketInput): void {
   // the opener restriction is safe (we control all content written to it).
   const reportWindow = window.open('', '_blank');
   if (!reportWindow) {
-    throw new Error('Popup blocked — allow popups to print the decision packet.');
+    throw new Error('The print window was blocked. Allow pop-ups for this site and try again.');
   }
   reportWindow.document.open();
   reportWindow.document.write(html);

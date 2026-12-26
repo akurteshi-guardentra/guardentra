@@ -361,7 +361,7 @@ export function AssessmentReviewPanel({
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">
                   {hasEmptyQuestionSnapshot(reviewAssessment)
-                    ? 'Empty Snapshot Recovery'
+                    ? 'No questions'
                     : 'Vendor answers'}
                 </h3>
               </div>

@@ -1,3 +1,4 @@
+import { questionnaireSizeNote } from '../lib/vendor/questionnaireSizeNote';
 import { SelectMenu } from '../components/ui/SelectMenu';
 import { safeOrgLogoPath } from '../lib/orgLogo';
 import React, { useEffect, useMemo, useState, useRef } from 'react';
@@ -234,6 +235,12 @@ export function AssessmentWizard() {
     return sum + (f?.questionCount || 0);
   }, 0);
   const uniqueQuestions = previewQuestions.length;
+  const sizeNote = questionnaireSizeNote({
+    packCounts: frameworkPackIds.map((id) => buildQuestionsForPackIds([id]).length),
+    merged: uncappedQuestions.length,
+    final: uniqueQuestions,
+    tier: activeTier,
+  });
 
   const toggleFramework = (id: FrameworkId) => {
     if (id === 'custom') return;
@@ -775,14 +782,8 @@ export function AssessmentWizard() {
             <div className="flex items-start gap-3">
               <ListChecks className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" />
               <div className="text-sm">
-                <p className="font-medium text-sky-100">Duplicate questions removed</p>
-                <p className="text-slate-400">
-                  The vendor gets <strong className="text-white">{uniqueQuestions}</strong> questions
-                  {activeTier && uncappedQuestions.length > uniqueQuestions
-                    ? ` (${uncappedQuestions.length} before the ${activeTier} limit)`
-                    : `, down from ${sourceQuestions} across ${frameworks.length} pack${frameworks.length === 1 ? '' : 's'}`}
-                  .
-                </p>
+                <p className="font-medium text-sky-100">{sizeNote.title}</p>
+                <p className="text-slate-400">{sizeNote.text}</p>
               </div>
             </div>
             <Button
