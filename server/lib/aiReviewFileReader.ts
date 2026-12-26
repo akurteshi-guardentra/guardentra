@@ -170,7 +170,7 @@ export const START_PROOF_WAIT_MS = 10_000;
 /**
  * Runs the start-up proof BEFORE the server accepts requests. The hosting gives an instance
  * its CPU while it starts and while it serves a request, and little in between. A proof begun
- * after the server listened gave no answer in production (26 Dec 2026); too little CPU is the
+ * after the server listened did not hold in production (26 Dec 2026: runs without an answer); too little CPU is the
  * likely cause, not a confirmed one.
  * A start never waits longer than `waitMs`; the proof then goes on beside the server.
  * Never rejects.
@@ -280,7 +280,8 @@ function findParserLimit(): Promise<ParserLimit | null> {
 /**
  * Writes one line per proof, with fixed words and numbers only, so the server log says which
  * limit holds here. "timeout" and "unknown" in it mean that a run gave no answer, not that
- * the limit failed; "ms" is how long the whole proof took. The data limit gets a short time
+ * the limit failed; "idle_kb=0" that the idle size could not be measured, in time or at all,
+ * so that no address run was made; "ms" is how long the whole proof took. The data limit gets a short time
  * only: without an answer the address-space limit is proven instead, and a start that waits
  * for the proof must have time left for that. The wrappers are parameters for tests only.
  */
