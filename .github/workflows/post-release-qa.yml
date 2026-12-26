@@ -29,9 +29,9 @@ on:
         type: string
         required: false
       suite:
-        description: 'qa = smoke + read-only regression. mail = one staging welcome email. journey = #124 walkthrough, one assessment invite, pinned SHA only'
+        description: 'qa = smoke + read-only regression. mail = one staging welcome email. journey = #124 walkthrough, one assessment invite, pinned SHA only. remediation = submit, send back, correct, submit again, approve (#481)'
         type: choice
-        options: [qa, mail, journey]
+        options: [qa, mail, journey, remediation]
         default: qa
       mail_to:
         description: 'mail or journey: one @guardentra.com recipient (mail blank = the synthetic admin). Visible in the run inputs.'
@@ -43,6 +43,10 @@ on:
         required: false
       uploads_rehearsal:
         description: 'journey only, scanner rehearsal (#73): true = staging uploads and the scanner are ON for this run; the journey uploads synthetic files and checks the reviewer side. Blank = normal journey (uploads off).'
+        type: string
+        required: false
+      remediation_round:
+        description: 'remediation only: blank = one full round. leave = stop after sending back. <assessment id>:<run>-<attempt> = finish one that was left.'
         type: string
         required: false
 
@@ -61,7 +65,7 @@ jobs:
   # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 cannot install browsers on
   # (first run 41689800988). Move both together when Playwright is upgraded.
   smoke:
-    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -117,7 +121,7 @@ jobs:
   perf:
     needs: smoke
     continue-on-error: true
-    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -160,7 +164,7 @@ jobs:
     # Staging only. A prod account needs a separate owner OK and a change to e2e/lib/targets.mjs.
     # Off until the owner sets repo variable E2E_REGRESSION_ENABLED=true and creates the environment,
     # so this workflow never creates the environment as a side effect.
-    if: (github.event.inputs.target || 'staging') == 'staging' && github.event.inputs.suite != 'journey' && vars.E2E_REGRESSION_ENABLED == 'true'
+    if: (github.event.inputs.target || 'staging') == 'staging' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && vars.E2E_REGRESSION_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Holds E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD for one synthetic staging admin.
@@ -276,3 +280,47 @@ jobs:
       - name: Evidence summary
         if: always()
         run: node scripts/journey-summary.mjs test-results/journey-evidence.json >> "$GITHUB_STEP_SUMMARY"
+
+  # #481: the round after a "Remediate" decision. Manual only, staging only, one pinned SHA,
+  # one synthetic vendor and one assessment invite, like the journey.
+  remediation:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.suite == 'remediation' && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging-e2e
+    defaults:
+      run:
+        working-directory: e2e
+    env:
+      E2E_TARGET: staging
+      E2E_EXPECT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npx playwright install --with-deps chromium
+
+      - name: Wait until staging serves the pinned commit
+        run: node scripts/wait-for-release.mjs --timeout-min 15
+
+      - name: '#481 remediation round'
+        env:
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+          E2E_MAIL_TO: ${{ inputs.mail_to || secrets.E2E_ADMIN_EMAIL }}
+          E2E_REMEDIATION_ROUND: ${{ inputs.remediation_round }}
+        run: npx playwright test --project=remediation --retries=0
+
+      - name: Summary
+        if: always()
+        run: node scripts/summary.mjs test-results/results.json "Remediation round on staging" >> "$GITHUB_STEP_SUMMARY"
+      # No artifact upload: signed-in session.

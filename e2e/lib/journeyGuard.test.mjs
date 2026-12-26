@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertJourneyRun, journeyHoldMinutes, journeyUploadsRehearsal, JOURNEY_REF } from './journeyGuard.mjs';
+import { assertJourneyRun, journeyHoldMinutes, journeyUploadsRehearsal, remediationRoundMode, JOURNEY_REF } from './journeyGuard.mjs';
 
 const SHA = 'c'.repeat(40);
 import { cleanPdfBytes, eicarPdfBytes, EICAR_SIGNATURE } from './journeyFixtures.mjs';
@@ -65,5 +65,19 @@ test('uploads rehearsal: blank or false is the normal journey, only true switche
   assert.equal(journeyUploadsRehearsal(' TRUE '), true);
   for (const bad of ['1', 'yes', 'on', 'truee']) {
     assert.throws(() => journeyUploadsRehearsal(bad), /uploads_rehearsal/);
+  }
+});
+
+test('the remediation run is full by default, can leave one, and can finish a named one', () => {
+  assert.deepEqual(remediationRoundMode(undefined), { mode: 'full' });
+  assert.deepEqual(remediationRoundMode(' leave '), { mode: 'leave' });
+  assert.deepEqual(remediationRoundMode('asm_abc123:51976467820-1'), {
+    mode: 'finish', assessmentId: 'asm_abc123', stamp: '51976467820-1',
+  });
+});
+
+test('any other remediation input is refused', () => {
+  for (const bad of ['yes', 'asm_abc123', 'asm/abc123:1-1', 'asm_abc123:E2E', ':1-1']) {
+    assert.throws(() => remediationRoundMode(bad), /remediation_round/);
   }
 });
