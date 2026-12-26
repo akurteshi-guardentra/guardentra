@@ -21,15 +21,16 @@ Evidence: #124 comment 8101191992.
   stale pins excepted); production smoke run 51994453963; production log
   19:04Z to 19:17Z with 0 ERROR entries and 0 responses with a 5xx status.
 - Limitations: the correction round was proven on staging, not repeated on
-  production, and no signed-in check was made there. Corrections that were not
+  production, and no signed-in check was made there. The audit entry of the
+  second submission is covered by unit tests only. Corrections that were not
   stored before this release have to be entered again. The AI file reader's
   memory-limit proof passed at start on this revision (`address`) after failing
   on the two before; no file has been read in production yet (#437).
 - Rollback (not used): the kept build `build-2026-12-26-002` at `cacc9bf`; no
-  rules step. The image repository has reached its limit of 10 cleanup
-  policies, so this image is kept by the existing policy
-  `keep-rollback-84ef497`; the next release needs one freed first or the same
-  approach.
+  rules step. It would bring #481 back (see the rollback note in #485). The
+  image repository has reached its limit of 10 cleanup policies, so this image
+  is kept by the existing policy `keep-rollback-84ef497`; the next release
+  needs one freed first or the same approach.
 
 ## 2026-12-26 — Release 7 deployed to production (cacc9bf); AI provider key replaced
 

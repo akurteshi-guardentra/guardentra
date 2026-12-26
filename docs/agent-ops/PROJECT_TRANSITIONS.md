@@ -1217,8 +1217,9 @@ audit database option, acceptance of the ADR.
 
 ## 2026-12-26 — Release 7.1 deployed to production (109fae5)
 
-- 26 Dec 2026 18:31Z: release candidate frozen at `109fae5` (#478, #484, #485).
-  Staging runs 51988476033, 51989959729, 51989703493 and 51989821571 passed.
+- 26 Dec 2026 18:11Z: #485 merged, release candidate at `109fae5` (#478, #484,
+  #485). Staging runs 51988476033, 51989959729, 51989703493 and 51989821571
+  passed by 18:31Z.
 - 18:52Z: owner approval typed, naming `109fae5`. 18:55Z: a new keep policy for
   the rollback image was refused (limit of 10 cleanup policies per
   repository); 18:58Z: the image was added to the existing policy
