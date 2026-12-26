@@ -124,6 +124,8 @@ function normalizeCloudDoc(id: string, data: Record<string, unknown>): StoredAss
     comments: data.comments as Record<string, string> | undefined,
     evidenceByQuestion: data.evidenceByQuestion as Record<string, unknown[]> | undefined,
     evidenceTrustByStoragePath: data.evidenceTrustByStoragePath as StoredAssessment['evidenceTrustByStoragePath'],
+    // The answers as last submitted; the maps above can hold later, unsent edits.
+    submittedSnapshot: data.submittedSnapshot as StoredAssessment['submittedSnapshot'],
     decisionOutcome: data.decisionOutcome as StoredAssessment['decisionOutcome'] | undefined,
     approvalBasis: data.approvalBasis === 'answers_only' ? 'answers_only' : undefined,
     decisionNotes: data.decisionNotes as string | undefined,

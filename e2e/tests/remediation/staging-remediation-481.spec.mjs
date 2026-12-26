@@ -84,15 +84,17 @@ test('#481 remediation round on the commit staging serves', async ({ page, brows
     const vendor = await vendorContext.newPage();
     let assessmentId = round.assessmentId || '';
     if (round.mode !== 'finish') {
+      // Leftovers of earlier runs can fill the test workspace's vendor limit.
+      await tidyJourneyVendors(page, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
       assessmentId = await step('assessment sent', () => sendAssessment(page, vendorName));
-      const link = await vendorLinkPath(page.request, assessmentId, authorization);
+      const link = await step('vendor link issued', () => vendorLinkPath(page.request, assessmentId, authorization));
       await step('vendor submits', () => vendorFirstSubmission(vendor, link));
       await step('reviewer sends it back', () => reviewerSendsBack(page, vendorName));
     }
     if (round.mode === 'leave') {
       console.log(`REMEDIATION left for later: ${assessmentId}:${stamp}`);
     } else {
-      const link = await vendorLinkPath(page.request, assessmentId, authorization);
+      const link = await step('vendor link issued again', () => vendorLinkPath(page.request, assessmentId, authorization));
       await step('vendor corrects, saves, reloads and submits again', () => vendorCorrection(vendor, link));
       await step('reviewer sees the correction and approves', () => reviewerApprovesCorrection(page, vendorName));
       await tidyJourneyVendors(page, target.baseURL, 'own vendor', { exactName: vendorName, max: 1, budgetMs: 60_000 });

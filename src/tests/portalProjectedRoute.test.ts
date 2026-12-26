@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const boundary = vi.hoisted(() => ({ verify: vi.fn(), mint: vi.fn(), read: vi.fn(), link: vi.fn() }));
+const boundary = vi.hoisted(() => ({ verify: vi.fn(), mint: vi.fn(), read: vi.fn(), link: vi.fn(), write: vi.fn() }));
 vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ verifyIdToken: boundary.verify, createCustomToken: boundary.mint }) }));
 vi.mock('../../server/middleware/requireFirebaseAuth', () => ({ ensureAdmin: vi.fn() }));
 vi.mock('../../server/lib/adminDb', () => ({ getAdminDb: () => ({
   collection: (name: string) => ({ doc: (id: string) => ({
     get: () => (name === 'assessment_portal_links' ? boundary.link(name, id) : boundary.read(name, id)),
   }) }),
+  runTransaction: (fn: any) => fn({ get: () => boundary.read('assessments', 'a'), update: (_ref: unknown, patch: unknown) => boundary.write(patch) }),
 }) }));
 import router from '../../server/routes/portal';
 const handler = (path: string) => (router as any).stack.find((l: any) => l.route?.path === path).route.stack.at(-1).handle;
@@ -69,6 +70,36 @@ describe('vendor portal session needs the private link key', () => {
     expect((await call('/session')).statusCode).toBe(404);
     expect((await call('/session', 'a', 'Bearer synthetic', { key: KEY })).statusCode).toBe(404);
     expect(boundary.mint).not.toHaveBeenCalled();
+  });
+});
+describe('opening the link of an assessment returned with "remediate" (#481)', () => {
+  const KEY = 'k'.repeat(43);
+  const returned = {
+    status: 'Under Review', portalOpen: true, decisionOutcome: 'remediate', requesterOrgName: 'Org',
+    completedAt: '2026-12-01T00:00:00Z', answers: { q1: 'No' },
+  };
+  beforeEach(() => {
+    boundary.read.mockResolvedValue({ exists: true, data: () => returned });
+    boundary.link.mockResolvedValue({ exists: true, data: () => ({ organizationId: 'org-a', key: KEY }) });
+  });
+
+  it('with the right key moves it to In Progress once and serves it editable', async () => {
+    const res = await call('/session', 'a', 'Bearer synthetic', { key: KEY });
+    expect(res.statusCode).toBe(200);
+    expect(boundary.write.mock.calls).toEqual([[{ status: 'In Progress', updatedAt: expect.any(String) }]]);
+    expect(boundary.mint).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['no key', {}], ['a wrong key', { key: 'x'.repeat(43) }]])('with %s changes nothing', async (_label, extra) => {
+    expect((await call('/session', 'a', 'Bearer synthetic', extra)).statusCode).toBe(404);
+    expect(boundary.write).not.toHaveBeenCalled();
+  });
+
+  it('still lets the vendor in when the change cannot be written', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    boundary.write.mockImplementationOnce(() => { throw new Error('unavailable'); });
+    expect((await call('/session', 'a', 'Bearer synthetic', { key: KEY })).statusCode).toBe(200);
+    quiet.mockRestore();
   });
 });
 describe('#124 actual portal projected routes', () => {
