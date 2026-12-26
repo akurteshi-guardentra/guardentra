@@ -237,6 +237,89 @@ describe('two browsers on one link (#436 B8)', () => {
     expect(boundary.submit).not.toHaveBeenCalled();
   });
 
+  const submittedByColleague = () => draft({
+    answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, status: 'Under Review',
+    portalOpen: false, completedAt: '2026-12-26T11:00:00Z',
+    attestations: { accuracy: true, authority: true, attestedByName: 'Colleague Person' },
+  });
+  const expectCopyOfColleaguesSubmission = async () => {
+    fireEvent.click(await screen.findByTestId('portal-receipt-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    const input = boundary.copy.mock.calls[0][0];
+    expect(input.answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'No' });
+    expect(input.comments).toEqual({ q3: 'Not yet' });
+    expect(input.attestedByName).toBe('Colleague Person');
+    expect(input.submittedAt).toBe('2026-12-26T11:00:00Z');
+  };
+
+  it("after the other person's submit, the copy holds what they submitted, not this browser's draft", async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    boundary.assessment = submittedByColleague();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await expectCopyOfColleaguesSubmission();
+  });
+
+  it("a submit that came second reads the first one, so the copy holds the real record", async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    boundary.submit.mockImplementationOnce(async () => {
+      boundary.assessment = submittedByColleague();
+      return { ok: true, json: async () => ({ ok: true, patch: {} }) };
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await expectCopyOfColleaguesSubmission();
+  });
+
+  it('names the questions a colleague changed, and each one opens', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
+    await comeBackToTab();
+    const notice = await screen.findByTestId('portal-answers-from-elsewhere');
+    expect(notice).toHaveTextContent('Privileged access logged?');
+    expect(notice).not.toHaveTextContent('Access reviewed quarterly?');
+    fireEvent.click(screen.getByText('Privileged access logged?'));
+    await waitFor(() => expect(screen.queryByTestId('portal-review-step')).toBeNull());
+    expect(screen.getByDisplayValue('Not yet')).toBeInTheDocument();
+  });
+
+  it('a note saved after a colleague started keeps the record in progress', async () => {
+    boundary.assessment = draft({ status: 'Sent', answers: {}, progressPct: 0 });
+    window.location.hash = '#k=SYNTHETIC-KEY&q=q2';
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    boundary.assessment = draft({ status: 'In Progress', answers: {}, comments: { q3: 'Colleague note' }, progressPct: 0 });
+    await comeBackToTab();
+    await screen.findByTestId('portal-answers-from-elsewhere');
+    fireEvent.change(document.querySelector('textarea')!, { target: { value: 'My note' } });
+    await waitFor(() => expect(allSaves().some((s) => s['comments/q2'] === 'My note')).toBe(true), { timeout: 4000 });
+    expect(allSaves().find((s) => 'comments/q2' in s)!.status).toBe('In Progress');
+  });
+
+  it('uploads on: one file removed here and one added by a colleague are both kept in the saved list', async () => {
+    const file = (name: string) => ({ fileName: name, storagePath: `synthetic/${name}`, contentType: 'application/pdf', size: 10 });
+    boundary.assessment = draft({ answers: { q1: 'Yes' }, evidenceByQuestion: { q2: [file('a.pdf')] } });
+    const plain = boundary.fetch.getMockImplementation()!;
+    boundary.fetch.mockImplementation(async (url: string, init: unknown) => {
+      const res = await plain(url, init);
+      if (url === '/api/portal/assessment-view' || url === '/api/portal/submit') return res;
+      return { ...res, json: async () => ({ ...(await res.json()), uploadsEnabled: true }) };
+    });
+    page();
+    await screen.findByText('a.pdf');
+    boundary.assessment = draft({ answers: { q1: 'Yes' }, evidenceByQuestion: { q2: [file('a.pdf'), file('b.pdf')] } });
+    fireEvent.click(screen.getByRole('button', { name: /remove.*a\.pdf/i }));
+    await waitFor(() => expect(allSaves().some((s) => 'evidenceByQuestion/q2' in s)).toBe(true), { timeout: 4000 });
+    const list = allSaves().filter((s) => 'evidenceByQuestion/q2' in s).at(-1)!['evidenceByQuestion/q2'] as Array<{ fileName: string }>;
+    expect(list.map((row) => row.fileName)).toEqual(['b.pdf']);
+  });
+
   it('a reply that crossed a save of this browser is not compared: the check is repeated', async () => {
     page();
     await screen.findByText('Access reviewed quarterly?');

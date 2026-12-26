@@ -174,8 +174,8 @@ export function VendorPortal() {
   // writes only what differs from it, so a colleague working on the same link
   // in another browser does not lose answers to this one, and the other way round.
   const draftBaseline = useRef<DraftMaps>(toDraftMaps(null));
-  // How many questions were filled in from another browser since the vendor last looked.
-  const [answersFromElsewhere, setAnswersFromElsewhere] = useState(0);
+  // The questions that were changed from another browser since the vendor last looked.
+  const [changedElsewhere, setChangedElsewhere] = useState<string[]>([]);
   const lastSharedRefreshAt = useRef(0);
   // Saves of this browser the server has confirmed. A check for answers saved
   // elsewhere is only compared when none was confirmed while it was under way.
@@ -274,7 +274,7 @@ export function VendorPortal() {
     setReviewStep(false);
     setUploadError('');
     draftBaseline.current = toDraftMaps(null);
-    setAnswersFromElsewhere(0);
+    setChangedElsewhere([]);
     unseenFromElsewhere.current = false;
     sharedRefreshInFlight.current = null;
     /**
@@ -662,10 +662,10 @@ export function VendorPortal() {
       if (saveTimer.current) clearTimeout(saveTimer.current);
       // Longer debounce so rapid answer changes coalesce into one write.
       saveTimer.current = setTimeout(() => {
-        void persistDraft();
+        void persistDraftRef.current?.();
       }, 1200);
     },
-    [persistDraft]
+    []
   );
 
   /**
@@ -711,11 +711,37 @@ export function VendorPortal() {
       if (!remote) return 'failed';
       if (assessmentIdRef.current !== assessmentId) return 'failed';
       if (typeof remote.status === 'string' && isReceiptMode(remote)) {
-        // Somebody else on this link submitted it: this browser shows the receipt too.
+        // Somebody else on this link submitted it: this browser shows the receipt
+        // too, and holds what was submitted, not its own draft, so the copy of the
+        // answers matches the record.
+        if (saveTimer.current) clearTimeout(saveTimer.current);
+        const sent = toDraftMaps({
+          answers: remote.answers ?? answersRef.current,
+          comments: remote.comments ?? commentsRef.current,
+          evidenceByQuestion: remote.evidenceByQuestion ?? evidenceRef.current,
+          answerProposals: remote.answerProposals ?? proposalsRef.current,
+        });
+        draftBaseline.current = sent;
+        answersRef.current = sent.answers as AnswersMap;
+        commentsRef.current = sent.comments as CommentsMap;
+        evidenceRef.current = sent.evidenceByQuestion as EvidenceMap;
+        proposalsRef.current = sent.answerProposals as Record<string, AnswerProposal>;
+        setAnswers(answersRef.current);
+        setComments(commentsRef.current);
+        setEvidence(evidenceRef.current);
+        setProposals(proposalsRef.current);
+        const signed = remote.attestations as { attestedByName?: unknown } | undefined;
+        setAttestedByName(typeof signed?.attestedByName === 'string' ? signed.attestedByName : '');
         setAssessment((current: Record<string, unknown> | null) =>
           current ? { ...current, ...remote, id: assessmentId } : current);
         setIsSuccess(true);
         return 'submitted';
+      }
+      // Once anyone has started, the record is "In Progress" and never goes back:
+      // a save from here that still said "Sent" would be refused.
+      if (remote.status === 'In Progress') {
+        setAssessment((current: Record<string, unknown> | null) =>
+          current && current.status !== 'In Progress' ? { ...current, status: 'In Progress' } : current);
       }
       // A map the answer does not carry is treated as unchanged, never as emptied.
       const baseline = draftBaseline.current;
@@ -748,7 +774,7 @@ export function VendorPortal() {
       setProposals(proposalsRef.current);
       const trust = remote.evidenceTrustByStoragePath;
       if (trust && typeof trust === 'object' && !Array.isArray(trust)) setTrustMap(trust as EvidenceTrustMap);
-      setAnswersFromElsewhere((count) => count + result.takenQuestionIds.length);
+      setChangedElsewhere((ids) => [...new Set([...ids, ...result.takenQuestionIds])]);
       unseenFromElsewhere.current = true;
       return 'changed';
     } catch (err) {
@@ -1033,7 +1059,7 @@ export function VendorPortal() {
     if (shared === 'changed' || unseenFromElsewhere.current) {
       unseenFromElsewhere.current = false;
       setUploadError(
-        'Answers were added from another browser while this page was open, for example by a colleague. Check the list above, then submit again.'
+        'Answers were added from another browser while this page was open, for example by a colleague. Check the questions listed at the top of the page, then submit again.'
       );
       return;
     }
@@ -1097,6 +1123,9 @@ export function VendorPortal() {
         ...current, status: 'Under Review', portalOpen: false,
         ...(completedAt ? { completedAt } : {}),
       } : current);
+      // No time of submission: somebody else's submit came first and theirs is the
+      // record. Read it, so this page shows and copies what was really submitted.
+      if (!completedAt) await refreshSharedDraft();
       setIsSuccess(true);
     } catch (err) {
       console.error(err);
@@ -1123,8 +1152,13 @@ export function VendorPortal() {
   };
 
   // The vendor's own copy (#436 B8): what this page already shows them, nothing more.
-  const downloadAnswersCopy = () =>
-    downloadAnswersCopyPdf({
+  const downloadAnswersCopy = async () => {
+    if (isSuccess && typeof assessment?.completedAt !== 'string') {
+      // The submitted record was not read yet; a copy now could show other answers.
+      void refreshSharedDraft();
+      throw new Error('The submitted answers are not loaded yet.');
+    }
+    return downloadAnswersCopyPdf({
       vendorName: typeof assessment?.vendorName === 'string' ? assessment.vendorName : undefined,
       requesterOrgName: branding.requesterOrgName,
       assessmentId,
@@ -1138,6 +1172,7 @@ export function VendorPortal() {
       comments: commentsRef.current,
       evidenceByQuestion: evidenceRef.current,
     });
+  };
 
   if (isLoading) {
     return (
@@ -1582,22 +1617,42 @@ export function VendorPortal() {
         </aside>
 
         <main className="space-y-4">
-          {answersFromElsewhere > 0 && (
+          {changedElsewhere.length > 0 && (
             <div
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-slate-200"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-slate-200"
               role="status"
               data-testid="portal-answers-from-elsewhere"
             >
-              <span>
-                {answersFromElsewhere === 1
-                  ? '1 question was updated from another browser, for example by a colleague.'
-                  : `${answersFromElsewhere} questions were updated from another browser, for example by a colleague.`}{' '}
-                Review and submit lists every answer.
-              </span>
+              <div className="min-w-0 flex-1">
+                <p>
+                  {changedElsewhere.length === 1
+                    ? '1 question was updated from another browser, for example by a colleague:'
+                    : `${changedElsewhere.length} questions were updated from another browser, for example by a colleague:`}
+                </p>
+                <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+                  {orderedQuestions
+                    .filter((q) => changedElsewhere.includes(q.id))
+                    .map((q) => (
+                      <li key={q.id}>
+                        <button
+                          type="button"
+                          className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                          onClick={() => goToQuestion(q)}
+                        >
+                          <span className="sr-only">Check: </span>
+                          {q.question}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
               <button
                 type="button"
                 className="min-h-[44px] rounded-lg border border-white/10 px-3 text-sm font-medium text-slate-200 hover:bg-white/5"
-                onClick={() => setAnswersFromElsewhere(0)}
+                onClick={() => {
+                  setChangedElsewhere([]);
+                  unseenFromElsewhere.current = false;
+                }}
               >
                 OK
               </button>

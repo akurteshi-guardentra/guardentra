@@ -136,6 +136,8 @@ test('B8 a colleague answers on the same link and nobody loses answers; the vend
   // Back on the vendor's tab the colleague's answer appears, and the page says so.
   await vendor.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(vendor.getByTestId('portal-answers-from-elsewhere')).toContainText('1 question was updated');
+  // The notice names the question, so the vendor can open it before submitting.
+  await expect(vendor.getByTestId('portal-answers-from-elsewhere')).toContainText(secondQuestion);
   await vendor.getByTestId('portal-review-step-link').click();
   await expect(vendor.getByTestId('portal-review-step')).toBeVisible();
   await shot(vendor, '3-vendor-sees-the-colleagues-answer.png');
