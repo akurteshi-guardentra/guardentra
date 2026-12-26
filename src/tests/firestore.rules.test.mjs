@@ -3196,6 +3196,26 @@ async function main() {
       assertFails(updateDoc(doc(db, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
     await check('org member CAN still change other vendor fields (risk score)', () =>
       assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { riskScore: 60 })));
+    // Answer reuse (#370): the choice is made once, when the assessment is created
+    // through the server (recorded in the audit trail). A browser of the customer's
+    // own organization cannot switch it on or off afterwards.
+    await testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'assessments', 'asm-reuse-on'), {
+        organizationId: ORG, vendorId: 'v-contact', vendorName: 'Contact Vendor', frameworkName: 'SOC 2',
+        status: 'Sent', sentAt: 't', inviteEmail: 'real@vendor.test', dueAt: '2027-01-01T00:00:00.000Z', allowAnswerReuse: true,
+      }));
+    for (const [who, fs] of [['member', memberDb], ['admin', db]]) {
+      await check(`org ${who} CANNOT switch answer reuse on for an existing assessment from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true })));
+      await check(`org ${who} CANNOT switch answer reuse on inside another allowed change`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true, updatedAt: '2026-12-26T10:00:00.000Z' })));
+      await check(`org ${who} CANNOT switch answer reuse off from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: false })));
+      await check(`org ${who} CANNOT remove the answer reuse choice from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: deleteField() })));
+    }
+    await check('org member CAN still make another allowed change to an assessment with answer reuse on', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reuse-on'), { updatedAt: '2026-12-26T10:00:00.000Z' })));
     await check('org member CANNOT change the due date of a sent assessment from a browser', () =>
       assertFails(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }

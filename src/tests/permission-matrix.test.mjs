@@ -115,6 +115,8 @@ await row('I25', 'DENY', 'admin demotes / changes another member role', () => up
 await row('I26', 'DENY', 'member stamps completedAt on a sent assessment (the #358 fix)', () => updateDoc(doc(member(), 'assessments/sent'), { completedAt: 'now' }));
 await row('I27', 'DENY', 'member closes the portal on a sent assessment (portalOpen false)', () => updateDoc(doc(member(), 'assessments/sent'), { portalOpen: false }));
 await row('I28', 'DENY', 'member removes sentAt / submittedSnapshot', () => updateDoc(doc(member(), 'assessments/sub'), { submittedSnapshot: deleteField() }));
+await row('I50', 'DENY', 'member switches answer reuse on for a sent assessment (#370)', () => updateDoc(doc(member(), 'assessments/sent'), { allowAnswerReuse: true }));
+await row('I51', 'DENY', 'admin switches answer reuse on for a sent assessment (#370)', () => updateDoc(doc(admin(), 'assessments/sent'), { allowAnswerReuse: true }));
 
 // --- Cross-tenant
 await row('X1', 'DENY', 'other-org admin reads org1 assessment', () => getDoc(doc(other(), 'assessments/sub')));
