@@ -64,8 +64,16 @@ export function aiReviewFilesEnabled(env: Record<string, string | undefined> = p
 export function aiReviewFilesNoticeFrom(env: Record<string, string | undefined> = process.env): number | null {
   const raw = String(env.AI_REVIEW_FILES_NOTICE_FROM || '').trim();
   if (!raw) return null;
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(raw)) return NaN;
-  return Date.parse(raw);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.exec(raw);
+  if (!m) return NaN;
+  // Date.parse rolls an impossible day ("02-31") or hour ("24:00") forward instead of
+  // refusing it; such a value is a typing mistake and reads no file either.
+  const [year, month, day, hour, minute, second] = [m[1], m[2], m[3], m[4], m[5], m[6] || '0'].map(Number);
+  const wall = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  const real =
+    wall.getUTCFullYear() === year && wall.getUTCMonth() === month - 1 && wall.getUTCDate() === day &&
+    hour < 24 && minute < 60 && second < 60;
+  return real ? Date.parse(raw) : NaN;
 }
 
 /**

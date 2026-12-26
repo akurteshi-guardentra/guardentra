@@ -217,7 +217,7 @@ describe('which files a review may read', () => {
       expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '  ' })).toBeNull();
       expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T00:00:00Z' })).toBe(from);
       expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T01:00:00+01:00' })).toBe(from);
-      for (const bad of ['2027-01-05', '2027-01-05T00:00:00', 'true', '5 January 2027', '2027-13-45T00:00:00Z', '1798000000000']) {
+      for (const bad of ['2027-01-05', '2027-01-05T00:00:00', 'true', '5 January 2027', '2027-13-45T00:00:00Z', '1798000000000', '2027-02-31T00:00:00Z', '2027-01-05T24:00:00Z', '2027-01-05T00:60:00Z', '2027-01-05T00:00:60Z', '2027-01-05T00:00:00+99:99']) {
         expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: bad })).toBeNaN();
       }
     });
@@ -1768,17 +1768,33 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(w.reviews.a1.files).toBeUndefined();
   });
 
-  it('sets the file reading switch for staging only', () => {
-    const read = (name: string) => readFileSync(path.join(process.cwd(), name), 'utf8');
-    expect(read('apphosting.staging.yaml')).toMatch(/variable: AI_REVIEW_FILES_ENABLED\n\s+value: "true"/);
-    for (const name of ['apphosting.yaml', 'apphosting.prod.yaml', 'apphosting.production.yaml']) {
-      // Mentioned nowhere outside comments in the files production is built from.
-      const live = read(name)
+  it('sets file reading for staging, and for production only together with the moment the notice starts', () => {
+    const live = (name: string) =>
+      readFileSync(path.join(process.cwd(), name), 'utf8')
         .split('\n')
         .filter((line) => !line.trim().startsWith('#'))
         .join('\n');
-      expect(live, name).not.toContain('AI_REVIEW_FILES_ENABLED');
-    }
+    const value = (text: string, name: string) =>
+      new RegExp(`- variable: ${name}\\n\\s+value: "([^"\\n]*)"\\n\\s+availability:\\n\\s+- RUNTIME`).exec(text)?.[1];
+    expect(value(live('apphosting.staging.yaml'), 'AI_REVIEW_FILES_ENABLED')).toBe('true');
+    // Staging has no files uploaded by real vendors, so it sets no moment.
+    expect(live('apphosting.staging.yaml')).not.toContain('AI_REVIEW_FILES_NOTICE_FROM');
+    // The file every environment is built from never carries either.
+    expect(live('apphosting.yaml')).not.toContain('AI_REVIEW_FILES_');
+
+    // Production had uploads on before vendors were told (#437): file reading there is
+    // never on without a readable moment from which files may be read.
+    const moments = ['apphosting.prod.yaml', 'apphosting.production.yaml'].map((name) => {
+      const text = live(name);
+      expect(value(text, 'AI_REVIEW_FILES_ENABLED'), name).toBe('true');
+      const from = value(text, 'AI_REVIEW_FILES_NOTICE_FROM');
+      expect(from, name).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect(Number.isFinite(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })), name).toBe(true);
+      // The notice reached production code on 25 Dec 2026; no moment may lie before that.
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })! >= Date.parse('2026-12-26T00:00:00Z'), name).toBe(true);
+      return from;
+    });
+    expect(moments[0]).toBe(moments[1]);
   });
 
   it('reads the daily allowance from the environment and falls back on anything odd', () => {

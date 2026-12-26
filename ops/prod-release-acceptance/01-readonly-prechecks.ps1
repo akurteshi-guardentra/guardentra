@@ -17,10 +17,23 @@
 #   (ASSESSMENT_REMINDER_WORKER_ENABLED + ASSESSMENT_STATUS_MAIL_ENABLED, owner approval required).
 #   With it, E7 requires both to be "true" in apphosting.prod.yaml and apphosting.production.yaml (never in
 #   apphosting.yaml); without it, E7 fails if either is set in any of the three files.
+# -AiFileReadingRollout: the release that switches AI file reading on in production (#437, owner approval
+#   required) and every release after it. With it, E7 requires in both production files
+#   AI_REVIEW_FILES_ENABLED "true" AND AI_REVIEW_FILES_NOTICE_FROM as a real UTC time
+#   ("2027-01-05T12:00:00Z"), never in apphosting.yaml. The second variable is the moment from which
+#   uploaded files may be read: production had uploads on before vendors saw the AI notice, and without a
+#   readable moment those earlier files would be read (unset) or no file at all (unreadable).
+#   Without the switch, E7 fails if either variable is set in any of the three files.
+# -AiFileReadingFirst (only with -AiFileReadingRollout, only for the FIRST such release): the vendor notice
+#   starts with this rollout, so the moment must lie after it. E7 then also requires the moment to be at
+#   least 30 minutes and at most 24 hours after the time of this pre-check; the rollout must be live before
+#   the moment (RUNBOOK.md). Later releases keep the same moment and must not pass this switch.
 param(
   [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReleaseSha,
   [switch]$AutomaticEmailRollout,
-  [switch]$ScannerRollout
+  [switch]$ScannerRollout,
+  [switch]$AiFileReadingRollout,
+  [switch]$AiFileReadingFirst
 )
 
 $ErrorActionPreference = 'Continue'
@@ -156,13 +169,45 @@ foreach ($pair in @(@('apphosting.yaml', $baseYaml), @('apphosting.prod.yaml', $
       $e7bad += "$($pair[0]): $name is set"
     }
   }
+  # AI file reading (#437): on in the two production files only, and never without the moment from which
+  # uploaded files may be read.
+  $aiOn = $pair[1] -match '(?m)^\s*-\s*variable:\s*AI_REVIEW_FILES_ENABLED\s*\r?\n\s*value:\s*"true"\s*$'
+  $aiAny = $pair[1] -match '(?m)^\s*-\s*variable:\s*(AI_REVIEW_FILES_[A-Z_]+)\b'
+  if ($AiFileReadingRollout -and $isProdFile) {
+    if (-not $aiOn) { $e7bad += "$($pair[0]): AI_REVIEW_FILES_ENABLED is not ""true"" (expected with -AiFileReadingRollout)" }
+    $from = Get-YamlValue $pair[1] 'AI_REVIEW_FILES_NOTICE_FROM'
+    $fromUtc = $null
+    if (-not $from) {
+      $e7bad += "$($pair[0]): AI_REVIEW_FILES_NOTICE_FROM is missing (files uploaded before the vendor notice would be read)"
+    } elseif ($from -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$') {
+      $e7bad += "$($pair[0]): AI_REVIEW_FILES_NOTICE_FROM is not a UTC time like 2027-01-05T12:00:00Z"
+    } else {
+      $parsed = [datetime]::MinValue
+      $okTime = [datetime]::TryParseExact($from, "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal), [ref]$parsed)
+      if (-not $okTime) { $e7bad += "$($pair[0]): AI_REVIEW_FILES_NOTICE_FROM is not a real date and time" } else { $fromUtc = $parsed }
+    }
+    if ($fromUtc) {
+      # Vendors first saw the notice in production with the first rollout that carries the switch;
+      # the code that shows it was merged on 25 Dec 2026, so nothing earlier can ever be right.
+      if ($fromUtc -lt [datetime]::new(2026, 12, 26, 0, 0, 0, [DateTimeKind]::Utc)) { $e7bad += "$($pair[0]): AI_REVIEW_FILES_NOTICE_FROM lies before the notice existed" }
+      if ($AiFileReadingFirst) {
+        $nowUtc = [datetime]::UtcNow
+        if ($fromUtc -lt $nowUtc.AddMinutes(30)) { $e7bad += "$($pair[0]): AI_REVIEW_FILES_NOTICE_FROM is less than 30 minutes ahead (the notice goes live with this rollout, so the moment must lie after it)" }
+        if ($fromUtc -gt $nowUtc.AddHours(24)) { $e7bad += "$($pair[0]): AI_REVIEW_FILES_NOTICE_FROM is more than 24 hours ahead (files uploaded with the notice until then would never be read)" }
+      }
+    }
+  } elseif ($aiAny) {
+    $e7bad += "$($pair[0]): $($Matches[1]) is set (AI file reading in production needs the owner-approved release and -AiFileReadingRollout)"
+  }
 }
+if ($AiFileReadingFirst -and -not $AiFileReadingRollout) { $e7bad += '-AiFileReadingFirst needs -AiFileReadingRollout' }
 if ($ScannerRollout -and $prodYaml -and $productionYaml -and (($prodYaml -replace '(?m)^\s*#.*\r?\n', '') -ne ($productionYaml -replace '(?m)^\s*#.*\r?\n', ''))) {
   $e7bad += 'apphosting.prod.yaml and apphosting.production.yaml differ outside comments'
 }
 $e7parts = @()
 $e7parts += if ($ScannerRollout) { 'scanner rollout (A4): scanner start-up config and VPC egress in both prod files' } else { 'scanner stays off' }
 $e7parts += if ($AutomaticEmailRollout) { 'both automatic email switches are on in the two production files only' } else { 'reminder/status-mail switches stay off' }
+$e7parts += if ($AiFileReadingRollout) { 'AI file reading on in the two production files with a readable start moment' } else { 'AI file reading stays off' }
 $e7label = 'Prod config: ' + ($e7parts -join '; ') + '; mail-worker and spine switches stay off'
 Add-Check 'E7' $e7label (PassFail ($e7bad.Count -eq 0)) $e7bad
 
