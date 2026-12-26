@@ -82,6 +82,10 @@ async function serve(overrides: Partial<AiProvenanceDeps> = {}) {
     await model();
     res.json({ review: {} });
   });
+  app.post('/standard-check', async (_req, res) => {
+    await model();
+    res.json({ check: {} });
+  });
   app.get('/generate', async (_req, res) => {
     await model();
     res.json({ ok: true });
@@ -160,6 +164,12 @@ describe('#17 AI provenance', () => {
   it('leaves the AI evidence review to its own entries', async () => {
     const { call, recorded } = await serve();
     expect((await call('/assessment-review')).status).toBe(200);
+    expect(recorded).toHaveLength(0);
+  });
+
+  it('leaves the check against the vendor standard to its own entries (#436 B11)', async () => {
+    const { call, recorded } = await serve();
+    expect((await call('/standard-check')).status).toBe(200);
     expect(recorded).toHaveLength(0);
   });
 

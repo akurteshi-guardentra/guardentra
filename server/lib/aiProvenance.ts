@@ -25,8 +25,9 @@ import type { AuditActorType, AuditEmitEnvelope } from './audit/types.ts';
  * "Recorded or not returned": if the entry cannot be written, a production-like
  * server answers 503 instead of returning a result nobody can account for.
  *
- * The AI evidence review (/assessment-review*) is not wrapped: it already
- * writes its own, richer entries in the same transaction as the stored review.
+ * The AI evidence review (/assessment-review*) and the check against the vendor
+ * standard (/standard-check*) are not wrapped: they already write their own, richer
+ * entries in the same transaction as the stored record.
  */
 
 export const AI_RESULT_EVENT = 'ai.result_generated';
@@ -52,7 +53,14 @@ export const AI_OPERATION_TEMPLATES: Readonly<Record<string, string>> = {
 };
 
 /** Routes that write their own journal entries. */
-const SELF_RECORDING = new Set(['assessment-review', 'assessment-review-decision']);
+const SELF_RECORDING = new Set([
+  'assessment-review',
+  'assessment-review-decision',
+  // The check against the workspace's own vendor standard (#436 B11) writes
+  // standard_check.ai_drafted in the same transaction as the stored drafts.
+  'standard-check',
+  'standard-check-verdict',
+]);
 
 interface ModelCall {
   model: string;

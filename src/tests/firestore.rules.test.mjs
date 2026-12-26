@@ -473,6 +473,43 @@ async function main() {
     await assertFails(getDoc(doc(db, 'audit_material_intents/server-event')));
   });
 
+  console.log('\nThe vendor standard and the checks against it are server-only (#436 B11):');
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `organizations/${ORG}/serverSettings/vendorStandard`), {
+      version: 1,
+      requirements: [{ id: 'r1', text: 'Synthetic requirement.' }],
+    });
+    await setDoc(doc(ctx.firestore(), `organizations/${ORG}/serverSettings/vendorStandard/versions/1`), {
+      version: 1,
+      requirements: [{ id: 'r1', text: 'Synthetic requirement.' }],
+    });
+    await setDoc(doc(ctx.firestore(), 'assessment_standard_checks/asm-standard-check'), {
+      organizationId: ORG,
+      assessmentId: 'asm-standard-check',
+      verdicts: {},
+    });
+  });
+  const standardPortalDb = testEnv
+    .authenticatedContext('portal-standard', { portalAssessmentId: 'asm-standard-check' })
+    .firestore();
+  for (const [who, fs] of [
+    ['org admin', db],
+    ['vendor portal session', standardPortalDb],
+    ['signed-out visitor', testEnv.unauthenticatedContext().firestore()],
+  ]) {
+    for (const path of [
+      `organizations/${ORG}/serverSettings/vendorStandard`,
+      `organizations/${ORG}/serverSettings/vendorStandard/versions/1`,
+      'assessment_standard_checks/asm-standard-check',
+    ]) {
+      await check(`${who} CANNOT read ${path}`, () => assertFails(getDoc(doc(fs, path))));
+      await check(`${who} CANNOT write ${path}`, () =>
+        assertFails(setDoc(doc(fs, path), { version: 9, requirements: [], verdicts: {} })),
+      );
+    }
+  }
+
   console.log('\nAI evidence review records are server-only (#335):');
 
   await testEnv.withSecurityRulesDisabled(async (ctx) => {

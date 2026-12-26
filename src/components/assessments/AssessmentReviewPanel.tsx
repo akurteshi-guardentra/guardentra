@@ -35,6 +35,8 @@ import { hasTerminalOrgDecision, recordedDecisionOutcome } from '../../lib/vendo
 import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
+import { StandardCheckCard } from './StandardCheckCard';
+import { buildReviewSources } from '../../lib/aiReview/evidenceReview';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { useWorkspace } from '../../lib/partner/activeWorkspace';
 import { useMediaQuery } from '../../lib/useMediaQuery';
@@ -355,6 +357,23 @@ export function AssessmentReviewPanel({
                     onDecisionNotesChange(
                       decisionNotes.trim() ? `${decisionNotes.trimEnd()}\n${fresh}` : fresh,
                     );
+                  }}
+                />
+              )}
+              {!inClientWorkspace && !hasEmptyQuestionSnapshot(reviewAssessment) && (
+                <StandardCheckCard
+                  assessmentId={reviewAssessment.id}
+                  isLocal={isLocal}
+                  hasAnswers={buildReviewSources(reviewAssessment).sources.length > 0}
+                  onAddToNotes={(text, replaces) => {
+                    if (!text || decisionNotes.includes(text)) return;
+                    // Only the block this card added itself is replaced; lines the reviewer typed stay.
+                    if (replaces && decisionNotes.includes(replaces)) {
+                      // A function, so that a "$" in a reviewer's reason is kept as typed.
+                      onDecisionNotesChange(decisionNotes.replace(replaces, () => text));
+                      return;
+                    }
+                    onDecisionNotesChange(decisionNotes.trim() ? `${decisionNotes.trimEnd()}\n${text}` : text);
                   }}
                 />
               )}

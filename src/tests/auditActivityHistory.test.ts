@@ -188,7 +188,7 @@ describe('GET /api/audit/activity content', () => {
   it('passes a category as bound patterns and leaves "everything" unfiltered', async () => {
     await get('/api/audit/activity?tenantId=org-1&filter=decisions', member());
     expect(h.queries[0].sql).toMatch(/LIKE ANY\(\$2::text\[\]\)/);
-    expect(h.queries[0].params[1]).toEqual(['decision.%', 'exception.%']);
+    expect(h.queries[0].params[1]).toEqual(['decision.%', 'exception.%', 'standard_check.requirement_judged']);
     await get('/api/audit/activity?tenantId=org-1&filter=everything', member());
     expect(h.queries[1].params).toEqual(['org-1', ACTIVITY_PAGE_DEFAULT + 1]);
   });

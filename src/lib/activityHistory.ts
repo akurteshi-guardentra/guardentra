@@ -141,6 +141,22 @@ export function activityAction(item: ActivityItem): string {
       const decision = words(d.decision);
       return `${decision === 'accepted' || decision === 'rejected' ? decision : 'decided on'} an AI finding${forVendor(item)}`;
     }
+    case 'organization.vendor_standard_changed':
+      return 'changed the vendor standard';
+    case 'standard_check.requirement_judged': {
+      const verdict = words(d.verdict);
+      const said =
+        verdict === 'met'
+          ? 'marked a requirement of the vendor standard as met'
+          : verdict === 'not met'
+            ? 'marked a requirement of the vendor standard as not met'
+            : verdict === 'not applicable'
+              ? 'marked a requirement of the vendor standard as not applicable'
+              : 'withdrew a verdict on a requirement of the vendor standard';
+      return `${said}${forVendor(item)}`;
+    }
+    case 'standard_check.ai_drafted':
+      return `ran an AI check against the vendor standard${forVendor(item)}`;
     case 'ai.result_generated':
       return item.actorType === 'portal' ? 'received AI answer suggestions' : 'received an AI-assisted result';
     case 'report.exported':
