@@ -188,6 +188,7 @@ export function VendorPortal() {
   // Entries in a save that the server has not confirmed yet ("map/key" -> saves under way).
   const draftKeysInFlight = useRef<Map<string, number>>(new Map());
   const refreshSharedDraftRef = useRef<(() => Promise<unknown>) | null>(null);
+  const persistDraftRef = useRef<(() => Promise<void>) | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
@@ -607,6 +608,23 @@ export function VendorPortal() {
           // Baseline and "no longer under way" change together, with nothing awaited between.
           draftBaseline.current = baselineAfterWrite(draftBaseline.current, changes);
           draftSavesConfirmed.current += 1;
+          // The person may have changed an answer back while this save was on
+          // its way; then nothing looked different to the save after it. What
+          // the page holds now is compared once more and saved if it differs.
+          const stillDiffers = draftFieldChanges(
+            draftBaseline.current,
+            toDraftMaps({
+              answers: answersRef.current,
+              comments: commentsRef.current,
+              evidenceByQuestion: evidenceRef.current,
+              answerProposals: proposalsRef.current,
+            }),
+            uploadsOn ? DRAFT_MAP_NAMES : DRAFT_MAP_NAMES.filter((name) => name !== 'evidenceByQuestion'),
+          ).length > 0;
+          if (stillDiffers && assessmentIdRef.current === assessmentId) {
+            if (saveTimer.current) clearTimeout(saveTimer.current);
+            saveTimer.current = setTimeout(() => void persistDraftRef.current?.(), 300);
+          }
         } finally {
           for (const key of flightKeys) {
             const count = (inFlight.get(key) || 1) - 1;
@@ -636,6 +654,8 @@ export function VendorPortal() {
     [assessmentId, assessment, questions, uploadsOn]
   );
 
+  persistDraftRef.current = persistDraft;
+
   // Callers put the new value in its ref first; the save reads the refs when it runs.
   const scheduleSave = useCallback(
     () => {
@@ -664,11 +684,20 @@ export function VendorPortal() {
       // the comparison altogether: the reply may or may not hold them yet.
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const confirmedBefore = draftSavesConfirmed.current;
-        const res = await fetch('/api/portal/assessment-view', {
-          method: 'POST',
-          headers: await getPortalAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ assessmentId }),
-        });
+        // Submit waits for this answer, so it must not wait for ever.
+        const giveUp = new AbortController();
+        const giveUpTimer = setTimeout(() => giveUp.abort(), 15_000);
+        let res: Response;
+        try {
+          res = await fetch('/api/portal/assessment-view', {
+            method: 'POST',
+            headers: await getPortalAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ assessmentId }),
+            signal: giveUp.signal,
+          });
+        } finally {
+          clearTimeout(giveUpTimer);
+        }
         if (!res.ok) return 'failed';
         const body = (await res.json().catch(() => null)) as { assessment?: Record<string, unknown> } | null;
         const candidate = body?.assessment;
@@ -976,10 +1005,13 @@ export function VendorPortal() {
   const handleSubmit = async () => {
     if (!assessmentId || submitUnderWay.current) return;
     submitUnderWay.current = true;
+    // Busy from the first moment: the check before sending can take a second.
+    setIsSubmitting(true);
     try {
       await submitChecked();
     } finally {
       submitUnderWay.current = false;
+      setIsSubmitting(false);
     }
   };
   const submitChecked = async () => {

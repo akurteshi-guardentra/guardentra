@@ -167,6 +167,26 @@ describe('two browsers on one link (#436 B8)', () => {
     expect(screen.getByTestId('portal-review-status')).toHaveTextContent('Every required question has an answer.');
   });
 
+  it('an answer changed back while its save was on the way is saved again (one browser)', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'No' }, comments: { q2: 'why' }, progressPct: 66 });
+    page();
+    // q3 is the open question. Go back to q2, stored as "No".
+    await screen.findByText('Privileged access logged?');
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    await screen.findByText('Access reviewed quarterly?');
+    let confirmFirst: () => void = () => {};
+    vi.mocked(updateDoc).mockImplementationOnce(() => new Promise<void>((resolve) => { confirmFirst = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(allSaves().some((s) => s['answers/q2'] === 'Yes')).toBe(true), { timeout: 4000 });
+    // Still unconfirmed: the vendor chooses "No" again. That save sees no difference yet.
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(allSaves().some((s) => s['answers/q2'] === 'No')).toBe(false);
+    // The slow save is confirmed: the server would now hold "Yes" under a screen showing "No".
+    await act(async () => { confirmFirst(); });
+    await waitFor(() => expect(allSaves().some((s) => s['answers/q2'] === 'No')).toBe(true), { timeout: 4000 });
+  }, 15_000);
+
   it('a save never carries the whole answer list', async () => {
     page();
     await screen.findByText('Access reviewed quarterly?');
