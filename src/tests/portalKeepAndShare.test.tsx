@@ -507,6 +507,11 @@ describe('two browsers on one link (#436 B8)', () => {
   const savedLists = () => allSaves().filter((s) => 'evidenceByQuestion/q2' in s)
     .map((s) => (s['evidenceByQuestion/q2'] as Array<{ fileName: string }>).map((row) => row.fileName));
 
+  // With uploads on the page also reads the file states from the same address once
+  // the files are shown. A reply held or refused for the next check has to wait for
+  // that read, or it goes to the wrong one.
+  const fileStatesRead = () => waitFor(() => expect(boundary.view).toHaveBeenCalledTimes(1));
+
   it('uploads on: one file removed here and one added by a colleague are both kept in the saved list', async () => {
     uploadsOn();
     boundary.assessment = withFiles('a.pdf');
@@ -523,6 +528,7 @@ describe('two browsers on one link (#436 B8)', () => {
     boundary.assessment = withFiles('a.pdf');
     page();
     await screen.findByText('a.pdf');
+    await fileStatesRead();
     let early: (value: unknown) => void = () => {};
     boundary.view.mockImplementationOnce(() => new Promise((resolve) => { early = resolve; }));
     await comeBackToTab();
@@ -540,6 +546,7 @@ describe('two browsers on one link (#436 B8)', () => {
     boundary.assessment = withFiles('a.pdf');
     page();
     await screen.findByText('a.pdf');
+    await fileStatesRead();
     boundary.view.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) });
     fireEvent.click(screen.getByRole('button', { name: /remove.*a\.pdf/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
