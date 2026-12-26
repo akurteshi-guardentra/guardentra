@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   acceptPartner,
+  confirmPartnerLink,
   assignPartnerStaff,
   removePartner,
   unassignPartnerStaff,
@@ -60,8 +61,8 @@ function world() {
     getOrganization: async (id) => orgs.get(id) || null,
     getLink: tx.getLink,
     getMembership: tx.getMembership,
-    listLinksByClient: async (c, limit) => [...links.values()].filter((l) => l.clientOrgId === c && l.status === 'active').slice(0, limit),
-    listLinksByPartner: async (p, limit) => [...links.values()].filter((l) => l.partnerOrgId === p && l.status === 'active').slice(0, limit),
+    listLinksByClient: async (c, limit, status = 'active') => [...links.values()].filter((l) => l.clientOrgId === c && l.status === status).slice(0, limit),
+    listLinksByPartner: async (p, limit, status = 'active') => [...links.values()].filter((l) => l.partnerOrgId === p && l.status === status).slice(0, limit),
     listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
     listMembershipsByUid: async (uid, limit) => [...memberships.values()].filter((m) => m.uid === uid).slice(0, limit),
     transaction: (run) => run(tx),
@@ -98,7 +99,9 @@ const as = (uid: string) => ({ uid });
 async function connected() {
   const w = world();
   await acceptPartner(as('clientAdmin'), { partnerOrgId: 'partner1' }, w.admin);
+  await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, w.admin);
   await acceptPartner(as('client2Admin'), { partnerOrgId: 'partner1' }, w.admin);
+  await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client2' }, w.admin);
   await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, w.admin);
   return w;
 }
@@ -216,6 +219,7 @@ describe('partnerRollup: limits', () => {
       w.orgs.set(org, { name: `Extra ${i}` });
       w.users.set(`${org}Admin`, { organizationId: org, role: 'admin' });
       await acceptPartner(as(`${org}Admin`), { partnerOrgId: 'partner1' }, w.admin);
+      await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: org }, w.admin);
       await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: org, uid: 'partnerStaff' }, w.admin);
     }
     const r = await partnerRollup(as('partnerStaff'), w.deps);
