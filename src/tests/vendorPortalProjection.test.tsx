@@ -54,6 +54,15 @@ beforeEach(() => {
   vi.mocked(onSnapshot).mockImplementation((() => vi.fn()) as any);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+/** updateDoc(ref, field, value, field, value, ...) as { 'map/key': value }. */
+function savedFields(call: unknown[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (let i = 1; i + 1 < call.length; i += 2) {
+    const field = call[i] as string | { segments: string[] };
+    out[typeof field === 'string' ? field : field.segments.join('/')] = call[i + 1];
+  }
+  return out;
+}
 function page() {
   return render(<MemoryRouter initialEntries={['/portal/a']}><Routes>
     <Route path="/portal/:assessmentId" element={<VendorPortal />} />
@@ -76,10 +85,11 @@ describe('no-upload launch: portal draft save keeps stored evidence (Dot, Dec 13
     fireEvent.click(await screen.findByRole('button', { name: 'Back to questions' }));
     const box = await screen.findByPlaceholderText('Explain controls, exceptions, or compensating measures…');
     fireEvent.change(box, { target: { value: 'Updated vendor context' } });
+    // A draft save is a list of field, value pairs: one field per changed question.
     const draftSave = () =>
       vi.mocked(updateDoc).mock.calls
-        .map((call) => call[1] as unknown as Record<string, unknown>)
-        .find((data) => data && 'answers' in data);
+        .map((call) => savedFields(call as unknown as unknown[]))
+        .find((fields) => 'comments/q1' in fields);
     await waitFor(() => expect(draftSave()).toBeTruthy(), { timeout: 4000 });
     return draftSave()!;
   }
@@ -88,17 +98,22 @@ describe('no-upload launch: portal draft save keeps stored evidence (Dot, Dec 13
     boundary.assessment = withRow();
     page();
     const payload = await editCommentAndWaitForSave();
-    expect(payload).not.toHaveProperty('evidenceByQuestion');
-    expect((payload.comments as Record<string, string>).q1).toBe('Updated vendor context');
+    expect(Object.keys(payload).some((field) => field.startsWith('evidenceByQuestion'))).toBe(false);
+    expect(payload['comments/q1']).toBe('Updated vendor context');
+    // The answer this browser did not change is not written again.
+    expect(payload).not.toHaveProperty('answers/q1');
     expect(screen.getByTestId('portal-uploads-off')).toBeInTheDocument();
   });
 
-  it('uploads on: the save still includes the evidence list (control)', async () => {
+  it('uploads on: a file list this save did not change is not written again either', async () => {
     boundary.assessment = withRow();
     boundary.uploadsEnabled = true;
     page();
     const payload = await editCommentAndWaitForSave();
-    expect(payload).toHaveProperty('evidenceByQuestion');
+    // Uploads on: a changed file list would be written. This save changed none,
+    // so the stored row is left alone here too.
+    expect(payload['comments/q1']).toBe('Updated vendor context');
+    expect(Object.keys(payload).some((field) => field.startsWith('evidenceByQuestion'))).toBe(false);
   });
 });
 

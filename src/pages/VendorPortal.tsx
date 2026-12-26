@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePageTitle } from '../lib/pageTitle';
 import { PortalAiFileNotice, portalAiFileNoticeShown } from '../components/portal/PortalAiFileNotice';
 import { useParams } from 'react-router-dom';
-import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { FieldPath, deleteField, doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { signInWithCustomToken } from 'firebase/auth';
 import { 
   Shield, 
@@ -34,7 +34,7 @@ import {
   type PortalQuestion,
 } from '../lib/vendor/questionBank';
 import { uploadPortalEvidence, requestPortalEvidenceValidate, fetchPortalEvidenceDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
-import { UPLOADS_OFF_NOTICE, portalDraftWrite } from '../lib/uploadsSwitch';
+import { UPLOADS_OFF_NOTICE } from '../lib/uploadsSwitch';
 import { AI_NEEDS_CHECKED_FILE, uploadErrorForPeople } from '../lib/vendor/evidenceStatusCopy';
 import { PortalEvidenceFiles } from '../components/portal/PortalEvidenceFiles';
 import { uploadEvidenceBatch } from '../lib/vendor/evidenceBatch';
@@ -83,6 +83,21 @@ import {
   type PreviousAnswers,
 } from '../lib/vendor/previousAnswers';
 import { PreviousAnswerHint } from '../components/portal/PreviousAnswerHint';
+import { PortalKeepAndShare } from '../components/portal/PortalKeepAndShare';
+import {
+  DRAFT_MAP_NAMES,
+  baselineAfterWrite,
+  draftFieldChanges,
+  mergeRemoteDraft,
+  toDraftMaps,
+  type DraftMaps,
+} from '../lib/vendor/portalSharedDraft';
+import {
+  buildColleagueLink,
+  buildColleagueMailto,
+  colleagueQuestionFromLocation,
+} from '../lib/vendor/portalColleague';
+import { downloadAnswersCopyPdf } from '../lib/vendor/portalAnswersCopy';
 
 type AnswersMap = Record<string, AnswerValue | string | string[] | undefined>;
 type CommentsMap = Record<string, string>;
@@ -155,6 +170,18 @@ export function VendorPortal() {
   evidenceRef.current = evidence;
   const assessmentIdRef = useRef(assessmentId);
   assessmentIdRef.current = assessmentId;
+  // What the server last held, as far as this browser knows (#436 B8). A save
+  // writes only what differs from it, so a colleague working on the same link
+  // in another browser does not lose answers to this one, and the other way round.
+  const draftBaseline = useRef<DraftMaps>(toDraftMaps(null));
+  // How many questions were filled in from another browser since the vendor last looked.
+  const [answersFromElsewhere, setAnswersFromElsewhere] = useState(0);
+  const lastSharedRefreshAt = useRef(0);
+  // Saves under way, and a count of saves begun: a check for answers saved
+  // elsewhere must not compare against a reply that left the server mid-save.
+  const draftWritesInFlight = useRef<Set<Promise<void>>>(new Set());
+  const draftWriteCount = useRef(0);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [trustHints, setTrustHints] = useState<Record<string, EvidenceState>>({});
   // Backend-written scan/trust records, read with the assessment so file status
   // survives a reload (#124 acceptance finding 1).
@@ -238,6 +265,8 @@ export function VendorPortal() {
     setQuestionIndex(0);
     setReviewStep(false);
     setUploadError('');
+    draftBaseline.current = toDraftMaps(null);
+    setAnswersFromElsewhere(0);
     /**
      * Establish a session scoped to THIS assessment before reading anything.
      *
@@ -343,6 +372,7 @@ export function VendorPortal() {
         }
 
         setQuestions(qs);
+        draftBaseline.current = toDraftMaps(data);
         setGapExempt(
           exemptGapAnswers(
             assessmentId,
@@ -401,6 +431,20 @@ export function VendorPortal() {
           }
           // Reopened with every answer in place: start at question 1 so the vendor
           // looks at the answers again instead of landing on Submit.
+        }
+        // A link passed on by a colleague names the question it is about (#436 B8).
+        const sharedQuestionId = isFeatureEnabled('portalKeepAndShare')
+          ? colleagueQuestionFromLocation(window.location)
+          : '';
+        const sharedQuestion =
+          sharedQuestionId && !isReceiptMode(data) ? qs.find((q) => q.id === sharedQuestionId) : undefined;
+        if (sharedQuestion) {
+          setStarted(true);
+          setReviewStep(false);
+          setActiveCategory(sharedQuestion.category);
+          setQuestionIndex(
+            Math.max(0, qs.filter((q) => q.category === sharedQuestion.category).findIndex((q) => q.id === sharedQuestion.id)),
+          );
         }
       } catch (err) {
         console.error('Failed to load assessment', err);
@@ -507,12 +551,40 @@ export function VendorPortal() {
           evidenceByQuestion: nextEvidence,
           currentStatus: assessment?.status,
         });
-        await updateDoc(doc(getPortalDb(), 'assessments', assessmentId), {
-          // No-upload launch: evidence is left out so stored rows stay untouched.
-          ...portalDraftWrite(patch, uploadsOn),
-          answers: nextAnswers,
-          answerProposals: props,
+        // Only the questions this browser changed are written (#436 B8), each as
+        // its own field, so answers saved from another browser on the same link stay.
+        // No-upload launch: evidence is left out so stored rows stay untouched.
+        const changes = draftFieldChanges(
+          draftBaseline.current,
+          toDraftMaps({
+            answers: nextAnswers,
+            comments: nextComments,
+            evidenceByQuestion: nextEvidence,
+            answerProposals: props,
+          }),
+          uploadsOn ? DRAFT_MAP_NAMES : DRAFT_MAP_NAMES.filter((name) => name !== 'evidenceByQuestion'),
+        );
+        const fieldWrites: unknown[] = changes.flatMap((change) => [
+          new FieldPath(change.map, change.key),
+          change.value === undefined ? deleteField() : change.value,
+        ]);
+        draftWriteCount.current += 1;
+        const write = updateDoc(
+          doc(getPortalDb(), 'assessments', assessmentId),
+          'progressPct', patch.progressPct,
+          'progress', patch.progress,
+          'status', patch.status,
+          'updatedAt', patch.updatedAt,
+          ...fieldWrites,
+        ).then(() => {
+          draftBaseline.current = baselineAfterWrite(draftBaseline.current, changes);
         });
+        draftWritesInFlight.current.add(write);
+        try {
+          await write;
+        } finally {
+          draftWritesInFlight.current.delete(write);
+        }
         if (patch.progressPct > 0 && assessment.vendorId && assessment.organizationId) {
           void syncVendorAfterAssessmentProgress(
             assessment.organizationId,
@@ -550,6 +622,99 @@ export function VendorPortal() {
     },
     [persistDraft]
   );
+
+  /**
+   * Takes in what was saved from another browser on this same link (#436 B8):
+   * a colleague the vendor passed the questionnaire to, or the vendor's own
+   * second device. An answer this browser changed and has not saved yet is kept.
+   */
+  const refreshSharedDraft = useCallback(async (): Promise<'unchanged' | 'changed' | 'submitted' | 'failed'> => {
+    if (!assessmentId) return 'failed';
+    lastSharedRefreshAt.current = Date.now();
+    try {
+      let remote: Record<string, unknown> | undefined;
+      // The reply is only compared when no save of this browser overlapped it;
+      // otherwise an answer just saved here could look removed elsewhere.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await Promise.allSettled([...draftWritesInFlight.current]);
+        const writesBefore = draftWriteCount.current;
+        const res = await fetch('/api/portal/assessment-view', {
+          method: 'POST',
+          headers: await getPortalAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ assessmentId }),
+        });
+        if (!res.ok) return 'failed';
+        const body = (await res.json().catch(() => null)) as { assessment?: Record<string, unknown> } | null;
+        const candidate = body?.assessment;
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return 'failed';
+        if (draftWriteCount.current === writesBefore && draftWritesInFlight.current.size === 0) {
+          remote = candidate;
+          break;
+        }
+      }
+      if (!remote) return 'failed';
+      if (assessmentIdRef.current !== assessmentId) return 'failed';
+      if (typeof remote.status === 'string' && isReceiptMode(remote)) {
+        // Somebody else on this link submitted it: this browser shows the receipt too.
+        setAssessment((current: Record<string, unknown> | null) =>
+          current ? { ...current, ...remote, id: assessmentId } : current);
+        setIsSuccess(true);
+        return 'submitted';
+      }
+      // A map the answer does not carry is treated as unchanged, never as emptied.
+      const baseline = draftBaseline.current;
+      const remoteMaps = toDraftMaps({
+        answers: remote.answers ?? baseline.answers,
+        comments: remote.comments ?? baseline.comments,
+        evidenceByQuestion: remote.evidenceByQuestion ?? baseline.evidenceByQuestion,
+        answerProposals: remote.answerProposals ?? baseline.answerProposals,
+      });
+      const result = mergeRemoteDraft({
+        local: toDraftMaps({
+          answers: answersRef.current,
+          comments: commentsRef.current,
+          evidenceByQuestion: evidenceRef.current,
+          answerProposals: proposalsRef.current,
+        }),
+        baseline,
+        remote: remoteMaps,
+      });
+      draftBaseline.current = result.baseline;
+      if (!result.takenQuestionIds.length) return 'unchanged';
+      answersRef.current = result.merged.answers as AnswersMap;
+      commentsRef.current = result.merged.comments as CommentsMap;
+      evidenceRef.current = result.merged.evidenceByQuestion as EvidenceMap;
+      proposalsRef.current = result.merged.answerProposals as Record<string, AnswerProposal>;
+      setAnswers(answersRef.current);
+      setComments(commentsRef.current);
+      setEvidence(evidenceRef.current);
+      setProposals(proposalsRef.current);
+      const trust = remote.evidenceTrustByStoragePath;
+      if (trust && typeof trust === 'object' && !Array.isArray(trust)) setTrustMap(trust as EvidenceTrustMap);
+      setAnswersFromElsewhere((count) => count + result.takenQuestionIds.length);
+      return 'changed';
+    } catch (err) {
+      console.error('Could not check for answers saved elsewhere', err);
+      return 'failed';
+    }
+  }, [assessmentId]);
+
+  // Coming back to the tab is when a colleague's answers are most likely waiting.
+  const sharedRefreshActive = assessment?.id === assessmentId && started && !isSuccess && portalAccess === 'ready';
+  useEffect(() => {
+    if (!sharedRefreshActive) return;
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastSharedRefreshAt.current < 15_000) return;
+      void refreshSharedDraft();
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+  }, [sharedRefreshActive, refreshSharedDraft]);
 
   const setAnswer = (questionId: string, value: AnswerValue | string | string[]) => {
     const next = { ...answersRef.current, [questionId]: value };
@@ -766,6 +931,16 @@ export function VendorPortal() {
 
   const handleSubmit = async () => {
     if (!assessmentId) return;
+    // The person who submits confirms every answer, so answers a colleague saved
+    // while this page was open are shown first and never sent unseen (#436 B8).
+    const shared = await refreshSharedDraft();
+    if (shared === 'submitted') return;
+    if (shared === 'changed') {
+      setUploadError(
+        'Answers were added from another browser while this page was open, for example by a colleague. Check the list above, then submit again.'
+      );
+      return;
+    }
     const effective = effectiveAnswersForProgress(answers, proposals);
     const missing = questions.filter((q) => q.required && !isAnswered(effective[q.id]));
     if (missing.length) {
@@ -846,6 +1021,23 @@ export function VendorPortal() {
     }
   };
 
+  // The vendor's own copy (#436 B8): what this page already shows them, nothing more.
+  const downloadAnswersCopy = () =>
+    downloadAnswersCopyPdf({
+      vendorName: typeof assessment?.vendorName === 'string' ? assessment.vendorName : undefined,
+      requesterOrgName: branding.requesterOrgName,
+      assessmentId,
+      submittedAt:
+        isSuccess && typeof assessment?.completedAt === 'string' ? assessment.completedAt : undefined,
+      dueAt: assessmentDueDay(assessment || {}) || undefined,
+      attestedByName: attestedByName.trim() || undefined,
+      questions: orderPortalQuestions(questions),
+      // An AI suggestion the vendor has not confirmed is not their answer yet.
+      answers: effectiveAnswersForProgress(answersRef.current, proposalsRef.current),
+      comments: commentsRef.current,
+      evidenceByQuestion: evidenceRef.current,
+    });
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center" role="status">
@@ -915,6 +1107,24 @@ export function VendorPortal() {
                     <Download className="mr-2 h-4 w-4" />
                     Download receipt
                   </Button>
+                  {isFeatureEnabled('portalKeepAndShare') && questions.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="border-white/10 text-slate-200"
+                      data-testid="portal-receipt-download-copy"
+                      onClick={() => {
+                        setCopyFailed(false);
+                        void downloadAnswersCopy().catch((err) => {
+                          console.error('Answer copy could not be created', err);
+                          setCopyFailed(true);
+                        });
+                      }}
+                    >
+                      <Download className="mr-2 h-4 w-4" />
+                      Download a copy of your answers
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     className="bg-primary text-white hover:bg-primary/90"
@@ -923,6 +1133,11 @@ export function VendorPortal() {
                     Close window
                   </Button>
                 </div>
+                {copyFailed && (
+                  <p className="mt-3 text-sm text-rose-300" role="alert">
+                    The copy could not be created. Please try again.
+                  </p>
+                )}
                 {/* A vendor has no account, so this goes to the public homepage, not the app. */}
                 <a
                   href="/"
@@ -1124,10 +1339,13 @@ export function VendorPortal() {
   const openReviewStep = () => {
     setReviewStep(true);
     setUploadError('');
+    void refreshSharedDraft();
     // No save here: answers are saved as they change, and a waiting save still goes out.
     focusAfterRender('portal-review-heading');
   };
   const attestationReady = attestationsComplete(attestations) && Boolean(attestedByName.trim());
+  const keepAndShareOn = isFeatureEnabled('portalKeepAndShare');
+  const colleagueLink = buildColleagueLink(window.location, reviewStep ? undefined : currentQuestion?.id);
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
 
   return (
@@ -1260,6 +1478,41 @@ export function VendorPortal() {
         </aside>
 
         <main className="space-y-4">
+          {answersFromElsewhere > 0 && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-slate-200"
+              role="status"
+              data-testid="portal-answers-from-elsewhere"
+            >
+              <span>
+                {answersFromElsewhere === 1
+                  ? '1 question was updated from another browser, for example by a colleague.'
+                  : `${answersFromElsewhere} questions were updated from another browser, for example by a colleague.`}{' '}
+                Review and submit lists every answer.
+              </span>
+              <button
+                type="button"
+                className="min-h-[44px] rounded-lg border border-white/10 px-3 text-sm font-medium text-slate-200 hover:bg-white/5"
+                onClick={() => setAnswersFromElsewhere(0)}
+              >
+                OK
+              </button>
+            </div>
+          )}
+          {keepAndShareOn && (
+            <PortalKeepAndShare
+              colleagueLink={colleagueLink}
+              mailtoHref={buildColleagueMailto({
+                link: colleagueLink,
+                requesterOrgName: branding.requesterOrgName,
+                questionText: reviewStep ? undefined : currentQuestion?.question,
+              })}
+              questionLabel={
+                reviewStep || !currentQuestion ? 'the place you left off' : `question ${Math.max(1, globalIndex + 1)}`
+              }
+              onDownloadCopy={downloadAnswersCopy}
+            />
+          )}
           {reviewStep && (
             <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6" data-testid="portal-review-step">
               <h2 id="portal-review-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none">

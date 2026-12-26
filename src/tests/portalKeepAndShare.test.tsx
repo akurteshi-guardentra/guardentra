@@ -1,0 +1,317 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { onSnapshot, updateDoc } from 'firebase/firestore';
+
+/**
+ * #436 B8 in the vendor portal page: a copy of the answers, the link for a
+ * colleague, and two browsers on one link that no longer overwrite each other.
+ */
+const boundary = vi.hoisted(() => ({
+  assessment: {} as Record<string, unknown>,
+  view: vi.fn(),
+  submit: vi.fn(),
+  fetch: vi.fn(),
+  copy: vi.fn(),
+}));
+vi.mock('../firebase', () => ({ db: {}, storage: {}, auth: { currentUser: null } }));
+vi.mock('firebase/auth', () => ({
+  getAuth: () => ({ currentUser: null }),
+  signInWithCustomToken: vi.fn(async () => ({})),
+}));
+vi.mock('../lib/vendor/portalAuth', () => ({
+  getPortalAuth: () => ({}), getPortalDb: () => ({}),
+  getPortalAuthHeaders: vi.fn(async () => ({ Authorization: 'Bearer synthetic-portal', 'Content-Type': 'application/json' })),
+}));
+vi.mock('../lib/auditClient', () => ({
+  createAuditBatcher: () => ({ enqueue: vi.fn(), flush: vi.fn(async () => {}) }),
+}));
+vi.mock('../lib/vendor/portalAnswersCopy', () => ({ downloadAnswersCopyPdf: boundary.copy }));
+import { VendorPortal } from '../pages/VendorPortal';
+
+const QUESTIONS = [
+  { id: 'q1', category: 'Company Profile', question: 'MFA enabled?', type: 'yesno', options: ['Yes', 'No'], required: true },
+  { id: 'q2', category: 'Access Control', question: 'Access reviewed quarterly?', type: 'yesno', options: ['Yes', 'No'], required: true },
+  { id: 'q3', category: 'Access Control', question: 'Privileged access logged?', type: 'yesno', options: ['Yes', 'No'], required: true },
+];
+const draft = (over: Record<string, unknown> = {}) => ({
+  vendorName: 'Synthetic Vendor', organizationId: 'org-1', vendorId: 'v1',
+  status: 'In Progress', portalOpen: true, progressPct: 33,
+  questions: QUESTIONS, answers: { q1: 'Yes' }, comments: {}, ...over,
+});
+const viewAnswer = (assessment: Record<string, unknown>) => ({ ok: true, status: 200, json: async () => ({ assessment }) });
+
+/** updateDoc(ref, field, value, ...) as { 'map/key': value }. */
+function savedFields(call: unknown[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (let i = 1; i + 1 < call.length; i += 2) {
+    const field = call[i] as string | { segments: string[] };
+    out[typeof field === 'string' ? field : field.segments.join('/')] = call[i + 1];
+  }
+  return out;
+}
+const allSaves = () => vi.mocked(updateDoc).mock.calls.map((call) => savedFields(call as unknown as unknown[]));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.location.hash = '#k=SYNTHETIC-KEY';
+  boundary.assessment = draft();
+  boundary.copy.mockResolvedValue('my-answers.pdf');
+  boundary.view.mockImplementation(async () => viewAnswer(boundary.assessment));
+  boundary.submit.mockResolvedValue({ ok: true, json: async () => ({ ok: true,
+    patch: { completedAt: '2026-12-26T12:00:00Z', status: 'Under Review', portalOpen: false } }) });
+  boundary.fetch.mockImplementation(async (url: string, init: unknown) => {
+    if (url === '/api/portal/assessment-view') return boundary.view(url, init);
+    if (url === '/api/portal/submit') return boundary.submit(url, init);
+    return { ok: true, status: 200, json: async () => ({ token: 'synthetic', assessment: boundary.assessment,
+      assessmentReadMode: 'projected', uploadsEnabled: false, branding: { requesterOrgName: 'Synthetic Org' } }) };
+  });
+  vi.stubGlobal('fetch', boundary.fetch);
+  vi.mocked(onSnapshot).mockImplementation((() => vi.fn()) as any);
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); window.location.hash = ''; });
+
+function page() {
+  return render(<MemoryRouter initialEntries={['/portal/a']}><Routes>
+    <Route path="/portal/:assessmentId" element={<VendorPortal />} />
+  </Routes></MemoryRouter>);
+}
+const comeBackToTab = async () => {
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+};
+const attest = () => {
+  fireEvent.click(screen.getByRole('checkbox', { name: /accurate to the best of my knowledge/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /authorized to respond/ }));
+  fireEvent.change(screen.getByPlaceholderText('Your name'), { target: { value: 'Vendor Person' } });
+};
+
+describe('ask a colleague (#436 B8)', () => {
+  it('shows the warning before the link, and the link is the own link at the current question', async () => {
+    page();
+    expect(await screen.findByText('Access reviewed quarterly?')).toBeInTheDocument();
+    expect(screen.queryByTestId('portal-colleague-warning')).toBeNull();
+    fireEvent.click(screen.getByTestId('portal-ask-colleague'));
+    expect(screen.getByTestId('portal-colleague-warning')).toHaveTextContent('read and change every answer');
+    const link = (screen.getByLabelText('Your private link') as HTMLInputElement).value;
+    expect(link).toBe(`${window.location.origin}${window.location.pathname}#k=SYNTHETIC-KEY&q=q2`);
+    const mail = screen.getByTestId('portal-colleague-email').getAttribute('href') || '';
+    expect(mail.startsWith('mailto:?subject=')).toBe(true);
+    expect(decodeURIComponent(mail)).toContain('Access reviewed quarterly?');
+    expect(decodeURIComponent(mail)).toContain(link);
+    // The portal itself sends nothing: no request beyond opening the session.
+    expect(boundary.fetch.mock.calls.map((c) => c[0])).toEqual(['/api/portal/session']);
+  });
+
+  it('copies the link, or selects it when the browser refuses', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    fireEvent.click(screen.getByTestId('portal-ask-colleague'));
+    fireEvent.click(screen.getByTestId('portal-colleague-copy'));
+    expect(await screen.findByText('Link copied.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#k=SYNTHETIC-KEY&q=q2'));
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    fireEvent.click(screen.getByTestId('portal-colleague-copy'));
+    expect(await screen.findByText('Copy the selected link by hand.')).toBeInTheDocument();
+  });
+
+  it('a link that names a question opens there, past the start page', async () => {
+    boundary.assessment = draft({ answers: {}, progressPct: 0 });
+    window.location.hash = '#k=SYNTHETIC-KEY&q=q3';
+    page();
+    expect(await screen.findByText('Privileged access logged?')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Questionnaire' })).toBeNull();
+  });
+
+  it('a link that names an unknown question opens as usual', async () => {
+    boundary.assessment = draft({ answers: {}, progressPct: 0 });
+    window.location.hash = '#k=SYNTHETIC-KEY&q=nope';
+    page();
+    expect(await screen.findByRole('button', { name: 'Start Questionnaire' })).toBeInTheDocument();
+  });
+
+  it('a submitted questionnaire stays a receipt whatever the link names', async () => {
+    boundary.assessment = draft({ status: 'Under Review', portalOpen: false, completedAt: '2026-12-25T00:00:00Z' });
+    window.location.hash = '#k=SYNTHETIC-KEY&q=q3';
+    page();
+    expect(await screen.findByRole('button', { name: 'Download receipt' })).toBeInTheDocument();
+    expect(screen.queryByText('Privileged access logged?')).toBeNull();
+  });
+});
+
+describe('two browsers on one link (#436 B8)', () => {
+  it("takes in a colleague's answers on return to the tab and does not write them back", async () => {
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    // Meanwhile the colleague answered q3 in another browser.
+    boundary.assessment = draft({ answers: { q1: 'Yes', q3: 'No' }, comments: { q3: 'Planned for Q1' } });
+    await comeBackToTab();
+    expect(await screen.findByTestId('portal-answers-from-elsewhere')).toHaveTextContent('1 question was updated');
+    // This browser now answers q2: the save holds q2 only.
+    vi.mocked(updateDoc).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(allSaves().some((s) => 'answers/q2' in s)).toBe(true), { timeout: 4000 });
+    const save = allSaves().find((s) => 'answers/q2' in s)!;
+    expect(save['answers/q2']).toBe('Yes');
+    expect(save).not.toHaveProperty('answers/q1');
+    expect(save).not.toHaveProperty('answers/q3');
+    expect(save).not.toHaveProperty('comments/q3');
+    // Progress counts the colleague's answer too: three of three.
+    expect(save.progressPct).toBe(100);
+    // The server now holds all three answers.
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Planned for Q1' } });
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    const step = await screen.findByTestId('portal-review-step');
+    expect(step).toHaveTextContent('Access Control2 of 2 answered');
+    expect(screen.getByTestId('portal-review-status')).toHaveTextContent('Every required question has an answer.');
+  });
+
+  it('a save never carries the whole answer list', async () => {
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(allSaves().length).toBeGreaterThan(0), { timeout: 4000 });
+    for (const save of allSaves()) {
+      for (const whole of ['answers', 'comments', 'evidenceByQuestion', 'answerProposals']) {
+        expect(save).not.toHaveProperty(whole);
+      }
+    }
+  });
+
+  it('does not ask again within a few seconds of the last check', async () => {
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    await comeBackToTab();
+    await comeBackToTab();
+    await comeBackToTab();
+    expect(boundary.view).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers added while the review is open are shown first: submit waits for a second press", async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    // A colleague changes q3 to "No" (with the explanation the portal asks for).
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Answers were added from another browser');
+    expect(boundary.submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(boundary.submit).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse((boundary.submit.mock.calls[0][1] as { body: string }).body);
+    expect(sent.answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'No' });
+    expect(sent.comments).toEqual({ q3: 'Not yet' });
+  });
+
+  it('the other person already submitted: this browser shows the receipt and sends nothing', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, status: 'Under Review',
+      portalOpen: false, completedAt: '2026-12-26T11:00:00Z' });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByText('Submission received')).toBeInTheDocument();
+    expect(boundary.submit).not.toHaveBeenCalled();
+  });
+
+  it('a reply that crossed a save of this browser is not compared: the check is repeated', async () => {
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    // The save of q2 finishes only after the first reply (without q2) has left the server.
+    let finishSave: () => void = () => {};
+    vi.mocked(updateDoc).mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    boundary.view.mockImplementationOnce(async () => {
+      const stale = viewAnswer(draft({ answers: { q1: 'Yes' } }));
+      fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+      await waitFor(() => expect(updateDoc).toHaveBeenCalled(), { timeout: 4000 });
+      boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes' } });
+      setTimeout(finishSave, 0);
+      return stale;
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await waitFor(() => expect(boundary.view).toHaveBeenCalledTimes(2), { timeout: 6000 });
+    });
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    expect(await screen.findByTestId('portal-review-step')).toHaveTextContent('Access Control1 of 2 answered');
+    expect(screen.queryByTestId('portal-answers-from-elsewhere')).toBeNull();
+  });
+
+  it('a failed check changes nothing and does not block the submit', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    boundary.view.mockResolvedValue({ ok: false, status: 429, json: async () => ({}) });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(boundary.submit).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse((boundary.submit.mock.calls[0][1] as { body: string }).body);
+    expect(sent.answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'Yes' });
+  });
+
+  it('an answer without its answer lists (older server reply) empties nothing', async () => {
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    boundary.view.mockResolvedValue(viewAnswer({ evidenceTrustByStoragePath: {} }));
+    await comeBackToTab();
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    const step = await screen.findByTestId('portal-review-step');
+    // q1, answered before, is still answered.
+    expect(step).toHaveTextContent('Company Profile1 of 1 answered');
+    expect(screen.getByTestId('portal-review-status')).toHaveTextContent('2 required questions still need an answer');
+    expect(screen.queryByTestId('portal-answers-from-elsewhere')).toBeNull();
+  });
+});
+
+describe('a copy of the answers (#436 B8)', () => {
+  it('downloads what the vendor entered; an unconfirmed AI suggestion is not an answer', async () => {
+    boundary.assessment = draft({
+      answers: { q1: 'Yes' },
+      comments: { q1: 'All staff' },
+      answerProposals: { q2: { questionId: 'q2', proposedAnswer: 'Yes', status: 'proposed' } },
+    });
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    fireEvent.click(screen.getByTestId('portal-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    const input = boundary.copy.mock.calls[0][0];
+    expect(input.requesterOrgName).toBe('Synthetic Org');
+    expect(input.vendorName).toBe('Synthetic Vendor');
+    expect(input.submittedAt).toBeUndefined();
+    expect(input.questions.map((q: { id: string }) => q.id).sort()).toEqual(['q1', 'q2', 'q3']);
+    expect(input.answers.q1).toBe('Yes');
+    expect(input.answers.q2).toBeFalsy();
+    expect(input.comments).toEqual({ q1: 'All staff' });
+  });
+
+  it('says so when the copy cannot be created', async () => {
+    boundary.copy.mockRejectedValueOnce(new Error('no pdf'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    fireEvent.click(screen.getByTestId('portal-download-copy'));
+    expect(await screen.findByText('The copy could not be created. Please try again.')).toBeInTheDocument();
+  });
+
+  it('is also offered on the receipt after submitting, marked as submitted', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'No', q3: 'Yes' }, status: 'Under Review',
+      portalOpen: false, completedAt: '2026-12-25T09:00:00Z' });
+    page();
+    fireEvent.click(await screen.findByTestId('portal-receipt-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    const input = boundary.copy.mock.calls[0][0];
+    expect(input.submittedAt).toBe('2026-12-25T09:00:00Z');
+    expect(input.answers).toEqual({ q1: 'Yes', q2: 'No', q3: 'Yes' });
+  });
+
+  it('a link that is not available offers no copy', async () => {
+    boundary.fetch.mockImplementation(async () => ({ ok: false, status: 404, json: async () => ({}) }));
+    page();
+    expect(await screen.findByTestId('portal-link-unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('portal-receipt-download-copy')).toBeNull();
+    expect(screen.queryByTestId('portal-keep-and-share')).toBeNull();
+  });
+});
