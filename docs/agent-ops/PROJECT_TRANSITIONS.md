@@ -1183,3 +1183,34 @@ audit database option, acceptance of the ADR.
   there. Rollback: kept build `build-2026-12-24-002` at `9e20b48`. Remaining
   owner decisions: AI file reading in production (after a fix and the privacy
   wording), the vendor review reminder email, legal page wording.
+
+## 2026-12-26 — Release 7 deployed to production (cacc9bf); AI provider key replaced
+
+- 26 Dec 2026 08:47Z to 09:01Z: staging rehearsal with uploads on, on `4f4cdc5`
+  (before #471), passed (run 51924018510): no file read with the workspace
+  switch off, 2 of 34 files read with it on. The notices and the upload-time
+  condition were not checked by this run. Staging uploads and scanner off
+  again. #437 comment 8089253620.
+- 11:35Z: owner approval typed, naming `cacc9bf`, the #466 rules publish and AI
+  file reading (off per workspace). `main` fast-forwarded `84ef497` to
+  `cacc9bf` (no force). 13:58:19Z rollout created; 14:01:26Z finished, revision
+  `guardentra-prod-build-2026-12-26-001`. Production smoke run 51958293640
+  passed.
+- 14:06:38Z: security rules published (Firestore ruleset
+  `96ddcfc6-da7b-4c26-9e8e-4681df006ae1`). Production smoke run 51958774604
+  passed. #124 comment 8094983003.
+- 16:20Z: owner approval typed to replace the production AI provider key. New
+  key stored as secret version 3; same commit serving on revision
+  `guardentra-prod-build-2026-12-26-002`, seen live at 16:35:27Z; production smoke run
+  51976467820 passed; old key deleted 17:06:56Z. #124 comment 8098585083.
+- Impact: more actions recorded in the server-side audit journal (the
+  separate audit database stays off), tighter security rules, AI file reading available for each workspace to turn on.
+  Limitation: AI file reading not proven in production (no file is read
+  unless the memory-limit proof passes; it failed at start-up and is tried
+  again at the first file review, #437); no AI answer with the new key seen yet;
+  #481 open. Rollback: the previous rulesets, then kept build
+  `build-2026-12-24-003` at `84ef497` (its AI features need the deleted key).
+  Remaining owner decisions: the vendor review reminder email, legal page
+  wording, scanner VM size and engine update, removal of the synthetic test
+  files. The production audit database was decided "not now" on 26 Dec (#436
+  comment 8089877459).
