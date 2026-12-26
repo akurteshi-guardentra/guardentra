@@ -160,6 +160,51 @@ test('A3 phone navigation drawer keeps hidden content out of reach', async ({ br
   await context.close();
 });
 
+test('A3b phone bar opens the main pages and vendor filters stay closed until asked for', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 640 } });
+  const page = await context.newPage();
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(email);
+  await page.getByPlaceholder('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
+
+  const bar = page.getByRole('navigation', { name: 'Main pages' });
+  const links = bar.getByRole('link');
+  await expect(links).toHaveText(['Dashboard', 'Vendors', 'Assessments', 'Audit Lab', 'Settings']);
+  await expect(bar.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page');
+  for (const link of await links.all()) {
+    const box = await link.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+  }
+
+  await bar.getByRole('link', { name: 'Vendors' }).click();
+  await page.waitForURL(/\/vendors/);
+  await expect(bar.getByRole('link', { name: 'Vendors' })).toHaveAttribute('aria-current', 'page');
+
+  const toggle = page.getByTestId('vendor-filters-toggle');
+  const risk = page.locator('#vendor-filters').getByRole('combobox').first();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(risk).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(risk).toBeVisible();
+  await expectAccessible(page, 'phone vendors with filters open');
+
+  // The end of the page scrolls clear of the bar.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const gap = await page.evaluate(() => {
+    const last = document.querySelector('main').lastElementChild.getBoundingClientRect().bottom;
+    return document.querySelector('[data-testid="phone-tab-bar"]').getBoundingClientRect().top - last;
+  });
+  expect(gap).toBeGreaterThanOrEqual(0);
+  await context.close();
+});
+
 test('A4 phone Assessments shows cards and does not scroll sideways', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();

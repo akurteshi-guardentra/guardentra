@@ -24,6 +24,7 @@ import { portalLinkKeyFromLocation } from '../lib/vendor/portalLinkKey';
 import { classifyPortalSessionFailure, type PortalSessionFailure } from '../lib/vendor/portalSessionError';
 import { Button } from '../components/ui/button';
 import { cn } from '../lib/utils';
+import { useMediaQuery } from '../lib/useMediaQuery';
 import type { AnswerValue } from '../lib/vendor/types';
 import { CheckSquare, Square } from 'lucide-react';
 import {
@@ -115,7 +116,7 @@ function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; sub
   useEffect(() => setFailed(false), [logoUrl]);
   return (
     <div className="flex items-center gap-3">
-      <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border border-primary/30 bg-primary/10">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-primary/30 bg-primary/10">
         {logoUrl && !failed ? (
           <img
             src={logoUrl}
@@ -128,9 +129,9 @@ function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; sub
           <Shield className="h-5 w-5 text-primary-text" aria-hidden="true" />
         )}
       </div>
-      <div>
-        <p className="font-semibold text-white">{branding.requesterOrgName}</p>
-        <p className="text-xs text-slate-400">{subtitle || 'Vendor security assessment'}</p>
+      <div className="min-w-0">
+        <p className="font-semibold text-white max-sm:line-clamp-2 max-sm:text-sm">{branding.requesterOrgName}</p>
+        <p className="text-xs text-slate-400 max-sm:line-clamp-2">{subtitle || 'Vendor security assessment'}</p>
       </div>
     </div>
   );
@@ -138,6 +139,7 @@ function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; sub
 
 export function VendorPortal() {
   usePageTitle('Vendor questionnaire');
+  const narrowScreen = useMediaQuery('(max-width: 1023px)');
   const { assessmentId } = useParams();
   const [assessment, setAssessment] = useState<any>(null);
   const [assessmentReadMode, setAssessmentReadMode] = useState<'direct' | 'projected'>('projected');
@@ -1542,6 +1544,22 @@ export function VendorPortal() {
   const keepAndShareOn = isFeatureEnabled('portalKeepAndShare');
   const colleagueLink = buildColleagueLink(window.location, reviewStep ? undefined : currentQuestion?.id);
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
+  // On a phone these two tools come after the question, so the question is what
+  // the vendor sees first; on a wide screen they stay above it.
+  const keepAndShare = keepAndShareOn ? (
+    <PortalKeepAndShare
+      colleagueLink={colleagueLink}
+      mailtoHref={buildColleagueMailto({
+        link: colleagueLink,
+        requesterOrgName: branding.requesterOrgName,
+        questionText: reviewStep ? undefined : currentQuestion?.question,
+      })}
+      questionLabel={
+        reviewStep || !currentQuestion ? 'the place you left off' : `question ${Math.max(1, globalIndex + 1)}`
+      }
+      onDownloadCopy={downloadAnswersCopy}
+    />
+  ) : null;
 
   return (
     <div className="min-h-screen bg-background text-slate-100">
@@ -1576,7 +1594,7 @@ export function VendorPortal() {
             </div>
             <span
               className={cn(
-                'flex h-10 w-36 shrink-0 items-center justify-end text-right text-xs tabular-nums sm:w-52',
+                'flex min-h-10 w-24 shrink-0 items-center justify-end text-right text-xs tabular-nums sm:h-10 sm:w-52',
                 saveState === 'error' ? 'text-rose-300' : 'text-slate-400'
               )}
               aria-live="polite"
@@ -1593,9 +1611,13 @@ export function VendorPortal() {
             </span>
           </div>
         </div>
+        {/* Phones have no room for the labelled progress bar above; this line shows the same value. */}
+        <div className="h-0.5 bg-white/10 sm:hidden" aria-hidden="true" data-testid="portal-phone-progress">
+          <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
+        </div>
       </header>
 
-      <div className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-[240px_1fr] lg:p-6">
+      <div className="mx-auto grid max-w-6xl gap-4 p-4 sm:gap-6 lg:grid-cols-[240px_1fr] lg:p-6">
         <aside
           // "relative" keeps the screen-reader-only status text inside this scrolling
           // row; without it that text widened the whole page on a phone.
@@ -1714,20 +1736,7 @@ export function VendorPortal() {
               </button>
             </div>
           )}
-          {keepAndShareOn && (
-            <PortalKeepAndShare
-              colleagueLink={colleagueLink}
-              mailtoHref={buildColleagueMailto({
-                link: colleagueLink,
-                requesterOrgName: branding.requesterOrgName,
-                questionText: reviewStep ? undefined : currentQuestion?.question,
-              })}
-              questionLabel={
-                reviewStep || !currentQuestion ? 'the place you left off' : `question ${Math.max(1, globalIndex + 1)}`
-              }
-              onDownloadCopy={downloadAnswersCopy}
-            />
-          )}
+          {!narrowScreen && keepAndShare}
           {reviewStep && (
             <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6" data-testid="portal-review-step">
               <h2 id="portal-review-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none">
@@ -2144,9 +2153,10 @@ export function VendorPortal() {
                   Previous
                 </Button>
                 <div className="flex gap-2">
+                  {/* Answers save by themselves, so a phone shows this button only when a save failed. */}
                   <Button
                     variant="outline"
-                    className="border-white/10 text-slate-300"
+                    className={cn('border-white/10 text-slate-300', saveState !== 'error' && 'max-sm:hidden')}
                     onClick={() => void persistDraft()}
                   >
                     Save Draft
@@ -2178,6 +2188,7 @@ export function VendorPortal() {
               </div>
             </div>
           )}
+          {narrowScreen && keepAndShare}
           <p className="text-center text-xs text-slate-400">
             Progress saves automatically
             {Object.keys(proposals).length > 0 && ' · Unconfirmed AI suggestions do not count as complete'}

@@ -269,7 +269,7 @@ export function AssessmentTrackerTable({
                   <span className="whitespace-nowrap">Due {dueLabel(a)}</span>
                   {(a.sentAt || a.completedAt) && <span className="whitespace-nowrap">{lifecycleDatesLabel(a)}</span>}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <Button
                     size="sm"
                     className="h-11 bg-primary px-4 text-white hover:bg-primary/90"

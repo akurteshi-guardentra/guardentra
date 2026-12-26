@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Search, Download, Filter, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -44,6 +45,10 @@ export function VendorsFiltersBar({
   clearFilters,
   onExport,
 }: VendorsFiltersBarProps) {
+  // Below lg the filters stack into a tall column, so they stay closed behind one
+  // button there and the vendors come first. From lg up they are always shown.
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const activeCount = [riskFilter, categoryFilter, statusFilter, ownerFilter].filter((v) => v !== 'all').length;
   return (
     <>
       {/* lg:flex-wrap + shrink-0 on the controls: without them these six items
@@ -52,15 +57,33 @@ export function VendorsFiltersBar({
           Processing", "Not Started"), so the labels ran into the neighbouring
           control. Wrapping matches the More Filters row directly below. */}
       <div className="flex flex-col gap-3 border-b border-white/5 p-4 lg:flex-row lg:flex-wrap lg:items-center">
-        <div className="relative flex-1 lg:min-w-[12rem]">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search vendors..."
-            className="border-white/10 bg-black/20 pl-9 text-white"
-          />
+        <div className="flex gap-2 lg:min-w-[12rem] lg:flex-1">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search vendors..."
+              className="border-white/10 bg-black/20 pl-9 text-white"
+            />
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="vendor-filters-toggle"
+            aria-expanded={phoneOpen}
+            aria-controls="vendor-filters"
+            className={cn(
+              'shrink-0 border-white/10 text-slate-300 lg:hidden',
+              (phoneOpen || activeCount > 0) && 'border-primary/40 bg-primary/10 text-primary-text'
+            )}
+            onClick={() => setPhoneOpen((v) => !v)}
+          >
+            <Filter className="mr-2 h-4 w-4" aria-hidden="true" />
+            {activeCount > 0 ? `Filters (${activeCount})` : 'Filters'}
+          </Button>
         </div>
+        <div id="vendor-filters" className={cn('flex-col gap-3 lg:contents', phoneOpen ? 'flex' : 'hidden')}>
         <SelectMenu
           aria-label="Risk Level"
           className="shrink-0 lg:min-w-[8.5rem]"
@@ -114,10 +137,11 @@ export function VendorsFiltersBar({
           <Download className="mr-2 h-4 w-4" />
           Export
         </Button>
+        </div>
       </div>
 
       {showMoreFilters && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-white/5 px-4 py-3">
+        <div className={cn('flex-wrap items-center gap-3 border-b border-white/5 px-4 py-3 lg:flex', phoneOpen ? 'flex' : 'hidden')}>
           <SelectMenu
             aria-label="Owner"
             className="min-w-[10rem]"
