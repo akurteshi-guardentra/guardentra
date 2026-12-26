@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import type { MultiFactorInfo } from 'firebase/auth';
 import { KeyRound, Loader2 } from 'lucide-react';
 import { auth } from '../firebase';
@@ -14,6 +14,10 @@ import {
   twoStepErrorMessage,
   type TwoStepSetup,
 } from '../lib/twoStep';
+
+// Loaded only when someone starts the setup.
+// If it cannot be loaded, the typed key below it still works, so nothing is shown in its place.
+const QrCode = lazy(() => import('./QrCode').catch(() => ({ default: () => null })));
 
 /** Settings card: a person adds or removes an authenticator app for their own sign-in. */
 export function TwoStepSignInCard() {
@@ -100,19 +104,21 @@ export function TwoStepSignInCard() {
           </>
         ) : setup ? (
           <div className="space-y-3">
-            <p className="text-slate-300">
-              1. In your authenticator app, add an account and choose to enter a setup key. Type this key:
+            <p className="text-slate-300">1. In your authenticator app, add an account and scan this code:</p>
+            <Suspense fallback={<div className="h-48 w-48 rounded-lg bg-white/10" />}>
+              <QrCode value={setup.uri} label="QR code to set up two-step sign-in in an authenticator app" />
+            </Suspense>
+            <p className="text-slate-400">
+              Cannot scan it? Type this key into the app instead, or on a phone{' '}
+              <a className="text-primary-text underline" href={setup.uri}>
+                open the authenticator app
+              </a>
+              .
             </p>
             <p className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 font-mono text-slate-100 break-all select-all">
               {setup.key}
             </p>
-            <p className="text-slate-400">
-              On a phone you can{' '}
-              <a className="text-primary-text underline" href={setup.uri}>
-                open the authenticator app
-              </a>{' '}
-              instead.
-            </p>
+            <p className="text-slate-400">Keep the code and the key to yourself: they create your sign-in codes.</p>
             <label htmlFor="two-step-code" className="block text-slate-300">
               2. Type the six-digit code the app shows:
             </label>
