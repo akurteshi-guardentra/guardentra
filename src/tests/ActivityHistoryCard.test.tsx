@@ -118,7 +118,9 @@ describe('activity wording', () => {
   it('words partner events; staff changes by the partner are not called a team member', () => {
     const partner = (eventType: string, actorName: string | null) =>
       activitySentence(item({ eventType, actorName, objectType: 'org_membership', objectName: null }));
-    expect(partner('partner.accepted', 'Ada Admin')).toBe('Ada Admin accepted a partner organization.');
+    expect(partner('partner.accepted', 'Ada Admin')).toBe('Ada Admin asked a partner organization to work in this workspace.');
+    expect(partner('partner.confirmed', 'Pat Partner')).toContain('confirmed the connection as the partner organization');
+    expect(partner('partner.declined', 'Pat Partner')).toContain('declined or ended the connection as the partner organization');
     expect(partner('partner.removed', 'Ada Admin')).toBe('Ada Admin removed a partner organization and ended its access.');
     expect(partner('partner.staff_assigned', null)).toBe(
       'A partner administrator gave a partner team member access to this workspace.',

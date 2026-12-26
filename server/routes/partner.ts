@@ -13,6 +13,8 @@ import { partnerWorkspacesEnabled } from '../lib/partner/workspaceAccess.ts';
 import {
   acceptPartner,
   assignPartnerStaff,
+  confirmPartnerLink,
+  declinePartnerLink,
   partnerOverview,
   removePartner,
   unassignPartnerStaff,
@@ -61,11 +63,11 @@ export function firestorePartnerStore(database?: () => ReturnType<typeof getAdmi
     getOrganization: (orgId) => one('organizations', orgId),
     getLink: (id) => one('partner_links', id),
     getMembership: (id) => one('org_memberships', id),
-    listLinksByClient: async (clientOrgId, limit) =>
-      (await db().collection('partner_links').where('clientOrgId', '==', clientOrgId).where('status', '==', 'active').limit(limit).get())
+    listLinksByClient: async (clientOrgId, limit, status = 'active') =>
+      (await db().collection('partner_links').where('clientOrgId', '==', clientOrgId).where('status', '==', status).limit(limit).get())
         .docs.map((d) => (d.data() as Data) || {}),
-    listLinksByPartner: async (partnerOrgId, limit) =>
-      (await db().collection('partner_links').where('partnerOrgId', '==', partnerOrgId).where('status', '==', 'active').limit(limit).get())
+    listLinksByPartner: async (partnerOrgId, limit, status = 'active') =>
+      (await db().collection('partner_links').where('partnerOrgId', '==', partnerOrgId).where('status', '==', status).limit(limit).get())
         .docs.map((d) => (d.data() as Data) || {}),
     listActiveMembershipsByPair: async (partnerOrgId, clientOrgId, limit) =>
       (await pairQuery(partnerOrgId, clientOrgId, limit).get()).docs.map((d) => ({ id: d.id, data: (d.data() as Data) || {} })),
@@ -200,6 +202,8 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
   router.get('/rollup', handle((principal, _body, d) => partnerRollup(principal, { ...d, data: rollupData() })));
   router.get('/overview', handle((principal, _body, d) => partnerOverview(principal, d)));
   router.post('/links/accept', handle((principal, body, d) => acceptPartner(principal, body, d)));
+  router.post('/links/confirm', handle((principal, body, d) => confirmPartnerLink(principal, body, d)));
+  router.post('/links/decline', handle((principal, body, d) => declinePartnerLink(principal, body, d)));
   router.post('/links/remove', handle((principal, body, d) => removePartner(principal, body, d)));
   router.post('/memberships/assign', handle((principal, body, d) => assignPartnerStaff(principal, body, d)));
   router.post('/memberships/remove', handle((principal, body, d) => unassignPartnerStaff(principal, body, d)));

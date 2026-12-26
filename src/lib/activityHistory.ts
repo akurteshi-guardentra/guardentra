@@ -146,7 +146,11 @@ export function activityAction(item: ActivityItem): string {
     case 'report.exported':
       return `exported a report${forVendor(item)}`;
     case 'partner.accepted':
-      return 'accepted a partner organization';
+      return 'asked a partner organization to work in this workspace';
+    case 'partner.confirmed':
+      return 'confirmed the connection as the partner organization';
+    case 'partner.declined':
+      return 'declined or ended the connection as the partner organization';
     case 'partner.removed':
       return 'removed a partner organization and ended its access';
     case 'partner.staff_assigned':

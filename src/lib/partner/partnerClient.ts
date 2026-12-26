@@ -9,7 +9,10 @@ import { authHeaders } from '../authHeaders';
 
 export interface PartnerRow {
   partnerOrgId: string;
+  /** Empty while the partner has not confirmed: the server does not name it before that. */
   partnerName: string;
+  /** `pending` until an admin of the partner company confirms; a pending partner has no access. */
+  status: 'active' | 'pending';
   acceptedAt: string | null;
   staffCount: number;
 }
@@ -18,6 +21,13 @@ export interface ClientRow {
   clientOrgId: string;
   clientName: string;
   staff: Array<{ uid: string; assignedAt: string | null }>;
+}
+
+/** A client that asked for this company as its partner and waits for an answer. */
+export interface PartnerRequestRow {
+  clientOrgId: string;
+  clientName: string;
+  requestedAt: string | null;
 }
 
 export interface WorkspaceRow {
@@ -30,6 +40,7 @@ export interface PartnerOverview {
   partnerCode: string | null;
   partners: PartnerRow[];
   clients: ClientRow[];
+  requests: PartnerRequestRow[];
   workspaces: WorkspaceRow[];
 }
 
@@ -59,7 +70,9 @@ export function parsePartnerOverview(body: unknown): PartnerOverview {
       .filter((p) => text(p.partnerOrgId))
       .map((p) => ({
         partnerOrgId: text(p.partnerOrgId),
-        partnerName: text(p.partnerName) || 'Partner organization',
+        // Anything but an explicit "pending" is read as active, as before the confirm step existed.
+        status: p.status === 'pending' ? ('pending' as const) : ('active' as const),
+        partnerName: p.status === 'pending' ? '' : text(p.partnerName) || 'Partner organization',
         acceptedAt: text(p.acceptedAt) || null,
         staffCount: typeof p.staffCount === 'number' && p.staffCount >= 0 ? Math.floor(p.staffCount) : 0,
       })),
@@ -71,6 +84,13 @@ export function parsePartnerOverview(body: unknown): PartnerOverview {
         staff: list(c.staff)
           .filter((s) => text(s.uid))
           .map((s) => ({ uid: text(s.uid), assignedAt: text(s.assignedAt) || null })),
+      })),
+    requests: list(b.requests)
+      .filter((r) => text(r.clientOrgId))
+      .map((r) => ({
+        clientOrgId: text(r.clientOrgId),
+        clientName: text(r.clientName) || 'Client organization',
+        requestedAt: text(r.requestedAt) || null,
       })),
     workspaces: list(b.workspaces)
       .filter((w) => text(w.organizationId))
@@ -115,6 +135,10 @@ async function post(path: string, body: Record<string, string>, fetcher: typeof 
 
 export const acceptPartner = (partnerOrgId: string, fetcher: typeof fetch = fetch) =>
   post('links/accept', { partnerOrgId }, fetcher);
+export const confirmPartnerRequest = (clientOrgId: string, fetcher: typeof fetch = fetch) =>
+  post('links/confirm', { clientOrgId }, fetcher);
+export const declinePartnerRequest = (clientOrgId: string, fetcher: typeof fetch = fetch) =>
+  post('links/decline', { clientOrgId }, fetcher);
 export const removePartner = (partnerOrgId: string, fetcher: typeof fetch = fetch) =>
   post('links/remove', { partnerOrgId }, fetcher);
 export const assignPartnerStaff = (clientOrgId: string, uid: string, fetcher: typeof fetch = fetch) =>

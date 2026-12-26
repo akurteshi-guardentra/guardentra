@@ -34,6 +34,7 @@ const overview = {
   partnerCode: 'org-home',
   partners: [{ partnerOrgId: 'org-msp', partnerName: 'Northwind MSP', acceptedAt: '2026-12-20T10:00:00Z', staffCount: 2 }],
   clients: [{ clientOrgId: 'org-client', clientName: 'Acme Ltd', staff: [{ uid: 'u-ada', assignedAt: null }] }],
+  requests: [],
   workspaces: [],
 };
 
@@ -81,17 +82,28 @@ describe('partner client helpers', () => {
   });
 
   it('reads an odd server answer without breaking', () => {
-    expect(parsePartnerOverview(null)).toEqual({ partnerCode: null, partners: [], clients: [], workspaces: [] });
+    expect(parsePartnerOverview(null)).toEqual({ partnerCode: null, partners: [], clients: [], requests: [], workspaces: [] });
     const parsed = parsePartnerOverview({
       partnerCode: 7,
-      partners: [{ partnerOrgId: 'p1', staffCount: -3 }, { partnerName: 'no id' }, 'x'],
+      partners: [
+        { partnerOrgId: 'p1', staffCount: -3 },
+        { partnerName: 'no id' },
+        'x',
+        // A pending partner is never named, whatever the answer carries.
+        { partnerOrgId: 'p2', status: 'pending', partnerName: 'Should not show', staffCount: 4 },
+        { partnerOrgId: 'p3', status: 'something-else', partnerName: 'Known' },
+      ],
       clients: [{ clientOrgId: 'c1', staff: [{ uid: 'u1' }, {}] }],
+      requests: [{ clientOrgId: 'c9', clientName: 5 }, { clientName: 'no id' }, null],
       workspaces: [{ organizationId: 'c1' }],
     });
     expect(parsed.partnerCode).toBeNull();
     expect(parsed.partners).toEqual([
-      { partnerOrgId: 'p1', partnerName: 'Partner organization', acceptedAt: null, staffCount: 0 },
+      { partnerOrgId: 'p1', status: 'active', partnerName: 'Partner organization', acceptedAt: null, staffCount: 0 },
+      { partnerOrgId: 'p2', status: 'pending', partnerName: '', acceptedAt: null, staffCount: 4 },
+      { partnerOrgId: 'p3', status: 'active', partnerName: 'Known', acceptedAt: null, staffCount: 0 },
     ]);
+    expect(parsed.requests).toEqual([{ clientOrgId: 'c9', clientName: 'Client organization', requestedAt: null }]);
     expect(parsed.clients).toEqual([
       { clientOrgId: 'c1', clientName: 'Client organization', staff: [{ uid: 'u1', assignedAt: null }] },
     ]);
@@ -139,7 +151,7 @@ describe('PartnerWorkspacesCard', () => {
     render(<PartnerWorkspacesCard />);
     await screen.findByText('Northwind MSP');
     fireEvent.change(screen.getByLabelText('Partner code'), { target: { value: 'not a code!' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Give this partner access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask this partner' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter the partner code exactly');
     expect(posts(calls)).toHaveLength(0);
   });
@@ -149,7 +161,7 @@ describe('PartnerWorkspacesCard', () => {
     render(<PartnerWorkspacesCard />);
     await screen.findByText('Northwind MSP');
     fireEvent.change(screen.getByLabelText('Partner code'), { target: { value: ' org-other ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Give this partner access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask this partner' }));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/accept', body: { partnerOrgId: 'org-other' } });
     expect(posts(calls)[0].headers.Authorization).toBe('Bearer test');
@@ -196,8 +208,45 @@ describe('PartnerWorkspacesCard', () => {
     render(<PartnerWorkspacesCard />);
     await screen.findByText('Northwind MSP');
     fireEvent.change(screen.getByLabelText('Partner code'), { target: { value: 'org-msp' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Give this partner access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask this partner' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('That partner already has access.');
+  });
+
+  it('shows a partner that has not confirmed by its code only, with no access, and lets the request be withdrawn', async () => {
+    const calls = stubFetch(json(200, {
+      ...overview,
+      partners: [{ partnerOrgId: 'org-new', partnerName: null, status: 'pending', acceptedAt: null, staffCount: 0 }],
+    }));
+    render(<PartnerWorkspacesCard />);
+    expect(await screen.findByText(/Waiting for the partner to confirm/)).toBeInTheDocument();
+    expect(screen.getByTestId('partner-list')).toHaveTextContent('org-new');
+    expect(screen.queryByText(/from this partner ha/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw request to org-new' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/remove', body: { partnerOrgId: 'org-new' } });
+  });
+
+  it('lets the partner confirm or decline a client request; a waiting client gets no staff controls', async () => {
+    const withRequest = {
+      ...overview,
+      clients: [],
+      requests: [{ clientOrgId: 'org-asks', clientName: 'Globex', requestedAt: '2026-12-26T09:00:00Z' }],
+    };
+    const calls = stubFetch(json(200, withRequest));
+    (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(String(init.body)) : undefined, headers: {} });
+      return init.method === 'POST' ? json(200, { ok: true }) : json(200, withRequest);
+    });
+    render(<PartnerWorkspacesCard />);
+    expect(await screen.findByText('Globex')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Team member for Globex')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Globex' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]).toMatchObject({ url: '/api/partner/links/confirm', body: { clientOrgId: 'org-asks' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Decline Globex' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Decline Globex' }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(2));
+    expect(posts(calls)[1]).toMatchObject({ url: '/api/partner/links/decline', body: { clientOrgId: 'org-asks' } });
   });
 
   it('gives a member no controls', async () => {

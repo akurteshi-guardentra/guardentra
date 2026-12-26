@@ -38,6 +38,8 @@ export type AuditEventType =
   | 'ai.result_generated'
   | 'report.exported'
   | 'partner.accepted'
+  | 'partner.confirmed'
+  | 'partner.declined'
   | 'partner.removed'
   | 'partner.staff_assigned'
   | 'partner.staff_removed'

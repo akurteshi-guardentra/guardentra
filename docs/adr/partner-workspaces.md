@@ -172,10 +172,10 @@ collections then return to closed-by-default. No data migration is involved.
   partner; the old record granted nothing once their home organization changed.
 - Known limits: a client admin who types a valid organization id learns that
   organization's name; lists are capped at 100 active links.
-- Open before the switch goes on anywhere: the partner has no step to confirm or
-  decline being named by a client (the client's chosen name then shows in the
-  partner admins' client list); the partner has no trail entry of its own for
-  these actions; the request limit is per address and per server process.
+- Open before the switch goes on anywhere: the partner has no trail entry of its
+  own for these actions; the request limit is per address and per server process.
+  (The missing confirm or decline step is built: see "The partner confirms or
+  declines", 26 Dec 2026.)
 
 ## What slice P3 does and does not do
 
@@ -255,8 +255,8 @@ settings.
     person who types such an address at home would see the client's record under their own
     organization's name, and an upload there would be stored under the home organization. Each such page
     needs `record.organizationId === organization on screen` on read before the switch goes on.
-  - The partner code is the organization id, and accepting takes one press and shows no company name
-    first; add a confirmation that names the partner.
+  - The partner code is the organization id, and asking takes one press and shows no company name.
+    Since 26 Dec 2026 that press opens nothing: the partner must confirm, and the name appears only then.
   - The workspace list is asked for again on each page change and remembered for up to one minute, so a
     removed workspace can still be offered for that long (the server refuses it).
   - Leaving from the risk rating page keeps the client's vendor id in the address; the page then finds
@@ -331,4 +331,15 @@ Order to switch off in a hurry: delete `system/partner_access` first. That close
 
 A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server. On a decision the person cannot drop it (the decision fields are not writable from a browser). On a vendor it is weaker: with the rules switch on, assigned partner staff may edit a client vendor like a member, the owner name included, so the mark there is a default and not a guarantee (issue #409, point 19). Records written before this change (none on a hosted environment, the feature has never been on) keep the unmarked name.
 
-Still open from the 21 Dec security review: a partner organization has no confirm or decline step when a client connects it (issue #409, point 16).
+## The partner confirms or declines (26 Dec 2026)
+
+Closes issue #409, point 16 (21 Dec security review): a client admin could connect any organization as its partner by the code alone, and the answer named that organization.
+
+- The client admin's step (`POST /api/partner/links/accept`) now writes the link as `pending`. A pending link grants nothing: the access decision, the staff assignment and the slice 3 rules all want `status == 'active'`, so no rules change is needed.
+- An admin of the partner organization answers: `POST /api/partner/links/confirm` (pending to active) or `POST /api/partner/links/decline` (pending or active to `declined`; an active link ends with every membership through it, in one transaction). Both take the partner from the caller's own organization, never from the request.
+- The client is not told the partner organization's name until the partner has confirmed: the accept answer and the client's list carry the code only while the link is pending. Left as it was: a wrong code is still answered differently from a right one (400), so a caller can tell that a code exists; codes are random organization ids.
+- The partner admins see the asking client's name with the request. That name is chosen by the client, so a stranger can put text in front of a partner's admins this way; the screen tells them to confirm only a client they know, and the list is capped at 100.
+- The client can withdraw a pending request (`links/remove`), and may ask again after a decline. A new request never brings old memberships back.
+- Trail, always the client's: `partner.accepted` (the client asked), `partner.confirmed`, `partner.declined` (with the earlier status and the number of memberships ended), `partner.removed`.
+- Screen (Settings, Partners card): the client sees "Waiting for the partner to confirm" with the code and a withdraw button; the partner sees the request with Confirm and Decline. Ending an active connection from the partner's side is a server route only; there is no button for it yet.
+- Links written before this change would be `active` already and stay so (there are none on a hosted environment: the feature has never been on).
