@@ -27,7 +27,7 @@ import { makeCatalogueLoader, type FetchLike } from './breachCatalogue.ts';
 import { DAY_MS, runOutsideChecks, type CheckDeps } from './checks.ts';
 import { normalizeHost, resolveVendorDomain, type DomainSource } from './domain.ts';
 import { makeResolver } from './netGuard.ts';
-import { makeRawHttpsGet, USER_AGENT } from './web.ts';
+import { makeRawHttpsGet, REQUEST_HARD_STOP_MS, USER_AGENT } from './web.ts';
 
 export const SIGNALS_COLLECTION = 'vendor_signals';
 /** How often a vendor is looked at again. */
@@ -259,6 +259,16 @@ export function withDeadline(run: Promise<OutsideCheckResult[]>, ms: number): Pr
   });
 }
 
+/**
+ * The website part starts nothing new this long before the end, so that the
+ * last request, which stops itself, is over when the check ends.
+ */
+export const WEB_STOP_MARGIN_MS = REQUEST_HARD_STOP_MS + 3 * 1000;
+
+/** Checks running in this server process at one time, worker and "Check now" together. */
+export const MAX_CHECKS_IN_FLIGHT = 6;
+let checksInFlight = 0;
+
 export type CheckOutcome = 'checked' | 'no_website' | 'removed' | 'busy' | 'too_soon' | 'superseded';
 
 /**
@@ -276,6 +286,16 @@ export async function checkVendor(input: {
   random?: () => number;
   clock?: () => number;
 }): Promise<CheckOutcome> {
+  if (checksInFlight >= MAX_CHECKS_IN_FLIGHT) return 'busy';
+  checksInFlight += 1;
+  try {
+    return await checkVendorNow(input);
+  } finally {
+    checksInFlight -= 1;
+  }
+}
+
+async function checkVendorNow(input: Parameters<typeof checkVendor>[0]): Promise<CheckOutcome> {
   const { db, vendorId, deps, nowMs, manual } = input;
   const clock = input.clock ?? Date.now;
   const random = input.random ?? Math.random;
@@ -339,7 +359,11 @@ export async function checkVendor(input: {
   if (claim.outcome !== 'claimed') return claim.outcome;
 
   // One check has a hard end well inside the claim, so a claim never runs out under a live check.
-  const fresh = await withDeadline(runOutsideChecks(claim.domain, deps, nowMs), CHECK_DEADLINE_MS);
+  const startedMs = Date.now();
+  const fresh = await withDeadline(
+    runOutsideChecks(claim.domain, deps, nowMs, { stopAtMs: startedMs + CHECK_DEADLINE_MS - WEB_STOP_MARGIN_MS }),
+    CHECK_DEADLINE_MS,
+  );
   const doneMs = Math.max(nowMs, clock());
   const doneIso = new Date(doneMs).toISOString();
   const checks = mergeWithPrevious(claim.previous, fresh, doneIso);

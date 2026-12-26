@@ -95,7 +95,7 @@ export function makeRawHttpsGet(options: { port?: number; ca?: string | Buffer }
       // `timeout` above only covers an idle socket; this covers a slow trickle.
       const hardStop = setTimeout(() => {
         req.destroy(Object.assign(new Error('timeout'), { code: 'OUTSIDE_CHECK_TIMEOUT' }));
-      }, REQUEST_TIMEOUT_MS * 2);
+      }, REQUEST_HARD_STOP_MS);
       hardStop.unref?.();
       req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'OUTSIDE_CHECK_TIMEOUT' })));
       req.on('error', (err) => done({ ok: false, failure: classifyRequestError(err) }));
@@ -152,7 +152,16 @@ export type FetchOutcome =
 export interface WebDeps {
   resolve4: Resolve4;
   rawGet: RawHttpsGet;
+  /** No lookup or request starts at or after this time; what is asked later counts as a timeout. */
+  stopAtMs?: number;
+  clock?: () => number;
 }
+
+/** The longest one request can run: its own hard stop. */
+export const REQUEST_HARD_STOP_MS = REQUEST_TIMEOUT_MS * 2;
+
+const pastStop = (deps: WebDeps): boolean =>
+  typeof deps.stopAtMs === 'number' && (deps.clock ?? Date.now)() >= deps.stopAtMs;
 
 /** Where a redirect points, when it stays on HTTPS, port 443 and a plain public name. */
 export function redirectTarget(location: string | undefined, currentHost: string): { host: string; path: string } | null {
@@ -174,8 +183,10 @@ export function redirectTarget(location: string | undefined, currentHost: string
 export async function fetchFollowing(host: string, path: string, deps: WebDeps): Promise<FetchOutcome> {
   let currentHost = host;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (pastStop(deps)) return { ok: false, failure: 'timeout' };
     const resolved = await resolvePublicAddress(currentHost, deps.resolve4);
     if (!resolved.ok) return { ok: false, failure: resolved.reason };
+    if (pastStop(deps)) return { ok: false, failure: 'timeout' };
     const result = await deps.rawGet({ host: currentHost, address: resolved.address, path });
     if (!result.ok) return { ok: false, failure: result.failure };
     if (result.status >= 300 && result.status < 400 && result.headers.location) {

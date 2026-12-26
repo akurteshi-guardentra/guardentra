@@ -148,11 +148,17 @@ export async function breachResult(domain: string, loadCatalogue: CatalogueLoade
 }
 
 /** All checks for one domain. Never throws: a part that fails comes back as "could not be checked". */
-export async function runOutsideChecks(domain: string, deps: CheckDeps, nowMs: number): Promise<OutsideCheckResult[]> {
+export async function runOutsideChecks(
+  domain: string,
+  deps: CheckDeps,
+  nowMs: number,
+  /** When set, the website part starts no lookup or request at or after `stopAtMs`. */
+  limit: { stopAtMs?: number; clock?: () => number } = {},
+): Promise<OutsideCheckResult[]> {
   const mailDomain = mailDomainOf(domain);
   const unknownSite: WebObservation = { reach: 'unreachable', answeredHost: domain, certValidToMs: null, hsts: null, securityTxt: 'unknown' };
   const [site, spf, dmarc, breach] = await Promise.all([
-    observeWebsite(domain, { resolve4: deps.resolve4, rawGet: deps.rawGet }).catch(() => unknownSite),
+    observeWebsite(domain, { resolve4: deps.resolve4, rawGet: deps.rawGet, stopAtMs: limit.stopAtMs, clock: limit.clock }).catch(() => unknownSite),
     spfResult(mailDomain, deps.resolveTxt).catch((): OutsideCheckResult => ({ id: 'spf', status: 'unknown', code: 'lookup_failed' })),
     dmarcResult(mailDomain, deps.resolveTxt).catch((): OutsideCheckResult => ({ id: 'dmarc', status: 'unknown', code: 'lookup_failed' })),
     breachResult(mailDomain, deps.loadBreachCatalogue, nowMs),

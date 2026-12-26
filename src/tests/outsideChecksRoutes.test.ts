@@ -13,7 +13,7 @@ import {
   handleVendorSignalsWebsite,
   type VendorSignalsRouteDeps,
 } from '../../server/lib/vendorSignals/routes';
-import { liveCheckDeps, vendorSignalsEnabled, withDeadline, CHECK_DEADLINE_MS, CLAIM_MS } from '../../server/lib/vendorSignals/service';
+import { checkVendor, liveCheckDeps, offlineCheckDeps, vendorSignalsEnabled, withDeadline, CHECK_DEADLINE_MS, CLAIM_MS, MAX_CHECKS_IN_FLIGHT, WEB_STOP_MARGIN_MS } from '../../server/lib/vendorSignals/service';
 import { runOutsideChecks } from '../../server/lib/vendorSignals/checks';
 import { processVendorSignals } from '../../server/lib/vendorSignals/worker';
 import { classifyRequestError, makeRawHttpsGet, MAX_BODY_BYTES } from '../../server/lib/vendorSignals/web';
@@ -259,6 +259,23 @@ describe.skipIf(!haveOpenssl())('outside checks: the real HTTPS request, against
 });
 
 describe('outside checks: one check has a hard end', () => {
+  it('runs only so many checks at one time in one process', async () => {
+    const release: Array<() => void> = [];
+    const db = {
+      collection: () => ({ doc: () => ({}) }),
+      runTransaction: () => new Promise((resolve) => release.push(() => resolve({ outcome: 'removed' }))),
+    } as never;
+    const start = () => checkVendor({ db, vendorId: 'v1', deps: offlineCheckDeps(), nowMs: Date.now() });
+    const running = Array.from({ length: MAX_CHECKS_IN_FLIGHT }, start);
+    expect(await start()).toBe('busy');
+    release.forEach((go) => go());
+    expect(await Promise.all(running)).toEqual(running.map(() => 'removed'));
+    // The places are free again.
+    const again = start();
+    release[release.length - 1]();
+    expect(await again).toBe('removed');
+    expect(WEB_STOP_MARGIN_MS).toBeLessThan(CHECK_DEADLINE_MS);
+  });
   it('a check that hangs ends as "could not be checked" for all seven, well inside its claim', async () => {
     const results = await withDeadline(new Promise(() => {}), 20);
     expect(results).toHaveLength(7);

@@ -225,6 +225,24 @@ describe('outside checks: looking at the website', () => {
     expect(await fetchFollowing('vendor.com', '/', deps)).toEqual({ ok: false, failure: 'bad_redirect' });
     expect(calls).toHaveLength(4);
   });
+  it('starts no lookup and no request once its stop time has passed', async () => {
+    let lookups = 0;
+    let requests = 0;
+    let now = 1000;
+    const timed = {
+      resolve4: async () => { lookups += 1; now += 500; return ['93.184.216.34']; },
+      rawGet: (async () => { requests += 1; return { ok: true, status: 200, headers: {}, body: '', certValidToMs: null }; }) as RawHttpsGet,
+      clock: () => now,
+    };
+    expect(await fetchFollowing('vendor.com', '/', { ...timed, stopAtMs: 1000 })).toEqual({ ok: false, failure: 'timeout' });
+    expect([lookups, requests]).toEqual([0, 0]);
+    // The time runs out during the lookup: the request is not sent.
+    expect(await fetchFollowing('vendor.com', '/', { ...timed, stopAtMs: 1400 })).toEqual({ ok: false, failure: 'timeout' });
+    expect([lookups, requests]).toEqual([1, 0]);
+    const seen = await observeWebsite('vendor.com', { ...timed, stopAtMs: now });
+    expect(seen.reach).toBe('unreachable');
+    expect([lookups, requests]).toEqual([1, 0]);
+  });
   it('only follows redirects that stay on HTTPS, port 443 and a public name', () => {
     expect(redirectTarget('https://www.vendor.com/a?b=1', 'vendor.com')).toEqual({ host: 'www.vendor.com', path: '/a?b=1' });
     expect(redirectTarget('/login', 'vendor.com')).toEqual({ host: 'vendor.com', path: '/login' });
@@ -330,8 +348,11 @@ describe('outside checks: public breach list', () => {
     expect(catalogue.find((b) => b.domain === 'old.io')?.title).toBe('b Old /b  Co');
     expect(parseCatalogue({ not: 'a list' })).toEqual([]);
   });
-  it('matches the domain and its parents, newest first', () => {
-    expect(breachesFor('app.vendor.com', catalogue).map((b) => b.breachDate)).toEqual(['2026-03-10', '2019-01-05']);
+  it('matches exactly the named site, newest first, and never a parent name', () => {
+    expect(breachesFor('vendor.com', catalogue).map((b) => b.breachDate)).toEqual(['2026-03-10', '2019-01-05']);
+    expect(breachesFor('www.vendor.com', catalogue)).toHaveLength(2);
+    // A site hosted under another company's name does not inherit that company's breach.
+    expect(breachesFor('app.vendor.com', catalogue)).toEqual([]);
     expect(breachesFor('notvendor.com', catalogue)).toEqual([]);
     expect(breachesFor('clean.io', catalogue)).toEqual([]);
   });

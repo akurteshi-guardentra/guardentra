@@ -70,7 +70,10 @@ score that argues with the reviewer's own.
 7. **The breach catalogue is matched on our side.** The whole public list is
    downloaded once a day and matched in memory. No vendor name or domain is
    sent to the source. Only verified breaches of a named site count; spam
-   lists, fabricated entries and malware collections do not. The source is
+   lists, fabricated entries and malware collections do not. A breach counts
+   only when it is listed under exactly the vendor's name, never under a
+   parent name, so a vendor hosted under a shared platform's name does not
+   inherit that platform's breach. The source is
    named and linked wherever the result is shown (CC BY 4.0).
 
 8. **Cadence and load.** A vendor is enrolled when its workspace opens the
@@ -85,7 +88,9 @@ score that argues with the reviewer's own.
    did not answer keeps its last known answer for at most three days, marked
    as such, and is not recorded as a change. After that it reads "could not
    be checked". A certificate's day count is never kept. One vendor's check
-   ends after 60 seconds at the latest.
+   is recorded after 60 seconds at the latest, and its website requests
+   start nothing new in the last 15 seconds, so they are over by then too.
+   One server process runs at most six checks at a time.
 
 ## Not in this slice
 

@@ -9,7 +9,6 @@
  * No vendor name or domain is ever sent to the source: it cannot learn which
  * vendors our customers work with.
  */
-import { selfAndParents } from './domain.ts';
 
 export const BREACH_CATALOGUE_URL = 'https://haveibeenpwned.com/api/v3/breaches';
 export const BREACH_SOURCE_NAME = 'Have I Been Pwned';
@@ -57,9 +56,14 @@ export function parseCatalogue(raw: unknown): BreachEntry[] {
   return out;
 }
 
-/** Breaches of `domain` or of a parent name, newest first. */
+/**
+ * Breaches listed under exactly this name (with or without "www."), newest
+ * first. Parent names are not matched: a vendor whose site sits under a shared
+ * platform's name must not inherit a breach of that platform.
+ */
 export function breachesFor(domain: string, catalogue: readonly BreachEntry[]): BreachEntry[] {
-  const names = new Set(selfAndParents(domain));
+  const bare = domain.startsWith('www.') ? domain.slice(4) : domain;
+  const names = new Set([bare, `www.${bare}`]);
   return catalogue.filter((b) => names.has(b.domain)).sort((a, b) => b.breachDate.localeCompare(a.breachDate));
 }
 
