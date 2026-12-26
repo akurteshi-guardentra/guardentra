@@ -89,6 +89,8 @@ test('two-step sign-in: turn on, sign in with a code, turn off', async ({ browse
         expect(key.length >= 16 && shown === key, 'the shown key is the key in the QR address').toBe(true);
         const code = totpCode(key);
         mayBeOn = true;
+        // Printed first, so a run that is cut off here still says what may be left behind.
+        console.log('SECOND_STEP may be on for the synthetic admin until this run prints SECOND_STEP off.');
         await page.getByLabel(/Type the six-digit code/).fill(code);
         await page.getByRole('button', { name: 'Turn on', exact: true }).click();
         await expect(page.getByText(ON)).toBeVisible({ timeout: 30_000 });
@@ -116,7 +118,6 @@ test('two-step sign-in: turn on, sign in with a code, turn off', async ({ browse
     await inNewSession(async (page) => {
       await test.step('3 password and code sign in', () => signInWithCode(page, key));
       await test.step('4 turn it off', () => turnOff(page));
-      mayBeOn = false;
     });
 
     await inNewSession(async (page) => {
@@ -125,6 +126,7 @@ test('two-step sign-in: turn on, sign in with a code, turn off', async ({ browse
         await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
       });
     });
+    mayBeOn = false;
   } catch (error) {
     failure = error;
   }
@@ -139,6 +141,7 @@ test('two-step sign-in: turn on, sign in with a code, turn off', async ({ browse
       cleanUpError = error;
     }
   }
+  if (!mayBeOn) console.log('SECOND_STEP off.');
   if (mayBeOn) {
     console.log('CLEAN_UP_FAILED: the synthetic admin may still have a second step. Remove it with the Admin SDK.');
     if (failure) console.log('The clean-up failed after the first failure, which is reported below.');
