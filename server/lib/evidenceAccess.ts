@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { Request, Response } from 'express';
 import { getAuth } from 'firebase-admin/auth';
@@ -12,6 +11,7 @@ import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getConfiguredStorageBucket } from './adminConfig.ts';
 import { getAdminDb } from './adminDb.ts';
 import { PORTAL_LINK_COLLECTION, storedPortalLinkVersion } from './portalLink.ts';
+import { draftFieldChanges, toDraftMaps } from '../../src/lib/vendor/portalSharedDraft.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
 import {
   readUploadsEnabled,
@@ -203,15 +203,19 @@ function submissionsBefore(current: Record<string, unknown>): Record<string, unk
 /**
  * True when a returned assessment holds edits the vendor has not submitted (#481).
  * Approving would put the decision on a draft while the record keeps the older,
- * signed answers. A vendor who only opened the link has changed nothing.
+ * signed answers. Compared by the portal's own rule, so a vendor who only opened
+ * the link, or typed a note and cleared it again, has changed nothing.
  */
 function hasUnsentCorrection(current: Record<string, unknown>): boolean {
   if (current.decisionOutcome !== 'remediate' || current.portalOpen !== true) return false;
   const submitted = current.submittedSnapshot;
   if (!submitted || typeof submitted !== 'object') return false;
-  return (['answers', 'comments', 'evidenceByQuestion'] as const).some(
-    (field) => !isDeepStrictEqual(current[field] ?? {}, (submitted as Record<string, unknown>)[field] ?? {}),
-  );
+  const changes = draftFieldChanges(toDraftMaps(submitted), toDraftMaps(current), [
+    'answers',
+    'comments',
+    'evidenceByQuestion',
+  ]);
+  return changes.length > 0;
 }
 
 /** The vendor's browser needs the submission it just made, not the ones before it. */

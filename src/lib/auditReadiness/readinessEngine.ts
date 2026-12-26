@@ -403,7 +403,8 @@ export function computeReadiness(input: ReadinessInput): ReadinessReport {
       vendorName: v.name || 'Vendor',
       criticality: v.criticality || 'Unrated',
       state,
-      decisionOutcome: submitted?.decisionOutcome || null,
+      // A "remediate" decision was about the answers before the new submission.
+      decisionOutcome: (submitted && !isResubmittedAfterRemediation(submitted) && submitted.decisionOutcome) || null,
       answeredControls: vendorAnsweredCount.get(v.id) || 0,
       gapControls: vendorGapCount.get(v.id) || 0,
     });

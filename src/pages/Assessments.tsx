@@ -698,9 +698,12 @@ export function Assessments() {
       };
       if (kind === 'report') {
         const vendor = vendors.find((v) => v.id === current.vendorId);
-        const answers = current.answers || {};
-        const comments = current.comments || {};
-        const evidence = current.evidenceByQuestion || {};
+        // The report carries the submission date, so it prints what was submitted,
+        // not edits the vendor is still making after a "remediate" decision.
+        const submitted = current.submittedSnapshot;
+        const answers = submitted?.answers || current.answers || {};
+        const comments = submitted?.comments || current.comments || {};
+        const evidence = submitted?.evidenceByQuestion || current.evidenceByQuestion || {};
         const questions = (current.questions || []) as {
           id?: string;
           question?: string;

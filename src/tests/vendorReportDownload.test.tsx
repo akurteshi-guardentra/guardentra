@@ -99,6 +99,30 @@ describe('PDF vendor report download from the review panel', () => {
     vi.mocked(emitAuditBestEffort).mockClear();
   });
 
+  it('prints the submitted answers, not a correction the vendor has not sent yet (#481)', async () => {
+    state.assessments = [row({
+      status: 'In Progress',
+      portalOpen: true,
+      decisionOutcome: 'remediate',
+      answers: { q1: 'No' },
+      comments: { q1: 'unsent draft' },
+      submittedSnapshot: {
+        answers: { q1: 'Yes' }, comments: { q1: 'as submitted' }, submittedAt: '2026-11-20T10:00:00.000Z',
+      },
+    })];
+    renderPage();
+    fireEvent.click(await openReview());
+    expect(downloadVendorReportPdf).toHaveBeenCalledWith(
+      expect.objectContaining({
+        submittedAt: '2026-11-20T10:00:00.000Z',
+        answers: [
+          expect.objectContaining({ answer: 'Yes', comment: 'as submitted', evidenceCount: 2 }),
+          expect.objectContaining({ answer: undefined }),
+        ],
+      }),
+    );
+  });
+
   it('exports the recorded decision with every question, answer, comment and file count', async () => {
     renderPage();
     const button = await openReview();

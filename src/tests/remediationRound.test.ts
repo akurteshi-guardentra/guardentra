@@ -156,6 +156,11 @@ describe('deciding while the vendor is correcting', () => {
   it('allows it when the vendor only opened the link, after a new submit, and always allows Reject', async () => {
     const opened = world(correcting('No'));
     expect((await opened.decide('conditional')).code).toBe(200);
+    // What the portal stores for a note typed and cleared, and a file added and removed.
+    const cleared = world({ ...correcting('No'), comments: { q1: 'planned', q2: '' }, evidenceByQuestion: { q1: [] } });
+    expect((await cleared.decide('conditional')).code).toBe(200);
+    const note = world({ ...correcting('No'), comments: { q1: 'done now' } });
+    expect((await note.decide('conditional')).code).toBe(409);
     const resubmitted = world(correcting('Yes'));
     await resubmitted.submit('Yes');
     expect((await resubmitted.decide('approved')).code).toBe(200);
@@ -256,5 +261,7 @@ describe('what the customer sees during the round', () => {
     const waiting = report(w.state.record);
     expect(JSON.stringify(returned)).toContain('"Assessed"');
     expect(JSON.stringify(waiting)).toContain('"Awaiting decision"');
+    expect(returned.vendorCoverage[0].decisionOutcome).toBe('remediate');
+    expect(waiting.vendorCoverage[0].decisionOutcome).toBeNull();
   });
 });
