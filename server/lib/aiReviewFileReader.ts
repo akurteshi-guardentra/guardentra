@@ -164,13 +164,14 @@ export async function proveParserLimitAtStart(
   return limit;
 }
 
-/** How long a start may wait for the proof. With normal CPU the proof takes about half a second. */
+/** How long a start may wait for the proof. Measured locally with normal CPU, the proof takes about half a second. */
 export const START_PROOF_WAIT_MS = 10_000;
 
 /**
  * Runs the start-up proof BEFORE the server accepts requests. The hosting gives an instance
- * its CPU while it starts and while it serves a request, and next to none in between: a proof
- * begun after the server listened ran into its time limits there (production, 26 Dec 2026).
+ * its CPU while it starts and while it serves a request, and little in between. A proof begun
+ * after the server listened gave no answer in production (26 Dec 2026); too little CPU is the
+ * likely cause, not a confirmed one.
  * A start never waits longer than `waitMs`; the proof then goes on beside the server.
  * Never rejects.
  */
@@ -204,7 +205,8 @@ const LIMIT_WRAPPER = `ulimit -d "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`;
 /** No core file either: under this limit V8 aborts when a reservation is refused. */
 const ADDRESS_LIMIT_WRAPPER = `ulimit -c 0; ulimit -v "$0" || exit ${LIMIT_NOT_SET_EXIT}; exec "$@"`;
 
-type CanaryOutcome = 'stopped' | 'survived' | 'unknown';
+/** `timeout`: no answer in time. `unknown`: it ended without one (a signal, a crash, the watchdog). */
+type CanaryOutcome = 'stopped' | 'survived' | 'timeout' | 'unknown';
 type ProofSeen = { under: CanaryOutcome; control: CanaryOutcome | 'not_run' };
 
 const proofHolds = (seen: ProofSeen) => seen.under === 'stopped' && seen.control === 'survived';
@@ -220,15 +222,16 @@ async function runProof(
   steps: number,
   wrapper: string,
   env: Record<string, string>,
+  timeoutMs: number = CANARY_TIMEOUT_MS,
 ): Promise<ProofSeen> {
-  const under = await runCanary(limitKb, steps, wrapper, env);
+  const under = await runCanary(limitKb, steps, wrapper, env, timeoutMs);
   if (under !== 'stopped') return { under, control: 'not_run' };
-  return { under, control: await runCanary(controlKb, steps, wrapper, env) };
+  return { under, control: await runCanary(controlKb, steps, wrapper, env, timeoutMs) };
 }
 
-function dataProof(dataLimitKb: number, wrapper: string): Promise<ProofSeen> {
+function dataProof(dataLimitKb: number, wrapper: string, timeoutMs?: number): Promise<ProofSeen> {
   const steps = Math.ceil((dataLimitKb * 1024) / CANARY_STEP_BYTES) + 2;
-  return runProof(dataLimitKb, dataLimitKb * CANARY_CONTROL_FACTOR, steps, wrapper, {});
+  return runProof(dataLimitKb, dataLimitKb * CANARY_CONTROL_FACTOR, steps, wrapper, {}, timeoutMs);
 }
 
 /** `wrapper` is for tests only: a shell line that stands in for a platform that ignores the limit. */
@@ -260,7 +263,7 @@ async function addressProof(
   const controlKb = idleKb + PARSE_ADDRESS_HEADROOM_KB * CANARY_CONTROL_FACTOR;
   const steps = Math.ceil((PARSE_ADDRESS_HEADROOM_KB * 1024) / CANARY_STEP_BYTES) + 2;
   let seen = await runProof(limitKb, controlKb, steps, wrapper, ADDRESS_LIMIT_ENV);
-  if (seen.under === 'unknown') {
+  if (seen.under === 'unknown' || seen.under === 'timeout') {
     // Where the limit happens to fall within a MB or two of a whole number of canary steps,
     // the canary has no room left to report and V8 aborts instead. Where that is depends on
     // the machine. One more run with the canary's limit moved by a quarter step tells the two
@@ -276,8 +279,10 @@ function findParserLimit(): Promise<ParserLimit | null> {
 
 /**
  * Writes one line per proof, with fixed words and numbers only, so the server log says which
- * limit holds here. "unknown" in it means a run gave no answer (for example it timed out),
- * not that the limit failed; "ms" is how long the whole proof took. The wrappers are parameters for tests only.
+ * limit holds here. "timeout" and "unknown" in it mean that a run gave no answer, not that
+ * the limit failed; "ms" is how long the whole proof took. The data limit gets a short time
+ * only: without an answer the address-space limit is proven instead, and a start that waits
+ * for the proof must have time left for that. The wrappers are parameters for tests only.
  */
 export async function chooseParserLimit(
   dataWrapper: string,
@@ -285,9 +290,9 @@ export async function chooseParserLimit(
   measure: () => Promise<number> = measureIdleAddressKb,
 ): Promise<ParserLimit | null> {
   const startedAt = Date.now();
-  const data = await dataProof(PARSE_DATA_LIMIT_KB, dataWrapper);
+  const data = await dataProof(PARSE_DATA_LIMIT_KB, dataWrapper, DATA_PROOF_TIMEOUT_MS);
   if (proofHolds(data)) {
-    console.info('[ai] evidence file reader limit: data');
+    console.info(`[ai] evidence file reader limit: data (ms=${Date.now() - startedAt})`);
     return { kind: 'data', limitKb: PARSE_DATA_LIMIT_KB };
   }
   const address = await addressProof(addressWrapper, measure);
@@ -351,13 +356,17 @@ export function measureIdleAddressKb(): Promise<number> {
 }
 
 const CANARY_CONTROL_FACTOR = 4;
+/** One canary run. With normal CPU it takes about a tenth of a second. */
+const CANARY_TIMEOUT_MS = 10_000;
+const DATA_PROOF_TIMEOUT_MS = 3_000;
 const CANARY_NUDGE_KB = CANARY_STEP_BYTES / 4 / 1024;
 
 function runCanary(
   dataLimitKb: number,
   steps: number,
   wrapper: string,
-  env: Record<string, string> = {},
+  env: Record<string, string>,
+  timeoutMs: number,
 ): Promise<CanaryOutcome> {
   return new Promise((resolve) => {
     if (!existsSync('/bin/sh')) {
@@ -379,7 +388,7 @@ function runCanary(
       }
       resolve(seen);
     };
-    const timer = setTimeout(() => finish('unknown'), 10_000);
+    const timer = setTimeout(() => finish('timeout'), timeoutMs);
     // The canary only reserves memory, so it should stay small. This is a second guard.
     const watchdog = setInterval(() => {
       if (child?.pid && residentBytes(child.pid) > PARSE_MAX_RSS_BYTES) finish('unknown');

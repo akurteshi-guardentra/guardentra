@@ -37,6 +37,7 @@ import {
   proveAddressLimit,
   proveParserLimitAtStart,
   proveParserLimitBeforeListen,
+  START_PROOF_WAIT_MS,
   liveReviewFileDownload,
   readReviewFiles,
   type PdfTextResult,
@@ -702,7 +703,7 @@ describe('parsing in a separate process', () => {
         kind: 'data',
         limitKb: PARSE_DATA_LIMIT_KB,
       });
-      expect(info).toHaveBeenLastCalledWith('[ai] evidence file reader limit: data');
+      expect(info.mock.calls.at(-1)?.[0]).toMatch(/^\[ai\] evidence file reader limit: data \(ms=\d+\)$/);
       const address = await chooseParserLimit(IGNORES_LIMIT, 'ulimit -c 0; ulimit -v "$0" || exit 97; exec "$@"');
       expect(address?.kind).toBe('address');
       expect(info.mock.calls.at(-1)?.[0]).toMatch(
@@ -790,6 +791,19 @@ describe('parsing in a separate process', () => {
       expect(await kernelLimitEnforced()).toBe(false);
     } finally {
       resetKernelLimitProofForTests();
+    }
+  }, 40_000);
+
+  it('still proves the address-space limit within the start-up wait when the data run never answers', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const before = Date.now();
+      const limit = await chooseParserLimit('exec sleep 30', 'ulimit -c 0; ulimit -v "$0" || exit 97; exec "$@"');
+      expect(limit?.kind).toBe('address');
+      expect(Date.now() - before).toBeLessThan(START_PROOF_WAIT_MS);
+      expect(info.mock.calls.at(-1)?.[0]).toMatch(/ address \(data=timeout\/not_run address=stopped\/survived /);
+    } finally {
+      info.mockRestore();
     }
   }, 40_000);
 
