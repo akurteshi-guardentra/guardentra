@@ -57,6 +57,22 @@ describe('vendor filters on a phone', () => {
   });
 });
 
+describe('clearing vendor filters on a phone', () => {
+  it('takes one tap once the filters are open, and is absent when none is on', () => {
+    const clearFilters = vi.fn();
+    const base = {
+      search: '', setSearch: vi.fn(), riskFilter: 'Critical', setRiskFilter: vi.fn(), categoryFilter: 'all',
+      setCategoryFilter: vi.fn(), statusFilter: 'all', setStatusFilter: vi.fn(), ownerFilter: 'all',
+      setOwnerFilter: vi.fn(), showMoreFilters: false, setShowMoreFilters: vi.fn(), owners: [], clearFilters,
+    } as unknown as React.ComponentProps<typeof VendorsFiltersBar>;
+    const view = render(<VendorsFiltersBar {...base} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(clearFilters).toHaveBeenCalledTimes(1);
+    view.rerender(<VendorsFiltersBar {...base} riskFilter="all" />);
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+  });
+});
+
 describe('home screen icon', () => {
   const root = path.resolve(__dirname, '../..');
   const pngSize = (file: string) => {

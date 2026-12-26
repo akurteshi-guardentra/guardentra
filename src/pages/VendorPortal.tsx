@@ -140,6 +140,14 @@ function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; sub
 export function VendorPortal() {
   usePageTitle('Vendor questionnaire');
   const narrowScreen = useMediaQuery('(max-width: 1023px)');
+  // The manifest makes a home-screen icon open the customer app, where a vendor has
+  // no account. Without it the icon opens this questionnaire, as a bookmark does.
+  useEffect(() => {
+    const manifest = document.querySelector('link[rel="manifest"]');
+    const parent = manifest?.parentNode;
+    manifest?.remove();
+    return () => { if (manifest && parent) parent.appendChild(manifest); };
+  }, []);
   const { assessmentId } = useParams();
   const [assessment, setAssessment] = useState<any>(null);
   const [assessmentReadMode, setAssessmentReadMode] = useState<'direct' | 'projected'>('projected');
@@ -223,6 +231,12 @@ export function VendorPortal() {
   const [started, setStarted] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [showSavingLabel, setShowSavingLabel] = useState(false);
+  // Stays true while a failed save is tried again, until one succeeds.
+  const [saveFailed, setSaveFailed] = useState(false);
+  useEffect(() => {
+    if (saveState === 'error') setSaveFailed(true);
+    if (saveState === 'saved') setSaveFailed(false);
+  }, [saveState]);
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -258,6 +272,8 @@ export function VendorPortal() {
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** An edit is waiting for its save (the short pause after the last change). */
+  const saveWaiting = useRef(false);
   const savingLabelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -473,6 +489,7 @@ export function VendorPortal() {
     fetchAssessment();
     return () => {
       disposed = true;
+      saveWaiting.current = false;
       if (saveTimer.current) clearTimeout(saveTimer.current);
       if (savingLabelTimer.current) clearTimeout(savingLabelTimer.current);
       if (savedClearTimer.current) clearTimeout(savedClearTimer.current);
@@ -682,17 +699,32 @@ export function VendorPortal() {
   const scheduleSave = useCallback(
     () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveWaiting.current = true;
       // Longer debounce so rapid answer changes coalesce into one write.
       saveTimer.current = setTimeout(() => {
+        saveWaiting.current = false;
         void persistDraftRef.current?.();
       }, 1200);
     },
     []
   );
 
+  // Leaving the page or switching apps does not wait for the pause: the save goes out now.
+  useEffect(() => {
+    const saveOnHide = () => {
+      if (document.visibilityState !== 'hidden' || !saveWaiting.current) return;
+      saveWaiting.current = false;
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      void persistDraftRef.current?.();
+    };
+    document.addEventListener('visibilitychange', saveOnHide);
+    return () => document.removeEventListener('visibilitychange', saveOnHide);
+  }, []);
+
   // From here on the page shows, and copies, exactly what was submitted.
   const holdSubmitted = useCallback((sent: DraftMaps) => {
     submittedHeld.current = true;
+    saveWaiting.current = false;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     draftBaseline.current = sent;
     answersRef.current = sent.answers as AnswersMap;
@@ -2153,10 +2185,10 @@ export function VendorPortal() {
                   Previous
                 </Button>
                 <div className="flex gap-2">
-                  {/* Answers save by themselves, so a phone shows this button only when a save failed. */}
+                  {/* Answers save by themselves, so a phone shows this button only after a save failed. */}
                   <Button
                     variant="outline"
-                    className={cn('border-white/10 text-slate-300', saveState !== 'error' && 'max-sm:hidden')}
+                    className={cn('border-white/10 text-slate-300', !saveFailed && 'max-sm:hidden')}
                     onClick={() => void persistDraft()}
                   >
                     Save Draft

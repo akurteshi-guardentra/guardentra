@@ -137,6 +137,12 @@ export function VendorsFiltersBar({
           <Download className="mr-2 h-4 w-4" />
           Export
         </Button>
+        {activeCount > 0 && !showMoreFilters && (
+          <Button type="button" variant="outline" className="border-white/10 text-slate-300 lg:hidden" onClick={clearFilters}>
+            <X className="mr-2 h-4 w-4" aria-hidden="true" />
+            Clear filters
+          </Button>
+        )}
         </div>
       </div>
 

@@ -147,6 +147,66 @@ describe('ask a colleague (#436 B8)', () => {
   });
 });
 
+describe('the questionnaire on a phone', () => {
+  const question = () => screen.findByText('Access reviewed quarterly?');
+  const before = (a: Element, b: Element) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const phone = () => vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 1023px)', media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+
+  it('puts the question before the colleague and copy tools; a wide screen keeps them above', async () => {
+    const wide = page();
+    expect(before(screen.queryByTestId('portal-ask-colleague') ?? (await screen.findByTestId('portal-ask-colleague')), await question())).toBe(true);
+    wide.unmount();
+    phone();
+    page();
+    expect(before(await question(), screen.getByTestId('portal-ask-colleague'))).toBe(true);
+    expect(screen.getAllByTestId('portal-ask-colleague')).toHaveLength(1);
+  });
+
+  it('offers Save Draft on a phone only after a save failed', async () => {
+    page();
+    await question();
+    const button = () => screen.getByRole('button', { name: 'Save Draft' });
+    expect(button().className).toContain('max-sm:hidden');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(updateDoc).mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(button());
+    await waitFor(() => expect(button().className).not.toContain('max-sm:hidden'));
+    vi.mocked(updateDoc).mockResolvedValueOnce(undefined);
+    fireEvent.click(button());
+    await waitFor(() => expect(button().className).toContain('max-sm:hidden'));
+  });
+
+  it('saves a fresh answer at once when the vendor switches away, and only then', async () => {
+    page();
+    await question();
+    await pageIsListening();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(updateDoc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    expect(updateDoc).not.toHaveBeenCalled();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    // The other write is the vendor's progress, as after every save.
+    expect(allSaves().filter((save) => 'answers/q2' in save).map((save) => save['answers/q2'])).toEqual(['No']);
+    visibility.mockRestore();
+  });
+
+  it('leaves the app manifest out while the questionnaire is open', async () => {
+    const link = document.createElement('link');
+    link.rel = 'manifest';
+    document.head.appendChild(link);
+    const view = page();
+    await question();
+    expect(document.querySelector('link[rel="manifest"]')).toBeNull();
+    view.unmount();
+    expect(document.querySelector('link[rel="manifest"]')).toBe(link);
+    link.remove();
+  });
+});
+
 describe('two browsers on one link (#436 B8)', () => {
   it("takes in a colleague's answers on return to the tab and does not write them back", async () => {
     page();

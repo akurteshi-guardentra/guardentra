@@ -1170,7 +1170,7 @@ export function Assessments() {
         <div
           role={toast.tone === 'err' ? 'alert' : 'status'}
           className={cn(
-            'fixed bottom-20 left-4 right-4 z-[200] flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xl sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6',
+            'fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 right-4 z-[200] flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xl sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6',
             toast.tone === 'ok' && 'border-emerald-500/40 text-emerald-100',
             toast.tone === 'warn' && 'border-amber-500/40 text-amber-100',
             toast.tone === 'err' && 'border-rose-500/50 text-rose-100'
