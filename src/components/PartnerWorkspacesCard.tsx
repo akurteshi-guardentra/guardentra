@@ -9,6 +9,8 @@ import { listenOrgMembers, type OrgMemberRow } from '../lib/orgInvites';
 import {
   acceptPartner,
   assignPartnerStaff,
+  confirmPartnerRequest,
+  declinePartnerRequest,
   fetchPartnerOverview,
   normalizePartnerCode,
   removePartner,
@@ -21,9 +23,10 @@ import {
  * Settings card for partner (MSP) workspaces, slice P4a. Shown only while the
  * browser flag is on, and it renders nothing while the server switch is off.
  *
- * As a client: accept a partner company by its code, see how many of its
- * people have access, remove it. As a partner: show the code to give to
- * clients and choose which of your own team members may work for each client.
+ * As a client: ask for a partner company by its code, see whether it has
+ * confirmed and how many of its people have access, remove it. As a partner:
+ * show the code to give to clients, confirm or decline a client's request, and
+ * choose which of your own team members may work for each confirmed client.
  * Only organization admins can change anything.
  */
 export function PartnerWorkspacesCard() {
@@ -134,10 +137,37 @@ export function PartnerWorkspacesCard() {
                       className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/10 p-3"
                     >
                       <div>
-                        <p className="text-sm text-white">{p.partnerName}</p>
-                        <p className="text-xs text-slate-400">{staffCountLine(p.staffCount)}</p>
+                        {p.status !== 'active' ? (
+                          <>
+                            <p className="text-sm text-white">
+                              {p.partnerName ? `${p.partnerName} · ` : ''}Partner code{' '}
+                              <code className="rounded bg-white/10 px-1.5 py-0.5">{p.partnerOrgId}</code>
+                            </p>
+                            <p className="text-xs text-amber-200">
+                              {p.status !== 'declined'
+                                ? 'Waiting for the partner to confirm. It has no access until it does.'
+                                : p.wasConnected
+                                  ? 'This partner ended the connection. It has no access. You can ask again with the code.'
+                                  : 'This partner declined your request. It has no access. You can ask again with the code.'}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-sm text-white">{p.partnerName}</p>
+                            <p className="text-xs text-slate-400">{staffCountLine(p.staffCount)}</p>
+                          </>
+                        )}
                       </div>
-                      {confirmRemove === p.partnerOrgId ? (
+                      {p.status !== 'active' ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy !== ''}
+                          onClick={() => void change(`remove:${p.partnerOrgId}`, () => removePartner(p.partnerOrgId))}
+                        >
+                          {p.status === 'declined' ? 'Clear' : 'Withdraw'} request to {p.partnerOrgId}
+                        </Button>
+                      ) : confirmRemove === p.partnerOrgId ? (
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-slate-300">Remove and end all its access?</span>
                           <Button
@@ -186,12 +216,12 @@ export function PartnerWorkspacesCard() {
                   />
                 </div>
                 <Button type="submit" disabled={busy !== ''}>
-                  Give this partner access
+                  Ask this partner
                 </Button>
               </form>
               <p className="text-xs text-slate-400">
-                Your partner finds its code on this same page. Accepting lets the partner choose which of its people
-                work here; you can remove the partner at any time.
+                Your partner finds its code on this same page. Once the partner confirms, it chooses which of its
+                people work here; you can remove the partner at any time.
               </p>
             </section>
 
@@ -205,11 +235,49 @@ export function PartnerWorkspacesCard() {
                   <code data-testid="own-partner-code" className="rounded bg-white/10 px-1.5 py-0.5 text-white">
                     {overview.partnerCode}
                   </code>
-                  . Give it to a client so they can accept your company.
+                  . Give it to a client so they can ask for your company.
                 </p>
               )}
+              {overview.requests.length > 0 && (
+                <ul className="space-y-2" data-testid="partner-request-list">
+                  {overview.requests.map((r) => (
+                    <li
+                      key={r.clientOrgId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300/30 p-3"
+                    >
+                      <div>
+                        <p className="text-sm text-white">{r.clientName}</p>
+                        <p className="text-xs text-slate-300">
+                          Asks your company to work on its vendors and assessments. Confirm only if you know this
+                          client.
+                        </p>
+                        {r.declinedBefore && (
+                          <p className="text-xs text-amber-200">Your company declined an earlier request from this client.</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          disabled={busy !== ''}
+                          onClick={() => void change(`confirm:${r.clientOrgId}`, () => confirmPartnerRequest(r.clientOrgId))}
+                        >
+                          Confirm {r.clientName}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy !== ''}
+                          onClick={() => void change(`decline:${r.clientOrgId}`, () => declinePartnerRequest(r.clientOrgId))}
+                        >
+                          Decline {r.clientName}
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {overview.clients.length === 0 ? (
-                <p className="text-sm text-slate-400">No client has accepted your company yet.</p>
+                <p className="text-sm text-slate-400">No client is connected to your company yet.</p>
               ) : (
                 <ul className="space-y-3" data-testid="client-list">
                   {overview.clients.map((c) => {

@@ -2837,6 +2837,10 @@ async function main() {
     await closed('membership names another partner', (fs) => setDoc(membershipRef(fs), { ...membershipData, partnerOrgId: X_ORG }), restoreMembership);
     await closed('membership with an unknown role', (fs) => setDoc(membershipRef(fs), { ...membershipData, role: 'admin' }), restoreMembership);
     await closed('partner link removed', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'removed' }), restoreLink);
+    // A client's request the partner has not confirmed, or has declined, opens nothing,
+    // even with an active membership record in place.
+    await closed('partner link pending (not confirmed by the partner)', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'pending' }), restoreLink);
+    await closed('partner link declined by the partner', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'declined', declinedFrom: 'active' }), restoreLink);
     await closed('partner link deleted', (fs) => deleteDoc(linkRef(fs)), restoreLink);
     await closed('partner link names another client', (fs) => setDoc(linkRef(fs), { ...linkData, clientOrgId: X_ORG }), restoreLink);
     await closed('partner link names another partner', (fs) => setDoc(linkRef(fs), { ...linkData, partnerOrgId: X_ORG }), restoreLink);

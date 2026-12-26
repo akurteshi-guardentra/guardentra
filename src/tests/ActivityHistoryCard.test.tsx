@@ -118,8 +118,17 @@ describe('activity wording', () => {
   it('words partner events; staff changes by the partner are not called a team member', () => {
     const partner = (eventType: string, actorName: string | null) =>
       activitySentence(item({ eventType, actorName, objectType: 'org_membership', objectName: null }));
-    expect(partner('partner.accepted', 'Ada Admin')).toBe('Ada Admin accepted a partner organization.');
+    expect(partner('partner.accepted', 'Ada Admin')).toBe('Ada Admin asked a partner organization to work in this workspace.');
+    // The partner's admin is not a member of this workspace, so the trail has no name for them.
+    expect(partner('partner.confirmed', null)).toBe('A partner administrator confirmed the connection to this workspace.');
+    expect(partner('partner.declined', null)).toBe('A partner administrator declined or ended the connection to this workspace.');
     expect(partner('partner.removed', 'Ada Admin')).toBe('Ada Admin removed a partner organization and ended its access.');
+    // A request that was never confirmed gave no access, so none is said to have ended.
+    const removal = (change: string) =>
+      activitySentence(item({ eventType: 'partner.removed', actorName: 'Ada Admin', objectType: 'partner_link', objectName: null, detail: { change } as any }));
+    expect(removal('request_withdrawn')).toBe('Ada Admin withdrew a request to a partner organization.');
+    expect(removal('declined_cleared')).toBe('Ada Admin cleared a request that the partner organization had declined.');
+    expect(removal('partner_removed')).toBe('Ada Admin removed a partner organization and ended its access.');
     expect(partner('partner.staff_assigned', null)).toBe(
       'A partner administrator gave a partner team member access to this workspace.',
     );
