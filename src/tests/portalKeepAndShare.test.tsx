@@ -26,7 +26,10 @@ vi.mock('../lib/vendor/portalAuth', () => ({
 vi.mock('../lib/auditClient', () => ({
   createAuditBatcher: () => ({ enqueue: vi.fn(), flush: vi.fn(async () => {}) }),
 }));
-vi.mock('../lib/vendor/portalAnswersCopy', () => ({ downloadAnswersCopyPdf: boundary.copy }));
+vi.mock('../lib/vendor/portalAnswersCopy', async (original) => ({
+  ...(await original<typeof import('../lib/vendor/portalAnswersCopy')>()),
+  downloadAnswersCopyPdf: boundary.copy,
+}));
 import { VendorPortal } from '../pages/VendorPortal';
 
 const QUESTIONS = [
@@ -322,6 +325,46 @@ describe('two browsers on one link (#436 B8)', () => {
     fireEvent.click(await screen.findByTestId('portal-receipt-download-copy'));
     await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
     expect(boundary.copy.mock.calls[0][0].submittedAt).toBe('2026-12-26T11:00:00Z');
+  });
+
+  it('closed by the customer before it was submitted: neither the page nor the copy says submitted', async () => {
+    page();
+    await screen.findByText('Access reviewed quarterly?');
+    boundary.assessment = draft({ status: 'Completed', portalOpen: false, decisionOutcome: 'rejected',
+      completedAt: '2026-12-26T10:00:00Z' });
+    await comeBackToTab();
+    expect(await screen.findByText('This questionnaire is closed')).toBeInTheDocument();
+    expect(screen.queryByText('Submission received')).toBeNull();
+    fireEvent.click(screen.getByTestId('portal-receipt-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    expect(boundary.copy.mock.calls[0][0].submittedAt).toBeUndefined();
+    expect(boundary.copy.mock.calls[0][0].closed).toBe(true);
+  });
+
+  it('a check that read the server before the submit does not change the submitted answers', async () => {
+    boundary.assessment = draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'No' }, comments: { q3: 'Not yet' }, progressPct: 100 });
+    page();
+    await screen.findByTestId('portal-review-step');
+    attest();
+    let answer: (value: unknown) => void = () => {};
+    boundary.submit.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(boundary.submit).toHaveBeenCalledTimes(1));
+    // A check begins while the submit is under way and reads an older draft.
+    let late: (value: unknown) => void = () => {};
+    boundary.view.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+    fireEvent.click(screen.getByTestId('portal-review-step-link'));
+    await act(async () => {
+      answer({ ok: true, json: async () => ({ ok: true, patch: { completedAt: '2026-12-26T12:00:00Z' } }) });
+    });
+    await screen.findByText('Submission received');
+    await act(async () => { late(viewAnswer(draft({ answers: { q1: 'Yes', q2: 'Yes', q3: 'Yes' }, progressPct: 100 }))); });
+    fireEvent.click(screen.getByTestId('portal-receipt-download-copy'));
+    await waitFor(() => expect(boundary.copy).toHaveBeenCalledTimes(1));
+    const input = boundary.copy.mock.calls[0][0];
+    expect(input.answers).toEqual({ q1: 'Yes', q2: 'Yes', q3: 'No' });
+    expect(input.comments).toEqual({ q3: 'Not yet' });
+    expect(input.submittedAt).toBe('2026-12-26T12:00:00Z');
   });
 
   it('names the questions a colleague changed, and each one opens', async () => {

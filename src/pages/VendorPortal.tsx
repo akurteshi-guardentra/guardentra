@@ -97,7 +97,7 @@ import {
   buildColleagueMailto,
   colleagueQuestionFromLocation,
 } from '../lib/vendor/portalColleague';
-import { downloadAnswersCopyPdf } from '../lib/vendor/portalAnswersCopy';
+import { downloadAnswersCopyPdf, submissionTimeOnRecord } from '../lib/vendor/portalAnswersCopy';
 
 type AnswersMap = Record<string, AnswerValue | string | string[] | undefined>;
 type CommentsMap = Record<string, string>;
@@ -185,6 +185,8 @@ export function VendorPortal() {
   // Answers arrived from elsewhere since the person last opened the review step.
   const unseenFromElsewhere = useRef(false);
   const submitUnderWay = useRef(false);
+  // The page holds a submitted record: a check that began before that must not change it.
+  const submittedHeld = useRef(false);
   // Entries in a save that the server has not confirmed yet ("map/key" -> saves under way).
   const draftKeysInFlight = useRef<Map<string, number>>(new Map());
   const refreshSharedDraftRef = useRef<(() => Promise<unknown>) | null>(null);
@@ -279,6 +281,7 @@ export function VendorPortal() {
     draftBaseline.current = toDraftMaps(null);
     setChangedElsewhere([]);
     unseenFromElsewhere.current = false;
+    submittedHeld.current = false;
     sharedRefreshInFlight.current = null;
     /**
      * Establish a session scoped to THIS assessment before reading anything.
@@ -673,6 +676,7 @@ export function VendorPortal() {
 
   // From here on the page shows, and copies, exactly what was submitted.
   const holdSubmitted = useCallback((sent: DraftMaps) => {
+    submittedHeld.current = true;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     draftBaseline.current = sent;
     answersRef.current = sent.answers as AnswersMap;
@@ -727,6 +731,7 @@ export function VendorPortal() {
       }
       if (!remote) return 'failed';
       if (assessmentIdRef.current !== assessmentId) return 'failed';
+      if (submittedHeld.current) return 'submitted';
       if (typeof remote.status === 'string' && isReceiptMode(remote)) {
         // Somebody else on this link submitted it: this browser shows the receipt
         // too, and holds what was submitted, not its own draft, so the copy of the
@@ -1140,8 +1145,14 @@ export function VendorPortal() {
         return;
       }
       // An edit made while the submission was on its way is not part of it.
+      // What the server says it stored comes first (it keeps its own file list
+      // while uploads are off).
+      const recorded = submitted.patch as Record<string, unknown>;
       holdSubmitted(toDraftMaps({
-        answers: effective, comments, evidenceByQuestion: evidence, answerProposals: proposals,
+        answers: recorded.answers ?? effective,
+        comments: recorded.comments ?? comments,
+        evidenceByQuestion: recorded.evidenceByQuestion ?? evidence,
+        answerProposals: recorded.answerProposals ?? proposals,
       }));
       setAssessment((current: Record<string, unknown> | null) => current ? {
         ...current, status: 'Under Review', portalOpen: false, completedAt,
@@ -1174,22 +1185,13 @@ export function VendorPortal() {
   };
 
   // The vendor's own copy (#436 B8): what this page already shows them, nothing more.
-  const downloadAnswersCopy = async () => {
-    if (isSuccess && typeof assessment?.completedAt !== 'string') {
-      // The submitted record was not read yet; a copy now could show other answers.
-      void refreshSharedDraft();
-      throw new Error('The submitted answers are not loaded yet.');
-    }
-    return downloadAnswersCopyPdf({
+  const downloadAnswersCopy = () =>
+    downloadAnswersCopyPdf({
       vendorName: typeof assessment?.vendorName === 'string' ? assessment.vendorName : undefined,
       requesterOrgName: branding.requesterOrgName,
       assessmentId,
-      // A closing decision moves completedAt; the attestation keeps the submit time.
-      submittedAt: !isSuccess
-        ? undefined
-        : typeof assessment?.attestations?.attestedAt === 'string'
-          ? assessment.attestations.attestedAt
-          : assessment?.completedAt,
+      submittedAt: isSuccess ? submissionTimeOnRecord(assessment) : undefined,
+      closed: isSuccess,
       dueAt: assessmentDueDay(assessment || {}) || undefined,
       attestedByName: attestedByName.trim() || undefined,
       questions: orderPortalQuestions(questions),
@@ -1198,7 +1200,6 @@ export function VendorPortal() {
       comments: commentsRef.current,
       evidenceByQuestion: evidenceRef.current,
     });
-  };
 
   if (isLoading) {
     return (
@@ -1250,11 +1251,23 @@ export function VendorPortal() {
                 <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/10">
                   <CheckCircle2 className="h-7 w-7 text-emerald-400" />
                 </div>
-                <h1 className="text-2xl font-semibold text-white">Submission received</h1>
-                <p className="mt-2 text-sm text-slate-400">
-                  Thank you. Your responses were sent to{' '}
-                  <span className="text-slate-200">{branding.requesterOrgName}</span> for review.
-                </p>
+                {assessment?.status === 'Completed' && !submissionTimeOnRecord(assessment) ? (
+                  <>
+                    <h1 className="text-2xl font-semibold text-white">This questionnaire is closed</h1>
+                    <p className="mt-2 text-sm text-slate-400">
+                      <span className="text-slate-200">{branding.requesterOrgName}</span> has closed it. Answers can no
+                      longer be changed.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h1 className="text-2xl font-semibold text-white">Submission received</h1>
+                    <p className="mt-2 text-sm text-slate-400">
+                      Thank you. Your responses were sent to{' '}
+                      <span className="text-slate-200">{branding.requesterOrgName}</span> for review.
+                    </p>
+                  </>
+                )}
                 <p className="mt-4 break-all font-mono text-xs text-slate-400">Ref: {assessmentId}</p>
                 <p className="mt-6 text-sm text-slate-400">
                   You can close this window or return to Guardentra. This link stays available as a receipt.

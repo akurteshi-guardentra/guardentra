@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ANSWERS_COPY_CLOSED_NOTICE,
   ANSWERS_COPY_DRAFT_NOTICE,
   ANSWERS_COPY_SCOPE_NOTE,
   answersCopyFileName,
   buildAnswersCopyModel,
   buildAnswersCopyPdf,
+  submissionTimeOnRecord,
   type AnswersCopyInput,
 } from '../lib/vendor/portalAnswersCopy';
 import { buildPortalAssessmentView } from '../../server/lib/portalAssessmentView';
@@ -107,5 +109,27 @@ describe("vendor's copy of their answers (#436 B8)", () => {
     const bytes = await buildAnswersCopyPdf(input({ comments: { q1: 'Zażółć 日本語 "quoted" – ok' } }));
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe('%PDF-');
     expect(bytes.length).toBeGreaterThan(1000);
+  });
+});
+
+describe('the time of the submission on record', () => {
+  const sent = { status: 'Under Review', completedAt: '2026-12-01T09:00:00Z', attestations: { attestedAt: '2026-12-01T09:00:00Z' } };
+  it.each([
+    ['submitted', sent, '2026-12-01T09:00:00Z'],
+    ['submitted, then decided', { ...sent, status: 'Completed', completedAt: '2026-12-20T09:00:00Z' }, '2026-12-01T09:00:00Z'],
+    ['closed by the customer without a submission', { status: 'Completed', completedAt: '2026-12-20T09:00:00Z' }, undefined],
+    ['reopened after the submission, then closed', { ...sent, status: 'Completed', correctionReopenedAt: '2026-12-05T09:00:00Z' }, undefined],
+    ['reopened and submitted again', { ...sent, correctionReopenedAt: '2026-11-05T09:00:00Z' }, '2026-12-01T09:00:00Z'],
+    ['an older record without attestations', { status: 'Under Review', completedAt: '2026-10-01T09:00:00Z' }, '2026-10-01T09:00:00Z'],
+    ['nothing', null, undefined],
+  ])('%s', (_name, record, expected) => {
+    expect(submissionTimeOnRecord(record as Record<string, unknown> | null)).toBe(expected);
+  });
+
+  it('a closed questionnaire without a submission says closed, never submitted', () => {
+    const all = JSON.stringify(buildAnswersCopyModel(input({ closed: true })));
+    expect(all).toContain(ANSWERS_COPY_CLOSED_NOTICE);
+    expect(all).not.toContain('Submitted ');
+    expect(all).not.toContain('Not submitted yet');
   });
 });

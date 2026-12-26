@@ -21,6 +21,8 @@ export type AnswersCopyInput = {
   assessmentId?: string;
   /** ISO time the questionnaire was submitted; empty while it is still a draft. */
   submittedAt?: string;
+  /** The questionnaire is closed, but no time of submission is on record for these answers. */
+  closed?: boolean;
   dueAt?: string;
   attestedByName?: string;
   questions: AnswersCopyQuestion[];
@@ -33,6 +35,9 @@ export type AnswersCopyInput = {
 
 export const ANSWERS_COPY_DRAFT_NOTICE =
   'NOT SUBMITTED YET. These are your answers as saved so far. They can still change until you submit the questionnaire.';
+
+export const ANSWERS_COPY_CLOSED_NOTICE =
+  'THIS QUESTIONNAIRE IS CLOSED. These are the answers saved when it was closed. No time of submission is on record for them.';
 
 export const ANSWERS_COPY_SCOPE_NOTE =
   'This is your own copy of the answers you gave. It is not a certificate, an approval or a decision by the requesting organization.';
@@ -54,6 +59,11 @@ function fileNames(value: unknown): string[] {
     .filter(Boolean);
 }
 
+function copyTitle(input: AnswersCopyInput): string {
+  if (clean(input.submittedAt)) return 'Your questionnaire answers';
+  return input.closed ? 'Your questionnaire answers (closed)' : 'Your questionnaire answers (not submitted yet)';
+}
+
 /** What the copy says. Pure: no DOM, no PDF library. */
 export function buildAnswersCopyModel(input: AnswersCopyInput): ReportBlock[] {
   const generatedAt = input.generatedAt || new Date().toISOString();
@@ -66,16 +76,25 @@ export function buildAnswersCopyModel(input: AnswersCopyInput): ReportBlock[] {
   const blocks: ReportBlock[] = [];
   blocks.push({
     kind: 'title',
-    text: submitted ? 'Your questionnaire answers' : 'Your questionnaire answers (not submitted yet)',
+    text: copyTitle(input),
     subtitle: [vendorName, requester ? `Requested by ${requester}` : '', `Saved ${formatPacketTimestamp(generatedAt)}`]
       .filter(Boolean)
       .join('  |  '),
   });
-  if (!submitted) blocks.push({ kind: 'notice', tone: 'draft', text: ANSWERS_COPY_DRAFT_NOTICE });
+  if (!submitted) {
+    blocks.push({
+      kind: 'notice',
+      tone: 'draft',
+      text: input.closed ? ANSWERS_COPY_CLOSED_NOTICE : ANSWERS_COPY_DRAFT_NOTICE,
+    });
+  }
 
   const facts: [string, string][] = [['Your company', vendorName]];
   if (requester) facts.push(['Requested by', requester]);
-  facts.push(['Status', submitted ? `Submitted ${formatPacketTimestamp(input.submittedAt)}` : 'Not submitted yet']);
+  facts.push([
+    'Status',
+    submitted ? `Submitted ${formatPacketTimestamp(input.submittedAt)}` : input.closed ? 'Closed' : 'Not submitted yet',
+  ]);
   if (submitted && clean(input.attestedByName)) facts.push(['Submitted by', clean(input.attestedByName)]);
   if (clean(input.dueAt)) facts.push(['Due', formatPacketDay(input.dueAt)]);
   facts.push(['Questions answered', `${answered} of ${questions.length}`]);
@@ -118,6 +137,20 @@ export function buildAnswersCopyModel(input: AnswersCopyInput): ReportBlock[] {
   return blocks;
 }
 
+/**
+ * When the answers on this record were submitted, or undefined when the record
+ * does not say. A customer can close a questionnaire the vendor never sent, and
+ * `completedAt` then holds the time of that decision, not of a submission.
+ */
+export function submissionTimeOnRecord(record: Record<string, unknown> | null | undefined): string | undefined {
+  if (!record) return undefined;
+  const attested = clean((record.attestations as { attestedAt?: unknown } | undefined)?.attestedAt);
+  const reopened = clean(record.correctionReopenedAt);
+  // Reopened after that submission: it covered the earlier answers.
+  if (attested) return reopened && Date.parse(reopened) > Date.parse(attested) ? undefined : attested;
+  return record.status === 'Under Review' && !reopened ? clean(record.completedAt) || undefined : undefined;
+}
+
 /** A safe download name: letters, digits and dashes only. */
 export function answersCopyFileName(requesterOrgName: string | undefined, generatedAt?: string): string {
   const slug =
@@ -134,8 +167,7 @@ export function answersCopyFileName(requesterOrgName: string | undefined, genera
 
 export async function buildAnswersCopyPdf(input: AnswersCopyInput): Promise<Uint8Array> {
   const generatedAt = input.generatedAt || new Date().toISOString();
-  const submitted = clean(input.submittedAt).length > 0;
-  const title = submitted ? 'Your questionnaire answers' : 'Your questionnaire answers (not submitted yet)';
+  const title = copyTitle(input);
   return renderVendorReportPdf(buildAnswersCopyModel({ ...input, generatedAt }), {
     title: `${title} - ${clean(input.vendorName) || 'Vendor'}`,
     footer: `${title}  |  ${clean(input.vendorName) || 'Vendor'}  |  ${formatPacketTimestamp(generatedAt)}`,
