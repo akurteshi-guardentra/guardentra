@@ -432,4 +432,40 @@ describe('#156 durable material audit intent', () => {
       processMaterialAuditIntentBatch(20, { db: second.db, emit: vi.fn() }),
     ).rejects.toThrow('something else');
   });
+  it('goes on after an entry gave up, and stops when the relay skips one', async () => {
+    vi.stubEnv('AUDIT_SPINE_ENABLED', 'true');
+    vi.stubEnv('AUDIT_DATABASE_URL', 'postgres://audit.invalid/db');
+    const make = (objectId: string, createdAt: string, attempts = 0) => {
+      const eventId = materialAuditEventId(['org-1', 'vendor.created', objectId]);
+      const doc = buildMaterialAuditIntentDocument({
+        eventId,
+        tenantId: 'org-1',
+        eventType: 'vendor.created',
+        objectType: 'vendor',
+        objectId,
+      });
+      return [eventId, { ...doc, createdAt, attempts }] as const;
+    };
+    const lastTry = make('older', '2026-12-01T10:00:00.000Z', 7);
+    const newer = make('newer', '2026-12-02T10:00:00.000Z');
+    const gaveUp = fakeFirestore(Object.fromEntries([lastTry, newer]));
+    const failOlder = vi.fn(async (envelope: any) => {
+      if (envelope.objectId === 'older') throw new Error('never works');
+      return { queued: true } as any;
+    });
+    expect(await processMaterialAuditIntentBatch(20, { db: gaveUp.db, emit: failOlder })).toBe(1);
+    expect(gaveUp.rows.get(lastTry[0])?.state).toBe('dead');
+    expect(gaveUp.rows.get(newer[0])?.state).toBe('relayed');
+
+    const skipping = fakeFirestore(
+      Object.fromEntries([make('older', '2026-12-01T10:00:00.000Z'), newer]),
+    );
+    const skipFirst = vi
+      .fn()
+      .mockResolvedValueOnce({ queued: false, skipped: true, reason: 'no_database' })
+      .mockResolvedValue({ queued: true });
+    expect(await processMaterialAuditIntentBatch(20, { db: skipping.db, emit: skipFirst })).toBe(0);
+    expect(skipFirst).toHaveBeenCalledTimes(1);
+    expect([...skipping.rows.values()].map((row) => row.state)).toEqual(['pending', 'pending']);
+  });
 });

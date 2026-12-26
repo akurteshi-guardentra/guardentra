@@ -46,28 +46,84 @@ export async function reclaimStaleAuditOutbox(
   return Number(result.rowCount || 0);
 }
 
+/** Arbitrary, stable key: one server instance claims outbox rows at a time. */
+const OUTBOX_CLAIM_LOCK_KEY = 15_004_036;
+
+interface OutboxRow {
+  id: string;
+  event_id: string;
+  tenant_id: string;
+  payload: unknown;
+  attempts: number;
+}
+
+/**
+ * Claims the oldest due rows, oldest first.
+ *
+ * A row's position in the hash chain is final, so a workspace's rows must be
+ * chained in id order:
+ * - a row is not claimed while an older row of the same workspace is backing off
+ *   or is held by another instance (dead rows do not block);
+ * - claims are serialized, so an instance always sees what another one just took.
+ *   The lock covers only this short transaction, not the chaining;
+ * - UPDATE ... RETURNING gives no order (a new, empty table really returns a
+ *   scrambled one), so the rows are sorted here. id is BIGINT and arrives as text.
+ */
+async function claimOutboxRows(
+  db: NonNullable<ReturnType<typeof getAuditPool>>,
+  limit: number,
+): Promise<OutboxRow[]> {
+  const client = await db.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)', [OUTBOX_CLAIM_LOCK_KEY]);
+    const claimed = await client.query(
+      `UPDATE audit_outbox
+       SET status = 'processing', updated_at = now()
+       WHERE id IN (
+         SELECT due.id FROM audit_outbox due
+         WHERE due.status = 'pending' AND due.next_attempt_at <= now()
+           AND NOT EXISTS (
+             SELECT 1 FROM audit_outbox older
+             WHERE older.tenant_id = due.tenant_id
+               AND older.id < due.id
+               AND (older.status = 'processing'
+                 OR (older.status = 'pending' AND older.next_attempt_at > now()))
+           )
+         ORDER BY due.id
+         FOR UPDATE OF due SKIP LOCKED
+         LIMIT $1
+       )
+       RETURNING id, event_id, tenant_id, payload, attempts`,
+      [limit],
+    );
+    await client.query('COMMIT');
+    return (claimed.rows as OutboxRow[]).sort((a, b) =>
+      BigInt(a.id) < BigInt(b.id) ? -1 : 1,
+    );
+  } catch (err) {
+    broken = err instanceof Error ? err : new Error(String(err));
+    throw err;
+  } finally {
+    // A failed claim may leave the transaction open; drop that connection.
+    client.release(broken);
+  }
+}
+
 export async function processAuditOutboxBatch(limit = 20): Promise<number> {
   const db = getAuditPool();
   if (!db) return 0;
 
   await reclaimStaleAuditOutbox(db);
 
-  const claimed = await db.query(
-    `UPDATE audit_outbox
-     SET status = 'processing', updated_at = now()
-     WHERE id IN (
-       SELECT id FROM audit_outbox
-       WHERE status = 'pending' AND next_attempt_at <= now()
-       ORDER BY id
-       FOR UPDATE SKIP LOCKED
-       LIMIT $1
-     )
-     RETURNING id, event_id, tenant_id, payload, attempts`,
-    [limit]
-  );
+  const rows = await claimOutboxRows(db, limit);
 
+  // Workspaces whose oldest entry failed in this batch: their later entries wait.
+  const held = new Set<string>();
   let ok = 0;
-  for (const row of claimed.rows) {
+  for (const row of rows) {
+    if (held.has(row.tenant_id)) continue;
     const client = await db.connect();
     try {
       await client.query('BEGIN');
@@ -100,6 +156,16 @@ export async function processAuditOutboxBatch(limit = 20): Promise<number> {
          WHERE id = $1`,
         [row.id, dead ? 'dead' : 'pending', attempts, String(backoffSec), String(err?.message || err).slice(0, 2000)]
       );
+      if (!dead) {
+        held.add(row.tenant_id);
+        // Hand the workspace's later rows back untouched: no attempt was made.
+        await db.query(
+          `UPDATE audit_outbox
+           SET status = 'pending', updated_at = now()
+           WHERE id = ANY($1::bigint[]) AND status = 'processing'`,
+          [rows.filter((other) => other.tenant_id === row.tenant_id && BigInt(other.id) > BigInt(row.id)).map((other) => other.id)],
+        );
+      }
       console.error('[audit-worker] persist failed', row.event_id, err?.message || err);
     } finally {
       client.release();
