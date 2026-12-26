@@ -1214,3 +1214,20 @@ audit database option, acceptance of the ADR.
   wording, scanner VM size and engine update, removal of the synthetic test
   files. The production audit database was decided "not now" on 26 Dec (#436
   comment 8089877459).
+
+## 2026-12-26 — Release 7.1 deployed to production (109fae5)
+
+- 26 Dec 2026 18:31Z: release candidate frozen at `109fae5` (#478, #484, #485).
+  Staging runs 51988476033, 51989959729, 51989703493 and 51989821571 passed.
+- 18:52Z: owner approval typed, naming `109fae5`. 18:55Z: a new keep policy for
+  the rollback image was refused (limit of 10 cleanup policies per
+  repository); 18:58Z: the image was added to the existing policy
+  `keep-rollback-84ef497`, the other nine unchanged. `main` fast-forwarded
+  `cacc9bf` to `109fae5` (no force). 19:05:50Z production seen on the commit,
+  revision `guardentra-prod-build-2026-12-26-003`. No rules step. Production
+  smoke run 51994453963 passed. #124 comment 8101191992.
+- Impact: a vendor's corrections after "Remediate" are saved and recorded
+  (#481); vendors can keep a copy of their answers and ask a colleague (#436
+  B8). Limitation: the correction round was not repeated on production.
+  Rollback: kept build `build-2026-12-26-002` at `cacc9bf`. Remaining owner
+  decision: removing old keep policies; the others are as listed for Release 7.

@@ -1,11 +1,43 @@
 # GuardEntra Project State
 
+## 2026-12-26 — Release 7.1 deployed to production (109fae5)
+
+**Production and `main` are at `109fae505610f6b36bc30d069d0ff514ca6c8adc`.**
+Revision `guardentra-prod-build-2026-12-26-003`, seen live at 19:05:50Z on 26 Dec
+2026. Owner approval typed in the release thread at 18:52Z, naming the commit.
+Evidence: #124 comment 8101191992.
+
+- Contents since Release 7 (`cacc9bf`): #478 (vendor portal: copy of the
+  answers, ask a colleague, safe saving for two people on one link; #436 B8),
+  #485 (corrections after a "Remediate" decision are saved and recorded, the
+  earlier submission is kept; #481), and test-only #484.
+- App only: `firestore.rules`, `storage.rules`, the index file,
+  `firebase.json`, the hosting files and the package files are unchanged. The
+  switches and rulesets are the ones listed for Release 7 below. The two vendor
+  portal buttons are on by default (`VITE_FEATURE_PORTAL_KEEP_AND_SHARE`).
+- Checks: staging smoke and regression run 51988476033, journey run
+  51989959729 and correction rounds 51989703493 (returned before the fix) and
+  51989821571 (new) on the commit; read-only production pre-checks PASS (known
+  stale pins excepted); production smoke run 51994453963; production log
+  19:04Z to 19:17Z with 0 ERROR entries and 0 responses with a 5xx status.
+- Limitations: the correction round was proven on staging, not repeated on
+  production, and no signed-in check was made there. Corrections that were not
+  stored before this release have to be entered again. The AI file reader's
+  memory-limit proof passed at start on this revision (`address`) after failing
+  on the two before; no file has been read in production yet (#437).
+- Rollback (not used): the kept build `build-2026-12-26-002` at `cacc9bf`; no
+  rules step. The image repository has reached its limit of 10 cleanup
+  policies, so this image is kept by the existing policy
+  `keep-rollback-84ef497`; the next release needs one freed first or the same
+  approach.
+
 ## 2026-12-26 — Release 7 deployed to production (cacc9bf); AI provider key replaced
 
-**Production and `main` are at `cacc9bfc3bfddb2ae3b624e522c5602bc3d9b245`.**
+**Production and `main` were at `cacc9bfc3bfddb2ae3b624e522c5602bc3d9b245` until
+Release 7.1 the same day.**
 Release rollout created 26 Dec 2026 13:58:19Z, finished 14:01:26Z (revision
 `guardentra-prod-build-2026-12-26-001`). The same commit was rolled out again
-for the key replacement below; production serves revision
+for the key replacement below; production served revision
 `guardentra-prod-build-2026-12-26-002`, seen live at 16:35:27Z. Owner approval
 for the release typed on 26 Dec 11:35Z, naming the commit, the security rules
 publish and AI file reading. Evidence: #124 comments 8094983003 and
@@ -44,7 +76,7 @@ publish and AI file reading. Evidence: #124 comments 8094983003 and
   then a review uses the written answers (#437). No AI answer with the new
   key, no test upload and no signed-in check was made on production after the
   release. #481 (a vendor's corrections after a "remediate" decision are not
-  saved) is present in this release.
+  saved) was present in this release and is fixed in Release 7.1.
 - Rollback (not used): rulesets first (Firestore
   `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d`, Storage
   `58d616ac-b79f-42bd-b917-0538685ef4d3`), then the kept build
