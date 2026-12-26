@@ -27,6 +27,7 @@ import { UserGuide } from './UserGuide';
 import { useFirstVisitGuide } from '../lib/firstVisitGuide';
 import { titleForPath, usePageTitle } from '../lib/pageTitle';
 import { BackButton } from './BackButton';
+import { InstallApp } from './InstallApp';
 import { PhoneTabBar } from './PhoneTabBar';
 import { AICopilotPanel } from './AICopilotPanel';
 import { FEATURES, isFeatureEnabled, type FeatureKey } from '../lib/featureFlags';
@@ -164,7 +165,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <div
         inert={!isDesktop && !sidebarOpen}
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-background pl-[env(safe-area-inset-left)] text-slate-300 transition-transform duration-300 ease-in-out lg:sticky lg:top-0 lg:z-0 lg:translate-x-0 lg:bg-card/60',
+          'fixed inset-y-0 left-0 z-50 flex h-dvh w-64 shrink-0 flex-col border-r border-white/10 bg-background pl-[env(safe-area-inset-left)] text-slate-300 transition-transform duration-300 ease-in-out lg:sticky lg:top-0 lg:z-0 lg:translate-x-0 lg:bg-card/60',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
@@ -223,6 +224,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
+        <InstallApp onAsk={() => setSidebarOpen(false)} />
         {(FEATURES.aiCopilot || FEATURES.voiceStudio) && (
           <div className="mt-auto space-y-2 border-t border-white/5 p-4">
             {FEATURES.aiCopilot && (

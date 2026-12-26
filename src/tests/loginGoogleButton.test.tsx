@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -161,5 +161,39 @@ describe('sign-up link from the public pages', () => {
     await waitFor(() =>
       expect(h.signUp).toHaveBeenCalledWith('dana@example.test', 'synthetic-pass', 'Dana Smith', 'Northwind Health'),
     );
+  });
+});
+
+describe('Google sign-in inside the iPhone home-screen app', () => {
+  const standalone = (value: boolean) =>
+    Object.defineProperty(window.navigator, 'standalone', { value, configurable: true });
+  afterEach(() => { delete (window.navigator as { standalone?: boolean }).standalone; });
+  const email = () => screen.getByRole('button', { name: 'Sign In' });
+
+  it('keeps email sign-in and a second try possible while an attempt never ends', async () => {
+    standalone(true);
+    h.ready = true;
+    h.whenReady.mockResolvedValue(undefined);
+    let end: (err: unknown) => void = () => {};
+    h.signIn.mockImplementationOnce(() => new Promise((_, reject) => { end = reject; }))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    renderLogin();
+    fireEvent.click(googleButton());
+    expect(email()).toBeEnabled();
+    fireEvent.click(googleButton());
+    expect(h.signIn).toHaveBeenCalledTimes(2);
+    // The second try ends the first one; that is no error to show.
+    await act(async () => end(Object.assign(new Error('cancelled popup'), { code: 'auth/cancelled-popup-request' })));
+    expect(screen.queryByText(/popup/i)).toBeNull();
+  });
+
+  it('locks the form during an attempt everywhere else, as before', () => {
+    h.ready = true;
+    h.whenReady.mockResolvedValue(undefined);
+    h.signIn.mockImplementationOnce(() => new Promise(() => {}));
+    renderLogin();
+    fireEvent.click(googleButton());
+    expect(googleButton()).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Sign In' })).toBeNull();
   });
 });

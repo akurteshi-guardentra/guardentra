@@ -5,7 +5,7 @@
   "description": "Third-party risk assessments",
   "start_url": "/dashboard",
   "scope": "/",
-  "display": "minimal-ui",
+  "display": "standalone",
   "background_color": "#0A1019",
   "theme_color": "#0A1019",
   "icons": [
