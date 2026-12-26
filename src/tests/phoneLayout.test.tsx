@@ -58,7 +58,7 @@ describe('vendor filters on a phone', () => {
 });
 
 describe('clearing vendor filters on a phone', () => {
-  it('takes one tap once the filters are open, and is absent when none is on', () => {
+  it('is one button in the filter panel, and is absent when none is on', () => {
     const clearFilters = vi.fn();
     const base = {
       search: '', setSearch: vi.fn(), riskFilter: 'Critical', setRiskFilter: vi.fn(), categoryFilter: 'all',

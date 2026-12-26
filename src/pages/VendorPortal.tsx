@@ -563,6 +563,15 @@ export function VendorPortal() {
   const progress = overallProgressPct(questions, progressAnswers);
   const catStats = categoryProgress(questions, progressAnswers);
 
+  const armSave = useCallback((delayMs: number) => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveWaiting.current = true;
+    saveTimer.current = setTimeout(() => {
+      saveWaiting.current = false;
+      void persistDraftRef.current?.();
+    }, delayMs);
+  }, []);
+
   // A save always sends what the page holds at the moment it runs, never a copy
   // taken when it was scheduled: answers taken in from a colleague in between
   // (#436 B8) must not be undone by a save that was already waiting.
@@ -657,8 +666,7 @@ export function VendorPortal() {
             uploadsOn ? DRAFT_MAP_NAMES : DRAFT_MAP_NAMES.filter((name) => name !== 'evidenceByQuestion'),
           ).length > 0;
           if (stillDiffers && assessmentIdRef.current === assessmentId) {
-            if (saveTimer.current) clearTimeout(saveTimer.current);
-            saveTimer.current = setTimeout(() => void persistDraftRef.current?.(), filesHeldBack ? 10_000 : 300);
+            armSave(filesHeldBack ? 10_000 : 300);
           }
         } finally {
           for (const key of flightKeys) {
@@ -690,29 +698,22 @@ export function VendorPortal() {
         setSaveState('error');
       }
     },
-    [assessmentId, assessment, questions, uploadsOn]
+    [assessmentId, assessment, questions, uploadsOn, armSave]
   );
 
   persistDraftRef.current = persistDraft;
 
   // Callers put the new value in its ref first; the save reads the refs when it runs.
   const scheduleSave = useCallback(
-    () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      saveWaiting.current = true;
-      // Longer debounce so rapid answer changes coalesce into one write.
-      saveTimer.current = setTimeout(() => {
-        saveWaiting.current = false;
-        void persistDraftRef.current?.();
-      }, 1200);
-    },
-    []
+    // Longer debounce so rapid answer changes coalesce into one write.
+    () => armSave(1200),
+    [armSave]
   );
 
   // Leaving the page or switching apps does not wait for the pause: the save goes out now.
   useEffect(() => {
     const saveOnHide = () => {
-      if (document.visibilityState !== 'hidden' || !saveWaiting.current) return;
+      if (document.visibilityState !== 'hidden' || !saveWaiting.current || submitUnderWay.current) return;
       saveWaiting.current = false;
       if (saveTimer.current) clearTimeout(saveTimer.current);
       void persistDraftRef.current?.();

@@ -174,8 +174,13 @@ describe('the questionnaire on a phone', () => {
     vi.mocked(updateDoc).mockRejectedValueOnce(new Error('offline'));
     fireEvent.click(button());
     await waitFor(() => expect(button().className).not.toContain('max-sm:hidden'));
-    vi.mocked(updateDoc).mockResolvedValueOnce(undefined);
+    // It stays while the retry is on its way and goes once that is saved.
+    let finish = () => {};
+    vi.mocked(updateDoc).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
     fireEvent.click(button());
+    await waitFor(() => expect(updateDoc).toHaveBeenCalledTimes(2));
+    expect(button().className).not.toContain('max-sm:hidden');
+    await act(async () => { finish(); });
     await waitFor(() => expect(button().className).toContain('max-sm:hidden'));
   });
 
@@ -191,6 +196,10 @@ describe('the questionnaire on a phone', () => {
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     // The other write is the vendor's progress, as after every save.
     expect(allSaves().filter((save) => 'answers/q2' in save).map((save) => save['answers/q2'])).toEqual(['No']);
+    // The save that was waiting is not sent a second time.
+    const sent = vi.mocked(updateDoc).mock.calls.length;
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1400)); });
+    expect(updateDoc).toHaveBeenCalledTimes(sent);
     visibility.mockRestore();
   });
 
