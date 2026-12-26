@@ -121,13 +121,22 @@ function cleanFileName(value: unknown): string {
  *
  * The file's type, size and generation come from the trust record the backend
  * wrote, never from the entry the vendor's browser saved.
+ *
+ * `noticeFromMs` (#437): where the deployment names the moment from which the vendor's
+ * upload screen has carried the AI notice, only files checked by the scanner at or after
+ * that moment are read. The time is the scanner's own, written by the backend right after
+ * the upload; an upload time in the file's stored name that lies before the moment also
+ * leaves the file out. null means no such moment is set; anything that is not a finite time reads
+ * no file at all.
  */
 export function eligibleReviewFiles(
   assessmentId: string,
   assessment: AssessmentLike,
   uploadsOn: boolean,
+  noticeFromMs: number | null = null,
 ): EligibleReviewFile[] {
   if (!uploadsOn || !assessmentId) return [];
+  if (noticeFromMs !== null && !Number.isFinite(noticeFromMs)) return [];
   const questions = Array.isArray(assessment.questions) ? assessment.questions : [];
   const evidence = record(assessment.evidenceByQuestion);
   const trustMap = record(assessment.evidenceTrustByStoragePath) as EvidenceTrustMap;
@@ -148,6 +157,14 @@ export function eligibleReviewFiles(
       if (trust.storagePath !== storagePath) continue;
       const generation = trust.generation != null ? String(trust.generation).trim() : '';
       if (!/^\d+$/.test(generation)) continue;
+      if (noticeFromMs !== null) {
+        const scannedAt = typeof trust.scanner?.scannedAt === 'string' ? Date.parse(trust.scanner.scannedAt) : NaN;
+        if (!Number.isFinite(scannedAt) || scannedAt < noticeFromMs) continue;
+        // A file scanned again later keeps its upload moment in its name (the browser's
+        // clock, so it can only narrow what is read, never widen it).
+        const stamp = /^(\d{13})_/.exec(storagePath.split('/').pop() || '');
+        if (stamp && Number(stamp[1]) < noticeFromMs) continue;
+      }
       seen.add(storagePath);
       files.push({
         fileId: `F${files.length + 1}`,

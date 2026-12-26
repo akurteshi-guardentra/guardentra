@@ -18,6 +18,7 @@ import {
   DEFAULT_AI_FILE_REVIEWS_PER_DAY,
   aiFileReviewsPerDay,
   aiReviewFilesEnabled,
+  aiReviewFilesNoticeFrom,
   aiReviewUploadsState,
   vendorAiFileNotice,
   reserveAiFileReview,
@@ -165,6 +166,87 @@ describe('which files a review may read', () => {
         questionNumber: 3,
       },
     ]);
+  });
+
+  describe('#437: files uploaded before the vendor notice existed', () => {
+    const scanned = (at: unknown) => {
+      const a = baseAssessment();
+      (a.evidenceTrustByStoragePath as any)[encodeTrustMapKey(CLEAN)].scanner = {
+        engine: 'clamav', verdict: 'clean', scannedAt: at,
+      };
+      return a;
+    };
+    const from = Date.parse('2027-01-05T00:00:00Z');
+    // CLEAN's stored name carries an upload time in 2023, so a later file is needed for "after".
+    const LATER = `portal/a1/${Date.parse('2027-01-06T09:00:00Z')}_soc2.pdf`;
+    const later = (at: unknown, path = LATER) => {
+      const a = baseAssessment();
+      a.evidenceByQuestion = { q3: [{ fileName: 'soc2.pdf', storagePath: path, scanStatus: 'clean' }] };
+      a.evidenceTrustByStoragePath = trust(path, 'clean', { scanner: { engine: 'clamav', verdict: 'clean', scannedAt: at } });
+      return a;
+    };
+
+    it('reads every clean file where no moment is set', () => {
+      expect(eligibleReviewFiles('a1', baseAssessment(), true, null)).toHaveLength(1);
+      expect(eligibleReviewFiles('a1', scanned('2026-12-24T22:00:00.000Z'), true)).toHaveLength(1);
+    });
+
+    it('reads a file the scanner checked at or after the moment, and none checked before it', () => {
+      expect(eligibleReviewFiles('a1', later('2027-01-06T09:00:05.000Z'), true, from)).toHaveLength(1);
+      expect(eligibleReviewFiles('a1', later('2027-01-05T00:00:00.000Z', `portal/a1/${from}_soc2.pdf`), true, from)).toHaveLength(1);
+      expect(eligibleReviewFiles('a1', later('2027-01-04T23:59:59.999Z'), true, from)).toEqual([]);
+    });
+
+    it('leaves out a file with no scanner time, an unreadable one, or an earlier upload time in its name', () => {
+      expect(eligibleReviewFiles('a1', baseAssessment(), true, from)).toEqual([]);
+      for (const at of [undefined, '', 'yesterday', 1798000000000, null]) {
+        expect(eligibleReviewFiles('a1', later(at), true, from)).toEqual([]);
+      }
+      // Uploaded in December, scanned again in January: still uploaded without the notice.
+      expect(eligibleReviewFiles('a1', scanned('2027-01-06T09:00:05.000Z'), true, from)).toEqual([]);
+    });
+
+    it('reads no file at all when the moment is not a time', () => {
+      for (const bad of [NaN, Infinity, -Infinity]) {
+        expect(eligibleReviewFiles('a1', later('2027-01-06T09:00:05.000Z'), true, bad)).toEqual([]);
+      }
+    });
+
+    it('takes the moment from AI_REVIEW_FILES_NOTICE_FROM and fails closed on a typing mistake', () => {
+      expect(aiReviewFilesNoticeFrom({})).toBeNull();
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '  ' })).toBeNull();
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T00:00:00Z' })).toBe(from);
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T01:00:00+01:00' })).toBe(from);
+      for (const bad of ['2027-01-05', '2027-01-05T00:00:00', 'true', '5 January 2027', '2027-13-45T00:00:00Z', '1798000000000']) {
+        expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: bad })).toBeNaN();
+      }
+    });
+
+    it('the review itself skips the earlier file: nothing is fetched and the model sees answers only', async () => {
+      const before = process.env.AI_REVIEW_FILES_NOTICE_FROM;
+      try {
+        process.env.AI_REVIEW_FILES_NOTICE_FROM = '2027-01-05T00:00:00Z';
+        const w = world({ modelText: '{"findings":[]}' });
+        expect((await generate(w)).statusCode).toBe(200);
+        expect(w.readCalls).toEqual([]);
+        expect(w.prompts).toEqual([expect.objectContaining({ withFiles: false })]);
+
+        process.env.AI_REVIEW_FILES_NOTICE_FROM = 'soon';
+        const typo = world({ modelText: '{"findings":[]}' });
+        typo.assessment = later('2027-01-06T09:00:05.000Z');
+        expect((await generate(typo)).statusCode).toBe(200);
+        expect(typo.readCalls).toEqual([]);
+
+        process.env.AI_REVIEW_FILES_NOTICE_FROM = '2027-01-05T00:00:00Z';
+        const after = world();
+        after.assessment = later('2027-01-06T09:00:05.000Z');
+        await generate(after);
+        expect(after.readCalls).toHaveLength(1);
+      } finally {
+        if (before === undefined) delete process.env.AI_REVIEW_FILES_NOTICE_FROM;
+        else process.env.AI_REVIEW_FILES_NOTICE_FROM = before;
+      }
+    });
   });
 
   it('ignores the scan status the browser saved and a record that names another path', () => {
