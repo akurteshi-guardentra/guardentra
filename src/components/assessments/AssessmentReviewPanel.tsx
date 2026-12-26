@@ -369,7 +369,8 @@ export function AssessmentReviewPanel({
                     if (!text || decisionNotes.includes(text)) return;
                     // Only the block this card added itself is replaced; lines the reviewer typed stay.
                     if (replaces && decisionNotes.includes(replaces)) {
-                      onDecisionNotesChange(decisionNotes.replace(replaces, text));
+                      // A function, so that a "$" in a reviewer's reason is kept as typed.
+                      onDecisionNotesChange(decisionNotes.replace(replaces, () => text));
                       return;
                     }
                     onDecisionNotesChange(decisionNotes.trim() ? `${decisionNotes.trimEnd()}\n${text}` : text);

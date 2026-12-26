@@ -189,9 +189,22 @@ describe('#436 B11: the switches', () => {
     expect(vendorStandardAiEnabled({ VENDOR_STANDARD_ENABLED: 'true', VENDOR_STANDARD_AI_ENABLED: 'true' })).toBe(true);
   });
 
-  it('with the feature off every check route answers 404 and nothing is read, written or sent', async () => {
+  it('with the feature off nothing is read, written or sent: the read says "nothing to show", the writes answer 404', async () => {
     const w = world({ enabled: false });
-    expect((await get(w)).statusCode).toBe(404);
+    const reads: string[] = [];
+    const off = mockRes();
+    await handleStandardCheckGet(request(admin, {}, { assessmentId: 'a1' }), off, {
+      ...deps(w),
+      getAssessment: async (id) => (reads.push(id), null),
+      getUser: async (id) => (reads.push(id), null),
+      getStandard: async (id) => (reads.push(id), NONE),
+      getCheck: async (id) => (reads.push(id), null),
+    });
+    expect(off.statusCode).toBe(200);
+    expect(off.body).toEqual({ check: null });
+    expect(reads).toEqual([]);
+    // Still nothing for a caller who is not signed in.
+    expect((await get(w, null)).statusCode).toBe(401);
     expect((await judge(w, { requirementId: 'r-mfa', verdict: 'met' })).statusCode).toBe(404);
     expect((await draft(w)).statusCode).toBe(404);
     expect(w.checks).toEqual({});

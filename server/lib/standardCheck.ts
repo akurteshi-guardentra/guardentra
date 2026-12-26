@@ -327,7 +327,13 @@ function requireEnabled(deps: Pick<StandardCheckDeps, 'enabled'>) {
 export async function handleStandardCheckGet(req: Request, res: Response, deps: StandardCheckDeps) {
   try {
     const decoded = caller(req);
-    requireEnabled(deps);
+    if (!deps.enabled()) {
+      // The review screen asks on every open. Off answers "nothing to show" without reading
+      // anything, and without a 404 that every reviewer's browser would log as an error.
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ check: null });
+      return;
+    }
     const assessmentId = assessmentIdFrom(req.query?.assessmentId);
     const assessment = await loadAuthorizedAssessment(decoded, assessmentId, deps);
     const [standard, stored] = await Promise.all([deps.getStandard(tenantOf(assessment)), deps.getCheck(assessmentId)]);
@@ -636,6 +642,9 @@ export function liveStandardCheckStore(getDb: () => Firestore): Pick<
         });
         // All reads (including the audit journal read) happen before any write.
         const preparedAudit = outcome.audit ? await prepareMaterialAuditIntent(tx, db, outcome.audit) : null;
+        // Never a verdict or a draft without its journal entry: an entry id that is already
+        // taken means the stored count and the journal disagree, so nothing is written.
+        if (preparedAudit?.exists) throw new HttpError(409, 'Another change was saved at the same moment. Try again.');
         if (outcome.check) tx.set(checkRef, outcome.check);
         if (preparedAudit) commitPreparedMaterialAuditIntent(tx, preparedAudit);
         return outcome.result;

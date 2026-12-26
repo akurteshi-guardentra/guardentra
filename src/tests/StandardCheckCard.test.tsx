@@ -243,4 +243,28 @@ describe('#436 B11: "Your vendor standard" on the review screen', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'It still holds' })).toBeNull());
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ requirementId: 'r-mfa', verdict: 'not_met', note: 'contractors' });
   });
+
+  it('starts clean for another assessment: no leftover error, and buttons are not left waiting', async () => {
+    let post = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        if ((init.method || 'GET') === 'GET') {
+          const other = String(url).includes('a2');
+          return { ok: true, status: 200, json: async () => ({ check: check(other ? [item({ id: 'r-other', text: 'Another vendor, same standard.' })] : TWO) }) };
+        }
+        post += 1;
+        // The first assessment's save never answers.
+        return new Promise(() => undefined);
+      }),
+    );
+    const { rerender } = render(<StandardCheckCard assessmentId="a1" isLocal={false} hasAnswers />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Met' }))[0]);
+    await waitFor(() => expect(post).toBe(1));
+    expect(screen.getAllByRole('button', { name: 'Met' })[1]).toBeDisabled();
+    rerender(<StandardCheckCard assessmentId="a2" isLocal={false} hasAnswers />);
+    expect(await screen.findByText('Another vendor, same standard.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Met' })).not.toBeDisabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

@@ -2,7 +2,7 @@
 
 Issue #436, item B11. A workspace writes its own requirements for vendors in plain words, and a reviewer judges each vendor against them on the assessment review screen.
 
-**Off everywhere except the local demo.** Nothing is read, stored or shown unless `VENDOR_STANDARD_ENABLED=true`. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Neither variable is in any hosting file.
+**Off everywhere except the local demo.** Nothing is stored or shown unless `VENDOR_STANDARD_ENABLED=true`. While it is off the two screens still ask the server (Settings: one request that reads the caller's own user record; the review screen: one request that reads nothing) and are told there is nothing to show. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Neither variable is in any hosting file.
 
 ## What it does
 
