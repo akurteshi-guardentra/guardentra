@@ -3258,6 +3258,28 @@ async function main() {
     });
   }
 
+  // #472 outside checks: the record is kept by the server only. No rule names
+  // the collection, and this proves that stays true for a member, an
+  // administrator of the same workspace and a signed-in stranger.
+  {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'vendor_signals/v-outside'), {
+        organizationId: ORG, vendorId: 'v-outside', manualDomain: '', domain: 'vendor.example.org', checks: [], changes: [],
+      });
+      await setDoc(doc(ctx.firestore(), 'users/outside-admin'), { organizationId: ORG, role: 'admin' });
+      await setDoc(doc(ctx.firestore(), 'users/outside-member'), { organizationId: ORG, role: 'member' });
+    });
+    for (const [who, uid] of [['an administrator', 'outside-admin'], ['a member', 'outside-member'], ['a signed-in stranger', 'outside-stranger']]) {
+      const fs = testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore();
+      await check(`outside checks: ${who} CANNOT read a vendor's record from a browser`, () =>
+        assertFails(getDoc(doc(fs, 'vendor_signals/v-outside'))));
+      await check(`outside checks: ${who} CANNOT change the website that is checked from a browser`, () =>
+        assertFails(setDoc(doc(fs, 'vendor_signals/v-outside'), { manualDomain: 'inside.example.org' }, { merge: true })));
+      await check(`outside checks: ${who} CANNOT create a record from a browser`, () =>
+        assertFails(setDoc(doc(fs, `vendor_signals/made-by-${uid}`), { organizationId: ORG, manualDomain: 'x.example.org' })));
+    }
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

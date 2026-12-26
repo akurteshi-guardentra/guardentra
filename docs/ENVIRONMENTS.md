@@ -99,6 +99,20 @@ owner's approval first, because text from uploaded documents is sent to the AI p
 (see [AI evidence review](AI_EVIDENCE_REVIEW.md)). Optional `AI_FILE_REVIEWS_PER_DAY`
 (default 25 per organization and UTC day).
 
+## Outside checks between reviews (#472)
+
+`server/lib/vendorSignals/` runs inside the app server. For each vendor it looks
+at what anyone can see from the internet (website certificate, HSTS,
+`security.txt`, SPF, DMARC, a public breach catalogue), about once a day, and
+keeps the result apart from the vendor's rating. Decisions and limits:
+[ADR](adr/vendor-outside-checks.md).
+It is **off unless** `VENDOR_SIGNALS_ENABLED=true` (optional
+`VENDOR_SIGNALS_POLL_MS`, default 5 minutes). It is set in **no** apphosting file.
+Staging needs a merge slot; production needs the owner's approval, because the
+server then connects to vendor websites, public DNS and haveibeenpwned.com.
+The local demo and the local browser tests never look anything up: every check
+there ends as "could not be checked".
+
 ## Vendor review reminder (#431)
 
 `server/lib/reminders/reviewDue.ts` runs inside the app server next to the two
