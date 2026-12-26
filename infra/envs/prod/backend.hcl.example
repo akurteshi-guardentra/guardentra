@@ -1,0 +1,5 @@
+# Copy to a local, gitignored backend.hcl only after the owner has approved and
+# verified a dedicated production state bucket (none exists today).
+# Never reuse a staging state bucket or prefix for production.
+bucket = "<OWNER_VERIFIED_DEDICATED_PROD_STATE_BUCKET>"
+prefix = "guardentra/prod/core"
