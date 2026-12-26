@@ -23,7 +23,15 @@ import {
   liveAiReviewStore,
   type AiReviewDeps,
 } from '../lib/aiEvidenceReview';
-import { evidenceReviewConfig } from '../lib/aiEvidenceReviewSchema';
+import { evidenceReviewConfig, standardCheckConfig } from '../lib/aiEvidenceReviewSchema';
+import {
+  handleStandardCheckGenerate,
+  handleStandardCheckGet,
+  handleStandardCheckVerdict,
+  liveStandardCheckStore,
+  type StandardCheckDeps,
+} from '../lib/standardCheck.ts';
+import { vendorStandardAiEnabled, vendorStandardEnabled } from '../lib/vendorStandard.ts';
 import { getStorage } from 'firebase-admin/storage';
 import { getConfiguredStorageBucket } from '../lib/adminConfig.ts';
 import {
@@ -1466,6 +1474,42 @@ router.post('/assessment-review', resolveGenerateOrganization, aiGenerateOrgLimi
 );
 router.post('/assessment-review-decision', (req, res) =>
   handleAiReviewDecision(req, res, aiReviewDeps),
+);
+
+/**
+ * The workspace's own vendor standard on the assessment review screen (#436 B11).
+ *
+ * Reading the stored check and recording a verdict make no model call. The AI draft
+ * shares the per-organization budget with POST /generate (#291) and reads the stored
+ * written answers only, never uploaded files and never text from the request.
+ * All three answer 404 unless VENDOR_STANDARD_ENABLED is set; the draft also needs
+ * VENDOR_STANDARD_AI_ENABLED.
+ */
+const standardCheckDeps: StandardCheckDeps = {
+  ...liveStandardCheckStore(adminDbForAiReview),
+  enabled: () => vendorStandardEnabled(),
+  aiEnabled: () => vendorStandardAiEnabled(),
+  aiAvailable: () => Boolean(hasAIApi),
+  async generate(prompt) {
+    const result = await generateWithModelFallback({
+      prompt,
+      config: standardCheckConfig(),
+      timeoutMs: GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
+    });
+    return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
+  },
+  sendUpstreamError: (res, err) => {
+    console.warn('[ai] standard check failed:', err);
+    return sendAIError(res, err);
+  },
+};
+
+router.get('/standard-check', (req, res) => handleStandardCheckGet(req, res, standardCheckDeps));
+router.post('/standard-check', resolveGenerateOrganization, aiGenerateOrgLimit, (req, res) =>
+  handleStandardCheckGenerate(req, res, standardCheckDeps),
+);
+router.post('/standard-check-verdict', (req, res) =>
+  handleStandardCheckVerdict(req, res, standardCheckDeps),
 );
 
 export default router;

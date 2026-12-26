@@ -35,6 +35,8 @@ import { hasTerminalOrgDecision, recordedDecisionOutcome } from '../../lib/vendo
 import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
+import { StandardCheckCard } from './StandardCheckCard';
+import { buildReviewSources } from '../../lib/aiReview/evidenceReview';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { useWorkspace } from '../../lib/partner/activeWorkspace';
 import { useMediaQuery } from '../../lib/useMediaQuery';
@@ -355,6 +357,23 @@ export function AssessmentReviewPanel({
                     onDecisionNotesChange(
                       decisionNotes.trim() ? `${decisionNotes.trimEnd()}\n${fresh}` : fresh,
                     );
+                  }}
+                />
+              )}
+              {!inClientWorkspace && !hasEmptyQuestionSnapshot(reviewAssessment) && (
+                <StandardCheckCard
+                  assessmentId={reviewAssessment.id}
+                  isLocal={isLocal}
+                  hasAnswers={buildReviewSources(reviewAssessment).sources.length > 0}
+                  onAddToNotes={(text) => {
+                    // The summary line changes as verdicts are added, so an earlier copy is replaced.
+                    const kept = decisionNotes
+                      .split('\n')
+                      .filter((line) => !line.startsWith('Our vendor standard (version ') && !line.startsWith('- Not met: '))
+                      .join('\n')
+                      .trimEnd();
+                    if (!text) return;
+                    onDecisionNotesChange(kept ? `${kept}\n${text}` : text);
                   }}
                 />
               )}
