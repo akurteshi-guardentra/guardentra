@@ -1,11 +1,13 @@
 /**
- * Proof on staging for two features that are switched on per environment:
- * answer reuse (#370) and partner workspaces (#354). Manual dispatch only.
+ * Proof on staging for features that are switched on per environment: answer
+ * reuse (#370), partner workspaces (#354), outside checks (#472). Manual dispatch only.
  *
  * E2E_SWITCH_ON = answer-reuse: one synthetic vendor and three questionnaire invites to E2E_MAIL_TO.
  * E2E_SWITCH_ON = partner: one new made-up partner company, whose password exists only in this
  * run. E2E_PARTNER_READS says whether the staging setting system/partner_access is on ("open",
  * which also sends one questionnaire invite) or absent ("closed").
+ * E2E_SWITCH_ON = outside-checks: one synthetic vendor whose website is set to a few public sites
+ * in turn (lib/outsideChecksRound.mjs). No email is sent.
  *
  * Public output is limited to fixed step names. Nothing is uploaded.
  */
@@ -13,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
+import { outsideChecksRound } from '../../lib/outsideChecksRound.mjs';
 import { addVendor, answerReuseRound, closeQuestionnaires, partnerRound, runVendorNames, signUpCompany } from '../../lib/switchOnRounds.mjs';
 
 const mode = process.env.E2E_SWITCH_ON;
@@ -39,7 +42,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
     ref: process.env.GITHUB_REF,
     mailTo: process.env.E2E_MAIL_TO,
   });
-  if (mode !== 'answer-reuse' && mode !== 'partner') throw new Error('E2E_SWITCH_ON must be answer-reuse or partner.');
+  if (!['answer-reuse', 'partner', 'outside-checks'].includes(mode)) throw new Error('E2E_SWITCH_ON must be answer-reuse, partner or outside-checks.');
   if (reads !== 'closed' && reads !== 'open') throw new Error('partner_reads must be closed or open.');
 
   const contexts = [];
@@ -80,6 +83,20 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       await answerReuseRound({ step, reviewer: admin, newVendorPage: freshPage, vendorName, contact: mailTo, onSent: (item) => sent.push(item) });
       await step('test questionnaires closed and vendor archived', async () => {
         expect(await closeQuestionnaires(admin.request, sent, freshPage)).toBe(0);
+        const { archived } = await archiveJourneyVendors(admin, target.baseURL, { exactName: vendorName, max: 1 });
+        expect(archived).toBe(1);
+      });
+      ownVendors.length = 0;
+    } else if (mode === 'outside-checks') {
+      const vendorId = await step('made-up vendor added', async () => {
+        const created = admin.waitForResponse((r) => new URL(r.url()).pathname === '/api/org/vendor-create' && r.request().method() === 'POST');
+        created.catch(() => {});
+        await addVendor(admin, vendorName, mailTo);
+        return (await (await created).json()).vendorId;
+      });
+      expect(vendorId).toBeTruthy();
+      await outsideChecksRound({ step, page: admin, authorization, vendorId, vendorName });
+      await step('made-up vendor archived', async () => {
         const { archived } = await archiveJourneyVendors(admin, target.baseURL, { exactName: vendorName, max: 1 });
         expect(archived).toBe(1);
       });

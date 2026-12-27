@@ -97,6 +97,22 @@ describe.skipIf(!host)('outside checks, real Firestore (local emulator only)', (
     expect((await record(a))?.marker).toBe('kept');
   });
 
+  it('with the narrower scope the daily job leaves contact-address domains alone; a set website and "Check now" still work', async () => {
+    const org = newOrg();
+    const byContact = await vendor(org);
+    const bySetting = await vendor(org);
+    await listForOrganization(db, org, NOW);
+    await setVendorWebsite({ db, organizationId: org, actorId: 'admin-1', vendorId: bySetting, website: 'vendor.com', nowMs: NOW });
+    const net = internet({});
+    const common = { db, deps: net.deps, nowMs: NOW, onlyWebsiteSet: true, random: () => 0, clock: () => NOW };
+    expect(await checkVendor({ ...common, vendorId: byContact })).toBe('skipped');
+    const skipped = await record(byContact);
+    expect(skipped).toMatchObject({ checks: [], checkedAt: null, claimId: null });
+    expect(Date.parse(String(skipped?.nextCheckAt))).toBeGreaterThan(NOW);
+    expect(await checkVendor({ ...common, vendorId: bySetting })).toBe('checked');
+    expect(await checkVendor({ ...common, vendorId: byContact, manual: { organizationId: org } })).toBe('checked');
+  });
+
   it('a record the workspace query did not return is left alone and does not stop the others from being enrolled', async () => {
     const org = newOrg();
     const known = await vendor(org);

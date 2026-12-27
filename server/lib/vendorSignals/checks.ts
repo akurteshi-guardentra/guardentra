@@ -60,12 +60,12 @@ export function websiteResults(seen: WebObservation, nowMs: number): OutsideChec
   if (seen.reach === 'ok' && seen.hsts !== null) {
     out.push(seen.hsts ? { id: 'hsts', status: 'ok', code: 'present' } : { id: 'hsts', status: 'warn', code: 'missing' });
   } else {
-    out.push({ id: 'hsts', status: 'unknown', code: 'not_checked' });
+    out.push({ id: 'hsts', status: 'unknown', code: seen.noNormalPage?.front ? 'no_normal_page' : 'not_checked' });
   }
 
   if (seen.securityTxt === 'present') out.push({ id: 'security_txt', status: 'ok', code: 'present' });
   else if (seen.securityTxt === 'missing') out.push({ id: 'security_txt', status: 'note', code: 'missing' });
-  else out.push({ id: 'security_txt', status: 'unknown', code: 'not_checked' });
+  else out.push({ id: 'security_txt', status: 'unknown', code: seen.noNormalPage?.securityTxt ? 'no_normal_page' : 'not_checked' });
   return out;
 }
 
@@ -102,10 +102,15 @@ export function dmarcPolicy(record: string, onParent: boolean): 'reject' | 'quar
   return policy === 'reject' || policy === 'quarantine' || policy === 'none' ? policy : null;
 }
 
-export async function dmarcResult(domain: string, resolveTxt: ResolveTxt): Promise<OutsideCheckResult> {
-  const names = selfAndParents(domain);
+/** Names asked for a DMARC record at most: the name itself and its nearest-to-the-top parents. */
+export const DMARC_MAX_NAMES = 8;
+
+export async function dmarcResult(domain: string, resolveTxt: ResolveTxt, stopped: () => boolean = () => false): Promise<OutsideCheckResult> {
+  const all = selfAndParents(domain);
+  const names = all.length > DMARC_MAX_NAMES ? [all[0], ...all.slice(1 - DMARC_MAX_NAMES)] : all;
   let failed = false;
   for (let i = 0; i < names.length; i += 1) {
+    if (stopped()) return { id: 'dmarc', status: 'unknown', code: 'lookup_failed' };
     const lookup = await txt(`_dmarc.${names[i]}`, resolveTxt);
     if (!lookup.ok) {
       failed = true;
@@ -163,8 +168,8 @@ export async function runOutsideChecks(
   nowMs: number,
   /**
    * `partMs`: each part has this long; a slow one comes back as "could not be
-   * checked" and the others keep their answer. `stopAtMs`: the website part
-   * starts no lookup or request at or after this time.
+   * checked" and the others keep their answer. `stopAtMs`: no
+   * further lookup or request starts at or after this time.
    */
   limit: { partMs?: number; stopAtMs?: number; clock?: () => number } = {},
 ): Promise<OutsideCheckResult[]> {
@@ -174,7 +179,7 @@ export async function runOutsideChecks(
   const [site, spf, dmarc, breach] = await Promise.all([
     within(observeWebsite(domain, web), unknownSite, limit.partMs),
     within<OutsideCheckResult>(spfResult(mailDomain, deps.resolveTxt), { id: 'spf', status: 'unknown', code: 'lookup_failed' }, limit.partMs),
-    within<OutsideCheckResult>(dmarcResult(mailDomain, deps.resolveTxt), { id: 'dmarc', status: 'unknown', code: 'lookup_failed' }, limit.partMs),
+    within<OutsideCheckResult>(dmarcResult(mailDomain, deps.resolveTxt, () => limit.stopAtMs !== undefined && (limit.clock ?? Date.now)() >= limit.stopAtMs), { id: 'dmarc', status: 'unknown', code: 'lookup_failed' }, limit.partMs),
     within<OutsideCheckResult>(breachResult(mailDomain, deps.loadBreachCatalogue, nowMs), { id: 'breach', status: 'unknown', code: 'list_unavailable' }, limit.partMs),
   ]);
   return [...websiteResults(site, nowMs), spf, dmarc, breach];

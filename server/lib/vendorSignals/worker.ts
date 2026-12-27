@@ -11,7 +11,7 @@
  */
 import { getAdminDb } from '../adminDb.ts';
 import type { CheckDeps } from './checks.ts';
-import { SIGNALS_COLLECTION, checkVendor, liveCheckDeps, vendorSignalsEnabled, type CheckOutcome } from './service.ts';
+import { SIGNALS_COLLECTION, checkVendor, dailyOnlyWebsiteSet, liveCheckDeps, vendorSignalsEnabled, type CheckOutcome } from './service.ts';
 
 /** Vendors checked per pass, and how many at the same moment. */
 export const BATCH_SIZE = 12;
@@ -28,7 +28,7 @@ type Db = ReturnType<typeof getAdminDb>;
 
 export async function processVendorSignals(
   nowMs: number = Date.now(),
-  options: { db?: Db; deps?: CheckDeps; enabled?: boolean; clock?: () => number } = {},
+  options: { db?: Db; deps?: CheckDeps; enabled?: boolean; onlyWebsiteSet?: boolean; clock?: () => number } = {},
 ): Promise<number> {
   if (!(options.enabled ?? vendorSignalsEnabled())) return 0;
   // A slow pass (many sites that do not answer) must not pile up behind itself.
@@ -44,6 +44,7 @@ export async function processVendorSignals(
       .orderBy('nextCheckAt')
       .limit(BATCH_SIZE)
       .get();
+    const onlyWebsiteSet = options.onlyWebsiteSet ?? dailyOnlyWebsiteSet();
     const ids = due.docs.map((d) => d.id);
     const clock = options.clock ?? Date.now;
     const startedMs = clock();
@@ -57,7 +58,7 @@ export async function processVendorSignals(
           // The time this vendor is reached, not the time the pass began: a
           // claim made late in a slow pass must still last its full length.
           const reachedMs = Math.max(nowMs, nowMs + (clock() - startedMs));
-          const outcome: CheckOutcome = await checkVendor({ db, vendorId, deps, nowMs: reachedMs, clock: () => nowMs + (clock() - startedMs) });
+          const outcome: CheckOutcome = await checkVendor({ db, vendorId, deps, nowMs: reachedMs, onlyWebsiteSet, clock: () => nowMs + (clock() - startedMs) });
           if (outcome === 'checked') checked += 1;
         } catch (err) {
           // One vendor must not stop the ones behind it. Ids only in the log, never a domain.
@@ -83,7 +84,7 @@ export function startVendorSignalsWorker(): void {
     return;
   }
   if (timer) return;
-  console.log(`[outside-checks] starting poll every ${pollMs()}ms`);
+  console.log(`[outside-checks] starting poll every ${pollMs()}ms${dailyOnlyWebsiteSet() ? ', only vendors with a website set' : ''}`);
   void processVendorSignals();
   timer = setInterval(() => void processVendorSignals(), pollMs());
   timer.unref?.();

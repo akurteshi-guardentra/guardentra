@@ -109,9 +109,13 @@ at what anyone can see from the internet (website certificate, HSTS,
 keeps the result apart from the vendor's rating. Decisions and limits:
 [ADR](adr/vendor-outside-checks.md).
 It is **off unless** `VENDOR_SIGNALS_ENABLED=true` (optional
-`VENDOR_SIGNALS_POLL_MS`, default 5 minutes). It is set in **no** apphosting file.
-Staging needs a merge slot; production needs the owner's approval, because the
-server then connects to vendor websites, public DNS and haveibeenpwned.com.
+`VENDOR_SIGNALS_POLL_MS`, default 5 minutes). It is set for **staging only**
+(`apphosting.staging.yaml`), together with `VENDOR_SIGNALS_DAILY=website_set`:
+the daily job then looks only at vendors whose website an administrator set, so
+old test vendors' contact addresses cause no requests to other companies' sites.
+"Check now" works for any vendor. Leave that variable out where all vendors
+should be checked daily. Production is not set and needs the owner's approval,
+because the server then connects to vendor websites, public DNS and haveibeenpwned.com.
 The local demo and the local browser tests never look anything up: every check
 there ends as "could not be checked".
 

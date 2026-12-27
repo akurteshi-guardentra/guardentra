@@ -166,6 +166,9 @@ export async function handleVendorSignalsCheck(req: Request, res: Response, deps
     if (outcome === 'busy') {
       throw new VendorSignalsError(409, 'check_running', 'A check for this vendor is already running.');
     }
+    if (outcome === 'full') {
+      throw new VendorSignalsError(429, 'many_checks', 'Several checks are running right now. Try again in a minute.');
+    }
     const detail = await detailForVendor(db, who.organizationId, vendorId);
     res.json({ ok: true, canEdit: who.isAdmin, outcome, detail });
   } catch (err) {
