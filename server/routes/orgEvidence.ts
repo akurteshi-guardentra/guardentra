@@ -20,7 +20,7 @@ import { handleOrgVendorImpact } from '../lib/vendorImpact.ts';
 import { handleOrgPortalLink, handleOrgPortalLinkRecipient } from '../lib/portalLinkIssue.ts';
 import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts';
 import { handleOrgMemberInvite, handleOrgMemberInviteRevoke } from '../lib/orgInvites.ts';
-import { handleAiFileReadingRead, handleOrgSettings } from '../lib/orgSettings.ts';
+import { handleAiFileReadingRead, handleOrgSettings, handleWeeklySummaryRead } from '../lib/orgSettings.ts';
 import { handleVendorStandardRead, handleVendorStandardSave } from '../lib/vendorStandard.ts';
 import { createOrgLogoRouter } from './orgLogo.ts';
 
@@ -69,6 +69,7 @@ router.post('/member-invite', limiter, (req, res) => handleOrgMemberInvite(req, 
 router.post('/member-invite-revoke', limiter, (req, res) => handleOrgMemberInviteRevoke(req, res, deps));
 router.post('/settings', limiter, (req, res) => handleOrgSettings(req, res, deps));
 router.get('/settings/ai-file-reading', settingsReadLimiter, (req, res) => handleAiFileReadingRead(req, res, deps));
+router.get('/settings/weekly-summary', settingsReadLimiter, (req, res) => handleWeeklySummaryRead(req, res, deps));
 // The workspace's own vendor standard (#436 B11). Off unless VENDOR_STANDARD_ENABLED is set.
 router.get('/standard', settingsReadLimiter, (req, res) => handleVendorStandardRead(req, res, deps));
 router.post('/standard', limiter, (req, res) => handleVendorStandardSave(req, res, deps));

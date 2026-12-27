@@ -793,9 +793,10 @@ describe('#436 B11: how the routes are limited', () => {
     try {
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/org`;
       // No token, so nothing is read; the limit is counted before that is looked at.
-      for (let i = 0; i < 40; i += 1) {
+      for (let i = 0; i < 30; i += 1) {
         expect((await fetch(`${base}/standard`)).status).not.toBe(429);
         expect((await fetch(`${base}/settings/ai-file-reading`)).status).not.toBe(429);
+        expect((await fetch(`${base}/settings/weekly-summary`)).status).not.toBe(429);
       }
       // All 30 changes a minute are still there, and still the limit.
       const save = async () => (await fetch(`${base}/standard`, { method: 'POST' })).status;

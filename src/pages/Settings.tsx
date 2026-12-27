@@ -31,6 +31,7 @@ import { DataRegionCard } from '../components/DataRegionCard';
 import { OrgBrandingCard } from '../components/OrgBrandingCard';
 import { AiFileReadingCard } from '../components/AiFileReadingCard';
 import { VendorStandardCard } from '../components/VendorStandardCard';
+import { WeeklySummaryCard } from '../components/WeeklySummaryCard';
 import { PlanUsageCard } from '../components/PlanUsageCard';
 import { TwoStepSignInCard } from '../components/TwoStepSignInCard';
 import { twoStepSettingsEnabled } from '../lib/twoStep';
@@ -359,6 +360,7 @@ export function Settings() {
         <AiFileReadingCard />
         {/* Shown only where the vendor standard is switched on (#436 B11). */}
         <VendorStandardCard />
+        <WeeklySummaryCard />
         <Section id="data-region"><DataRegionCard /></Section>
         <Section id="audit-trail">
           <AuditTrailSection />
