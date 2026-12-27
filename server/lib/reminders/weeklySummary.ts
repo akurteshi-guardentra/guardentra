@@ -29,7 +29,12 @@ import { submittedTimeOf } from '../../../src/lib/vendor/submittedTime.ts';
 import { DAY_MS } from './plan.ts';
 import { adminRecipients, type AdminLookup } from './statusMail.ts';
 import { cleanLabel, isAlreadyExistsError, productionLike, type Db } from './worker.ts';
-import { orgWantsWeeklySummary, weeklySummaryEnabled, weeklySummarySettingsRef } from './weeklySummarySettings.ts';
+import {
+  orgWantsWeeklySummary,
+  weeklySummaryEnabled,
+  weeklySummaryMayMail,
+  weeklySummarySettingsRef,
+} from './weeklySummarySettings.ts';
 
 let timer: ReturnType<typeof setInterval> | null = null;
 /** The week this process has finished, so the rest of the send window costs nothing. */
@@ -304,7 +309,11 @@ async function summarizeOrganization(
     return 0;
   }
 
-  const recipients = await adminRecipients(db, organizationId, lookup);
+  // An address outside the test environment's limit counts as no address at all.
+  const recipients = await adminRecipients(db, organizationId, async (uid) => {
+    const user = await lookup(uid);
+    return user && weeklySummaryMayMail(user.email) ? user : null;
+  });
   if (!recipients.length) {
     await settingsRef.set(marker, { merge: true });
     return 0;

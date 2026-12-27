@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Fields = Record<string, unknown>;
@@ -24,6 +25,7 @@ import {
   worthSending,
 } from '../../server/lib/reminders/weeklySummary';
 import type { AdminLookup } from '../../server/lib/reminders/statusMail';
+import { weeklySummaryMayMail } from '../../server/lib/reminders/weeklySummarySettings';
 import { validateMailInput } from '../../server/lib/mailQueue';
 
 // Monday 28 Dec 2026, 14:00 UTC: one hour into the send window.
@@ -355,6 +357,7 @@ describe('#436 B9: the weekly summary worker', () => {
     process.env.WEEKLY_SUMMARY_ENABLED = 'true';
     process.env.PUBLIC_APP_URL = 'https://app.example';
     delete process.env.WEEKLY_SUMMARY_HOUR_UTC;
+    delete process.env.WEEKLY_SUMMARY_ONLY_DOMAIN;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
@@ -462,6 +465,36 @@ describe('#436 B9: the weekly summary worker', () => {
     expect(f.mail.size).toBe(0);
     expect(f.reads.assessments).toBe(0);
     expect(f.settings.get('org_1')).toEqual({ weeklySummaryFor: WEEK });
+  });
+
+  it('with a domain limit, mails only addresses at exactly that domain', async () => {
+    process.env.WEEKLY_SUMMARY_ONLY_DOMAIN = 'other.example';
+    const f = fakeDb(seed());
+    h.db = f.db;
+    expect(await processWeeklySummaries(NOW, lookup)).toBe(1);
+    expect([...f.mail.keys()]).toEqual(['weekly-summary_org_2_20261228_u_other']);
+  });
+
+  it('the domain limit matches the whole domain, and an empty or broken value allows nobody', () => {
+    const may = (email: string | undefined, domain?: string) =>
+      weeklySummaryMayMail(email, domain === undefined ? {} : { WEEKLY_SUMMARY_ONLY_DOMAIN: domain });
+    expect(may('a@anything.example')).toBe(true);
+    expect(may('Admin+Test@Guardentra.com', ' guardentra.com ')).toBe(true);
+    for (const outside of [
+      'a@gmail.com', 'a@notguardentra.com', 'a@guardentra.com.evil.example', 'a@sub.guardentra.com',
+      'guardentra.com@evil.example', '@guardentra.com', 'guardentra.com', '', undefined,
+    ]) {
+      expect(may(outside, 'guardentra.com'), String(outside)).toBe(false);
+    }
+    for (const broken of ['', ' ', '*', 'com', '@guardentra.com', 'guardentra.com,gmail.com']) {
+      expect(may('a@guardentra.com', broken), broken).toBe(false);
+    }
+  });
+
+  it('staging switches the email on only together with the limit to our own domain', () => {
+    const staging = readFileSync('apphosting.staging.yaml', 'utf8');
+    expect(staging).toMatch(/- variable: WEEKLY_SUMMARY_ENABLED\n {4}value: "true"/);
+    expect(staging).toMatch(/- variable: WEEKLY_SUMMARY_ONLY_DOMAIN\n {4}value: "guardentra\.com"/);
   });
 
   it('a workspace that fails does not stop the others and is retried on the next pass', async () => {

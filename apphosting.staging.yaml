@@ -220,13 +220,20 @@ env:
       - RUNTIME
 
   # Weekly summary email (#436 B9), staging only: on Mondays from 13:00 UTC one email to each
-  # workspace's verified admins, the same recipients as the emails above. Nothing is sent to a
+  # workspace's verified admins at our own domain (next setting). Nothing is sent to a
   # workspace with nothing to report. If this goes live on a Monday after 13:00 UTC or on a
   # Tuesday, that week's email goes out at once (36-hour catch-up).
   # Rollback: set this back to "false" (queued documents stay, nothing new is queued).
   # Production: not set. Switching it on there is the owner's decision (docs/ENVIRONMENTS.md).
   - variable: WEEKLY_SUMMARY_ENABLED
     value: "true"
+    availability:
+      - RUNTIME
+
+  # Staging mails this summary to our own accounts only: verified sign-ins at exactly this
+  # domain. Any other admin of a staging workspace gets nothing.
+  - variable: WEEKLY_SUMMARY_ONLY_DOMAIN
+    value: "guardentra.com"
     availability:
       - RUNTIME
 

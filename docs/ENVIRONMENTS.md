@@ -113,6 +113,8 @@ It is **off unless** `WEEKLY_SUMMARY_ENABLED=true` (optional
 It is switched on for **staging only** (`apphosting.staging.yaml`); production is not set
 and needs the owner's approval, because it is a new recurring customer email.
 
+- `WEEKLY_SUMMARY_ONLY_DOMAIN` limits it to sign-in addresses at exactly that domain
+  (staging: `guardentra.com`). Unset means no limit; an invalid value means nobody.
 - Nothing is sent to a workspace with nothing open and no activity in the last 7 days.
 - An administrator can turn it off for the workspace in Settings (the card shows
   only where the switch above is on). The choice and the "sent for this week"
