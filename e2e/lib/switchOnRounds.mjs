@@ -4,7 +4,7 @@
  * Post-release QA runs them on staging, by hand. Synthetic data only.
  */
 import { expect } from '@playwright/test';
-import { FIRST_NOTE, answer, saveDraft, vendorFirstSubmission, vendorLinkPath } from './remediationRound.mjs';
+import { FIRST_NOTE, answer, approveOpenReview, openReview, saveDraft, vendorFirstSubmission, vendorLinkPath } from './remediationRound.mjs';
 
 /** For a wait that starts early and is awaited later: its timeout then fails that await, not the whole process. */
 const later = (wait) => {
@@ -42,18 +42,20 @@ async function sendQuestionnaire(page, vendorName, { reuse, onSent }) {
   const choice = page.getByRole('checkbox', { name: /Let this vendor reuse their earlier answers/ });
   await expect(choice).not.toBeChecked();
   if (reuse) await choice.check();
-  const [created, notified] = await Promise.all([
-    post(page, '/api/org/assessment-create'),
+  const [sent, notified] = await Promise.all([
+    post(page, '/api/org/assessment-create').then(async (created) => {
+      expect(created.status(), 'assessment create').toBe(200);
+      const authorization = (await created.request().allHeaders()).authorization || '';
+      const item = { assessmentId: String((await created.json()).assessmentId), authorization };
+      onSent(item);
+      return item;
+    }),
     post(page, '/api/notify/mail'),
     page.getByRole('button', { name: 'Send assessment', exact: true }).click(),
   ]);
-  expect(created.status(), 'assessment create').toBe(200);
-  const authorization = (await created.request().allHeaders()).authorization || '';
-  const sent = { assessmentId: String((await created.json()).assessmentId), authorization };
-  onSent(sent);
   // Only a sent assessment can be answered. The emulators queue no email but answer the same.
   expect(notified.status(), 'invite').toBe(200);
-  sent.link = await vendorLinkPath(page.request, sent.assessmentId, authorization);
+  sent.link = await vendorLinkPath(page.request, sent.assessmentId, sent.authorization);
   return sent.link;
 }
 
@@ -165,14 +167,83 @@ async function askServerAsPartner(page, authorization, clientOrgId) {
 
 const rowsNamed = (page, vendorName) => page.getByRole('row').filter({ hasText: vendorName });
 
+/** The numbers of one client on the partner's "Your clients" card, as the server sent them. */
+async function clientNumbers(partner, clientOrgId) {
+  const [answered] = await Promise.all([
+    partner.waitForResponse((r) => new URL(r.url()).pathname === '/api/partner/rollup', { timeout: 90_000 }),
+    partner.goto('/dashboard'),
+  ]);
+  expect(answered.status(), 'client overview').toBe(200);
+  const row = (await answered.json()).clients.find((c) => c.organizationId === clientOrgId);
+  await expect(partner.getByTestId('client-rollup-row')).toHaveCount(1);
+  await expect(partner.getByTestId('client-rollup-row')).toContainText(`${row.toReview} to review`);
+  return row;
+}
+
+/** The partner's person, already in the client workspace, rates a vendor and decides on its answers. */
+async function partnerReviewSteps({ step, client, partner, partnerPerson, clientVendor, clientOrgId, newVendorPage, onSent }) {
+  const inClientWorkspace = (request) => request.headers()['x-guardentra-workspace'] === clientOrgId;
+  const leave = () => partner.getByRole('button', { name: 'Back to my organization' }).first().click();
+
+  await step('partner rates the client vendor', async () => {
+    await partner.goto('/assessments/triage');
+    await partner.getByRole('combobox', { name: 'Vendor', exact: true }).click();
+    await partner.getByRole('option', { name: clientVendor, exact: true }).click();
+    for (const choice of ['Public or non-sensitive information', 'No system access (data/docs only)',
+      'Nice-to-have / easy to pause', 'No special regulatory or customer mandates', 'Annually is enough']) {
+      await partner.getByRole('button', { name: choice, exact: true }).click();
+      await partner.getByRole('button', { name: /^(Next question|Generate recommendation)$/ }).click();
+    }
+    const [saved] = await Promise.all([
+      post(partner, '/api/org/vendor-triage'),
+      partner.getByRole('button', { name: 'Save this rating', exact: true }).click(),
+    ]);
+    expect(saved.status(), 'rating').toBe(200);
+    expect(inClientWorkspace(saved.request())).toBe(true);
+  });
+
+  let sent;
+  await step('client sends a questionnaire and the vendor answers', async () => {
+    const link = await sendQuestionnaire(client, clientVendor, { reuse: false, onSent: (item) => { sent = item; onSent(item); } });
+    await vendorFirstSubmission(await newVendorPage(), link);
+  });
+  const before = await step('partner overview counts the waiting review', async () => {
+    await leave();
+    const row = await clientNumbers(partner, clientOrgId);
+    expect(row.toReview).toBeGreaterThan(0);
+    return row;
+  });
+  await step('partner opens the client from the overview and approves', async () => {
+    await partner.getByTestId('client-rollup-row').getByRole('button', { name: /^Open / }).click();
+    await partner.waitForURL(/\/assessments$/);
+    await openReview(partner, clientVendor);
+    expect(inClientWorkspace(await approveOpenReview(partner))).toBe(true);
+    sent.closed = true;
+  });
+  await step('client sees the decision marked as partner staff', async () => {
+    await client.goto('/assessments');
+    await client.getByPlaceholder('Search assessments...').fill(clientVendor);
+    await client.getByRole('row').filter({ hasText: clientVendor }).click();
+    const recorded = client.getByRole('heading', { name: 'Decision recorded', exact: true }).locator('..');
+    await expect(recorded.getByText('Approved', { exact: true })).toBeVisible({ timeout: 45_000 });
+    // A session from before the name was saved carries no name: the server then writes the plain mark.
+    await expect(recorded.getByText(new RegExp(`^(${partnerPerson} \\(partner staff\\)|Partner staff)$`))).toBeVisible();
+  });
+  await step('partner overview counts one review less', async () => {
+    await leave();
+    expect((await clientNumbers(partner, clientOrgId)).toReview).toBe(before.toReview - 1);
+  });
+}
+
 /**
  * A client asks a partner company, the partner confirms and assigns its person, that person
  * works in the client's vendor list, and removing the partner ends the access.
  *
  * reads 'closed': the Firestore setting system/partner_access is absent, so the client's list
- * must stay empty for the partner. reads 'open': the list shows, and a vendor can be added.
+ * must stay empty for the partner. reads 'open': the list shows, a vendor can be added, and the
+ * partner's person rates the client's vendor and decides on its answers.
  */
-export async function partnerRound({ step, client, partner, partnerCompany, partnerPerson, clientVendor, reads, addedVendor, onAsked }) {
+export async function partnerRound({ step, client, partner, partnerCompany, partnerPerson, clientVendor, reads, addedVendor, onAsked, newVendorPage, onSent }) {
   const code = await step('partner reads its code', async () => {
     await partner.goto('/settings');
     const own = partner.getByTestId('own-partner-code');
@@ -236,6 +307,7 @@ export async function partnerRound({ step, client, partner, partnerCompany, part
       await expect(rowsNamed(client, addedVendor)).toHaveCount(1, { timeout: 45_000 });
       await expect(rowsNamed(client, addedVendor)).toContainText('(partner staff)');
     });
+    await partnerReviewSteps({ step, client, partner, partnerPerson, clientVendor, clientOrgId: access.clientOrgId, newVendorPage, onSent });
   }
   await partner.waitForTimeout(LIMITER_WINDOW_MS);
   await step('client removes the partner, and its access ends', async () => {

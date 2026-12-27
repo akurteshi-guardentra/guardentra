@@ -164,7 +164,7 @@ collections then return to closed-by-default. No data migration is involved.
   a client is to be accepted or changed before the switch goes on.
 - Still grants **no** tenant data access: no data route and no rule accepts a
   membership. Every `/api/partner` route answers 404 while
-  `PARTNER_WORKSPACES_ENABLED` is not `true`, which is the state everywhere.
+  `PARTNER_WORKSPACES_ENABLED` is not `true`.
 - Ended links and memberships are kept. Lists, the 50-person count and the
   removal read active records only, so ended ones cannot crowd active ones out.
   A record that is made active again keeps when and by whom it was last ended.
@@ -233,7 +233,7 @@ settings.
 
 ## What the first screens do and do not do (P4 part 1, 21 Dec 2026)
 
-- Everything is behind the browser flag `VITE_FEATURE_PARTNER_WORKSPACES` (off). With it off no screen
+- Everything is behind the browser flag `VITE_FEATURE_PARTNER_WORKSPACES`. With it off no screen
   changes, no request is added and no request carries the workspace header.
 - The chosen client workspace is kept per browser tab and per signed-in person. It is only a request:
   the server and the security rules decide on every read and write. The choices offered come from the

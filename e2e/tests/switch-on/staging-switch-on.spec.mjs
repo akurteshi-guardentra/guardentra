@@ -88,7 +88,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       const partner = await freshPage();
       const partnerCompany = `E2E Partner ${stamp}`;
       const partnerPerson = 'E2E Partner Person';
-      await step('client vendor added', () => addVendor(admin, vendorName));
+      await step('client vendor added', () => addVendor(admin, vendorName, mailTo));
       await step('made-up partner company signs up', () =>
         signUpCompany(partner, {
           name: partnerPerson,
@@ -101,7 +101,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       if (reads === 'open') ownVendors.push(addedVendor);
       await partnerRound({
         step, client: admin, partner, partnerCompany, partnerPerson, clientVendor: vendorName, addedVendor, reads,
-        onAsked: (code) => { askedPartner = code; },
+        onAsked: (code) => { askedPartner = code; }, newVendorPage: freshPage, onSent: (item) => sent.push(item),
       });
       askedPartner = '';
     }
