@@ -237,6 +237,21 @@ env:
     availability:
       - RUNTIME
 
+  # Outside checks between reviews (#472), staging only. The daily job looks only at vendors whose
+  # website an administrator set (VENDOR_SIGNALS_DAILY), so old test vendors' contact addresses
+  # cause no requests to other companies' sites. No cost, no secret.
+  # Rollback: set VENDOR_SIGNALS_ENABLED to "false" (stored results stay, nothing reads them).
+  # Production: not set. Switching it on there is the owner's decision (docs/ENVIRONMENTS.md).
+  - variable: VENDOR_SIGNALS_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: VENDOR_SIGNALS_DAILY
+    value: website_set
+    availability:
+      - RUNTIME
+
   # The customer's own vendor standard (#436 B11), staging only. Its AI draft stays off:
   # VENDOR_STANDARD_AI_ENABLED is not set, so this feature makes no model call. No email, no secret.
   # Rollback: set this to "false" (stored standards and verdicts stay, nothing reads them).

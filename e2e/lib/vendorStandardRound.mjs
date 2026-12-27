@@ -30,6 +30,9 @@ export async function restoreStandard(request, authorization, requirements, wait
     if (attempt > 1) await wait(attempt === 2 ? 5_000 : 61_000);
     try {
       const stored = await readStandard(request, authorization);
+      const wording = (list) => JSON.stringify(list.map(({ text }) => text));
+      // Never replaced, or an earlier try was stored and only its answer was lost.
+      if (wording(stored.requirements) === wording(requirements)) return 'restored';
       if (!stored.requirements.every(({ text }) => OF_ANY_RUN.test(text))) return 'changed since';
       const response = await request.post('/api/org/standard', {
         data: { requirements: requirements.map(({ text }) => ({ text })), expectedVersion: stored.version },
@@ -101,7 +104,7 @@ export async function vendorStandardRound({ step, reviewer, authorization, newVe
     });
     await vendorFirstSubmission(vendor, link);
     const received = await Promise.all(answers);
-    expect(received.length).toBeGreaterThan(0);
+    expect(received.some((text) => text.length > 0), 'portal answers were readable').toBe(true);
     expect(received.some((text) => text.includes(`Synthetic ${stamp}`))).toBe(false);
     await expect(vendor.getByText(`Synthetic ${stamp}`)).toHaveCount(0);
   });

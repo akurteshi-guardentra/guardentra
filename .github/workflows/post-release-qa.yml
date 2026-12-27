@@ -29,9 +29,9 @@ on:
         type: string
         required: false
       suite:
-        description: 'qa = smoke + read-only regression. mail = one staging welcome email. journey = #124 walkthrough, one assessment invite, pinned SHA only. remediation = submit, send back, correct, submit again, approve (#481). two-step = turn the second sign-in step on, use it, turn it off (#360). answer-reuse (#370), partner (#354) and vendor-standard (#436 B11) = proof of a feature switched on for staging'
+        description: 'qa = smoke + read-only regression. mail = one staging welcome email. journey = #124 walkthrough, one assessment invite, pinned SHA only. remediation = submit, send back, correct, submit again, approve (#481). two-step = turn the second sign-in step on, use it, turn it off (#360). answer-reuse (#370), partner (#354), outside-checks (#472) and vendor-standard (#436 B11) = proof of a feature switched on for staging'
         type: choice
-        options: [qa, mail, journey, remediation, two-step, answer-reuse, partner, vendor-standard]
+        options: [qa, mail, journey, remediation, two-step, answer-reuse, partner, outside-checks, vendor-standard]
         default: qa
       mail_to:
         description: 'mail, journey, remediation, answer-reuse, partner or vendor-standard: one @guardentra.com recipient (mail blank = the synthetic admin). Visible in the run inputs.'
@@ -69,7 +69,7 @@ jobs:
   # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 cannot install browsers on
   # (first run 41689800988). Move both together when Playwright is upgraded.
   smoke:
-    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'vendor-standard'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -125,7 +125,7 @@ jobs:
   perf:
     needs: smoke
     continue-on-error: true
-    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'vendor-standard'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -168,7 +168,7 @@ jobs:
     # Staging only. A prod account needs a separate owner OK and a change to e2e/lib/targets.mjs.
     # Off until the owner sets repo variable E2E_REGRESSION_ENABLED=true and creates the environment,
     # so this workflow never creates the environment as a side effect.
-    if: (github.event.inputs.target || 'staging') == 'staging' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'vendor-standard' && vars.E2E_REGRESSION_ENABLED == 'true'
+    if: (github.event.inputs.target || 'staging') == 'staging' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard' && vars.E2E_REGRESSION_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Holds E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD for one synthetic staging admin.
@@ -372,11 +372,11 @@ jobs:
         run: node scripts/summary.mjs test-results/results.json "Two-step sign-in on staging" >> "$GITHUB_STEP_SUMMARY"
       # No artifact upload: signed-in session.
 
-  # Answer reuse (#370), partner workspaces (#354) and the vendor standard (#436 B11) after their
-  # staging switches are on. Manual only, staging only, one pinned SHA. partner signs up one
-  # made-up company per run.
+  # Answer reuse (#370), partner workspaces (#354), outside checks (#472) and the vendor standard
+  # (#436 B11) after their staging switches are on. Manual only, staging only, one pinned SHA.
+  # partner signs up one made-up company per run.
   switch-on:
-    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.suite == 'answer-reuse' || github.event.inputs.suite == 'partner' || github.event.inputs.suite == 'vendor-standard') && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.suite == 'answer-reuse' || github.event.inputs.suite == 'partner' || github.event.inputs.suite == 'outside-checks' || github.event.inputs.suite == 'vendor-standard') && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: staging-e2e

@@ -13,7 +13,7 @@ import {
   listForOrganization,
   setVendorWebsite,
 } from '../../server/lib/vendorSignals/service';
-import { processVendorSignals } from '../../server/lib/vendorSignals/worker';
+import { BATCH_SIZE, processVendorSignals } from '../../server/lib/vendorSignals/worker';
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 // Hard guard against any live Firebase/GCP access from this suite.
@@ -95,6 +95,37 @@ describe.skipIf(!host)('outside checks, real Firestore (local emulator only)', (
     await db.doc(`${SIGNALS_COLLECTION}/${a}`).update({ marker: 'kept' });
     await listForOrganization(db, org, NOW + 1000);
     expect((await record(a))?.marker).toBe('kept');
+  });
+
+  it('with the narrower scope the daily job leaves contact-address domains alone; a set website and "Check now" still work', async () => {
+    const org = newOrg();
+    const byContact = await vendor(org);
+    const bySetting = await vendor(org);
+    await listForOrganization(db, org, NOW);
+    await setVendorWebsite({ db, organizationId: org, actorId: 'admin-1', vendorId: bySetting, website: 'vendor.com', nowMs: NOW });
+    const net = internet({});
+    const common = { db, deps: net.deps, nowMs: NOW, onlyWebsiteSet: true, random: () => 0, clock: () => NOW };
+    expect(await checkVendor({ ...common, vendorId: byContact })).toBe('skipped');
+    const skipped = await record(byContact);
+    expect(skipped).toMatchObject({ checks: [], checkedAt: null, claimId: null });
+    expect(Date.parse(String(skipped?.nextCheckAt))).toBeGreaterThan(NOW);
+    expect(await checkVendor({ ...common, vendorId: bySetting })).toBe('checked');
+    expect(await checkVendor({ ...common, vendorId: byContact, manual: { organizationId: org } })).toBe('checked');
+  });
+
+  it('vendors outside the narrower scope take no place in a pass', async () => {
+    const org = newOrg();
+    const early = new Date(NOW - 1000).toISOString();
+    const skipped: string[] = [];
+    for (let i = 0; i < BATCH_SIZE * 2 + 1; i += 1) skipped.push(await vendor(org));
+    const watched = await vendor(org);
+    await listForOrganization(db, org, NOW);
+    await Promise.all(skipped.map((id) => db.doc(`${SIGNALS_COLLECTION}/${id}`).update({ nextCheckAt: early })));
+    await setVendorWebsite({ db, organizationId: org, actorId: 'admin-1', vendorId: watched, website: 'vendor.com', nowMs: NOW });
+    const net = internet({});
+    await processVendorSignals(NOW, { db, deps: net.deps, enabled: true, onlyWebsiteSet: true, clock: () => NOW });
+    expect(await record(watched)).toMatchObject({ domain: 'vendor.com', checkedAt: new Date(NOW).toISOString() });
+    for (const id of skipped) expect((await record(id))?.checkedAt).toBeNull();
   });
 
   it('a record the workspace query did not return is left alone and does not stop the others from being enrolled', async () => {
