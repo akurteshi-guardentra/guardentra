@@ -12,8 +12,8 @@
 import { randomBytes } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
-import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
-import { answerReuseRound, addVendor, partnerRound, signUpCompany } from '../../lib/switchOnRounds.mjs';
+import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
+import { addVendor, answerReuseRound, closeQuestionnaires, partnerRound, signUpCompany } from '../../lib/switchOnRounds.mjs';
 
 const mode = process.env.E2E_SWITCH_ON;
 const reads = process.env.E2E_PARTNER_READS || 'closed';
@@ -58,6 +58,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
   };
 
   const ownVendors = [];
+  const sent = [];
   let admin;
   let authorization = '';
   let askedPartner = '';
@@ -76,7 +77,13 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
     const vendorName = `E2E Journey ${stamp}`;
     ownVendors.push(vendorName);
     if (mode === 'answer-reuse') {
-      await answerReuseRound({ step, reviewer: admin, newVendorPage: freshPage, vendorName, contact: mailTo });
+      await answerReuseRound({ step, reviewer: admin, newVendorPage: freshPage, vendorName, contact: mailTo, onSent: (item) => sent.push(item) });
+      await step('test questionnaires closed and vendor archived', async () => {
+        expect(await closeQuestionnaires(admin.request, sent, freshPage)).toBe(0);
+        const { archived } = await archiveJourneyVendors(admin, target.baseURL, { exactName: vendorName, max: 1 });
+        expect(archived).toBe(1);
+      });
+      ownVendors.length = 0;
     } else {
       const partner = await freshPage();
       const partnerCompany = `E2E Partner ${stamp}`;
@@ -104,12 +111,19 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
   } finally {
     if (askedPartner) {
       // Whatever failed, no partner keeps access to the test workspace.
-      const ended = await admin.request
-        .post('/api/partner/links/remove', { data: { partnerOrgId: askedPartner }, headers: { Authorization: authorization } })
-        .then((r) => r.status(), () => 0);
+      let ended = 0;
+      for (let attempt = 1; attempt <= 4 && ended !== 200; attempt += 1) {
+        // 429: both companies share the 30 requests a minute of one address.
+        if (attempt > 1) await admin.waitForTimeout(ended === 429 ? 61_000 : 5_000);
+        ended = await admin.request
+          .post('/api/partner/links/remove', { data: { partnerOrgId: askedPartner }, headers: { Authorization: authorization } })
+          .then((r) => r.status(), () => 0);
+      }
       console.log(ended === 200 ? 'CLEANUP partner removed' : `CLEANUP partner NOT removed (${ended}): remove it in Settings`);
     }
     if (admin) {
+      const open = await closeQuestionnaires(admin.request, sent, freshPage).catch(() => sent.length);
+      if (open) console.log(`CLEANUP questionnaires still open: ${open}`);
       for (const exactName of ownVendors) {
         await tidyJourneyVendors(admin, target.baseURL, 'own vendor', { exactName, max: 1, budgetMs: 60_000 });
       }

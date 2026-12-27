@@ -34,7 +34,7 @@ on:
         options: [qa, mail, journey, remediation, two-step, answer-reuse, partner]
         default: qa
       mail_to:
-        description: 'mail or journey: one @guardentra.com recipient (mail blank = the synthetic admin). Visible in the run inputs.'
+        description: 'mail, journey, remediation, answer-reuse or partner: one @guardentra.com recipient (mail blank = the synthetic admin). Visible in the run inputs.'
         type: string
         required: false
       hold_minutes:

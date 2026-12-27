@@ -75,7 +75,7 @@ export default defineConfig({
       name: 'switch-on',
       testDir: './tests/switch-on',
       retries: 0,
-      timeout: 15 * 60 * 1000,
+      timeout: 20 * 60 * 1000,
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 60_000, navigationTimeout: 90_000 },
     },
     {

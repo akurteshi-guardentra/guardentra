@@ -4,7 +4,7 @@
  * Staging runs them; they also run unchanged on the emulators. Synthetic data only.
  */
 import { expect } from '@playwright/test';
-import { FIRST_NOTE, vendorFirstSubmission, vendorLinkPath } from './remediationRound.mjs';
+import { FIRST_NOTE, answer, saveDraft, vendorFirstSubmission, vendorLinkPath } from './remediationRound.mjs';
 
 const post = (page, path) =>
   page.waitForResponse(
@@ -25,8 +25,8 @@ export async function addVendor(page, name, contact) {
   await expect(form).toBeHidden({ timeout: 45_000 });
 }
 
-/** Sends one questionnaire and returns the vendor's private link. */
-async function sendQuestionnaire(page, vendorName, { reuse }) {
+/** Sends one questionnaire. `onSent` hears about it at once, so a failed run can still close it. */
+async function sendQuestionnaire(page, vendorName, { reuse, onSent }) {
   await page.goto('/assessments/new');
   await page.getByPlaceholder('Search vendors...').fill(vendorName);
   await page.getByRole('button', { name: new RegExp(vendorName) }).click();
@@ -42,10 +42,45 @@ async function sendQuestionnaire(page, vendorName, { reuse }) {
     page.getByRole('button', { name: 'Send assessment', exact: true }).click(),
   ]);
   expect(created.status(), 'assessment create').toBe(200);
+  const authorization = (await created.request().allHeaders()).authorization || '';
+  const sent = { assessmentId: String((await created.json()).assessmentId), authorization };
+  onSent(sent);
   // Only a sent assessment can be answered. The emulators queue no email but answer the same.
   expect(notified.status(), 'invite').toBe(200);
-  const authorization = (await created.request().allHeaders()).authorization || '';
-  return vendorLinkPath(page.request, String((await created.json()).assessmentId), authorization);
+  sent.link = await vendorLinkPath(page.request, sent.assessmentId, authorization);
+  return sent.link;
+}
+
+async function startDraft(page, link) {
+  await page.goto(link);
+  await page.getByRole('button', { name: 'Start Questionnaire', exact: true }).click();
+  await answer(page, 'Yes');
+  await saveDraft(page);
+}
+
+/**
+ * Rejects the questionnaires a run sent, so their reminders stop and the vendor can be archived.
+ * The server decides only a started questionnaire, so an untouched one gets one answer first.
+ * Returns how many are still open.
+ */
+export async function closeQuestionnaires(request, sent, newVendorPage) {
+  const reject = async ({ assessmentId, authorization }) => {
+    const response = await request.post('/api/org/assessment-decision', {
+      data: {
+        assessmentId, outcome: 'rejected', residualRiskLevel: 'Medium',
+        decisionNotes: 'Synthetic decision: closes the test questionnaire.',
+      },
+      headers: { Authorization: authorization },
+    });
+    return response.status() === 200;
+  };
+  for (const item of sent.filter((s) => !s.closed)) {
+    item.closed = await reject(item).catch(() => false);
+    if (!item.closed && item.link) {
+      item.closed = await startDraft(await newVendorPage(), item.link).then(() => reject(item)).catch(() => false);
+    }
+  }
+  return sent.filter((s) => !s.closed).length;
 }
 
 /**
@@ -53,9 +88,9 @@ async function sendQuestionnaire(page, vendorName, { reuse }) {
  * customer's permission nothing is offered; with it, the earlier answer is offered
  * and fills in only when the vendor presses the button.
  */
-export async function answerReuseRound({ step, reviewer, newVendorPage, vendorName, contact }) {
+export async function answerReuseRound({ step, reviewer, newVendorPage, vendorName, contact, onSent }) {
   await step('vendor added', () => addVendor(reviewer, vendorName, contact));
-  const first = await step('first questionnaire sent', () => sendQuestionnaire(reviewer, vendorName, { reuse: false }));
+  const first = await step('first questionnaire sent', () => sendQuestionnaire(reviewer, vendorName, { reuse: false, onSent }));
   await step('vendor submits the first one', async () => vendorFirstSubmission(await newVendorPage(), first));
 
   const open = async (link) => {
@@ -71,7 +106,7 @@ export async function answerReuseRound({ step, reviewer, newVendorPage, vendorNa
   const hint = (page) => page.getByTestId('previous-answer-hint');
   const note = (page) => page.getByRole('main').locator('h2').locator('..').locator('textarea').first();
 
-  const second = await step('second questionnaire sent without permission', () => sendQuestionnaire(reviewer, vendorName, { reuse: false }));
+  const second = await step('second questionnaire sent without permission', () => sendQuestionnaire(reviewer, vendorName, { reuse: false, onSent }));
   await step('without permission no earlier answer is offered', async () => {
     const page = await open(second);
     await expect(note(page)).toBeVisible();
@@ -79,7 +114,7 @@ export async function answerReuseRound({ step, reviewer, newVendorPage, vendorNa
     await expect(hint(page)).toHaveCount(0);
   });
 
-  const third = await step('third questionnaire sent with permission', () => sendQuestionnaire(reviewer, vendorName, { reuse: true }));
+  const third = await step('third questionnaire sent with permission', () => sendQuestionnaire(reviewer, vendorName, { reuse: true, onSent }));
   await step('with permission the earlier answer is offered, not filled in', async () => {
     const page = await open(third);
     await expect(hint(page)).toBeVisible();
@@ -87,6 +122,7 @@ export async function answerReuseRound({ step, reviewer, newVendorPage, vendorNa
     await expect(note(page)).toHaveValue('');
     await hint(page).getByRole('button', { name: 'Use this answer' }).click();
     await expect(note(page)).toHaveValue(FIRST_NOTE);
+    await saveDraft(page);
   });
 }
 
@@ -102,6 +138,23 @@ export async function signUpCompany(page, { name, company, email, password }) {
   await page.getByPlaceholder('Password').fill(password);
   await page.getByRole('button', { name: 'Create Account' }).click();
   await page.waitForURL(/\/dashboard/, { timeout: 90_000 });
+}
+
+/**
+ * What the server says when the partner's person rates a vendor that does not exist in the client
+ * workspace: "vendor_missing" means the workspace was opened, "workspace_access_denied" that it was not.
+ */
+async function askServerAsPartner(page, authorization, clientOrgId) {
+  const response = await page.request.post('/api/org/vendor-triage', {
+    data: {
+      vendorId: 'e2e-no-such-vendor',
+      answers: {
+        dataExposure: ['public'], accessLevel: 'none', businessCriticality: 'low', requirements: ['none'], reviewCadence: 'annual',
+      },
+    },
+    headers: { Authorization: authorization, 'X-Guardentra-Workspace': clientOrgId },
+  });
+  return `${response.status()} ${(await response.json().catch(() => ({}))).code}`;
 }
 
 const rowsNamed = (page, vendorName) => page.getByRole('row').filter({ hasText: vendorName });
@@ -144,17 +197,25 @@ export async function partnerRound({ step, client, partner, partnerCompany, part
     await expect(list.getByRole('button', { name: `End access for ${partnerPerson}` })).toBeVisible({ timeout: 30_000 });
   });
   await partner.waitForTimeout(LIMITER_WINDOW_MS);
-  await step('partner enters the client workspace', async () => {
+  const access = await step('partner enters the client workspace', async () => {
+    const signedIn = partner.waitForRequest(
+      (q) => new URL(q.url()).pathname.startsWith('/api/partner/') && Boolean(q.headers().authorization), { timeout: 45_000 },
+    );
     await partner.goto('/vendors');
     const bar = partner.getByTestId('workspace-bar');
     await expect(bar).toBeVisible({ timeout: 45_000 });
-    await bar.getByLabel('Work in').selectOption({ index: 1 });
+    const [clientOrgId] = await bar.getByLabel('Work in').selectOption({ index: 1 });
     await bar.getByRole('button').click();
     await expect(bar).toContainText('as partner staff', { timeout: 30_000 });
+    return { clientOrgId, authorization: (await signedIn).headers().authorization };
+  });
+  await step('the server lets the partner into the client workspace', async () => {
+    expect(await askServerAsPartner(partner, access.authorization, access.clientOrgId)).toBe('404 vendor_missing');
   });
   if (reads === 'closed') {
     await step('with the partner setting off the client list stays closed', async () => {
-      await partner.waitForTimeout(8_000);
+      // The page must say it could not load the list: an empty page alone would prove nothing.
+      await expect(partner.getByText(/^(Cloud vendors unavailable|Local vendor mode)$/)).toBeVisible({ timeout: 45_000 });
       await expect(rowsNamed(partner, clientVendor)).toHaveCount(0);
     });
   } else {
@@ -178,6 +239,8 @@ export async function partnerRound({ step, client, partner, partnerCompany, part
     await row.getByRole('button', { name: `Remove ${partnerCompany}` }).click();
     await row.getByRole('button', { name: 'Yes, remove' }).click();
     await expect(row).toHaveCount(0, { timeout: 30_000 });
+    // The same person and the same request as before the removal.
+    expect(await askServerAsPartner(partner, access.authorization, access.clientOrgId)).toBe('403 workspace_access_denied');
     await partner.goto('/vendors');
     await expect(partner.getByText('as partner staff')).toHaveCount(0, { timeout: 45_000 });
     await expect(partner.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible();

@@ -90,7 +90,7 @@ export async function createApp() {
   app.use("/api/portal", portalRoutes);
   app.use("/api/org", orgEvidenceRoutes);
   // Partner (MSP) links and memberships. Verifies the ID token itself; answers 404
-  // while PARTNER_WORKSPACES_ENABLED is not "true" (the state in every environment).
+  // while PARTNER_WORKSPACES_ENABLED is not "true" (only staging sets it).
   app.use("/api/partner", createPartnerRouter());
   // Public company-logo images shown to vendors (#359); serves only PNGs this server encoded.
   app.use("/api/branding", brandingRoutes);
