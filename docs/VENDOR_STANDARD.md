@@ -76,7 +76,7 @@ One model call per press, only when the answers, the standard or the prompt chan
 
 ## Switching on and rollback
 
-- Staging: the standard is on, the AI draft is off. Proof: Post-release QA, suite `vendor-standard`, on `deploy/staging` (made-up data, no model call).
+- Staging: the standard is on, the AI draft is off. Proof: Post-release QA, suite `vendor-standard`, on `deploy/staging` (made-up data; the run causes no model call).
 - Production: add the variables to the hosting files (release lane, the owner's decision). Switch the standard on first, then the AI draft.
 - Rollback: remove the variables. Stored standards and checks stay and nothing reads them; the cards disappear. Reverting the PR has the same effect.
 - Local: the local demo (`scripts/run-local-demo.mjs`) has the standard on and the AI draft off. `e2e/tests/local/vendor-standard.spec.mjs` walks Settings, the review screen and a rewording in a browser.

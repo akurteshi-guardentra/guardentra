@@ -3,7 +3,8 @@
  * emulator spec and the staging run: an administrator writes the standard, a
  * reviewer judges a vendor's submitted answers against it, a reworded requirement
  * asks again, and the recorded decision closes the check. Synthetic data only.
- * The AI draft must be off: no model call is made.
+ * The AI draft must be off. Opening a review also asks for the app's automatic AI
+ * summary; the round answers that request itself, so it causes no model call.
  */
 import { expect } from '@playwright/test';
 import { approveOpenReview, openReview, vendorFirstSubmission } from './remediationRound.mjs';
@@ -15,14 +16,31 @@ async function readStandard(request, authorization) {
   return response.json();
 }
 
-/** Puts back the requirements the workspace had before the run. Returns true when they are stored. */
-export async function restoreStandard(request, authorization, requirements) {
-  const { version } = await readStandard(request, authorization);
-  const response = await request.post('/api/org/standard', {
-    data: { requirements: requirements.map(({ text }) => ({ text })), expectedVersion: version },
-    headers: { Authorization: authorization },
-  });
-  return response.status() === 200;
+/** Every requirement a run writes. A cancelled run leaves them behind; they are never "the earlier standard". */
+const OF_ANY_RUN = /^Synthetic \S+: /;
+
+/**
+ * Puts back the wording the workspace had before the run (the requirements get new ids).
+ * Returns 'restored', 'changed since' when someone else edited the standard meanwhile
+ * (theirs is kept), or 'failed'. `wait` pauses between tries: the route shares a
+ * request limit of one minute with the other saves of a run.
+ */
+export async function restoreStandard(request, authorization, requirements, wait) {
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    if (attempt > 1) await wait(attempt === 2 ? 5_000 : 61_000);
+    try {
+      const stored = await readStandard(request, authorization);
+      if (!stored.requirements.every(({ text }) => OF_ANY_RUN.test(text))) return 'changed since';
+      const response = await request.post('/api/org/standard', {
+        data: { requirements: requirements.map(({ text }) => ({ text })), expectedVersion: stored.version },
+        headers: { Authorization: authorization },
+      });
+      if (response.status() === 200) return 'restored';
+    } catch {
+      // Tried again below; the caller reports what is left.
+    }
+  }
+  return 'failed';
 }
 
 const settingsCard = async (page) => {
@@ -43,10 +61,12 @@ export async function vendorStandardRound({ step, reviewer, authorization, newVe
     await expect(button).toHaveAttribute('aria-pressed', 'true');
   };
 
+  await reviewer.route('**/api/ai/generate', (route) =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'manual_review' }) }));
   await step('the standard is on and its AI draft is off', async () => {
     const standard = await readStandard(reviewer.request, authorization);
     expect([standard.available, standard.aiAvailable, standard.canEdit]).toEqual([true, false, true]);
-    onBefore(standard.requirements);
+    onBefore(standard.requirements.filter(({ text }) => !OF_ANY_RUN.test(text)));
   });
   await step('administrator writes three requirements', async () => {
     const card = await settingsCard(reviewer);
@@ -75,7 +95,14 @@ export async function vendorStandardRound({ step, reviewer, authorization, newVe
     sendQuestionnaire(reviewer, vendorName, { onSent: (item) => { sent = item; onSent(item); } }));
   await step('vendor submits and is not shown the standard', async () => {
     const vendor = await newVendorPage();
+    const answers = [];
+    vendor.on('response', (r) => {
+      if (new URL(r.url()).pathname.startsWith('/api/')) answers.push(r.text().catch(() => ''));
+    });
     await vendorFirstSubmission(vendor, link);
+    const received = await Promise.all(answers);
+    expect(received.length).toBeGreaterThan(0);
+    expect(received.some((text) => text.includes(`Synthetic ${stamp}`))).toBe(false);
     await expect(vendor.getByText(`Synthetic ${stamp}`)).toHaveCount(0);
   });
 
@@ -88,6 +115,8 @@ export async function vendorStandardRound({ step, reviewer, authorization, newVe
     await items(check).nth(0).getByRole('button', { name: 'Add a reason' }).click();
     await items(check).nth(0).getByLabel('Reason for requirement 1').fill('Synthetic reason.');
     await items(check).nth(0).getByRole('button', { name: 'Save reason' }).click();
+    // The box closes only when the server stored the reason.
+    await expect(items(check).nth(0).getByLabel('Reason for requirement 1')).toHaveCount(0);
     await expect(items(check).nth(0)).toContainText('Synthetic reason.');
     await press(check, 1, 'Met');
     await press(check, 2, 'Not applicable');
@@ -114,7 +143,9 @@ export async function vendorStandardRound({ step, reviewer, authorization, newVe
     await expect(check.getByRole('status')).toContainText('Added');
     const decision = await approveOpenReview(reviewer);
     sent.closed = true;
-    expect(decision.postDataJSON().decisionNotes).toContain('3 of 3 requirements judged: 0 met, 2 not met, 1 not applicable.');
+    const { decisionNotes } = decision.postDataJSON();
+    expect(decisionNotes).toContain('3 of 3 requirements judged: 0 met, 2 not met, 1 not applicable.');
+    expect(decisionNotes).toContain('(Synthetic reason.)');
   });
   await step('after the decision the check is closed', async () => {
     const response = await reviewer.request.get(`/api/standard-check?assessmentId=${encodeURIComponent(sent.assessmentId)}`, { headers });

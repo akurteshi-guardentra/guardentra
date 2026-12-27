@@ -7,7 +7,8 @@
  * run. E2E_PARTNER_READS says whether the staging setting system/partner_access is on ("open",
  * which also sends one questionnaire invite) or absent ("closed").
  * E2E_SWITCH_ON = vendor-standard: one synthetic vendor and one questionnaire invite; the workspace's
- * standard is replaced for the run and put back (lib/vendorStandardRound.mjs). No model call.
+ * standard is replaced for the run and put back (lib/vendorStandardRound.mjs). No model call:
+ * the automatic AI summary of an opened review is answered by the test.
  *
  * Public output is limited to fixed step names. Nothing is uploaded.
  */
@@ -94,7 +95,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
         onBefore: (requirements) => { standardBefore = requirements; }, onSent: (item) => sent.push(item),
       });
       await step('earlier standard put back and vendor archived', async () => {
-        expect(await restoreStandard(admin.request, authorization, standardBefore)).toBe(true);
+        expect(await restoreStandard(admin.request, authorization, standardBefore, (ms) => admin.waitForTimeout(ms))).toBe('restored');
         standardBefore = null;
         const { archived } = await archiveJourneyVendors(admin, target.baseURL, { exactName: vendorName, max: 1 });
         expect(archived).toBe(1);
@@ -137,8 +138,8 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       console.log(ended === 200 ? 'CLEANUP partner removed' : ended === 404 ? 'CLEANUP no partner to remove' : `CLEANUP partner NOT removed (${ended}): remove it in Settings`);
     }
     if (standardBefore) {
-      const restored = await restoreStandard(admin.request, authorization, standardBefore).catch(() => false);
-      console.log(restored ? 'CLEANUP earlier standard put back' : 'CLEANUP earlier standard NOT put back: check it in Settings');
+      const outcome = await restoreStandard(admin.request, authorization, standardBefore, (ms) => admin.waitForTimeout(ms)).catch(() => 'failed');
+      console.log(outcome === 'restored' ? 'CLEANUP earlier standard put back' : `CLEANUP earlier standard NOT put back (${outcome}): check it in Settings`);
     }
     if (admin) {
       const open = await closeQuestionnaires(admin.request, sent, freshPage).catch(() => sent.length);

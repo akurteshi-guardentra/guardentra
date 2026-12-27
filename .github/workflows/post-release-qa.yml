@@ -373,8 +373,8 @@ jobs:
       # No artifact upload: signed-in session.
 
   # Answer reuse (#370), partner workspaces (#354) and the vendor standard (#436 B11) after their
-  # staging switches are on. Manual
-  # only, staging only, one pinned SHA. partner signs up one made-up company per run.
+  # staging switches are on. Manual only, staging only, one pinned SHA. partner signs up one
+  # made-up company per run.
   switch-on:
     if: github.event_name == 'workflow_dispatch' && (github.event.inputs.suite == 'answer-reuse' || github.event.inputs.suite == 'partner' || github.event.inputs.suite == 'vendor-standard') && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
     runs-on: ubuntu-24.04

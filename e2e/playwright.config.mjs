@@ -71,7 +71,7 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 45_000, navigationTimeout: 60_000 },
     },
     {
-      // Answer reuse (#370) and partner workspaces (#354), once they are on for staging. Manual only.
+      // Answer reuse (#370), partner workspaces (#354), vendor standard (#436 B11), once on for staging. Manual only.
       name: 'switch-on',
       testDir: './tests/switch-on',
       retries: 0,

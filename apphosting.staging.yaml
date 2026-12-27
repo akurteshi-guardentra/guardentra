@@ -219,8 +219,26 @@ env:
     availability:
       - RUNTIME
 
+  # Weekly summary email (#436 B9), staging only: on Mondays from 13:00 UTC one email to each
+  # workspace's verified admins at our own domain (next setting). Nothing is sent to a
+  # workspace with nothing to report. If this goes live on a Monday after 13:00 UTC or on a
+  # Tuesday, that week's email goes out at once (36-hour catch-up).
+  # Rollback: set this back to "false" (queued documents stay, nothing new is queued).
+  # Production: not set. Switching it on there is the owner's decision (docs/ENVIRONMENTS.md).
+  - variable: WEEKLY_SUMMARY_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  # Staging mails this summary to our own accounts only: verified sign-ins at exactly this
+  # domain. Any other admin of a staging workspace gets nothing.
+  - variable: WEEKLY_SUMMARY_ONLY_DOMAIN
+    value: "guardentra.com"
+    availability:
+      - RUNTIME
+
   # The customer's own vendor standard (#436 B11), staging only. Its AI draft stays off:
-  # VENDOR_STANDARD_AI_ENABLED is not set, so no model call is made. No cost, no email, no secret.
+  # VENDOR_STANDARD_AI_ENABLED is not set, so this feature makes no model call. No email, no secret.
   # Rollback: set this to "false" (stored standards and verdicts stay, nothing reads them).
   # Production: not set. Switching it on there is the owner's decision (docs/VENDOR_STANDARD.md).
   - variable: VENDOR_STANDARD_ENABLED

@@ -244,7 +244,11 @@ test('S4 the round Post-release QA runs on staging, with the earlier standard pu
     onSent: () => {},
   });
   expect(await texts()).not.toEqual(earlier);
-  expect(await restoreStandard(page.request, authorization, before)).toBe(true);
+  const wait = (ms) => page.waitForTimeout(ms);
+  expect(await restoreStandard(page.request, authorization, before, wait)).toBe('restored');
+  expect(await texts()).toEqual(earlier);
+  // A standard that is not the run's own is never overwritten.
+  expect(await restoreStandard(page.request, authorization, [], wait)).toBe('changed since');
   expect(await texts()).toEqual(earlier);
   await vendorContext.close();
 });
