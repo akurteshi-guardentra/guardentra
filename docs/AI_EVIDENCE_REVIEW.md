@@ -61,7 +61,7 @@ Off wherever uploads are off (`docs/release/NO_UPLOAD_LAUNCH.md`). With the swit
 
 ## Retention
 
-`assessment_ai_reviews/{assessmentId}` and its `versions/` hold copies of vendor quotes and the sentence around each quote. They are not removed when an organization admin deletes the assessment from the browser, because that delete does not pass through the server. `assessment_reviews` has the same gap today. Until a server-side delete path exists, deleting an assessment's data for a customer request must also remove these two paths (owner gate: deletion). Tracked on #335.
+`assessment_ai_reviews/{assessmentId}` and its `versions/` hold copies of vendor quotes and the sentence around each quote. They stay as long as the assessment: `firestore.rules` lets an administrator delete only a draft that never went to a vendor, and a draft has no answers to review. No server-side delete path exists. Deleting an assessment's data for a customer request is therefore a manual step (owner gate: deletion) and must also remove these two paths, `assessment_reviews/{assessmentId}` and `assessment_standard_checks/{assessmentId}`. Tracked on #335.
 
 ## Quality gate
 

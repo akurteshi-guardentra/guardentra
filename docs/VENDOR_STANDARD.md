@@ -58,7 +58,7 @@ With the feature off the first route answers `available: false`, the save answer
 - A "not covered" draft cannot be proven by a quote. It is worded as what the AI found, not as a fact.
 - A requirement is judged per assessment. There is no vendor-list column or report line for it yet.
 - Rewording a requirement asks for its verdict again on every open assessment. Verdicts already given for the old wording stay stored and are not shown.
-- The check record is not removed when an administrator deletes an assessment from the browser: the same gap, and the same owner gate (deletion), as `assessment_ai_reviews` (see `docs/AI_EVIDENCE_REVIEW.md`, Retention).
+- The check record stays as long as its assessment. An assessment that went to a vendor cannot be deleted in the app (`firestore.rules`); removing one for a customer request is a manual owner-gated step that must include this record (see `docs/AI_EVIDENCE_REVIEW.md`, Retention).
 - The one-run-at-a-time guard is per server process, as for the evidence review.
 
 ## Quality gate for the AI reading
