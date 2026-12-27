@@ -11,6 +11,12 @@ import {
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { getPack } from '../../src/lib/vendor/frameworkPacks.ts';
 import { aiReviewFilesEnabled } from './aiFileReviewQuota.ts';
+import {
+  orgWantsWeeklySummary,
+  readOrgWeeklySummary,
+  weeklySummaryEnabled,
+  weeklySummarySettingsRef,
+} from './reminders/weeklySummarySettings.ts';
 
 /**
  * Workspace settings an administrator changes in Settings (#436 B4): the
@@ -30,6 +36,8 @@ export type OrgSettingsInput = {
   frameworkPackDefaults?: Record<string, string>;
   /** Whether AI reviews in this workspace may read uploaded files (#437). Off unless an administrator turns it on. */
   aiFileReading?: boolean;
+  /** Whether this workspace's admins get the weekly summary email (#436 B9). On unless an administrator turns it off. */
+  weeklySummaryEmail?: boolean;
 };
 
 function text(value: unknown): string {
@@ -59,7 +67,7 @@ export function parseOrgSettingsInput(raw: unknown): OrgSettingsInput {
   const body = plainObject(raw);
   if (!body) throw new HttpError(400, 'Nothing to save.');
   for (const key of Object.keys(body)) {
-    if (key !== 'profile' && key !== 'frameworkPackDefaults' && key !== 'aiFileReading') {
+    if (key !== 'profile' && key !== 'frameworkPackDefaults' && key !== 'aiFileReading' && key !== 'weeklySummaryEmail') {
       // Plan, limits, counters and region are never set through this route.
       throw new HttpError(400, `This setting cannot be changed here: ${key.slice(0, 40)}`);
     }
@@ -92,7 +100,16 @@ export function parseOrgSettingsInput(raw: unknown): OrgSettingsInput {
     if (typeof body.aiFileReading !== 'boolean') throw new HttpError(400, 'The AI file reading setting is not valid.');
     input.aiFileReading = body.aiFileReading;
   }
-  if (!input.profile && !input.frameworkPackDefaults && input.aiFileReading === undefined) {
+  if (body.weeklySummaryEmail !== undefined) {
+    if (typeof body.weeklySummaryEmail !== 'boolean') throw new HttpError(400, 'The weekly summary setting is not valid.');
+    input.weeklySummaryEmail = body.weeklySummaryEmail;
+  }
+  if (
+    !input.profile &&
+    !input.frameworkPackDefaults &&
+    input.aiFileReading === undefined &&
+    input.weeklySummaryEmail === undefined
+  ) {
     throw new HttpError(400, 'Nothing to save.');
   }
   return input;
@@ -210,6 +227,24 @@ export function liveOrgSettingsStore(
           }
         }
 
+        let weeklySummaryPatch: Record<string, unknown> | null = null;
+        if (settings.weeklySummaryEmail !== undefined) {
+          const snap = await tx.get(weeklySummarySettingsRef(db, organizationId));
+          const previous = orgWantsWeeklySummary(snap.exists ? snap.data() : null);
+          if (previous !== settings.weeklySummaryEmail) {
+            weeklySummaryPatch = {
+              weeklySummaryEmail: settings.weeklySummaryEmail,
+              weeklySummaryEmailUpdatedAt: at,
+              weeklySummaryEmailUpdatedBy: actorUid,
+            };
+            payload.previousWeeklySummaryEmail = previous;
+            payload.weeklySummaryEmail = settings.weeklySummaryEmail;
+            // One short text for the activity history; a request changes one of these switches at a time.
+            payload.change ??= settings.weeklySummaryEmail ? 'weekly_summary_on' : 'weekly_summary_off';
+            changed.push('weeklySummaryEmail');
+          }
+        }
+
         if (!changed.length) {
           if (Object.keys(patch).length) tx.update(orgRef, patch);
           return { outcome: 'unchanged' };
@@ -232,6 +267,8 @@ export function liveOrgSettingsStore(
         if (preparedAudit.exists) throw new HttpError(409, 'Another change was saved at the same moment. Try again.');
         tx.update(orgRef, { ...patch, settingsUpdatedAt: at });
         if (aiReviewPatch) tx.set(aiReviewSettingsRef(db, organizationId), aiReviewPatch);
+        // Merged: the same document carries the worker's "sent for this week" marker.
+        if (weeklySummaryPatch) tx.set(weeklySummarySettingsRef(db, organizationId), weeklySummaryPatch, { merge: true });
         commitPreparedMaterialAuditIntent(tx, preparedAudit);
         return { outcome: 'changed', changed };
       });
@@ -273,6 +310,42 @@ export async function handleAiFileReadingRead(
   }
 }
 
+export type WeeklySummaryView = { available: boolean; enabled: boolean };
+
+/**
+ * GET /api/org/settings/weekly-summary: whether this deployment sends the weekly
+ * summary at all, and what the caller's workspace chose. Any member may read it.
+ */
+export async function handleWeeklySummaryRead(
+  req: Request,
+  res: Response,
+  deps: Pick<EvidenceDeps, 'verifyIdToken' | 'getUser'>,
+  readChoice: (organizationId: string) => Promise<boolean> = async (organizationId) => {
+    ensureAdmin();
+    return readOrgWeeklySummary(getAdminDb(), organizationId);
+  },
+  available: () => boolean = () => weeklySummaryEnabled(),
+): Promise<void> {
+  try {
+    const decoded = await requireVerifiedToken(req, deps);
+    if (decoded.portalAssessmentId !== undefined || !decoded.uid) throw new HttpError(404, 'Not found.');
+    const user = await deps.getUser(decoded.uid);
+    const organizationId = text(user?.organizationId);
+    if (!user || !organizationId || inviteSeatUnclaimed(user)) throw new HttpError(403, 'Not a member of a workspace.');
+    const isAvailable = available();
+    const enabled = isAvailable ? (await readChoice(organizationId)) === true : false;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ available: isAvailable, enabled } satisfies WeeklySummaryView);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    console.error('[org-settings] read failed', err instanceof Error ? err.name : 'error');
+    res.status(500).json({ error: 'Could not load the setting.' });
+  }
+}
+
 function liveChoiceRead(): (organizationId: string) => Promise<boolean> {
   return async (organizationId) => {
     ensureAdmin();
@@ -282,7 +355,8 @@ function liveChoiceRead(): (organizationId: string) => Promise<boolean> {
 
 /**
  * POST /api/org/settings
- * { profile?: { name, industry }, frameworkPackDefaults?: { [frameworkId]: packId }, aiFileReading?: boolean }
+ * { profile?: { name, industry }, frameworkPackDefaults?: { [frameworkId]: packId }, aiFileReading?: boolean,
+ *   weeklySummaryEmail?: boolean }
  */
 export async function handleOrgSettings(
   req: Request,
@@ -320,6 +394,7 @@ export async function handleOrgSettings(
       ...(settings.profile ? { profile: settings.profile } : {}),
       ...(settings.frameworkPackDefaults ? { frameworkPackDefaults: settings.frameworkPackDefaults } : {}),
       ...(settings.aiFileReading !== undefined ? { aiFileReading: settings.aiFileReading } : {}),
+      ...(settings.weeklySummaryEmail !== undefined ? { weeklySummaryEmail: settings.weeklySummaryEmail } : {}),
     });
   } catch (err) {
     if (err instanceof HttpError) {

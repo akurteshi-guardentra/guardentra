@@ -87,6 +87,12 @@ describe('activity wording', () => {
     expect(
       activitySentence(item({ eventType: 'organization.settings_changed', objectName: null, detail: { change: 'ai_file_reading_off' } })),
     ).toBe('Ada Admin turned off AI reading of uploaded files.');
+    expect(
+      activitySentence(item({ eventType: 'organization.settings_changed', objectName: null, detail: { change: 'weekly_summary_off' } })),
+    ).toBe('Ada Admin turned off the weekly summary email.');
+    expect(
+      activitySentence(item({ eventType: 'organization.settings_changed', objectName: null, detail: { change: 'weekly_summary_on' } })),
+    ).toBe('Ada Admin turned on the weekly summary email.');
     expect(activitySentence(item({ eventType: 'organization.settings_changed', objectName: null }))).toBe(
       'Ada Admin changed the workspace settings.',
     );
