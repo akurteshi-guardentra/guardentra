@@ -311,7 +311,7 @@ Limits and open points before any switch-on:
 
 ## Switching on: the order, and what each switch does alone (21 Dec 2026)
 
-There are three switches and they are separate on purpose (the rules cannot read server settings, and the browser flag is fixed at build time). Production: none is on. Staging, from 27 Dec 2026: the server switch and the browser flag are on, the setting is absent, and the live rules are those of 7b557ac, which contain the partner helper. The rules of PR #493 only tighten that and must be published before the setting is written.
+There are three switches and they are separate on purpose (the rules cannot read server settings, and the browser flag is fixed at build time). Production: the server switch and the browser flag come with Release 8; its live rules already contain the partner helper (Release 7), the rules of PR #493 are published right after the app, and the setting is written last, each on the owner's typed yes. Staging, from 27 Dec 2026: the server switch and the browser flag are on, the setting is absent, and the live rules are those of 7b557ac, which contain the partner helper. The rules of PR #493 only tighten that and must be published before the setting is written.
 
 | Switch | Where | Alone it gives |
 |---|---|---|
