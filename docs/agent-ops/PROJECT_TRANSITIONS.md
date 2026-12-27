@@ -1248,10 +1248,13 @@ audit database option, acceptance of the ADR.
 - 10:57:45Z: `system/partner_access` switched on; it did not exist before.
   Partner check with the setting on passed (run 52098258902), then smoke and
   regression (52099198052) and the journey (52099227350). Two made-up companies
-  were created.
-- Impact: on staging, partner staff can read and edit a client's vendors in the
-  browser after both sides agreed. Rollback: delete `system/partner_access`, then
-  point the release back to the earlier ruleset.
+  were created and stay on staging.
+- Impact: on staging, partner staff assigned by their admin can read and edit a
+  client's vendors and assessments in the browser once both companies agreed.
+  Rollback of these two steps: delete `system/partner_access`, then point the
+  release back to the earlier ruleset. That closes the browser access only; to
+  close partner access fully, also switch off `PARTNER_WORKSPACES_ENABLED` on
+  staging and roll out again (`docs/adr/partner-workspaces.md`).
 - Next: Release 8. Remaining owner decisions: that release with its rules
   publish, the Identity Platform upgrade of `guardentra-prod`, and switching the
   three features on in production.

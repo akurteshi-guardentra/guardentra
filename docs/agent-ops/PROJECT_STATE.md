@@ -17,8 +17,8 @@ Merged since Release 7.1:
 - Audit record: #475, #496 (waiting entries are relayed oldest first; a paused
   server no longer holds the queue; #436), #491 (entry when a rating returns to
   an earlier value; #406).
-- AI file reading: #483 (the reader's memory limit is proven before the server
-  accepts requests; #437).
+- AI file reading: #483 (the check of the reader's memory limit now runs before
+  the server accepts requests, waiting at most 10 seconds; #437).
 - Hardening: #477 (shared validation on nine AI routes, `cross-spawn` update,
   shared request limiter, production infrastructure as code; #476, #402).
 - Staging switches and checks #494; docs #482.
@@ -47,8 +47,8 @@ Hosted checks on staging, all passed:
 | Journey | 52104965140 | `c8a0cf7` |
 
 Audit queue after #496 (27 Dec 04:33Z to 10:49Z): no timeout or lost connection
-in the staging log, 0 entries waiting or given up. Before it, from 26 Dec 20:43Z,
-#475 had caused 42 such log lines; no entry was lost.
+in the staging log, 0 entries waiting or given up. From 26 Dec 20:43Z to 27 Dec
+03:41Z the log held 42 such lines, most likely caused by #475; no entry was lost.
 
 What production still needs before these features can be used there, each with
 the owner's specific approval: the release itself, the #493 rules publish after
@@ -57,7 +57,11 @@ authenticator codes allowed, the production switches, and `system/partner_access
 The #475 index is needed only before the production audit database is switched on
 (decided "not now", #436 comment 8089877459).
 
-Limitations: no real phone, no real authenticator app scan and no Google account
+Limitations: on staging the partner check covered seeing and adding a vendor and
+the end of access. Rating, deciding and downloading a file as partner staff, the
+clients card and the browser writes refused by the #493 rules are covered by
+automated tests only (#354 comment 8118818668). The answer reuse check ran before
+the #493 rules were live. No real phone, no real authenticator app scan and no Google account
 with a second step was tested. Answer reuse looks at up to 50 questionnaires per
 vendor. The shared request limiter stays off everywhere. `infra/envs/prod` has
 never been planned or applied; `infra-ci` checks its format, validity and mocked
