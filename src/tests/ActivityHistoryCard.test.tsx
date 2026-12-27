@@ -47,6 +47,18 @@ describe('activity wording', () => {
     expect(activitySentence(item({ eventType: 'ai_review.finding_decided', detail: { decision: 'rejected' } }))).toBe(
       'Ada Admin rejected an AI finding for Acme Hosting.',
     );
+    expect(activitySentence(item({ eventType: 'organization.vendor_standard_changed' }))).toBe(
+      'Ada Admin changed the vendor standard.',
+    );
+    expect(
+      activitySentence(item({ eventType: 'standard_check.requirement_judged', detail: { verdict: 'not_met' } })),
+    ).toBe('Ada Admin marked a requirement of the vendor standard as not met for Acme Hosting.');
+    expect(
+      activitySentence(item({ eventType: 'standard_check.requirement_judged', detail: { verdict: 'cleared' } })),
+    ).toBe('Ada Admin withdrew a verdict on a requirement of the vendor standard for Acme Hosting.');
+    expect(activitySentence(item({ eventType: 'standard_check.ai_drafted' }))).toBe(
+      'Ada Admin ran an AI check against the vendor standard for Acme Hosting.',
+    );
     expect(activitySentence(item({ eventType: 'report.exported' }))).toBe(
       'Ada Admin exported a report for Acme Hosting.',
     );
