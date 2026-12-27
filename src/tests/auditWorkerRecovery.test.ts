@@ -44,27 +44,32 @@ describe('#74 audit outbox stale lease recovery', () => {
 
   it('runs stale recovery before claiming pending rows', async () => {
     const release = vi.fn();
-    const claim = vi.fn(async (sql: string) =>
-      sql.includes('UPDATE audit_outbox') ? { rows: [] } : {},
-    );
-    h.query.mockResolvedValueOnce({ rowCount: 1 });
+    const claim = vi.fn(async (_sql: string) => [
+      { command: 'BEGIN', rows: [] },
+      { command: 'UPDATE', rows: [] },
+      { command: 'COMMIT', rows: [] },
+    ]);
+    h.query
+      .mockResolvedValueOnce({ rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{}] });
     h.connect.mockResolvedValueOnce({ query: claim, release, on: vi.fn(), removeListener: vi.fn() });
 
     await expect(processAuditOutboxBatch(5)).resolves.toBe(0);
-    expect(h.query).toHaveBeenCalledTimes(1);
     expect(String(h.query.mock.calls[0][0])).toContain("status = 'processing'");
     expect(h.query.mock.invocationCallOrder[0]).toBeLessThan(claim.mock.invocationCallOrder[0]);
-    const statements = claim.mock.calls as unknown as Array<[string, unknown[]?]>;
-    expect(statements.map(([sql]) => sql.trim().split(/\s+/)[0])).toEqual([
-      'BEGIN',
-      'SET',
-      'SET',
-      'SELECT',
-      'UPDATE',
-      'COMMIT',
-    ]);
-    expect(statements[4][1]).toEqual([5]);
+    // One message: a paused instance cannot leave the transaction and lock open.
+    expect(claim).toHaveBeenCalledTimes(1);
+    const sql = claim.mock.calls[0][0].trim();
+    expect(sql).toMatch(/^BEGIN;[\s\S]*lock_timeout[\s\S]*pg_advisory_xact_lock[\s\S]*LIMIT 5[\s\S]*COMMIT$/);
     expect(release).toHaveBeenCalledWith(undefined);
+  });
+
+  it('opens no transaction while the queue is empty', async () => {
+    h.query
+      .mockResolvedValueOnce({ rowCount: 0 })
+      .mockResolvedValueOnce({ rows: [] });
+    await expect(processAuditOutboxBatch(5)).resolves.toBe(0);
+    expect(h.connect).not.toHaveBeenCalled();
   });
 
   it('survives a connection the database drops during a claim, and does not reuse it', async () => {
@@ -82,7 +87,7 @@ describe('#74 audit outbox stale lease recovery', () => {
         return {};
       }),
     });
-    h.query.mockResolvedValueOnce({ rowCount: 0 });
+    h.query.mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rows: [{}] });
     h.connect.mockResolvedValueOnce(client);
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
@@ -95,7 +100,7 @@ describe('#74 audit outbox stale lease recovery', () => {
 
   it('keeps a healthy connection after a failed claim that rolled back', async () => {
     const release = vi.fn();
-    h.query.mockResolvedValueOnce({ rowCount: 0 });
+    h.query.mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rows: [{}] });
     h.connect.mockResolvedValueOnce({
       query: vi.fn(async (sql: string) => {
         if (sql.includes('pg_advisory_xact_lock')) throw new Error('lock timeout');

@@ -71,7 +71,7 @@ beforeEach(() => {
       const row = h.rows.get(values[0]);
       return { rowCount: row ? 1 : 0, rows: row ? [row] : [] };
     }
-    if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rowCount: 0, rows: [] };
+    if (sql.startsWith('BEGIN;') || ['COMMIT', 'ROLLBACK'].includes(sql)) return { rowCount: 0, rows: [] };
     throw new Error('Unexpected SQL in synthetic fixture');
   });
 });
