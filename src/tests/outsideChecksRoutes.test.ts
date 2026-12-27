@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,7 @@ import {
   handleVendorSignalsWebsite,
   type VendorSignalsRouteDeps,
 } from '../../server/lib/vendorSignals/routes';
-import { checkVendor, liveCheckDeps, offlineCheckDeps, vendorSignalsEnabled, withDeadline, CHECK_DEADLINE_MS, CLAIM_MS, MAX_CHECKS_IN_FLIGHT, WEB_STOP_MARGIN_MS } from '../../server/lib/vendorSignals/service';
+import { checkVendor, dailyOnlyWebsiteSet, MAX_MANUAL_IN_FLIGHT, MAX_MANUAL_PER_WORKSPACE, liveCheckDeps, offlineCheckDeps, vendorSignalsEnabled, withDeadline, CHECK_DEADLINE_MS, CLAIM_MS, MAX_CHECKS_IN_FLIGHT, WEB_STOP_MARGIN_MS } from '../../server/lib/vendorSignals/service';
 import { runOutsideChecks } from '../../server/lib/vendorSignals/checks';
 import { processVendorSignals } from '../../server/lib/vendorSignals/worker';
 import { classifyRequestError, makeRawHttpsGet, MAX_BODY_BYTES } from '../../server/lib/vendorSignals/web';
@@ -259,6 +259,38 @@ describe.skipIf(!haveOpenssl())('outside checks: the real HTTPS request, against
 });
 
 describe('outside checks: one check has a hard end', () => {
+  it('"Check now" leaves room for the daily job, and one workspace cannot take every place', async () => {
+    const release: Array<() => void> = [];
+    const db = {
+      collection: () => ({ doc: () => ({}) }),
+      runTransaction: () => new Promise((resolve) => release.push(() => resolve({ outcome: 'removed' }))),
+    } as never;
+    const start = (org?: string) =>
+      checkVendor({ db, vendorId: 'v1', deps: offlineCheckDeps(), nowMs: Date.now(), ...(org ? { manual: { organizationId: org } } : {}) });
+    const running = Array.from({ length: MAX_MANUAL_PER_WORKSPACE }, () => start('org-a'));
+    expect(await start('org-a')).toBe('full');
+    for (let i = running.length; i < MAX_MANUAL_IN_FLIGHT; i += 1) running.push(start(`org-${i}`));
+    expect(await start('org-late')).toBe('full');
+    running.push(start());
+    release.forEach((go) => go());
+    expect(await Promise.all(running)).toEqual(running.map(() => 'removed'));
+    const again = start('org-a');
+    release[release.length - 1]();
+    expect(await again).toBe('removed');
+  });
+  it('the daily job’s narrower scope is on only for its exact value', () => {
+    expect(dailyOnlyWebsiteSet({ VENDOR_SIGNALS_DAILY: 'website_set' } as NodeJS.ProcessEnv)).toBe(true);
+    expect(dailyOnlyWebsiteSet({ VENDOR_SIGNALS_DAILY: 'true' } as NodeJS.ProcessEnv)).toBe(false);
+    expect(dailyOnlyWebsiteSet({} as NodeJS.ProcessEnv)).toBe(false);
+  });
+  it('is switched on for staging with the narrower scope, and for no other environment', () => {
+    const staging = readFileSync('apphosting.staging.yaml', 'utf8');
+    expect(staging).toMatch(/variable: VENDOR_SIGNALS_ENABLED\n\s+value: "true"/);
+    expect(staging).toMatch(/variable: VENDOR_SIGNALS_DAILY\n\s+value: website_set/);
+    const others = readdirSync('.').filter((f) => /^apphosting.*\.ya?ml$/.test(f) && f !== 'apphosting.staging.yaml');
+    expect(others.length).toBeGreaterThan(0);
+    for (const file of others) expect(readFileSync(file, 'utf8')).not.toContain('VENDOR_SIGNALS');
+  });
   it('runs only so many checks at one time in one process', async () => {
     const release: Array<() => void> = [];
     const db = {
@@ -267,7 +299,7 @@ describe('outside checks: one check has a hard end', () => {
     } as never;
     const start = () => checkVendor({ db, vendorId: 'v1', deps: offlineCheckDeps(), nowMs: Date.now() });
     const running = Array.from({ length: MAX_CHECKS_IN_FLIGHT }, start);
-    expect(await start()).toBe('busy');
+    expect(await start()).toBe('full');
     release.forEach((go) => go());
     expect(await Promise.all(running)).toEqual(running.map(() => 'removed'));
     // The places are free again.

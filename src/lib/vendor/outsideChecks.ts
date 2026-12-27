@@ -194,6 +194,9 @@ export function outsideCheckSentence(check: OutsideCheckResult): string {
       return 'The website tells browsers to always use an encrypted connection.';
     case 'hsts:missing':
       return 'The website does not tell browsers to always use an encrypted connection.';
+    case 'hsts:no_normal_page':
+    case 'security_txt:no_normal_page':
+      return 'Could not be checked because the website answered our check with an error or a block page.';
     case 'hsts:not_checked':
       return 'Could not be checked because the website did not answer.';
     case 'spf:present':

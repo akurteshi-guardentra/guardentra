@@ -90,7 +90,8 @@ score that argues with the reviewer's own.
    be checked". A certificate's day count is never kept. One vendor's check
    is recorded after 60 seconds at the latest, and its website requests
    start nothing new in the last 15 seconds, so they are over by then too.
-   One server process runs at most six checks at a time. A slow part costs
+   One server process runs at most six checks at a time. "Check now"
+   may use three of them, two per workspace, so the daily job always has room. A slow part costs
    only its own answer. A page from a bot filter or a failing server is not
    read as a missing setting.
 
@@ -102,6 +103,12 @@ score that argues with the reviewer's own.
   change who receives mail or what a vendor is rated.
 - Partner staff acting inside a client's workspace: no outside checks there.
 - Paid sources, and anything that would turn the checks into a score.
+
+## On staging
+
+`VENDOR_SIGNALS_DAILY=website_set` keeps the daily job to vendors whose website
+an administrator set. The proof against real sites is suite `outside-checks` of
+Post-release QA (`e2e/lib/outsideChecksRound.mjs`).
 
 ## Before production
 

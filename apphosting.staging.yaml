@@ -237,6 +237,21 @@ env:
     availability:
       - RUNTIME
 
+  # Outside checks between reviews (#472), staging only. The daily job looks only at vendors whose
+  # website an administrator set (VENDOR_SIGNALS_DAILY), so old test vendors' contact addresses
+  # cause no requests to other companies' sites. No cost, no secret.
+  # Rollback: set VENDOR_SIGNALS_ENABLED to "false" (stored results stay, nothing reads them).
+  # Production: not set. Switching it on there is the owner's decision (docs/ENVIRONMENTS.md).
+  - variable: VENDOR_SIGNALS_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: VENDOR_SIGNALS_DAILY
+    value: website_set
+    availability:
+      - RUNTIME
+
   # AI evidence review reads uploaded files (#437), staging only. It still needs system/uploads
   # to be on and reads only files the scan marked clean, so with staging uploads off nothing
   # changes. Rollback: set this to "false" or remove it (stored reviews stay; reviews that read

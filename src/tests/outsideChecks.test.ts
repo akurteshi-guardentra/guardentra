@@ -232,6 +232,12 @@ describe('outside checks: looking at the website', () => {
         'vendor.com/.well-known/security.txt': page({ status }),
       });
       expect(await observeWebsite('vendor.com', deps)).toMatchObject({ reach: 'ok', hsts: null, securityTxt: 'unknown' });
+      const shown = websiteResults(await observeWebsite('vendor.com', deps), NOW);
+      for (const id of ['hsts', 'security_txt']) {
+        const check = shown.find((r) => r.id === id)!;
+        expect(check).toMatchObject({ status: 'unknown', code: 'no_normal_page' });
+        expect(outsideCheckSentence(check)).toContain('error or a block page');
+      }
     }
     const { deps } = site({
       'vendor.com/': page({ status: 403, headers: { 'strict-transport-security': 'max-age=600' } }),
@@ -248,6 +254,21 @@ describe('outside checks: looking at the website', () => {
     }, NOW, { partMs: 30 });
     const byId = Object.fromEntries(results.map((r) => [r.id, r.status]));
     expect(byId).toMatchObject({ https: 'ok', hsts: 'warn', security_txt: 'note', spf: 'unknown', dmarc: 'unknown', breach: 'ok' });
+  });
+  it('the DMARC search ends: at most eight names, and none after the stop time', async () => {
+    const asked: string[] = [];
+    const none = async (name: string): Promise<string[][]> => {
+      asked.push(name);
+      throw Object.assign(new Error('x'), { code: 'ENOTFOUND' });
+    };
+    const long = `${Array.from({ length: 40 }, (_, i) => `a${i}`).join('.')}.vendor.com`;
+    expect((await dmarcResult(long, none)).code).toBe('missing');
+    expect(asked).toHaveLength(8);
+    expect(asked[0]).toBe(`_dmarc.${long}`);
+    expect(asked[7]).toBe('_dmarc.vendor.com');
+    asked.length = 0;
+    expect(await dmarcResult(long, none, () => asked.length >= 2)).toEqual({ id: 'dmarc', status: 'unknown', code: 'lookup_failed' });
+    expect(asked).toHaveLength(2);
   });
   it('starts no lookup and no request once its stop time has passed', async () => {
     let lookups = 0;
