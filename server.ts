@@ -29,7 +29,7 @@ import { startVendorReviewReminderWorker } from "./server/lib/reminders/reviewDu
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
 import { aiReviewFilesEnabled } from "./server/lib/aiFileReviewQuota.ts";
-import { proveParserLimitAtStart } from "./server/lib/aiReviewFileReader.ts";
+import { proveParserLimitBeforeListen } from "./server/lib/aiReviewFileReader.ts";
 import { apiNotFound, applyEdgeSecurity } from "./server/middleware/edgeSecurity.ts";
 import { mountSpaStatic } from "./server/lib/spaStatic.ts";
 import { configureSharedRateLimitStore } from "./server/middleware/rateLimit.ts";
@@ -107,7 +107,7 @@ export async function createApp() {
   app.use("/api/portal", portalRoutes);
   app.use("/api/org", orgEvidenceRoutes);
   // Partner (MSP) links and memberships. Verifies the ID token itself; answers 404
-  // while PARTNER_WORKSPACES_ENABLED is not "true" (the state in every environment).
+  // while PARTNER_WORKSPACES_ENABLED is not "true" (only staging sets it).
   app.use("/api/partner", createPartnerRouter());
   // Public company-logo images shown to vendors (#359); serves only PNGs this server encoded.
   app.use("/api/branding", brandingRoutes);
@@ -141,6 +141,11 @@ export async function startServer(): Promise<Server> {
   const host = resolveListenHost();
   console.log(`[BOOT] Binding host: ${host}`);
 
+  // Where the AI review may read uploaded files (#437), prove the parser's memory limit before
+  // listening, while the instance still has its start-up CPU. The log of every start then says
+  // whether files can be read on this platform. The wait is capped.
+  if (aiReviewFilesEnabled()) await proveParserLimitBeforeListen();
+
   return await new Promise<Server>((resolve, reject) => {
     const server = app.listen(PORT, host, () => {
       console.log(`Server running on http://${host}:${PORT}`);
@@ -149,9 +154,6 @@ export async function startServer(): Promise<Server> {
       startAssessmentReminderWorker();
       startAssessmentStatusMailWorker();
       startVendorReviewReminderWorker();
-      // Where the AI review may read uploaded files (#437), prove the parser's memory limit now,
-      // so the log of every start says whether files can be read on this platform.
-      if (aiReviewFilesEnabled()) void proveParserLimitAtStart();
       resolve(server);
     });
     server.on("error", reject);

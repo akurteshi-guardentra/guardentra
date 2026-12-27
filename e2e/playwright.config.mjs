@@ -55,6 +55,30 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 60_000, navigationTimeout: 90_000 },
     },
     {
+      // #481 round after a "Remediate" decision. Same limits as the journey.
+      name: 'remediation',
+      testDir: './tests/remediation',
+      retries: 0,
+      timeout: 15 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 60_000, navigationTimeout: 90_000 },
+    },
+    {
+      // #360 two-step sign-in with the synthetic admin; turns it off again. Manual only.
+      name: 'two-step',
+      testDir: './tests/two-step',
+      retries: 0,
+      timeout: 14 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 45_000, navigationTimeout: 60_000 },
+    },
+    {
+      // Answer reuse (#370) and partner workspaces (#354), once they are on for staging. Manual only.
+      name: 'switch-on',
+      testDir: './tests/switch-on',
+      retries: 0,
+      timeout: 20 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 60_000, navigationTimeout: 90_000 },
+    },
+    {
       // Signup, teammate invite and plan limit on the Firebase emulators only
       // (scripts/run-local-browser-tests.mjs). Never runs against a cloud target.
       name: 'emulator-flows',

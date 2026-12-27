@@ -23,9 +23,8 @@ export function BootstrapRecoveryPanel() {
           <div className="space-y-3">
             <h1 className="text-lg font-semibold tracking-tight">Workspace not ready</h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Your account is signed in, but no organization membership is bound yet. Guardentra will
-              not open the product until secure tenant bootstrap completes. Retry after an invite is
-              accepted, or sign out and try again.
+              You are signed in, but your account is not linked to a company workspace yet. Retry in a
+              moment. If a teammate invited you, sign in with the email address they invited.
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
               <Button

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
@@ -148,5 +148,29 @@ describe('sign-in: password length and the second step', () => {
     expect(await screen.findByText(/Sign in again and type the current code/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull());
     expect(screen.getByTestId('other-sign-in-options').className).not.toBe('hidden');
+  });
+
+  it('in the iPhone home-screen app, a Google attempt that fails late does not disturb the code step', async () => {
+    Object.defineProperty(window.navigator, 'standalone', { value: true, configurable: true });
+    try {
+      let failLate: (err: unknown) => void = () => {};
+      h.signInGoogle.mockImplementation(() => new Promise((_, reject) => { failLate = reject; }));
+      h.signInEmail.mockRejectedValue({ code: 'auth/multi-factor-auth-required' });
+      h.resolverFor.mockReturnValue(resolver);
+      renderLogin();
+      fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dana@example.test' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'short1' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+      const code = await screen.findByLabelText('Code from your authenticator app');
+      fireEvent.change(code, { target: { value: '123456' } });
+      h.resolverFor.mockClear();
+      await act(async () => failLate({ code: 'auth/multi-factor-auth-required', message: 'late' }));
+      expect(h.resolverFor).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('Code from your authenticator app')).toHaveValue('123456');
+      expect(screen.queryByText('late')).toBeNull();
+    } finally {
+      delete (window.navigator as { standalone?: boolean }).standalone;
+    }
   });
 });

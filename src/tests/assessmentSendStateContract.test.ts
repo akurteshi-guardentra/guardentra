@@ -34,7 +34,7 @@ describe('#154 assessment send-state integrity', () => {
     expect(wizard).not.toContain("eventType: 'assessment.sent'");
     expect(wizard).not.toContain("addDoc(collection(db, 'assessments')");
     expect(wizard).not.toContain('syncVendorAfterAssessmentSent');
-    expect(wizard).toContain('Assessment created but not marked Sent; authorized invite could not be queued');
+    expect(wizard).toContain('Assessment created but not marked Sent: the invitation could not be sent');
     expect(wizard).toContain('Assessment created as Not Started');
   });
 

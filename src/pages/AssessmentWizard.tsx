@@ -1,9 +1,10 @@
+import { questionnaireSizeNote } from '../lib/vendor/questionnaireSizeNote';
 import { SelectMenu } from '../components/ui/SelectMenu';
 import { safeOrgLogoPath } from '../lib/orgLogo';
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
-import { Check, ChevronDown, ChevronRight, Eye, Search, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Eye, ListChecks, Search } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
@@ -234,6 +235,12 @@ export function AssessmentWizard() {
     return sum + (f?.questionCount || 0);
   }, 0);
   const uniqueQuestions = previewQuestions.length;
+  const sizeNote = questionnaireSizeNote({
+    packCounts: frameworkPackIds.map((id) => buildQuestionsForPackIds([id]).length),
+    merged: uncappedQuestions.length,
+    final: uniqueQuestions,
+    tier: activeTier,
+  });
 
   const toggleFramework = (id: FrameworkId) => {
     if (id === 'custom') return;
@@ -438,12 +445,12 @@ export function AssessmentWizard() {
           });
           setSendBanner({
             tone: 'ok',
-            text: `Assessment created. Invite queued to the vendor's authoritative contact ${to} (queue success is not delivery proof).`,
+            text: `Assessment created. The invitation to ${to} is queued. Guardentra cannot see whether an email arrives.`,
           });
         } catch (mailEx: unknown) {
           setSendBanner({
             tone: 'warn',
-            text: `Assessment created but not marked Sent; authorized invite could not be queued${mailEx instanceof Error ? ` (${mailEx.message})` : ''}.`,
+            text: `Assessment created but not marked Sent: the invitation could not be sent${mailEx instanceof Error ? ` (${mailEx.message})` : ''}.`,
           });
         }
       } else {
@@ -524,10 +531,6 @@ export function AssessmentWizard() {
         </div>
       }
     >
-      <Link to="/vendors" className="text-sm text-primary-text hover:underline">
-        ← Back to Vendors
-      </Link>
-
       {error && <p className="text-sm text-rose-400">{error}</p>}
 
       {step < 3 && (
@@ -777,16 +780,10 @@ export function AssessmentWizard() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/20 bg-sky-500/10 px-4 py-3">
             <div className="flex items-start gap-3">
-              <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" />
+              <ListChecks className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" />
               <div className="text-sm">
-                <p className="font-medium text-sky-100">Duplicate questions removed</p>
-                <p className="text-slate-400">
-                  Estimated unique set: <strong className="text-white">{uniqueQuestions}</strong> questions
-                  {activeTier && uncappedQuestions.length > uniqueQuestions
-                    ? ` (capped from ${uncappedQuestions.length} for ${activeTier})`
-                    : ` (from ${sourceQuestions} source questions across ${frameworks.length} framework${frameworks.length === 1 ? '' : 's'})`}
-                  .
-                </p>
+                <p className="font-medium text-sky-100">{sizeNote.title}</p>
+                <p className="text-slate-400">{sizeNote.text}</p>
               </div>
             </div>
             <Button
@@ -895,11 +892,11 @@ export function AssessmentWizard() {
           <div>
             <h2 className="text-lg font-semibold text-white">Send assessment</h2>
             <p className="text-sm text-slate-400">
-              Confirm the authoritative vendor contact, due date, and reminder schedule. Sending locks the question snapshot.
+              Check the contact, due date and reminders. The questions cannot be changed after sending.
             </p>
           </div>
 
-          <div className="grid gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-5 sm:grid-cols-2">
             <label className="block text-sm">
               <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Recipient email</span>
               <Input
@@ -964,10 +961,10 @@ export function AssessmentWizard() {
             <p className="mt-2 whitespace-pre-wrap text-slate-400">
               {`${selected.name} has been asked to complete a security assessment (${frameworks
                 .map((id) => FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id)
-                .join(', ')}).\n\nDue in ${dueInDays} day(s). Reminders: ${reminderScheduleById(reminderId).label}.\n\nPortal link will be included on send.`}
+                .join(', ')}).\n\nDue in ${dueInDays} day(s). Reminders: ${reminderScheduleById(reminderId).label}.\n\nThe email includes the vendor’s private link.`}
             </p>
             <p className="mt-3 text-xs text-slate-400">
-              {uniqueQuestions} questions locked on send · {activeTier || 'Custom'} scope
+              {uniqueQuestions} questions{activeTier ? ` · ${activeTier} assessment` : ''}
             </p>
           </div>
 

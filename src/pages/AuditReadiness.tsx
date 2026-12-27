@@ -474,10 +474,12 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
             onChange={setSelectedFramework}
             options={frameworkOptions.map((name) => ({ value: name, label: name }))}
           />
-          <p className="text-xs text-slate-400">
-            {complianceFrameworks.length > 0
-              ? 'Pulled from Compliance; scan syncs progress back.'
-              : 'No Compliance frameworks yet — using common defaults.'}
+          <p
+            className="text-xs text-slate-400"
+            data-testid="audit-lab-framework-note"
+            data-compliance-rows={complianceFrameworks.length}
+          >
+            These are the Guardentra assessment packs.
           </p>
         </div>
 
@@ -737,7 +739,7 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
                       <Scale className="h-4 w-4 text-primary-text" />
                       Readiness notes
                     </h3>
-                    <div className="prose prose-invert prose-sm max-w-none italic leading-relaxed text-slate-300">
+                    <div className="prose prose-invert prose-sm max-w-none leading-relaxed text-slate-300">
                       <ReactMarkdown>{selectedAudit.auditorOpinion}</ReactMarkdown>
                     </div>
                   </div>
@@ -911,11 +913,10 @@ Write 3-6 short sentences of plain-language readiness notes: what the score mean
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center p-12 text-center text-slate-400">
               <ShieldCheck className="mb-6 h-16 w-16 text-slate-700 opacity-20" />
-              <h2 className="mb-2 text-xl font-bold text-white">Audit Readiness Lab</h2>
+              <h2 className="mb-2 text-xl font-bold text-white">No report open</h2>
               <p className="mx-auto mb-8 max-w-xs text-sm">
-                Pick a framework pack, then run a scan. Guardentra checks every control in the pack
-                against your vendors' submitted assessment answers, which vendors are still
-                unassessed, and open decisions and remediation tickets.
+                A scan compares the pack you pick with the answers your vendors submitted. The report
+                lists the gaps, the vendors not assessed yet, and open decisions and tickets.
               </p>
               <Button
                 onClick={() => runAuditScan(selectedFramework)}

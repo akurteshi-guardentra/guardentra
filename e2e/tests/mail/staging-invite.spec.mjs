@@ -46,6 +46,6 @@ test('M1 Invite vendor queues one welcome email', async ({ page }) => {
   console.log(`notify status=${res.status()} queued=${body.queued} deduplicated=${body.deduplicated} id=${body.id || ''}`);
   expect(res.status()).toBe(200);
   expect(body.queued).toBe(true);
-  await expect(page.getByText('Welcome email queued', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/welcome email to .+ is queued/i)).toBeVisible({ timeout: 15_000 });
   console.log(`vendor stamp ${stamp}`);
 });

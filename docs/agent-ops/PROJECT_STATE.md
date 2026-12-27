@@ -1,5 +1,90 @@
 # GuardEntra Project State
 
+## 2026-12-26 — Release 7.1 deployed to production (109fae5)
+
+**Production and `main` are at `109fae505610f6b36bc30d069d0ff514ca6c8adc`.**
+Revision `guardentra-prod-build-2026-12-26-003`, seen live at 19:05:50Z on 26 Dec
+2026. Owner approval typed in the release thread at 18:52Z, naming the commit.
+Evidence: #124 comment 8101191992.
+
+- Contents since Release 7 (`cacc9bf`): #478 (vendor portal: copy of the
+  answers, ask a colleague, safe saving for two people on one link; #436 B8),
+  #485 (corrections after a "Remediate" decision are saved and recorded, the
+  earlier submission is kept; #481), and test-only #484.
+- App only: `firestore.rules`, `storage.rules`, the index file,
+  `firebase.json`, the hosting files and the package files are unchanged. The
+  switches and rulesets are the ones listed for Release 7 below. The two vendor
+  portal buttons are on by default (`VITE_FEATURE_PORTAL_KEEP_AND_SHARE`).
+- Checks: staging smoke and regression run 51988476033, journey run
+  51989959729 and correction rounds 51989703493 (returned before the fix) and
+  51989821571 (new) on the commit; read-only production pre-checks PASS (known
+  stale pins excepted); production smoke run 51994453963; production log
+  19:04Z to 19:17Z with 0 ERROR entries and 0 responses with a 5xx status.
+- Limitations: the correction round was proven on staging, not repeated on
+  production, and no signed-in check was made there. The audit entry of the
+  second submission is covered by unit tests only. Corrections that were not
+  stored before this release have to be entered again. The AI file reader's
+  memory-limit proof passed at start on this revision (`address`) after failing
+  on the two before; no file has been read in production yet (#437).
+- Rollback (not used): the kept build `build-2026-12-26-002` at `cacc9bf`; no
+  rules step. It would bring #481 back (see the rollback note in #485). The
+  image repository has reached its limit of 10 cleanup policies, so this image
+  is kept by the existing policy `keep-rollback-84ef497`; the next release
+  needs one freed first or the same approach.
+
+## 2026-12-26 — Release 7 deployed to production (cacc9bf); AI provider key replaced
+
+**Production and `main` were at `cacc9bfc3bfddb2ae3b624e522c5602bc3d9b245` until
+Release 7.1 the same day.**
+Release rollout created 26 Dec 2026 13:58:19Z, finished 14:01:26Z (revision
+`guardentra-prod-build-2026-12-26-001`). The same commit was rolled out again
+for the key replacement below; production served revision
+`guardentra-prod-build-2026-12-26-002`, seen live at 16:35:27Z. Owner approval
+for the release typed on 26 Dec 11:35Z, naming the commit, the security rules
+publish and AI file reading. Evidence: #124 comments 8094983003 and
+8098585083.
+
+- Contents since Release 6 (`84ef497`): #457, #460, #461, #462 (audit record:
+  uploaded files, workspace settings, scheduled tamper check, AI provenance),
+  #466 (rules: browser write paths replaced by server routes are closed),
+  #455, #463, #467, #468, #469, #470, #471 (AI evidence review: file reader
+  limit, 60 s deadline, choice per workspace, quote check limits, notices,
+  start time, production setting; #437), #459 (due date shown at once), and
+  docs or test-only #458, #465.
+- Security rules published after a green smoke, 14:06:38Z: Firestore ruleset
+  `96ddcfc6-da7b-4c26-9e8e-4681df006ae1` (#466), Storage ruleset
+  `e85f6746-520b-4455-a396-1a18a011e053` (content unchanged); both read back
+  equal to the files at the commit. No index change.
+- Switches in production: uploads on; assessment emails on; AI file reading
+  available (`AI_REVIEW_FILES_ENABLED`), off for each workspace until its
+  admin turns it on, only for files uploaded from 26 Dec 18:00Z
+  (`AI_REVIEW_FILES_NOTICE_FROM`). Not set, so off: the vendor review reminder
+  and the legal pages build switch. The audit database stays off, so the
+  scheduled tamper check (#461) does not run in production and recorded
+  actions stay in the Firestore journal.
+- AI provider key: new key created, accepted by the provider in two test
+  calls, stored as secret version 3, the same commit rolled out again, old key
+  deleted 17:06:56Z. Owner approval typed 16:20Z.
+- Checks: staging push QA run 51927815650 and journey run 51929055964 on the
+  commit, journey run 51861398790 on the same rules file; read-only production
+  pre-checks PASS (known stale pins excepted); production smoke runs
+  51958293640 (old rules), 51958774604 (new rules) and 51976467820 (new key);
+  production log 14:01Z to 14:09Z and 16:35Z to 17:04Z with 0 ERROR entries
+  and 0 responses with a 5xx status.
+- Limitations: AI file reading is not proven in production. Both revisions
+  logged `[ai] evidence file reader limit: none` at start. No file is read
+  unless that proof passes; the first file review tries it again, and until
+  then a review uses the written answers (#437). No AI answer with the new
+  key, no test upload and no signed-in check was made on production after the
+  release. #481 (a vendor's corrections after a "remediate" decision are not
+  saved) was present in this release and is fixed in Release 7.1.
+- Rollback (not used): rulesets first (Firestore
+  `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d`, Storage
+  `58d616ac-b79f-42bd-b917-0538685ef4d3`), then the kept build
+  `build-2026-12-24-003` at `84ef497` (keep policy `keep-rollback-84ef497`).
+  Builds from before 16:35Z use an older secret version, so their AI features
+  do not work unless the deleted key is restored (possible for 30 days).
+
 ## 2026-12-24 — Release 6 deployed to production (84ef497)
 
 **Production and `main` are at `84ef497e3ba68c4fe84018159411cce5b170e60a`.**
