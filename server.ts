@@ -8,6 +8,7 @@ import type { Server } from "http";
 
 import aiRoutes from "./server/routes/ai.ts";
 import stripeRoutes from "./server/routes/stripe.ts";
+import standardCheckRoutes from "./server/routes/standardCheck.ts";
 import notifyRoutes from "./server/routes/notify.ts";
 import portalRoutes from "./server/routes/portal.ts";
 import brandingRoutes from "./server/routes/branding.ts";
@@ -18,7 +19,7 @@ import scannerRoutes from "./server/routes/scanner.ts";
 import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
 import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/types.ts";
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
-import { requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
+import { ensureAdmin, requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
 import { startAuditWorker } from "./server/lib/audit/worker.ts";
 import { startAuditTamperCheck } from "./server/lib/audit/tamperCheck.ts";
 import { assertAuditRuntimeConfig, closeAuditPool } from "./server/lib/audit/pool.ts";
@@ -29,9 +30,13 @@ import { startVendorReviewReminderWorker } from "./server/lib/reminders/reviewDu
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
 import { aiReviewFilesEnabled } from "./server/lib/aiFileReviewQuota.ts";
-import { proveParserLimitAtStart } from "./server/lib/aiReviewFileReader.ts";
+import { proveParserLimitBeforeListen } from "./server/lib/aiReviewFileReader.ts";
 import { apiNotFound, applyEdgeSecurity } from "./server/middleware/edgeSecurity.ts";
 import { mountSpaStatic } from "./server/lib/spaStatic.ts";
+import { configureSharedRateLimitStore } from "./server/middleware/rateLimit.ts";
+import { createFirestoreRateLimitStore, sharedRateLimitStoreEnabled } from "./server/lib/sharedRateLimitStore.ts";
+import { getAdminDb } from "./server/lib/adminDb.ts";
+import { getApps } from "firebase-admin/app";
 
 /** Cloud Run / Firebase App Hosting: always prefer process.env.PORT, fallback 8080. */
 export function resolvePort(): number {
@@ -57,6 +62,19 @@ export async function createApp() {
   // Hop count is environment-specific — verify req.ip in staging before relying on it.
   app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
 
+  // #436 B12: AI and email limits counted once for all server processes. Off unless
+  // RATE_LIMIT_SHARED_STORE=firestore; a store failure falls back to per-process counting.
+  const sharedLimits = sharedRateLimitStoreEnabled(process.env);
+  configureSharedRateLimitStore(
+    sharedLimits
+      ? createFirestoreRateLimitStore(() => {
+          if (getApps().length === 0) ensureAdmin();
+          return getAdminDb();
+        })
+      : null,
+  );
+  console.log(`[BOOT] Shared rate limits: ${sharedLimits ? "firestore" : "off (per process)"}`);
+
   // Security headers, /api CORS allowlist and security.txt (#219). Must precede all routes.
   applyEdgeSecurity(app);
 
@@ -81,6 +99,7 @@ export async function createApp() {
   });
 
   app.use("/api/ai", requireFirebaseAuth, aiRoutes);
+  app.use("/api/standard-check", requireFirebaseAuth, standardCheckRoutes);
   app.use("/api/notify", requireFirebaseAuth, notifyRoutes);
   app.use("/api/audit", requireFirebaseAuth, auditRoutes);
   app.use("/api/stripe", stripeRoutes);
@@ -90,7 +109,7 @@ export async function createApp() {
   app.use("/api/portal", portalRoutes);
   app.use("/api/org", orgEvidenceRoutes);
   // Partner (MSP) links and memberships. Verifies the ID token itself; answers 404
-  // while PARTNER_WORKSPACES_ENABLED is not "true" (the state in every environment).
+  // while PARTNER_WORKSPACES_ENABLED is not "true" (only staging sets it).
   app.use("/api/partner", createPartnerRouter());
   // Public company-logo images shown to vendors (#359); serves only PNGs this server encoded.
   app.use("/api/branding", brandingRoutes);
@@ -124,6 +143,11 @@ export async function startServer(): Promise<Server> {
   const host = resolveListenHost();
   console.log(`[BOOT] Binding host: ${host}`);
 
+  // Where the AI review may read uploaded files (#437), prove the parser's memory limit before
+  // listening, while the instance still has its start-up CPU. The log of every start then says
+  // whether files can be read on this platform. The wait is capped.
+  if (aiReviewFilesEnabled()) await proveParserLimitBeforeListen();
+
   return await new Promise<Server>((resolve, reject) => {
     const server = app.listen(PORT, host, () => {
       console.log(`Server running on http://${host}:${PORT}`);
@@ -132,9 +156,6 @@ export async function startServer(): Promise<Server> {
       startAssessmentReminderWorker();
       startAssessmentStatusMailWorker();
       startVendorReviewReminderWorker();
-      // Where the AI review may read uploaded files (#437), prove the parser's memory limit now,
-      // so the log of every start says whether files can be read on this platform.
-      if (aiReviewFilesEnabled()) void proveParserLimitAtStart();
       resolve(server);
     });
     server.on("error", reject);

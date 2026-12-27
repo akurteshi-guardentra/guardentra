@@ -79,7 +79,7 @@ describe('AuthProvider verification session ownership', () => {
     });
     expect(sendEmailVerification).toHaveBeenCalledTimes(1);
     expect(sendEmailVerification).toHaveBeenCalledWith(user);
-    expect(screen.getByRole('status')).toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).toHaveTextContent('Check your inbox and spam folder');
     expect(screen.getByTestId('resend-verification')).toBeDisabled();
   });
 
@@ -121,7 +121,7 @@ describe('AuthProvider verification session ownership', () => {
     expect(duringReturn.some((tag) => tag === 'b' || tag === 'none')).toBe(false);
     expect(duringReturn).toContain('a2');
     expect(screen.getByRole('status')).toHaveTextContent('Please verify your email address');
-    expect(screen.getByRole('status')).not.toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Check your inbox and spam folder');
 
     fireEvent.click(screen.getByTestId('recheck-verification'));
     expect(userA2.reload).toHaveBeenCalledTimes(1);
@@ -132,7 +132,7 @@ describe('AuthProvider verification session ownership', () => {
       releaseSend();
       await Promise.resolve();
     });
-    expect(screen.getByRole('status')).not.toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Check your inbox and spam folder');
     expect(screen.getByRole('status')).not.toHaveTextContent('signed-in account changed');
     expect(userA2.reload).toHaveBeenCalledTimes(1);
     expect(userA1.getIdToken).not.toHaveBeenCalled();
@@ -172,12 +172,12 @@ describe('AuthProvider verification session ownership', () => {
       await Promise.resolve();
     });
     expect(screen.getByTestId('resend-verification')).toBeDisabled();
-    expect(screen.getByRole('status')).toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).toHaveTextContent('Check your inbox and spam folder');
 
     await signIn(userA2);
     expect(screen.getByTestId('resend-verification')).toBeEnabled();
     expect(screen.getByRole('status')).toHaveTextContent('Please verify your email address');
-    expect(screen.getByRole('status')).not.toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Check your inbox and spam folder');
 
     fireEvent.click(screen.getByLabelText('Dismiss'));
     expect(screen.queryByTestId('verification-banner')).toBeNull();

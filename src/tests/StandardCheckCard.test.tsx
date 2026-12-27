@@ -100,7 +100,7 @@ describe('#436 B11: "Your vendor standard" on the review screen', () => {
     fireEvent.click(within(first).getByRole('button', { name: 'Not met' }));
     await waitFor(() => expect(screen.getByTestId('standard-check-summary')).toHaveTextContent('1 of 2 requirements judged: 0 met, 1 not met, 1 not judged yet.'));
     const post = calls.find((c) => c.method === 'POST')!;
-    expect(post.url).toBe('/api/ai/standard-check-verdict');
+    expect(post.url).toBe('/api/standard-check/verdict');
     expect(post.body).toEqual({ assessmentId: 'a1', requirementId: 'r-mfa', standardVersion: 2, verdict: 'not_met', note: '' });
     expect(within(screen.getAllByTestId('standard-check-item')[0]).getByRole('button', { name: 'Not met' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText(/Marked by Mo Member/)).toBeInTheDocument();

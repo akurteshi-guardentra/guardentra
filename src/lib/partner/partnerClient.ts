@@ -9,7 +9,12 @@ import { authHeaders } from '../authHeaders';
 
 export interface PartnerRow {
   partnerOrgId: string;
+  /** Empty while the partner has not confirmed: the server does not name it before that. */
   partnerName: string;
+  /** `pending` until an admin of the partner company confirms, `declined` if it said no; only `active` has access. */
+  status: 'active' | 'pending' | 'declined';
+  /** Declined rows only: the partner had confirmed before and ended the connection itself. */
+  wasConnected: boolean;
   acceptedAt: string | null;
   staffCount: number;
 }
@@ -18,6 +23,15 @@ export interface ClientRow {
   clientOrgId: string;
   clientName: string;
   staff: Array<{ uid: string; assignedAt: string | null }>;
+}
+
+/** A client that asked for this company as its partner and waits for an answer. */
+export interface PartnerRequestRow {
+  clientOrgId: string;
+  clientName: string;
+  requestedAt: string | null;
+  /** This company declined an earlier request from the same client. */
+  declinedBefore: boolean;
 }
 
 export interface WorkspaceRow {
@@ -30,6 +44,7 @@ export interface PartnerOverview {
   partnerCode: string | null;
   partners: PartnerRow[];
   clients: ClientRow[];
+  requests: PartnerRequestRow[];
   workspaces: WorkspaceRow[];
 }
 
@@ -50,6 +65,12 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 const list = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object') : [];
 
+/** A row without a status is from before the confirm step and is active; an unknown status is shown as waiting, never as access. */
+function partnerStatus(value: unknown): PartnerRow['status'] {
+  if (value === undefined || value === null || value === 'active') return 'active';
+  return value === 'declined' ? 'declined' : 'pending';
+}
+
 /** Reads the server answer defensively: a missing or odd field never breaks the screen. */
 export function parsePartnerOverview(body: unknown): PartnerOverview {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -59,7 +80,14 @@ export function parsePartnerOverview(body: unknown): PartnerOverview {
       .filter((p) => text(p.partnerOrgId))
       .map((p) => ({
         partnerOrgId: text(p.partnerOrgId),
-        partnerName: text(p.partnerName) || 'Partner organization',
+        status: partnerStatus(p.status),
+        wasConnected: partnerStatus(p.status) === 'declined' && p.wasConnected === true,
+        partnerName:
+          partnerStatus(p.status) === 'active'
+            ? text(p.partnerName) || 'Partner organization'
+            : partnerStatus(p.status) === 'declined' && p.wasConnected === true
+              ? text(p.partnerName)
+              : '',
         acceptedAt: text(p.acceptedAt) || null,
         staffCount: typeof p.staffCount === 'number' && p.staffCount >= 0 ? Math.floor(p.staffCount) : 0,
       })),
@@ -71,6 +99,14 @@ export function parsePartnerOverview(body: unknown): PartnerOverview {
         staff: list(c.staff)
           .filter((s) => text(s.uid))
           .map((s) => ({ uid: text(s.uid), assignedAt: text(s.assignedAt) || null })),
+      })),
+    requests: list(b.requests)
+      .filter((r) => text(r.clientOrgId))
+      .map((r) => ({
+        clientOrgId: text(r.clientOrgId),
+        clientName: text(r.clientName) || 'Client organization',
+        requestedAt: text(r.requestedAt) || null,
+        declinedBefore: r.declinedBefore === true,
       })),
     workspaces: list(b.workspaces)
       .filter((w) => text(w.organizationId))
@@ -115,6 +151,10 @@ async function post(path: string, body: Record<string, string>, fetcher: typeof 
 
 export const acceptPartner = (partnerOrgId: string, fetcher: typeof fetch = fetch) =>
   post('links/accept', { partnerOrgId }, fetcher);
+export const confirmPartnerRequest = (clientOrgId: string, fetcher: typeof fetch = fetch) =>
+  post('links/confirm', { clientOrgId }, fetcher);
+export const declinePartnerRequest = (clientOrgId: string, fetcher: typeof fetch = fetch) =>
+  post('links/decline', { clientOrgId }, fetcher);
 export const removePartner = (partnerOrgId: string, fetcher: typeof fetch = fetch) =>
   post('links/remove', { partnerOrgId }, fetcher);
 export const assignPartnerStaff = (clientOrgId: string, uid: string, fetcher: typeof fetch = fetch) =>

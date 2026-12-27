@@ -81,7 +81,7 @@ export async function saveVendorStandard(
  * screen never mistakes "could not be loaded" for "this workspace has no standard".
  */
 export async function loadStandardCheck(assessmentId: string): Promise<StandardCheckView | null> {
-  const response = await fetch(`/api/ai/standard-check?assessmentId=${encodeURIComponent(assessmentId)}`, {
+  const response = await fetch(`/api/standard-check?assessmentId=${encodeURIComponent(assessmentId)}`, {
     headers: await authHeaders(),
   });
   if (response.status === 404) return null;
@@ -96,7 +96,7 @@ export async function saveStandardVerdict(input: {
   verdict: StandardVerdict | 'clear';
   note?: string;
 }): Promise<StandardCheckView> {
-  const response = await fetch('/api/ai/standard-check-verdict', {
+  const response = await fetch('/api/standard-check/verdict', {
     method: 'POST',
     headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(input),

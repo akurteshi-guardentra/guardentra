@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        root: [envs/eu-staging, envs/named-staging, bootstrap/named-staging-state, bootstrap/isolated-staging-state, bootstrap/staging-audit-ops]
+        root: [envs/eu-staging, envs/named-staging, envs/prod, bootstrap/named-staging-state, bootstrap/isolated-staging-state, bootstrap/staging-audit-ops]
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +60,7 @@ jobs:
         run: terraform validate
 
       - name: Terraform mocked security guardrails
-        if: matrix.root == 'bootstrap/isolated-staging-state' || matrix.root == 'envs/named-staging' || matrix.root == 'bootstrap/staging-audit-ops'
+        if: matrix.root == 'bootstrap/isolated-staging-state' || matrix.root == 'envs/named-staging' || matrix.root == 'envs/prod' || matrix.root == 'bootstrap/staging-audit-ops'
         working-directory: infra/${{ matrix.root }}
         run: terraform test -no-color
 

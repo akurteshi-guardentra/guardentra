@@ -380,7 +380,7 @@ export function AssessmentReviewPanel({
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">
                   {hasEmptyQuestionSnapshot(reviewAssessment)
-                    ? 'Empty Snapshot Recovery'
+                    ? 'No questions'
                     : 'Vendor answers'}
                 </h3>
               </div>
@@ -430,12 +430,11 @@ export function AssessmentReviewPanel({
                     <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
                     <div>
                       <p className="text-sm font-medium text-amber-100">
-                        Questionnaire unavailable — empty snapshot
+                        This assessment has no questions
                       </p>
                       <p className="mt-1 text-xs text-slate-400">
-                        The portal will not rebuild questions automatically (audit integrity). Rebuild
-                        from the stamped or current framework packs, or archive this row with a
-                        reason and create a new assessment.
+                        The vendor cannot answer it. Rebuild the questions from its assessment packs,
+                        or archive it with a reason and create a new assessment.
                       </p>
                     </div>
                   </div>
@@ -451,7 +450,7 @@ export function AssessmentReviewPanel({
                       ) : (
                         <RefreshCw className="mr-2 h-3.5 w-3.5" />
                       )}
-                      Rebuild from framework packs
+                      Rebuild from assessment packs
                     </Button>
                   ) : (
                     <p className="text-xs text-amber-200/80">
@@ -469,7 +468,7 @@ export function AssessmentReviewPanel({
                       id={`archive-reason-${reviewAssessment.id}`}
                       value={archiveReason}
                       onChange={(e) => onArchiveReasonChange(e.target.value)}
-                      placeholder="e.g. Legacy empty create — never sent to vendor"
+                      placeholder="e.g. Created without questions, never sent"
                       className="border-white/10 bg-slate-950 text-sm text-white"
                     />
                     <Button

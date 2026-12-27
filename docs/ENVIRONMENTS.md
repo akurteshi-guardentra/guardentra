@@ -94,9 +94,11 @@ public address there is no questionnaire link, and nothing is queued.
 
 Off unless `AI_REVIEW_FILES_ENABLED=true`, and then only while `system/uploads` is on and an
 administrator of the workspace turned file reading on in Settings (off by default).
-Set for **staging only** (`apphosting.staging.yaml`). Production is not set and needs the
-owner's approval first, because text from uploaded documents is sent to the AI provider
-(see [AI evidence review](AI_EVIDENCE_REVIEW.md)). Optional `AI_FILE_REVIEWS_PER_DAY`
+Set for staging (`apphosting.staging.yaml`) and in the two production files, where it
+reaches the live app only with an owner-approved release. Production also sets
+`AI_REVIEW_FILES_NOTICE_FROM` (a UTC time): files the scanner checked before that moment are
+never read, because they were uploaded before vendors saw the AI notice; the release pre-check
+requires the two together (see [AI evidence review](AI_EVIDENCE_REVIEW.md)). Optional `AI_FILE_REVIEWS_PER_DAY`
 (default 25 per organization and UTC day).
 
 ## Vendor review reminder (#431)

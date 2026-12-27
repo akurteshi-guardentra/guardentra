@@ -15,6 +15,18 @@ import {
 } from '../lib/geminiDeadline';
 import { requireClaimedInviteSeat } from '../middleware/requireClaimedInviteSeat.ts';
 import { createRateLimiter } from '../middleware/rateLimit';
+import {
+  analyzeBody,
+  analyzeEmailsBody,
+  evidenceReviewBody,
+  frameworkMapBody,
+  govAssessmentBody,
+  grantReportBody,
+  proposeAnswersBody,
+  remediationPlanBody,
+  trustExplainBody,
+  validateBody,
+} from '../lib/requestValidation';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth';
 import {
   handleAiReviewDecision,
@@ -26,8 +38,6 @@ import {
 import { evidenceReviewConfig, standardCheckConfig } from '../lib/aiEvidenceReviewSchema';
 import {
   handleStandardCheckGenerate,
-  handleStandardCheckGet,
-  handleStandardCheckVerdict,
   liveStandardCheckStore,
   type StandardCheckDeps,
 } from '../lib/standardCheck.ts';
@@ -87,22 +97,15 @@ export function aiRateLimitKey(req: Request): string {
   const uid = (req as Request & { user?: { uid?: string } }).user?.uid;
   return uid ? `uid:${uid}` : '';
 }
-const aiUserLimit = createRateLimiter({
-  windowMs: 60_000,
-  max: 30,
-  errorMessage: 'Too many AI requests, please slow down.',
-  keyFn: aiRateLimitKey,
-});
-/**
- * Reading the check against the vendor standard and recording a verdict make no model
- * call (#436 B11). A standard has up to 30 requirements and each press is one request,
- * so they get a limit of their own instead of using up the AI one.
- */
-export function isStandardCheckWithoutModel(req: Pick<Request, 'method' | 'path'>): boolean {
-  const path = String(req.path || '').replace(/\/+$/, '');
-  return (req.method === 'GET' && path === '/standard-check') || (req.method === 'POST' && path === '/standard-check-verdict');
-}
-router.use((req, res, next) => (isStandardCheckWithoutModel(req) ? next() : aiUserLimit(req, res, next)));
+router.use(
+  createRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    errorMessage: 'Too many AI requests, please slow down.',
+    keyFn: aiRateLimitKey,
+    shared: 'ai-user',
+  })
+);
 
 // #17: after the seat check and the rate limiter, before every handler. A model
 // result is written to the audit journal before it is returned.
@@ -205,7 +208,7 @@ async function loadGenerateOrganizationProfile(uid: string): Promise<object | nu
 const resolveGenerateOrganization = createResolveGenerateOrganization(loadGenerateOrganizationProfile);
 const aiGenerateOrgLimit = createAiGenerateOrgLimiter();
 
-router.post('/analyze', async (req, res) => {
+router.post('/analyze', validateBody(analyzeBody), async (req, res) => {
   const { context, type } = req.body;
   try {
     if (!hasAIApi) {
@@ -423,7 +426,7 @@ router.post('/generate', resolveGenerateOrganization, aiGenerateOrgLimit, async 
  * Suggest controlKey mappings when upgrading between framework pack versions.
  * Never auto-applies — clients must confirm before rebaseline.
  */
-router.post('/framework-map', async (req, res) => {
+router.post('/framework-map', validateBody(frameworkMapBody), async (req, res) => {
   const { fromPackId, toPackId, removed, added } = req.body || {};
   if (typeof fromPackId !== 'string' || typeof toPackId !== 'string') {
     return res.status(400).json({ error: 'fromPackId and toPackId are required' });
@@ -574,7 +577,7 @@ function sendAIError(res: Response, err: unknown) {
 }
 
 // New AI Vendor Assessment Generator API
-router.post('/gov-assessment', async (req, res) => {
+router.post('/gov-assessment', validateBody(govAssessmentBody), async (req, res) => {
   const { name, vendorType, sector, country, services, frameworks, incidents, agencyMode } = req.body;
 
   const mockResponse = {
@@ -677,7 +680,7 @@ router.post('/gov-assessment', async (req, res) => {
 });
 
 // New Government Grant Readiness / Alignment Report API
-router.post('/grant-report', async (req, res) => {
+router.post('/grant-report', validateBody(grantReportBody), async (req, res) => {
   const { agencyMode } = req.body;
 
   const mockReports: Record<string, any> = {
@@ -780,7 +783,7 @@ router.post('/grant-report', async (req, res) => {
 });
 
 // New Trust Score Explainer API
-router.post('/trust-explain', async (req, res) => {
+router.post('/trust-explain', validateBody(trustExplainBody), async (req, res) => {
   const { scoreDetails } = req.body;
   const { overallScore, complianceHealth, vendorRiskHealth, evidenceHealth, controlCoverage, incidentExposure } = scoreDetails || {};
 
@@ -870,7 +873,7 @@ router.post('/trust-explain', async (req, res) => {
 });
 
 // New AI Evidence Review Engine API
-router.post('/evidence-review', async (req, res) => {
+router.post('/evidence-review', validateBody(evidenceReviewBody), async (req, res) => {
   const { documentType, fileName, fileContent, vendorName } = req.body;
 
   const mockResponseByDocType: Record<string, any> = {
@@ -1083,7 +1086,7 @@ router.post('/evidence-review', async (req, res) => {
 });
 
 // New AI Remediation Plan Generator API
-router.post('/remediation-plan', async (req, res) => {
+router.post('/remediation-plan', validateBody(remediationPlanBody), async (req, res) => {
   const { finding, recommendation, vendorName } = req.body;
 
   const mockResponse = {
@@ -1178,7 +1181,7 @@ router.post('/remediation-plan', async (req, res) => {
 });
 
 // New Gmail Audit and GRC Compliance Scan API
-router.post('/analyze-emails', async (req, res) => {
+router.post('/analyze-emails', validateBody(analyzeEmailsBody), async (req, res) => {
   const { emails } = req.body;
 
   const mockResponse = {
@@ -1335,7 +1338,7 @@ router.post('/analyze-emails', async (req, res) => {
  * Evidence-assisted answer suggestions for the vendor portal.
  * Uses the same model fallback chain as /generate. The vendor must Accept/Edit/Reject.
  */
-router.post('/propose-answers', async (req, res) => {
+router.post('/propose-answers', validateBody(proposeAnswersBody), async (req, res) => {
   const { questions, evidenceFileNames, vendorName, assessmentId: rawAssessmentId } = req.body || {};
   const qList = Array.isArray(questions) ? questions.slice(0, 40) : [];
   const requested = Array.isArray(evidenceFileNames)
@@ -1485,15 +1488,14 @@ router.post('/assessment-review-decision', (req, res) =>
 );
 
 /**
- * The workspace's own vendor standard on the assessment review screen (#436 B11).
+ * The AI draft for the workspace's own vendor standard (#436 B11).
  *
- * Reading the stored check and recording a verdict make no model call. The AI draft
- * shares the per-organization budget with POST /generate (#291) and reads the stored
- * written answers only, never uploaded files and never text from the request.
- * All three answer 404 unless VENDOR_STANDARD_ENABLED is set; the draft also needs
- * VENDOR_STANDARD_AI_ENABLED.
+ * Shares the per-organization budget with POST /generate (#291) and reads the stored
+ * written answers only, never uploaded files and never text from the request. Answers
+ * 404 unless VENDOR_STANDARD_ENABLED and VENDOR_STANDARD_AI_ENABLED are both set.
+ * Reading the check and recording a verdict make no model call: server/routes/standardCheck.ts.
  */
-const standardCheckDeps: StandardCheckDeps = {
+export const standardCheckDeps: StandardCheckDeps = {
   ...liveStandardCheckStore(adminDbForAiReview),
   enabled: () => vendorStandardEnabled(),
   aiEnabled: () => vendorStandardAiEnabled(),
@@ -1512,12 +1514,6 @@ const standardCheckDeps: StandardCheckDeps = {
   },
 };
 
-const standardCheckLimit = createRateLimiter({
-  windowMs: 60_000,
-  max: 120,
-  errorMessage: 'Too many requests, please slow down.',
-  keyFn: aiRateLimitKey,
-});
 /** Off means off before anything is counted: a switched-off draft route uses none of the organization's AI budget. */
 function standardAiSwitchedOn(_req: Request, res: Response, next: () => void) {
   if (!vendorStandardAiEnabled()) {
@@ -1527,12 +1523,8 @@ function standardAiSwitchedOn(_req: Request, res: Response, next: () => void) {
   next();
 }
 
-router.get('/standard-check', standardCheckLimit, (req, res) => handleStandardCheckGet(req, res, standardCheckDeps));
 router.post('/standard-check', standardAiSwitchedOn, resolveGenerateOrganization, aiGenerateOrgLimit, (req, res) =>
   handleStandardCheckGenerate(req, res, standardCheckDeps),
-);
-router.post('/standard-check-verdict', standardCheckLimit, (req, res) =>
-  handleStandardCheckVerdict(req, res, standardCheckDeps),
 );
 
 export default router;

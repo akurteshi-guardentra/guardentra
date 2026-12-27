@@ -270,6 +270,27 @@ export function hasTerminalOrgDecision(assessment: {
   return isTerminalDecisionOutcome(assessment.decisionOutcome);
 }
 
+/**
+ * After a "remediate" decision the vendor corrects and submits again: until then
+ * the portal is open and the assessment is back with the vendor. The new submit
+ * closes the portal, and the assessment waits for a review again (#481).
+ * Rows that do not say whether the portal is open count as back with the vendor.
+ */
+export function isBackWithVendorForRemediation(assessment: {
+  decisionOutcome?: unknown;
+  portalOpen?: unknown;
+}): boolean {
+  return assessment.decisionOutcome === 'remediate' && assessment.portalOpen !== false;
+}
+
+/** Submitted again after a "remediate" decision: that decision was about the answers before (#481). */
+export function isResubmittedAfterRemediation(assessment: {
+  decisionOutcome?: unknown;
+  portalOpen?: unknown;
+}): boolean {
+  return assessment.decisionOutcome === 'remediate' && assessment.portalOpen === false;
+}
+
 const DECISION_OUTCOMES: readonly DecisionOutcome[] = ['approved', 'conditional', 'remediate', 'rejected'];
 
 /**
@@ -281,8 +302,10 @@ const DECISION_OUTCOMES: readonly DecisionOutcome[] = ['approved', 'conditional'
 export function recordedDecisionOutcome(assessment: {
   decisionOutcome?: unknown;
   decidedAt?: unknown;
+  portalOpen?: unknown;
 }): DecisionOutcome | null {
   const outcome = assessment.decisionOutcome;
+  if (isResubmittedAfterRemediation(assessment)) return null;
   if (!DECISION_OUTCOMES.includes(outcome as DecisionOutcome)) return null;
   if (typeof assessment.decidedAt !== 'string' || !assessment.decidedAt.trim()) return null;
   return outcome as DecisionOutcome;

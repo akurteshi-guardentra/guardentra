@@ -49,6 +49,14 @@
       ]
     },
     {
+      "collectionGroup": "audit_material_intents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "state", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "remediations",
       "queryScope": "COLLECTION",
       "fields": [

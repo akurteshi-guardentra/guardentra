@@ -714,30 +714,57 @@ describe('#436 B11: reading and saving the standard', () => {
 });
 
 describe('#436 B11: how the routes are limited', () => {
-  it('reading the check and recording a verdict do not use the AI request limit; the draft route does', async () => {
-    const { default: aiRoutes, isStandardCheckWithoutModel } = await import('../../server/routes/ai');
-    expect(isStandardCheckWithoutModel({ method: 'GET', path: '/standard-check' })).toBe(true);
-    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/standard-check-verdict' })).toBe(true);
-    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/standard-check-verdict/' })).toBe(true);
-    // The model call stays under the AI limit, and so does everything else.
-    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/standard-check' })).toBe(false);
-    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/assessment-review' })).toBe(false);
-    expect(isStandardCheckWithoutModel({ method: 'GET', path: '/assessment-review' })).toBe(false);
-    expect(isStandardCheckWithoutModel({ method: 'POST', path: '/generate' })).toBe(false);
+  it('judging a full standard never meets the AI limit: 120 requests a minute per user, then 429', async () => {
+    const { default: express } = await import('express');
+    const { createStandardCheckRouter } = await import('../../server/routes/standardCheck');
+    const w = world();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/standard-check', (req, _res, next) => {
+      (req as any).user = { uid: String(req.headers['x-test-uid']), name: 'Test' };
+      next();
+    }, createStandardCheckRouter(deps(w), (_req, _res, next) => next()));
+    const server = app.listen(0);
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/standard-check`;
+      const read = async (uid: string) =>
+        (await fetch(`${base}?assessmentId=a1`, { headers: { 'x-test-uid': uid } })).status;
+      const verdict = await fetch(`${base}/verdict`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-test-uid': 'u-a2' },
+        body: JSON.stringify({ assessmentId: 'a1', standardVersion: 2, requirementId: 'r-mfa', verdict: 'met' }),
+      });
+      expect(verdict.status).toBe(200);
+      for (let i = 0; i < 119; i += 1) expect(await read('u-a2')).toBe(200);
+      expect(await read('u-a2')).toBe(429);
+      // Counted per user, not per workspace.
+      expect(await read('u-a')).toBe(200);
+    } finally {
+      server.close();
+    }
+  });
 
-    const stack = (aiRoutes as unknown as {
-      stack: { route?: { path: string; methods: Record<string, boolean>; stack: { handle: { name: string } }[] } }[];
-    }).stack;
-    const names = (path: string, method: 'get' | 'post') =>
-      stack.find((l) => l.route?.path === path && l.route.methods[method])?.route?.stack.map((l) => l.handle.name) || [];
+  it('the router keeps the seat guard first, and the AI draft stays on the AI router behind its limits', async () => {
+    type Layer = {
+      handle: { name: string };
+      route?: { path: string; methods: Record<string, boolean>; stack: { handle: { name: string } }[] };
+    };
+    const { default: aiRoutes } = await import('../../server/routes/ai');
+    const { default: checkRoutes } = await import('../../server/routes/standardCheck');
+    const own = (checkRoutes as unknown as { stack: Layer[] }).stack;
+    expect(own.slice(0, 2).map((l) => l.handle.name)).toEqual(['requireClaimedInviteSeat', 'rateLimit']);
+    expect(own.filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods).join()} ${l.route!.path}`)).toEqual([
+      'get /',
+      'post /verdict',
+    ]);
+
+    const ai = (aiRoutes as unknown as { stack: Layer[] }).stack.filter((l) => l.route?.path.startsWith('/standard-check'));
+    expect(ai).toHaveLength(1);
     // The switch is checked before the organization's AI budget is counted.
-    expect(names('/standard-check', 'post').slice(0, 3)).toEqual([
+    expect(ai[0].route!.stack.map((l) => l.handle.name).slice(0, 3)).toEqual([
       'standardAiSwitchedOn',
       'resolveGenerateOrganization',
       'aiGenerateOrgLimit',
     ]);
-    // The two routes without a model call each have a limit of their own in front of the handler.
-    expect(names('/standard-check', 'get')).toHaveLength(2);
-    expect(names('/standard-check-verdict', 'post')).toHaveLength(2);
   });
 });

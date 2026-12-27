@@ -110,7 +110,7 @@ describe('VerificationBanner', () => {
       await Promise.resolve();
     });
     expect(sendMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('status')).toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).toHaveTextContent('Check your inbox and spam folder');
     expect(screen.getByTestId('resend-verification')).toBeDisabled();
 
     await act(async () => {
@@ -215,14 +215,14 @@ describe('VerificationBanner', () => {
       resolveA({ status: 'sent', uid: 'user-a' });
       await Promise.resolve();
     });
-    expect(screen.getByRole('status')).not.toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Check your inbox and spam folder');
     expect(screen.getByTestId('resend-verification')).toBeDisabled();
 
     await act(async () => {
       resolveB({ status: 'sent', uid: 'user-b' });
       await Promise.resolve();
     });
-    expect(screen.getByRole('status')).toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).toHaveTextContent('Check your inbox and spam folder');
 
     let resolveLaterA: (value: { status: 'sent'; uid: string }) => void = () => {};
     sendMock.mockImplementation(() => new Promise((resolve) => {
@@ -237,7 +237,7 @@ describe('VerificationBanner', () => {
       await Promise.resolve();
     });
     expect(screen.getByRole('status')).toHaveTextContent('Please verify your email address');
-    expect(screen.getByRole('status')).not.toHaveTextContent('Delivery is not confirmed');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Check your inbox and spam folder');
   });
 
   it('does not apply a resolved request after unmount', async () => {

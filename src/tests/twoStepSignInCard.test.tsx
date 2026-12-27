@@ -64,6 +64,15 @@ describe('Settings: two-step sign-in card', () => {
     expect(screen.queryByText('ABCD EFGH')).toBeNull();
   });
 
+  it('draws the setup address as a QR code in the page, and removes it on cancel', async () => {
+    await beginSetup();
+    const code = await screen.findByRole('img', { name: /QR code to set up two-step sign-in/ });
+    expect(code.tagName.toLowerCase()).toBe('svg');
+    expect(document.querySelector('img')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('img', { name: /QR code/ })).toBeNull());
+  });
+
   it('does not call Firebase for a code that is not six digits', async () => {
     const input = await beginSetup();
     fireEvent.change(input, { target: { value: '12' } });

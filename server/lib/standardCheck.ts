@@ -323,7 +323,7 @@ function requireEnabled(deps: Pick<StandardCheckDeps, 'enabled'>) {
   if (!deps.enabled()) throw new HttpError(404, 'Not found.');
 }
 
-/** GET /api/ai/standard-check?assessmentId= — the stored check against the current standard. No model call. */
+/** GET /api/standard-check?assessmentId= — the stored check against the current standard. No model call. */
 export async function handleStandardCheckGet(req: Request, res: Response, deps: StandardCheckDeps) {
   try {
     const decoded = caller(req);
@@ -359,7 +359,7 @@ function emptyCheck(assessmentId: string, organizationId: string): StoredStandar
 }
 
 /**
- * POST /api/ai/standard-check-verdict
+ * POST /api/standard-check/verdict
  * { assessmentId, requirementId, standardVersion, verdict: 'met' | 'not_met' | 'not_applicable' | 'clear', note? }
  */
 export async function handleStandardCheckVerdict(req: Request, res: Response, deps: StandardCheckDeps) {

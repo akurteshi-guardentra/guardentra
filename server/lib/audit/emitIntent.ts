@@ -1,3 +1,4 @@
+import { checkoutAuditConnection } from './connection.ts';
 import { getAuditPool, isAuditSpineEnabled } from './pool.ts';
 import { redactAuditPayload } from './redact.ts';
 import {
@@ -90,9 +91,14 @@ export async function emitAuditIntent(input: AuditEmitEnvelope): Promise<EmitRes
   const supplied = input.eventId?.trim() || '';
   const identity = supplied ? resolveAuditEventIdentity(supplied) : nativeIdentity(newEventId());
   const envelope = buildEnvelope(input, identity);
-  const client = await db.connect();
+  const { client, rollback, release } = await checkoutAuditConnection(db);
   try {
-    await client.query('BEGIN');
+    // An instance paused in here must not hold up a second try of the same event.
+    await client.query(
+      `BEGIN;
+       SET LOCAL idle_in_transaction_session_timeout = '15s';
+       SET LOCAL lock_timeout = '10s'`,
+    );
     const inserted = await client.query(
       `INSERT INTO audit_outbox (event_id, tenant_id, payload, status, next_attempt_at)
        VALUES ($1, $2, $3::jsonb, 'pending', now())
@@ -127,9 +133,9 @@ export async function emitAuditIntent(input: AuditEmitEnvelope): Promise<EmitRes
       sourceEventId: envelope.sourceEventId,
     };
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    await rollback();
     throw err;
   } finally {
-    client.release();
+    release();
   }
 }

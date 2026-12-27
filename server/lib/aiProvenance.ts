@@ -26,7 +26,7 @@ import type { AuditActorType, AuditEmitEnvelope } from './audit/types.ts';
  * server answers 503 instead of returning a result nobody can account for.
  *
  * The AI evidence review (/assessment-review*) and the check against the vendor
- * standard (/standard-check*) are not wrapped: they already write their own, richer
+ * standard (/standard-check) are not wrapped: they already write their own, richer
  * entries in the same transaction as the stored record.
  */
 
@@ -59,7 +59,6 @@ const SELF_RECORDING = new Set([
   // The check against the workspace's own vendor standard (#436 B11) writes
   // standard_check.ai_drafted in the same transaction as the stored drafts.
   'standard-check',
-  'standard-check-verdict',
 ]);
 
 interface ModelCall {

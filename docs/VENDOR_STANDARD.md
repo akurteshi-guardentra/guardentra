@@ -29,7 +29,7 @@ The reviewer still records the assessment decision. Nothing here records or chan
 | The same answers and standard are not sent to the model twice | hash check before the model call; one run per assessment at a time in a server process |
 | Shared per-organization AI limit (#291) | `resolveGenerateOrganization` and `aiGenerateOrgLimit` on the route |
 | A switched-off draft route uses none of that limit | `standardAiSwitchedOn` runs first on `POST /api/ai/standard-check` |
-| Reading the check and recording a verdict make no model call and have a limit of their own (120 a minute per user), so judging 30 requirements never runs into the AI request limit | `isStandardCheckWithoutModel`, `standardCheckLimit` in `server/routes/ai.ts` |
+| Reading the check and recording a verdict make no model call and have a limit of their own (120 a minute per user), so judging 30 requirements never runs into the AI request limit | a router of its own, `server/routes/standardCheck.ts`; everything under `/api/ai` stays behind the AI limit and the AI journal |
 | A closed record shows AI drafts only if they still describe the stored answers and the judged standard | `toCheckView` |
 
 ## Data
@@ -45,8 +45,8 @@ The reviewer still records the assessment decision. Nothing here records or chan
 |---|---|---|
 | `GET /api/org/standard` | member | the standard, whether the feature and the AI draft are on, whether the caller may edit |
 | `POST /api/org/standard` `{ requirements, expectedVersion }` | administrator | saves the whole list as the next version |
-| `GET /api/ai/standard-check?assessmentId=` | reviewer of the owning organization | the requirements with verdicts and current drafts; no model call |
-| `POST /api/ai/standard-check-verdict` | same | records, changes or withdraws (`clear`) one verdict |
+| `GET /api/standard-check?assessmentId=` | reviewer of the owning organization | the requirements with verdicts and current drafts; no model call |
+| `POST /api/standard-check/verdict` | same | records, changes or withdraws (`clear`) one verdict |
 | `POST /api/ai/standard-check` | same | one model call for the draft readings |
 
 With the feature off the first route answers `available: false` without reading anything, the save answers 409 and the three check routes answer 404. The check routes are not shown to partner staff working in a client's workspace, like the AI evidence review.

@@ -399,8 +399,8 @@ export function Settings() {
 
         <Card className="bg-slate-900/20 border-dashed border-white/10">
           <CardContent className="p-5 text-xs text-slate-400 leading-relaxed">
-            Coming in a later release: multi-factor authentication, notification preferences and
-            storage quotas.
+            Coming in a later release: {twoStepSettingsEnabled() ? '' : 'multi-factor authentication, '}
+            notification preferences and storage quotas.
           </CardContent>
         </Card>
       </div>
