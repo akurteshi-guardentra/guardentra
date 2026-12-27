@@ -104,6 +104,7 @@ describe('questionnaires with vendors', () => {
       { id: 'late', status: 'In Progress', vendorId: 'v 1', vendorName: 'Beta', progressPct: 40.4, dueDate: '2026-12-30' },
       { id: 'none', status: 'Sent', vendorName: ' ', progressPct: 'x' },
       { id: 'soon', status: 'Sent', vendorId: 'v2', vendorName: 'Alpha', progress: 140, dueDate: '2026-12-21' },
+      { id: 'unsent', status: 'Not Started', vendorName: 'Never invited', progressPct: 0 },
       { id: 'review', status: 'Under Review', progressPct: 100 },
       { id: 'done', status: 'Completed', progressPct: 100 },
       { id: 'back', status: 'In Progress', progressPct: 100, decisionOutcome: 'remediate', portalOpen: true },

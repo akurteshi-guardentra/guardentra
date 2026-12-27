@@ -234,6 +234,8 @@ export function Dashboard() {
   const overview = stats.overview;
   // A review that has come due is work too, even before the workspace has sent an assessment.
   const hasWork = !countUnavailable && (stats.assessmentCount > 0 || overview.reassessCount > 0);
+  // The assessments read stopped at its limit, so the total is a minimum.
+  const assessmentsCutOff = stats.assessmentCount >= READ_LIMIT;
   const baseHeadline = overviewHeadline(overview);
   // Never say "all clear" over a read that may have been cut off at the row limit.
   const headline =
@@ -454,7 +456,7 @@ export function Dashboard() {
               )}
             </CardContent>
           </Card>
-          {overview.answering.length > 0 && <AnsweringCard items={overview.answering} />}
+          {overview.answering.length > 0 && <AnsweringCard items={overview.answering} truncated={assessmentsCutOff} />}
           {overview.matrix.rows.length > 0 && <RiskMatrixCard matrix={overview.matrix} />}
           </div>
 
@@ -466,7 +468,7 @@ export function Dashboard() {
               <CardContent className="space-y-4">
                 <StatusDonut
                   parts={overview.pipeline.map((p) => ({ ...p, className: assessmentStatusChartClass(p.label) }))}
-                  total={overview.pipelineTotal}
+                  total={assessmentsCutOff ? `${overview.pipelineTotal}+` : overview.pipelineTotal}
                   totalLabel="in total"
                 />
                 <Link to="/assessments" className="inline-block text-sm text-primary-text hover:underline">
@@ -582,7 +584,7 @@ function RiskMatrixCard({ matrix }: { matrix: RiskMatrix }) {
   );
 }
 
-function AnsweringCard({ items }: { items: AnsweringItem[] }) {
+function AnsweringCard({ items, truncated }: { items: AnsweringItem[]; truncated: boolean }) {
   return (
     <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-answering">
       <CardHeader className="pb-3">
@@ -616,7 +618,7 @@ function AnsweringCard({ items }: { items: AnsweringItem[] }) {
         </ul>
         {items.length > ANSWERING_LIMIT && (
           <Link to="/assessments" className="inline-block text-sm text-primary-text hover:underline">
-            See all {items.length}
+            {truncated ? 'Open Assessments for the full list' : `See all ${items.length}`}
           </Link>
         )}
       </CardContent>
@@ -720,12 +722,14 @@ function StatTile({
             >
               {value}
             </CardTitle>
+            {/* The icon and the ring are hidden from lg to xl, where five tiles share the row and they would not fit. */}
             {Icon && (
-              <span className={cn('inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', iconClassName)}>
+              <span
+                className={cn('inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg lg:hidden xl:inline-flex', iconClassName)}
+              >
                 <Icon className="h-5 w-5" aria-hidden="true" />
               </span>
             )}
-            {/* Hidden from lg to xl, where five tiles share the row and the ring would not fit. */}
             {ring !== undefined && (
               <ScoreRing value={ring} size={40} className="text-primary-text lg:hidden xl:inline-flex" />
             )}

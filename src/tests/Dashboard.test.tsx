@@ -137,4 +137,21 @@ describe('Dashboard progressive setup (#67)', () => {
     expect([...ring.querySelectorAll('[data-donut-part]')].map((e) => e.getAttribute('data-donut-part'))).toEqual(['In Progress', 'Completed']);
     expect(ring).toHaveTextContent('2in total');
   });
+
+  it('marks the total as incomplete when the read stopped at its row limit', async () => {
+    let call = 0;
+    vi.mocked(firestore.getDocs).mockImplementation(async () => {
+      call += 1;
+      if (call !== 2) return emptySnap() as any;
+      const docs = Array.from({ length: 500 }, (_, i) => ({ id: `a${i}`, data: () => ({ status: 'Sent', vendorName: `Vendor ${i}` }) }));
+      return { size: 500, empty: false, docs } as any;
+    });
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('dashboard-pipeline')).toHaveTextContent('500+in total');
+    expect(screen.getByTestId('dashboard-answering')).not.toHaveTextContent('See all 500');
+  });
 });

@@ -87,7 +87,7 @@ export function assessmentStatusChartClass(status: string): string {
   if (s.includes('progress')) return 'text-sky-500';
   if (s.includes('review')) return 'text-violet-500';
   if (s.includes('sent')) return 'text-slate-400';
-  return 'text-slate-600';
+  return 'text-slate-500';
 }
 
 /** Bar fill for a risk level; the level is always written next to it. */

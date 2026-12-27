@@ -67,6 +67,8 @@ export function deriveRiskMatrix(activeVendors: Row[]): RiskMatrix {
   };
 }
 
+const NOT_WITH_VENDOR = new Set(['Not Started', 'Under Review', 'Completed']);
+
 export type AnsweringItem = {
   id: string;
   vendorName: string;
@@ -77,13 +79,14 @@ export type AnsweringItem = {
 };
 
 /**
- * Questionnaires that are with the vendor, with the stored progress. Rows sent
+ * Questionnaires that are with the vendor, with the stored progress. "Not Started"
+ * means the invitation was never sent, so those are not with the vendor. Rows sent
  * back after a "remediate" decision are left out: their progress is from the
  * first round and would read as finished.
  */
 export function deriveAnsweringItems(assessments: Row[]): AnsweringItem[] {
   return assessments
-    .filter((row) => row.status !== 'Completed' && row.status !== 'Under Review' && !isBackWithVendorForRemediation(row))
+    .filter((row) => !NOT_WITH_VENDOR.has(String(row.status)) && !isBackWithVendorForRemediation(row))
     .map((row) => {
       const progress = Number(row.progressPct ?? row.progress ?? 0);
       const vendorId = typeof row.vendorId === 'string' ? row.vendorId : '';

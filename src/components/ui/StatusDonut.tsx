@@ -25,7 +25,7 @@ export function donutSegments(parts: DonutPart[], length: number): (DonutPart & 
  * count is also written out in the list beside it, so the ring itself is
  * hidden from screen readers.
  */
-export function StatusDonut({ parts, total, totalLabel }: { parts: DonutPart[]; total: number; totalLabel: string }) {
+export function StatusDonut({ parts, total, totalLabel }: { parts: DonutPart[]; total: number | string; totalLabel: string }) {
   const size = 128;
   const stroke = 14;
   const radius = (size - stroke) / 2;
