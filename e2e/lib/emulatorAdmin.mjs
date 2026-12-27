@@ -126,3 +126,21 @@ export async function putDocFields(path, fields) {
   const r = await fetch(`${DOCS}/${path}`, { method: 'PATCH', headers: ADMIN, body: JSON.stringify({ fields }) });
   if (!r.ok) throw new Error(`write ${path}: ${r.status}`);
 }
+
+/** Password-reset codes the auth emulator "sent" to this address and that are still unused. */
+export async function passwordResetCodesFor(email) {
+  const r = await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`);
+  if (!r.ok) throw new Error(`oobCodes: ${r.status}`);
+  const { oobCodes = [] } = await r.json();
+  return oobCodes.filter((c) => c.email === email && c.requestType === 'PASSWORD_RESET');
+}
+
+/** Sets a new password with a reset code (what the reset page behind the emailed link does). */
+export async function setPasswordWithResetCode(oobCode, newPassword) {
+  const r = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=emulator`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ oobCode, newPassword }),
+  });
+  if (!r.ok) throw new Error(`password reset failed: ${(await r.json())?.error?.message || r.status}`);
+}
