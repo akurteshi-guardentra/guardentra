@@ -1,5 +1,72 @@
 # GuardEntra Project State
 
+## 2026-12-27 — After Release 7.1: release candidate ahead of production
+
+**Source and staging only, not in production (production stays on `109fae5`, see
+the next section).** Release candidate at
+`59d3ab541d8ae43acaddb7296f4afde1f445dc12`, verified on staging on 27 Dec 2026.
+Merged since Release 7.1:
+
+- Vendor and customer screens: #486, #487, #497 (phone layout, home-screen app),
+  #490, #492 (plain wording, home page; #489), #498 (dashboard).
+- Sign-in: #488 (optional second step with an authenticator app; #360).
+- Partner workspaces (#354): #473 (the partner confirms or declines a request),
+  #491 (organization check on the impact page; #409), #493 (rules: partner staff
+  cannot change a vendor's owner name; #409).
+- Answer reuse (#370): #493 (rules: the choice is fixed after creation).
+- Audit record: #475, #496 (waiting entries are relayed oldest first; a paused
+  server no longer holds the queue; #436), #491 (entry when a rating returns to
+  an earlier value; #406).
+- AI file reading: #483 (the check of the reader's memory limit now runs before
+  the server accepts requests, waiting at most 10 seconds; #437).
+- Hardening: #477 (shared validation on nine AI routes, `cross-spawn` update,
+  shared request limiter, production infrastructure as code; #476, #402).
+- Staging switches and checks #494, #499; docs #482.
+
+Staging only settings, all three features off in production:
+
+- Answer reuse, partner workspaces and the second sign-in step are switched on
+  in `apphosting.staging.yaml` (#488, #494).
+- Authenticator codes are allowed on `guardentra-staging` since 26 Dec 18:20Z.
+- Firestore rules of `19435b8` (#493) are live on staging since 27 Dec
+  10:49:12Z: ruleset `d163b09d-d8e6-45be-a51a-3b6b679cdc4c`, before that
+  `f9e07e08-c6f2-4025-a2c2-4b2f8967643a`. The setting `system/partner_access` is
+  on since 10:57:45Z. Owner approval typed 10:44Z, staging only.
+- The index `audit_material_intents (state, createdAt)` (#475) is live on
+  staging since 26 Dec 18:26Z.
+
+Hosted checks on staging, all passed:
+
+| Check | Run | Commit |
+|---|---|---|
+| Second sign-in step | 52030639372 | `0b17c54` |
+| Answer reuse | 52052853527 | `94cfb1a` |
+| Partner access, setting off | 52097325730 | `82eb8c3` |
+| Partner access, setting on | 52098258902 | `82eb8c3` |
+| Partner access, setting on, with rating and approval | 52107773949 | `59d3ab5` |
+| Smoke and regression | 52106336003 | `59d3ab5` |
+| Journey (only test code and notes changed after it) | 52104965140 | `c8a0cf7` |
+
+Audit queue after #496 (27 Dec 04:33Z to 10:49Z): no timeout or lost connection
+in the staging log, 0 entries waiting or given up. From 26 Dec 20:43Z to 27 Dec
+03:41Z the log held 42 such lines, most likely caused by #475; no entry was lost.
+
+What production still needs before these features can be used there, each with
+the owner's specific approval: the release itself, the #493 rules publish after
+the app is live, the Identity Platform upgrade of `guardentra-prod` with
+authenticator codes allowed, the production switches, and `system/partner_access`.
+The #475 index is needed only before the production audit database is switched on
+(decided "not now", #436 comment 8089877459).
+
+Limitations: not run on staging: downloading an evidence file as partner staff
+(uploads are off there), declining or asking for changes as partner staff, and
+the browser writes refused by the #493 rules (#354 comment 8120301558). The
+answer reuse check ran before the #493 rules were live. No real phone, no real
+authenticator app scan and no Google account with a second step was tested.
+Answer reuse looks at up to 50 questionnaires per vendor. The shared request
+limiter stays off everywhere. `infra/envs/prod` has never been planned or
+applied; `infra-ci` checks its format, validity and mocked guardrail tests only.
+
 ## 2026-12-26 — Release 7.1 deployed to production (109fae5)
 
 **Production and `main` are at `109fae505610f6b36bc30d069d0ff514ca6c8adc`.**
