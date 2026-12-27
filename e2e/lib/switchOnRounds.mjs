@@ -12,6 +12,12 @@ const later = (wait) => {
   return wait;
 };
 
+/**
+ * The vendors of one run. Neither name contains the other, because the screens search by "contains";
+ * both fit the names the clean-up may archive (journeyVendorCleanup.mjs).
+ */
+export const runVendorNames = (stamp) => ({ own: `E2E Journey ${stamp}`, added: `E2E Journey 2-${stamp}` });
+
 const post = (page, path) =>
   page.waitForResponse(
     (r) => new URL(r.url()).pathname === path && r.request().method() === 'POST',
@@ -176,7 +182,7 @@ async function clientNumbers(partner, clientOrgId) {
   expect(answered.status(), 'client overview').toBe(200);
   const row = (await answered.json()).clients.find((c) => c.organizationId === clientOrgId);
   await expect(partner.getByTestId('client-rollup-row')).toHaveCount(1);
-  await expect(partner.getByTestId('client-rollup-row')).toContainText(`${row.toReview} to review`);
+  await expect(partner.getByTestId('client-rollup-row')).toContainText(`${row.toReview}${row.partial ? '+' : ''} to review`);
   return row;
 }
 
@@ -210,15 +216,18 @@ async function partnerReviewSteps({ step, client, partner, partnerPerson, client
   const before = await step('partner overview counts the waiting review', async () => {
     await leave();
     const row = await clientNumbers(partner, clientOrgId);
-    expect(row.toReview).toBeGreaterThan(0);
+    // Past 500 records the server stops counting, so only the card itself can be checked.
+    if (row.partial) console.log('NOTE the client has too many records for exact counts');
+    else expect(row.toReview).toBeGreaterThan(0);
     return row;
   });
   await step('partner opens the client from the overview and approves', async () => {
     await partner.getByTestId('client-rollup-row').getByRole('button', { name: /^Open / }).click();
     await partner.waitForURL(/\/assessments$/);
     await openReview(partner, clientVendor);
-    expect(inClientWorkspace(await approveOpenReview(partner))).toBe(true);
+    const decision = await approveOpenReview(partner);
     sent.closed = true;
+    expect(inClientWorkspace(decision)).toBe(true);
   });
   await step('client sees the decision marked as partner staff', async () => {
     await client.goto('/assessments');
@@ -229,9 +238,10 @@ async function partnerReviewSteps({ step, client, partner, partnerPerson, client
     // A session from before the name was saved carries no name: the server then writes the plain mark.
     await expect(recorded.getByText(new RegExp(`^(${partnerPerson} \\(partner staff\\)|Partner staff)$`))).toBeVisible();
   });
-  await step('partner overview counts one review less', async () => {
+  await step(before.partial ? 'partner overview loads again' : 'partner overview counts one review less', async () => {
     await leave();
-    expect((await clientNumbers(partner, clientOrgId)).toReview).toBe(before.toReview - 1);
+    const after = await clientNumbers(partner, clientOrgId);
+    if (!before.partial) expect(after.toReview).toBe(before.toReview - 1);
   });
 }
 
