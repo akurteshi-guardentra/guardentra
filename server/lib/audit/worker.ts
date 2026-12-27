@@ -166,8 +166,10 @@ export async function processAuditOutboxBatch(limit = 20): Promise<number> {
       ok += 1;
     } catch (err: any) {
       await rollback();
-      // A lost connection says nothing about the entry: try again, uncounted, so
-      // pauses and short outages never make an entry give up.
+      // A lost connection says nothing about the entry: try again, uncounted.
+      // What still counts is a lease that ran out (reclaimStaleAuditOutbox): the
+      // instance stopped for longer than the lease, or could not even write this
+      // result. That keeps an entry that crashes the process from looping forever.
       const counted = !isBroken() && !isConnectionFailure(err);
       const attempts = Number(row.attempts || 0) + (counted ? 1 : 0);
       const dead = counted && attempts >= maxAttempts();

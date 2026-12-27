@@ -93,7 +93,12 @@ export async function emitAuditIntent(input: AuditEmitEnvelope): Promise<EmitRes
   const envelope = buildEnvelope(input, identity);
   const { client, rollback, release } = await checkoutAuditConnection(db);
   try {
-    await client.query('BEGIN');
+    // An instance paused in here must not hold up a second try of the same event.
+    await client.query(
+      `BEGIN;
+       SET LOCAL idle_in_transaction_session_timeout = '15s';
+       SET LOCAL lock_timeout = '10s'`,
+    );
     const inserted = await client.query(
       `INSERT INTO audit_outbox (event_id, tenant_id, payload, status, next_attempt_at)
        VALUES ($1, $2, $3::jsonb, 'pending', now())

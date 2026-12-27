@@ -273,4 +273,23 @@ describe('#436 outbox entries are chained in queue order on PostgreSQL 16', () =
     const after = await getAuditPool()!.query(`SHOW idle_in_transaction_session_timeout`);
     expect(after.rows[0].idle_in_transaction_session_timeout).toBe('0');
   });
+
+  it('queues with the same limits', async () => {
+    await asAdmin((admin) =>
+      admin.query(`
+        CREATE FUNCTION need_limits() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF current_setting('idle_in_transaction_session_timeout') <> '15s'
+            OR current_setting('lock_timeout') <> '10s' THEN
+            RAISE EXCEPTION 'limits missing';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER need_limits BEFORE INSERT ON audit_outbox
+          FOR EACH ROW EXECUTE FUNCTION need_limits();
+      `),
+    );
+    await queue('org-a', 1, 1);
+    expect(await processAuditOutboxBatch(20)).toBe(1);
+  });
 });
