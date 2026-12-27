@@ -251,11 +251,10 @@ settings.
   person sees the client's vendors and adds one, the client sees it, and removing the partner ends the
   access. Not seen on a hosted environment.
 - Open before any switch-on, in addition to the lists above:
-  - Pages that load a record by its id (for example the vendor impact page) do not compare the record's
-    organization with the organization on screen. Once the rules from slice 3 are published, an assigned
-    person who types such an address at home would see the client's record under their own
-    organization's name, and an upload there would be stored under the home organization. Each such page
-    needs `record.organizationId === organization on screen` on read before the switch goes on.
+  - Pages that load a record by its id must compare the record's organization with the organization on
+    screen, because assigned partner staff can read a client's record once the rules from slice 3 are
+    published. Done for the vendor impact page (the only vendor page of this kind): another
+    organization's vendor is "Vendor not found." there. A new page of this kind needs the same check.
   - The partner code is the organization id, and asking takes one press and shows no company name.
     Since 26 Dec 2026 that press opens nothing: the partner must confirm, and the name appears only then.
   - The workspace list is asked for again on each page change and remembered for up to one minute, so a
