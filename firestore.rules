@@ -603,7 +603,11 @@ service cloud.firestore {
         && orgIdUnchanged()
         && vendorFieldsValid()
         && vendorArchiveFieldsUnchanged()
-        && vendorAttachmentsAllowed();
+        && vendorAttachmentsAllowed()
+        // The owner name of a vendor added by partner staff is written by the server
+        // with a "(partner staff)" mark. Only the client's own members may change it.
+        && (isDocOrgMember()
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerName']));
       // Hard delete is forbidden; use POST /api/org/vendor-archive (#226).
       allow delete: if false;
     }
@@ -747,6 +751,8 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['sentAt', 'submittedSnapshot', 'completedAt', 'portalLinkProtected', 'portalLinkVersion',
                  'frameworkName', 'vendorName', 'inviteEmail',
+                 // Answer reuse (#370): chosen once at creation through the server.
+                 'allowAnswerReuse',
                  'reminderSchedule', 'reminderScheduleId', 'lastReminderKind', 'lastReminderAt',
                  'vendorMailHeld', 'submittedAt', 'submittedNoticeFor', 'decisionNoticeFor',
                  // Due date (#436): changed only by the recorded server route.

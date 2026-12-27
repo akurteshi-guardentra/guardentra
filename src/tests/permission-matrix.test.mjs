@@ -115,6 +115,8 @@ await row('I25', 'DENY', 'admin demotes / changes another member role', () => up
 await row('I26', 'DENY', 'member stamps completedAt on a sent assessment (the #358 fix)', () => updateDoc(doc(member(), 'assessments/sent'), { completedAt: 'now' }));
 await row('I27', 'DENY', 'member closes the portal on a sent assessment (portalOpen false)', () => updateDoc(doc(member(), 'assessments/sent'), { portalOpen: false }));
 await row('I28', 'DENY', 'member removes sentAt / submittedSnapshot', () => updateDoc(doc(member(), 'assessments/sub'), { submittedSnapshot: deleteField() }));
+await row('I50', 'DENY', 'member switches answer reuse on for a sent assessment (#370)', () => updateDoc(doc(member(), 'assessments/sent'), { allowAnswerReuse: true }));
+await row('I51', 'DENY', 'admin switches answer reuse on for a sent assessment (#370)', () => updateDoc(doc(admin(), 'assessments/sent'), { allowAnswerReuse: true }));
 
 // --- Cross-tenant
 await row('X1', 'DENY', 'other-org admin reads org1 assessment', () => getDoc(doc(other(), 'assessments/sub')));
@@ -170,6 +172,7 @@ await row('W16', 'DENY', 'partner admin assigns a colleague from the browser', (
 await row('W17', 'DENY', 'client ADMIN writes a membership from the browser', () => setDoc(doc(admin(), 'org_memberships/p2_org1'), { uid: 'p2', organizationId: 'org1', partnerOrgId: 'org3', role: 'member', status: 'active' }));
 await row('W18', 'DENY', 'other-org admin reads the org1 partner link', () => getDoc(doc(other(), 'partner_links/org3_org1')));
 await row('W20', 'ALLOW', 'switch on: assigned partner staff edits a client vendor (works like a member)', () => updateDoc(doc(partner(), 'vendors/v1'), { name: 'Vendor' }));
+await row('W25', 'DENY', 'switch on: assigned partner staff changes the owner name on a client vendor (#409 point 19)', () => updateDoc(doc(partner(), 'vendors/v1'), { ownerName: 'Someone Else' }));
 await row('W20b', 'DENY', 'switch on: assigned partner staff lowers the recorded residual risk of a client vendor', () => updateDoc(doc(partner(), 'vendors/v1'), { residualRiskLevel: 'Low' }));
 await row('W20c', 'DENY', 'switch on: assigned partner staff switches off the reminders of a client assessment', () => updateDoc(doc(partner(), 'assessments/sent'), { reminderScheduleId: 'none' }));
 await row('W21', 'DENY', 'switch on: assigned partner staff (an admin at home) changes the client organization record', () => updateDoc(doc(partner(), 'organizations/org1'), { name: 'Renamed' }));
