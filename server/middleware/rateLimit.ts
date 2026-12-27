@@ -29,7 +29,11 @@ export interface SharedRateLimitStore {
 
 /** A slow store must not hold a request up; past this the local count decides. */
 export const SHARED_RATE_LIMIT_TIMEOUT_MS = 1_500;
-/** After a failure or a timeout the store is left alone for this long, so an outage costs one wait, not one per request. */
+/**
+ * After an error the store is left alone for this long, for every caller. After a
+ * timeout only for the caller it happened to, so that one busy caller cannot
+ * switch the shared count off for the others.
+ */
 export const SHARED_RATE_LIMIT_PAUSE_MS = 30_000;
 
 let sharedStore: SharedRateLimitStore | null = null;
@@ -42,6 +46,8 @@ export function configureSharedRateLimitStore(store: SharedRateLimitStore | null
   storePausedUntil = 0;
 }
 
+class StoreTimeout extends Error {}
+
 function warnStoreFailure(bucket: string, err: unknown) {
   const now = Date.now();
   if (now - lastStoreWarningAt < 60_000) return;
@@ -52,7 +58,7 @@ function warnStoreFailure(bucket: string, err: unknown) {
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    const timer = setTimeout(() => reject(new StoreTimeout(`no answer within ${ms} ms`)), ms);
     timer.unref?.();
     work.then(
       (value) => {
@@ -78,11 +84,15 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
  */
 export function createRateLimiter({ windowMs, max, keyFn, errorMessage, shared }: RateLimitOptions) {
   const hits = new Map<string, { count: number; resetAt: number }>();
+  const pausedKeys = new Map<string, number>();
 
   const cleanup = setInterval(() => {
     const now = Date.now();
     for (const [key, entry] of hits) {
       if (now > entry.resetAt) hits.delete(key);
+    }
+    for (const [key, until] of pausedKeys) {
+      if (now >= until) pausedKeys.delete(key);
     }
   }, windowMs);
   cleanup.unref?.();
@@ -92,10 +102,12 @@ export function createRateLimiter({ windowMs, max, keyFn, errorMessage, shared }
     if (!entry || now > entry.resetAt) {
       const fresh = { count: 1, resetAt: now + windowMs };
       hits.set(key, fresh);
-      return fresh;
+      return { ...fresh };
     }
     entry.count += 1;
-    return entry;
+    // A copy: requests that arrive while this one waits for the shared store
+    // raise the entry, and must not change what this request is judged by.
+    return { ...entry };
   }
 
   function decide(hit: RateLimitHit, now: number, res: Response, next: NextFunction) {
@@ -120,7 +132,8 @@ export function createRateLimiter({ windowMs, max, keyFn, errorMessage, shared }
     // address (the store keeps one record per key, and addresses are unbounded);
     // this process already knows the caller is over the limit; or the store
     // failed a moment ago.
-    if (!store || !shared || !identity || local.count > max || now < storePausedUntil) {
+    const pausedUntil = Math.max(storePausedUntil, pausedKeys.get(key) ?? 0);
+    if (!store || !shared || !identity || local.count > max || now < pausedUntil) {
       decide(local, now, res, next);
       return;
     }
@@ -132,7 +145,9 @@ export function createRateLimiter({ windowMs, max, keyFn, errorMessage, shared }
       .then(
         (hit) => decide(hit, Date.now(), res, next),
         (err) => {
-          storePausedUntil = Date.now() + SHARED_RATE_LIMIT_PAUSE_MS;
+          const until = Date.now() + SHARED_RATE_LIMIT_PAUSE_MS;
+          if (err instanceof StoreTimeout) pausedKeys.set(key, until);
+          else storePausedUntil = until;
           warnStoreFailure(shared, err);
           decide(local, now, res, next);
         },

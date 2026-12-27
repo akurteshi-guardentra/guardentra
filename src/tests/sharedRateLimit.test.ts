@@ -151,6 +151,41 @@ describe('rate limits shared across server processes (#436 B12)', () => {
     expect(calls).toBe(2);
   });
 
+  it.each([
+    ['fails', () => Promise.reject(new Error('down'))],
+    ['does not answer', () => new Promise<never>(() => {})],
+  ])('a burst while the store %s still gets exactly the limit', async (_name, hit) => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    configureSharedRateLimitStore({ hit });
+    const limiter = createRateLimiter({ windowMs: 60_000, max: 10, shared: 'notify' });
+    const burst = Promise.all(Array.from({ length: 11 }, () => call(limiter, 'user-1')));
+    await vi.advanceTimersByTimeAsync(SHARED_RATE_LIMIT_TIMEOUT_MS + 1);
+    const results = await burst;
+    expect(results.filter((r) => r.allowed)).toHaveLength(10);
+    expect(results.filter((r) => r.status === 429)).toHaveLength(1);
+  });
+
+  it('a timeout for one caller leaves the shared count on for the others', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const good = memoryStore();
+    const asked: string[] = [];
+    configureSharedRateLimitStore({
+      hit: (bucket, key, windowMs, now) => {
+        asked.push(key);
+        return key === 'slow' ? new Promise<never>(() => {}) : good.hit(bucket, key, windowMs, now);
+      },
+    });
+    const limiter = createRateLimiter({ windowMs: 60_000, max: 5, shared: 'notify' });
+    const slow = call(limiter, 'slow');
+    await vi.advanceTimersByTimeAsync(SHARED_RATE_LIMIT_TIMEOUT_MS + 1);
+    expect((await slow).allowed).toBe(true);
+    await call(limiter, 'slow');
+    await call(limiter, 'user-2');
+    expect(asked).toEqual(['slow', 'user-2']);
+  });
+
   it('a store that throws instead of rejecting is treated as a failure, not a crash', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     configureSharedRateLimitStore({

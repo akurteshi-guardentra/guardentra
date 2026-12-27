@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { SHARED_RATE_LIMIT_TIMEOUT_MS } from '../../server/middleware/rateLimit';
 import {
   RATE_LIMIT_COLLECTION,
   createFirestoreRateLimitStore,
@@ -43,6 +44,25 @@ describe.skipIf(!host)('shared rate limit counter, real Firestore transaction (l
     );
     expect(hits.map((h) => h.count).sort((x, y) => x - y)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(new Set(hits.map((h) => h.resetAt))).toEqual(new Set([Date.UTC(2026, 11, 26, 12, 1, 0)]));
+  });
+
+  it('a burst from one caller stays well inside the limiter timeout', async () => {
+    const store = createFirestoreRateLimitStore(() => dbA);
+    const k = key();
+    await store.hit('notify', k, 60_000, t0); // connection set-up is not what is measured
+    const started = Date.now();
+    const hits = await Promise.all(Array.from({ length: 30 }, () => store.hit('notify', k, 60_000, t0)));
+    expect(Date.now() - started).toBeLessThan(SHARED_RATE_LIMIT_TIMEOUT_MS);
+    expect(hits.map((h) => h.count)).toEqual(Array.from({ length: 30 }, (_, i) => i + 2));
+  });
+
+  it('keeps requests of two windows apart when they queue together', async () => {
+    const store = createFirestoreRateLimitStore(() => dbA);
+    const k = key();
+    const hits = await Promise.all(
+      [t0, t0, t0 + 60_000, t0 + 60_000].map((now) => store.hit('notify', k, 60_000, now)),
+    );
+    expect(hits.map((h) => h.count)).toEqual([1, 2, 1, 2]);
   });
 
   it('starts again in the next window and keeps one record per key', async () => {

@@ -73,6 +73,8 @@ export function validateBody<S extends z.ZodType>(schema: S) {
 export const SHORT_TEXT_MAX = 300;
 /** A sentence or a paragraph typed into a form field. */
 export const MEDIUM_TEXT_MAX = 4_000;
+/** A free text field without a length limit on the screen that sends it. */
+export const FORM_TEXT_MAX = 20_000;
 /** Pasted document text. The JSON parser already stops a whole body at 100 KB. */
 export const LONG_TEXT_MAX = 100_000;
 
@@ -126,9 +128,9 @@ export const govAssessmentBody = z.object({
   vendorType: optionalText(SHORT_TEXT_MAX),
   sector: optionalText(SHORT_TEXT_MAX),
   country: optionalText(SHORT_TEXT_MAX),
-  services: optionalText(MEDIUM_TEXT_MAX),
-  frameworks: optionalText(MEDIUM_TEXT_MAX),
-  incidents: optionalText(MEDIUM_TEXT_MAX),
+  services: optionalText(FORM_TEXT_MAX),
+  frameworks: optionalText(FORM_TEXT_MAX),
+  incidents: optionalText(FORM_TEXT_MAX),
   agencyMode: optionalText(40),
 });
 
@@ -157,8 +159,8 @@ export const evidenceReviewBody = z.object({
 });
 
 export const remediationPlanBody = z.object({
-  finding: optionalText(MEDIUM_TEXT_MAX),
-  recommendation: optionalText(MEDIUM_TEXT_MAX),
+  finding: optionalText(FORM_TEXT_MAX),
+  recommendation: optionalText(FORM_TEXT_MAX),
   vendorName: optionalText(SHORT_TEXT_MAX),
 });
 
