@@ -14,6 +14,7 @@ vi.mock('firebase-admin/auth', () => ({
 import {
   buildWeeklySummaryMail,
   MAX_LISTED,
+  MAX_RECORDS_PER_ORG,
   openWeek,
   processWeeklySummaries,
   resetWeeklySummaryState,
@@ -97,6 +98,29 @@ describe('#436 B9: what the weekly summary says', () => {
     expect(s.dueSoon).toEqual([{ vendorName: 'Due soon', detail: 'Security basics, due 2026-12-31' }]);
     // Archived assessments are counted nowhere; answers handed in and then reopened still count as answered.
     expect(s.lastWeek).toEqual({ sent: 1, answered: 3, decided: 2 });
+  });
+
+  it('counts waiting by calendar day, as the dashboard does', () => {
+    const s = summarize(
+      [
+        waiting({ vendorName: 'Friday evening', completedAt: '2026-12-25T18:00:00.000Z' }),
+        waiting({ vendorName: 'Sunday evening', completedAt: '2026-12-27T20:00:00.000Z' }),
+        waiting({ vendorName: 'This morning', completedAt: '2026-12-28T06:00:00.000Z' }),
+      ],
+      [],
+      NOW,
+    );
+    expect(s.waitingForDecision.map((l) => l.detail)).toEqual([
+      'SOC 2 questionnaire, waiting 3 days',
+      'SOC 2 questionnaire, waiting 1 day',
+      'SOC 2 questionnaire, answers came in today',
+    ]);
+  });
+
+  it('an archived empty assessment is no activity and causes no email', () => {
+    const s = summarize([open({ status: 'Completed', archivedAt: at(-1), completedAt: at(-1), decidedAt: at(-1) })], [], NOW);
+    expect(s.lastWeek).toEqual({ sent: 0, answered: 0, decided: 0 });
+    expect(worthSending(s)).toBe(false);
   });
 
   it('counts overdue by calendar day and prefers the stored due day', () => {
@@ -404,7 +428,12 @@ describe('#436 B9: the weekly summary worker', () => {
     h.db = f.db;
     expect(await processWeeklySummaries(NOW, lookup)).toBe(1);
     expect([...f.mail.keys()]).toEqual(['weekly-summary_org_2_20261228_u_other']);
-    expect(f.settings.get('org_1')).toEqual({ weeklySummaryEmail: false, weeklySummaryFor: '2026-12-21' });
+    expect(f.settings.get('org_1')).toEqual({ weeklySummaryEmail: false, weeklySummaryFor: WEEK });
+    // Turned on again on the same Monday, and the server restarted: the next email is next week's.
+    f.settings.set('org_1', { ...f.settings.get('org_1'), weeklySummaryEmail: true });
+    resetWeeklySummaryState();
+    expect(await processWeeklySummaries(NOW + HOUR, lookup)).toBe(0);
+    expect(await processWeeklySummaries(NOW + 7 * DAY, lookup)).toBe(3);
   });
 
   it('the marker is merged into the stored choice, never written over it', async () => {
@@ -432,6 +461,17 @@ describe('#436 B9: the weekly summary worker', () => {
     f.fail.org = '';
     expect(await processWeeklySummaries(NOW + HOUR, lookup)).toBe(2);
     expect(f.mail.size).toBe(3);
+  });
+
+  it('lists no vendor review as due when not all assessments could be read', async () => {
+    const base = seed();
+    const filler = Array.from({ length: MAX_RECORDS_PER_ORG }, () => ({ ...open({ status: 'Completed' }), organizationId: 'org_1' }));
+    const f = fakeDb({ ...base, assessments: [base.assessments[0], ...filler] });
+    h.db = f.db;
+    await processWeeklySummaries(NOW, lookup);
+    const mail = f.mail.get('weekly-summary_org_1_20261228_u_a') as { message: { text: string } };
+    expect(mail.message.text).toContain('Acme Hosting');
+    expect(mail.message.text).not.toContain('Vendor reviews due');
   });
 
   it('reads every workspace across pages', async () => {

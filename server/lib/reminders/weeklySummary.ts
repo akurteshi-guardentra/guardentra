@@ -139,7 +139,8 @@ export function summarize(
     if (typeof a.vendorId === 'string') {
       byVendor.set(a.vendorId, [...(byVendor.get(a.vendorId) ?? []), a]);
     }
-    if (a.status === 'Archived') continue;
+    // An archived empty assessment is stored as Completed with archivedAt; nobody answered or decided it.
+    if (a.status === 'Archived' || a.archivedAt) continue;
     if (within(time(a.sentAt))) lastWeek.sent += 1;
     // The vendor's submission time: a closing decision moves `completedAt` to the decision.
     const submitted = time(submittedTimeOf(a));
@@ -149,7 +150,7 @@ export function summarize(
     const vendorName = cleanLabel(a.vendorName, 'A vendor', 60);
     const what = cleanLabel(a.frameworkName, 'security assessment', 80);
     if (a.status === 'Under Review' && a.portalOpen === false) {
-      const waited = submitted === null ? null : Math.max(0, Math.floor((nowMs - submitted) / DAY_MS));
+      const waited = submitted === null ? null : Math.max(0, Math.round((today - Date.parse(`${day(submitted)}T00:00:00.000Z`)) / DAY_MS));
       waiting.push([
         submitted ?? nowMs,
         {
@@ -255,7 +256,7 @@ const authLookup: AdminLookup = async (uid) => {
 const FIELDS = {
   assessments: [
     'vendorId', 'vendorName', 'frameworkName', 'status', 'portalOpen', 'sentAt', 'completedAt', 'decidedAt',
-    'decisionOutcome',
+    'decisionOutcome', 'archivedAt',
     'dueAt', 'dueDate', 'submittedSnapshot.submittedAt',
   ],
   vendors: ['name', 'status', 'nextReviewAt'],
@@ -271,7 +272,10 @@ async function orgRecords(db: Db, collection: 'assessments' | 'vendors', organiz
   if (snap.docs.length >= MAX_RECORDS_PER_ORG) {
     console.warn(`[weekly-summary] organization ${organizationId}: only the first ${MAX_RECORDS_PER_ORG} ${collection} were read`);
   }
-  return snap.docs.map((d) => ({ ...((d.data() || {}) as Fields), id: d.id }));
+  return {
+    rows: snap.docs.map((d) => ({ ...((d.data() || {}) as Fields), id: d.id })),
+    complete: snap.docs.length < MAX_RECORDS_PER_ORG,
+  };
 }
 
 async function summarizeOrganization(
@@ -288,11 +292,16 @@ async function summarizeOrganization(
   const settings = settingsSnap.exists ? ((settingsSnap.data() || {}) as Fields) : null;
   // Read once per pass, outside the write below: a choice changed in the seconds
   // between this read and the queue write takes effect from the next week.
-  if (!orgWantsWeeklySummary(settings)) return 0;
   if (settings?.weeklySummaryFor === week) return 0;
 
   // Merged, so the marker never replaces the workspace's choice in the same document.
   const marker = { weeklySummaryFor: week };
+
+  // Marked as well, so turning it on again after Monday's pass starts with the next week's email.
+  if (!orgWantsWeeklySummary(settings)) {
+    await settingsRef.set(marker, { merge: true });
+    return 0;
+  }
 
   const recipients = await adminRecipients(db, organizationId, lookup);
   if (!recipients.length) {
@@ -300,11 +309,10 @@ async function summarizeOrganization(
     return 0;
   }
 
-  const summary = summarize(
-    await orgRecords(db, 'assessments', organizationId),
-    await orgRecords(db, 'vendors', organizationId),
-    nowMs,
-  );
+  const assessments = await orgRecords(db, 'assessments', organizationId);
+  const vendors = await orgRecords(db, 'vendors', organizationId);
+  // With assessments missing, a vendor whose reassessment is under way could look due: say nothing instead.
+  const summary = summarize(assessments.rows, assessments.complete ? vendors.rows : [], nowMs);
   if (!worthSending(summary)) {
     await settingsRef.set(marker, { merge: true });
     return 0;

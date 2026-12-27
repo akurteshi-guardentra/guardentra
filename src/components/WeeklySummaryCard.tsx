@@ -46,7 +46,7 @@ export function WeeklySummaryCard() {
     try {
       await saveOrgSettings({ weeklySummaryEmail: enabled });
       setState({ available: true, enabled });
-      setMessage(enabled ? 'The weekly summary email is on again, from next Monday.' : 'The weekly summary email is off.');
+      setMessage(enabled ? 'The weekly summary email is on again, starting with the next one.' : 'The weekly summary email is off.');
     } catch (err: any) {
       setMessage(
         err?.status === 403

@@ -121,6 +121,8 @@ needs the owner's approval, because it is a new recurring customer email.
   after Monday's summaries went out takes effect the following Monday.
 - A summary missed because the server was not running is caught up for 36 hours
   after Monday's hour, then that week is skipped.
+- A questionnaire that was never sent is not listed, also when its due date has passed
+  (the dashboard counts it as overdue): the email's overdue section is about vendors.
 - The email carries vendor names, question set names, dates and counts only.
 - Rollback: unset the switch (queued documents stay, nothing new is queued).
 
