@@ -105,11 +105,11 @@ const cleanLabel = safeMailLabel;
 
 function validEmail(value: unknown): string {
   if (typeof value !== 'string') {
-    throw new NotificationIntentError(409, 'recipient_missing', 'Authoritative recipient email is missing');
+    throw new NotificationIntentError(409, 'recipient_missing', 'There is no email address for this contact');
   }
   const email = value.trim().toLowerCase();
   if (!EMAIL_RE.test(email)) {
-    throw new NotificationIntentError(409, 'recipient_invalid', 'Authoritative recipient email is invalid');
+    throw new NotificationIntentError(409, 'recipient_invalid', 'The email address of this contact is not valid');
   }
   return email;
 }
@@ -159,7 +159,7 @@ export function parseNotificationIntentRequest(body: unknown): NotificationInten
 
   const objectId = typeof input.objectId === 'string' ? input.objectId.trim() : '';
   if (!OBJECT_ID_RE.test(objectId)) {
-    throw new NotificationIntentError(400, 'invalid_object_id', 'A valid authoritative object id is required');
+    throw new NotificationIntentError(400, 'invalid_object_id', 'A valid record id is required');
   }
 
   return { intentType, objectId };
@@ -242,7 +242,7 @@ export async function resolveNotificationIntent(input: {
 
   const organization = await store.getOrganization(organizationId);
   if (!organization) {
-    throw new NotificationIntentError(404, 'organization_missing', 'Authoritative organization no longer exists');
+    throw new NotificationIntentError(404, 'organization_missing', 'This organization no longer exists');
   }
   const organizationName = cleanLabel(organization.name, 'A Guardentra customer');
 
@@ -262,7 +262,7 @@ export async function resolveNotificationIntent(input: {
     }
     const recipient = validEmail(invite.email);
     if (!/^[\x21-\x7e]+$/.test(recipient)) {
-      throw new NotificationIntentError(409, 'recipient_invalid', 'Authoritative recipient email is invalid');
+      throw new NotificationIntentError(409, 'recipient_invalid', 'The email address of this contact is not valid');
     }
     const baseUrl = resolvePublicAppUrl(input.publicAppUrl, input.productionLike ?? true);
     return {
@@ -282,7 +282,7 @@ export async function resolveNotificationIntent(input: {
   if (intent.intentType === 'vendor_welcome') {
     const vendor = await store.getVendor(intent.objectId);
     if (!vendor) {
-      throw new NotificationIntentError(404, 'vendor_missing', 'Authoritative vendor no longer exists');
+      throw new NotificationIntentError(404, 'vendor_missing', 'This vendor no longer exists');
     }
     assertSameTenant(vendor.organizationId, organizationId);
     const recipient = validEmail(vendor.primaryContactEmail);
@@ -305,7 +305,7 @@ export async function resolveNotificationIntent(input: {
 
   const assessment = await store.getAssessment(intent.objectId);
   if (!assessment) {
-    throw new NotificationIntentError(404, 'assessment_missing', 'Authoritative assessment no longer exists');
+    throw new NotificationIntentError(404, 'assessment_missing', 'This assessment no longer exists');
   }
   assertSameTenant(assessment.organizationId, organizationId);
 
@@ -316,7 +316,7 @@ export async function resolveNotificationIntent(input: {
 
   const vendor = await store.getVendor(vendorId);
   if (!vendor) {
-    throw new NotificationIntentError(404, 'vendor_missing', 'Authoritative vendor no longer exists');
+    throw new NotificationIntentError(404, 'vendor_missing', 'This vendor no longer exists');
   }
   assertSameTenant(vendor.organizationId, organizationId);
 

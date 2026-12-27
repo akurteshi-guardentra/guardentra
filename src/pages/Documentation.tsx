@@ -5,10 +5,8 @@ import {
   Building2,
   ClipboardList,
   FileCheck,
-  BookOpen,
   CreditCard,
   Settings,
-  Shield,
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 
@@ -23,19 +21,19 @@ const LIVE = [
     name: 'Assessments',
     path: '/assessments',
     icon: ClipboardList,
-    desc: 'Build Guardentra-authored questionnaires, share the vendor portal link, and review answers.',
+    desc: 'Pick assessment packs, send the vendor a private link, and review the answers.',
   },
   {
     name: 'Audit Lab',
     path: '/audit-readiness',
     icon: FileCheck,
-    desc: 'Assessment-pack readiness estimates and evidence gaps. Estimates are not certifications.',
+    desc: 'See an estimate of how ready you are for an audit, and the gaps. It is not a certification.',
   },
   {
     name: 'Settings',
     path: '/settings',
     icon: Settings,
-    desc: 'Team invites and assessment pack version defaults.',
+    desc: 'Your company name and logo, teammates, and assessment pack versions.',
   },
   {
     name: 'Pricing',
@@ -48,16 +46,11 @@ const LIVE = [
 export function Documentation() {
   return (
     <div className="mx-auto max-w-5xl space-y-8 animate-in fade-in duration-700 pb-20">
-      <div className="text-center space-y-4">
-        <div className="flex justify-center mb-4">
-          <div className="p-4 bg-primary/10 rounded-2xl border border-primary/20">
-            <BookOpen className="h-12 w-12 text-primary-text" />
-          </div>
-        </div>
+      <div className="space-y-4">
         <h1 className={PAGE_TITLE_CLASS}>
           Product guide
         </h1>
-        <p className={`${PAGE_INTRO_CLASS} mx-auto max-w-2xl`}>
+        <p className={`${PAGE_INTRO_CLASS} max-w-2xl`}>
           How to add vendors, send security assessments, review the answers, and check your audit
           readiness.
         </p>
@@ -93,10 +86,7 @@ export function Documentation() {
 
       <Card className="border-white/10 bg-slate-900/40">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-white">
-            <Shield className="h-5 w-5 text-primary-text" />
-            Vendor portal loop
-          </CardTitle>
+          <CardTitle className="text-white">How a vendor answers</CardTitle>
           <CardDescription>
             Add a vendor with a contact email, then start a new assessment. The vendor answers through a
             private link and needs no account. When the answers are in, review them on Assessments. An
@@ -106,7 +96,7 @@ export function Documentation() {
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           <Link to="/assessments/new" className="text-sm text-primary-text hover:underline">
-            Start assessment wizard →
+            New assessment →
           </Link>
           <span className="text-slate-600">·</span>
           <Link to="/pricing" className="text-sm text-primary-text hover:underline">

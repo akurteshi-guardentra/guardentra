@@ -2856,6 +2856,20 @@ async function main() {
     // Member-like, never more: the limits a client member has also bind partner staff.
     await check('partner staff CANNOT move a client vendor to another organization', () =>
       assertFails(updateDoc(doc(pStaff, PV), { organizationId: P_ORG })));
+    // #409 point 19: the server writes "<name> (partner staff)" as the owner of a vendor
+    // that partner staff add. They cannot rewrite or drop that name from a browser,
+    // alone or inside another allowed change. A client member still can.
+    await admin((fs) => updateDoc(doc(fs, PV), { ownerName: 'Pat Partner (partner staff)' }));
+    await check('partner staff CANNOT change the owner name on a client vendor', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client' })));
+    await check('partner staff CANNOT change the owner name inside another allowed change', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client', riskScore: 41 })));
+    await check('partner staff CANNOT remove the owner name from a client vendor', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: deleteField() })));
+    await check('partner staff CAN still change another vendor field (risk score)', () =>
+      assertSucceeds(updateDoc(doc(pStaff, PV), { riskScore: 42 })));
+    await check('client member CAN still change the owner name on its own vendor', () =>
+      assertSucceeds(updateDoc(doc(clientMember, PV), { ownerName: 'Casey Client' })));
     await check('partner staff CANNOT move a client assessment to another organization', () =>
       assertFails(updateDoc(doc(pStaff, 'assessments', PA), { organizationId: P_ORG })));
     await check('partner staff CANNOT write a decision or completion onto a client assessment', async () => {
@@ -2921,6 +2935,10 @@ async function main() {
     await closed('membership names another partner', (fs) => setDoc(membershipRef(fs), { ...membershipData, partnerOrgId: X_ORG }), restoreMembership);
     await closed('membership with an unknown role', (fs) => setDoc(membershipRef(fs), { ...membershipData, role: 'admin' }), restoreMembership);
     await closed('partner link removed', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'removed' }), restoreLink);
+    // A client's request the partner has not confirmed, or has declined, opens nothing,
+    // even with an active membership record in place.
+    await closed('partner link pending (not confirmed by the partner)', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'pending' }), restoreLink);
+    await closed('partner link declined by the partner', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'declined', declinedFrom: 'active' }), restoreLink);
     await closed('partner link deleted', (fs) => deleteDoc(linkRef(fs)), restoreLink);
     await closed('partner link names another client', (fs) => setDoc(linkRef(fs), { ...linkData, clientOrgId: X_ORG }), restoreLink);
     await closed('partner link names another partner', (fs) => setDoc(linkRef(fs), { ...linkData, partnerOrgId: X_ORG }), restoreLink);
@@ -3192,6 +3210,26 @@ async function main() {
       assertFails(updateDoc(doc(db, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
     await check('org member CAN still change other vendor fields (risk score)', () =>
       assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { riskScore: 60 })));
+    // Answer reuse (#370): the choice is made once, when the assessment is created
+    // through the server (recorded in the audit trail). A browser of the customer's
+    // own organization cannot switch it on or off afterwards.
+    await testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'assessments', 'asm-reuse-on'), {
+        organizationId: ORG, vendorId: 'v-contact', vendorName: 'Contact Vendor', frameworkName: 'SOC 2',
+        status: 'Sent', sentAt: 't', inviteEmail: 'real@vendor.test', dueAt: '2027-01-01T00:00:00.000Z', allowAnswerReuse: true,
+      }));
+    for (const [who, fs] of [['member', memberDb], ['admin', db]]) {
+      await check(`org ${who} CANNOT switch answer reuse on for an existing assessment from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true })));
+      await check(`org ${who} CANNOT switch answer reuse on inside another allowed change`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true, updatedAt: '2026-12-26T10:00:00.000Z' })));
+      await check(`org ${who} CANNOT switch answer reuse off from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: false })));
+      await check(`org ${who} CANNOT remove the answer reuse choice from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: deleteField() })));
+    }
+    await check('org member CAN still make another allowed change to an assessment with answer reuse on', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reuse-on'), { updatedAt: '2026-12-26T10:00:00.000Z' })));
     await check('org member CANNOT change the due date of a sent assessment from a browser', () =>
       assertFails(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }
@@ -3340,6 +3378,15 @@ async function main() {
       batch.set(doc(inviteeDb, 'users/b4-server-invitee'), { organizationId: ORG, role: 'member', inviteId: 'b4-server-made', seatCountApplied: false });
       return assertSucceeds(batch.commit());
     });
+  }
+
+  // #476: the shared request counters are server-only.
+  {
+    await testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'rate_limits/seeded'), { count: 9 }));
+    const adminDb = testEnv.authenticatedContext('admin-1', { email: 'admin@example.com', email_verified: true }).firestore();
+    await check('#476: an admin CANNOT read a request counter', () => assertFails(getDoc(doc(adminDb, 'rate_limits/seeded'))));
+    await check('#476: an admin CANNOT reset a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/seeded'), { count: 0 })));
+    await check('#476: an admin CANNOT create a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/new'), { count: 0 })));
   }
 
   await testEnv.cleanup();

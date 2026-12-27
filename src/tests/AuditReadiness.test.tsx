@@ -49,7 +49,7 @@ describe('Audit Lab empty-compliance selection (Issue #26 / C-041)', () => {
     fireEvent.click(selector);
     expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
     expect(screen.queryByRole('option', { name: NYDFS })).not.toBeInTheDocument();
-    expect(screen.getByText(/No Compliance frameworks yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/These are the Guardentra assessment packs/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Start Readiness Scan/i }));
 
@@ -178,7 +178,9 @@ describe('Audit Lab compliance sync guard (review of #315)', () => {
     (firestore.addDoc as ReturnType<typeof vi.fn>).mockClear();
 
     renderAuditLab();
-    await screen.findByText(/Pulled from Compliance/i);
+    await waitFor(() =>
+      expect(screen.getByTestId('audit-lab-framework-note')).not.toHaveAttribute('data-compliance-rows', '0')
+    );
     expect(screen.queryByRole('option', { name: 'SOC 2 Type II' })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /Start Readiness Scan/i }));
     await waitFor(() => expect(firestore.addDoc).toHaveBeenCalled());
@@ -246,7 +248,9 @@ describe('Audit Lab compliance sync when no control was measured', () => {
       restore = () => undefined;
     };
     renderAuditLab();
-    await screen.findByText(/Pulled from Compliance/i);
+    await waitFor(() =>
+      expect(screen.getByTestId('audit-lab-framework-note')).not.toHaveAttribute('data-compliance-rows', '0')
+    );
     fireEvent.click(await screen.findByRole('button', { name: /Start Readiness Scan/i }));
     await waitFor(() => expect(firestore.addDoc).toHaveBeenCalled());
     return (firestore.addDoc as ReturnType<typeof vi.fn>).mock.calls[0][1] as {

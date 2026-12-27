@@ -28,7 +28,7 @@ const router = Router();
 
 // Queuing emails is abuse-prone (spam any address, run up email-provider cost) —
 // keep it tighter than the AI rate limit.
-router.use(createRateLimiter({ windowMs: 60_000, max: 10 }));
+router.use(createRateLimiter({ windowMs: 60_000, max: 10, shared: 'notify' }));
 
 function isAlreadyExistsError(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;

@@ -40,12 +40,12 @@ export const FEATURES = {
   aiCopilot: envOverride('AI_COPILOT', false),
   vendorsLegacy: envOverride('VENDORS_LEGACY', false),
 
-  // Partner (MSP) workspaces: design docs/adr/partner-workspaces.md. Off everywhere.
-  // No screen reads this yet. The server has its own switch, PARTNER_WORKSPACES_ENABLED.
+  // Partner (MSP) workspaces: design docs/adr/partner-workspaces.md. On for staging only.
+  // The server has its own switch, PARTNER_WORKSPACES_ENABLED.
   partnerWorkspaces: envOverride('PARTNER_WORKSPACES', false),
 
   // Vendor answer reuse: the sender may let a vendor see the answers that vendor
-  // gave this same organization before. Off. Server switch: VENDOR_ANSWER_REUSE_ENABLED.
+  // gave this same organization before. On for staging only. Server switch: VENDOR_ANSWER_REUSE_ENABLED.
   vendorAnswerReuse: envOverride('VENDOR_ANSWER_REUSE', false),
 
   // Vendor portal (#436 B8): "Download a copy of your answers" and "Ask a

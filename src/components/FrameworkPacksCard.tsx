@@ -7,7 +7,6 @@ import { authHeaders } from '../lib/authHeaders';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import {
-  FRAMEWORK_PACKS,
   diffPacks,
   getCurrentPack,
   listPacksForFramework,
@@ -152,8 +151,8 @@ export function FrameworkPacksCard() {
           Framework versions
         </CardTitle>
         <CardDescription>
-          {SAFE_PACK_BASELINE} Existing assessments keep their stamped pack;
-          only new questionnaires use the defaults you accept here.
+          {SAFE_PACK_BASELINE} Your choice applies to new
+          questionnaires. Assessments you already created keep their version.
         </CardDescription>
       </CardHeader>
       <CardContent className="p-6 space-y-5">
@@ -263,8 +262,7 @@ export function FrameworkPacksCard() {
             {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
 
             <p className="text-xs text-slate-400 leading-relaxed">
-              Library ships {FRAMEWORK_PACKS.length} packs. Content updates are released by Guardentra —
-              standards are never auto-downloaded into your tenant.
+              Guardentra writes and updates the packs. A version you save here stays until you change it.
             </p>
           </>
         )}

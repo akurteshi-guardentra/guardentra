@@ -79,3 +79,28 @@ export function assessmentStatusClasses(status: string): string {
   if (s.includes('sent')) return 'bg-slate-500/10 text-slate-300 border-slate-400/30';
   return 'bg-white/5 text-slate-400 border-white/10';
 }
+
+/** Solid chart colour for a status, as a text class: the donut segment and its dot use currentColor. */
+export function assessmentStatusChartClass(status: string): string {
+  const s = status.toLowerCase();
+  if (s.includes('complete')) return 'text-emerald-500';
+  if (s.includes('progress')) return 'text-sky-500';
+  if (s.includes('review')) return 'text-violet-500';
+  if (s.includes('sent')) return 'text-slate-400';
+  if (s.includes('not started')) return 'text-amber-600';
+  return 'text-slate-500';
+}
+
+/** Bar fill for a risk level; the level is always written next to it. */
+export function riskBarClass(level: RiskLevel): string {
+  switch (level) {
+    case 'Critical':
+      return 'bg-rose-500';
+    case 'High':
+      return 'bg-orange-500';
+    case 'Medium':
+      return 'bg-amber-400';
+    case 'Low':
+      return 'bg-emerald-500';
+  }
+}

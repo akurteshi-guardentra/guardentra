@@ -47,7 +47,7 @@ import {
 import { FRAMEWORK_CATALOG } from '../lib/vendor/constants';
 import { effectiveRiskLevel } from '../lib/vendor/risk';
 import type { RiskLevel } from '../lib/vendor/types';
-import { packsNeedingUpgradeNotice } from '../lib/vendor/frameworkPacks';
+import { getPack, packsNeedingUpgradeNotice } from '../lib/vendor/frameworkPacks';
 import {
   loadOrgFrameworkPackDefaults,
   type FrameworkPackDefaults,
@@ -330,7 +330,7 @@ export function Assessments() {
     if (isLocalAssessment(a)) {
       setToast({
         tone: 'warn',
-        text: 'Portal link available after cloud sync — wait for Firestore reconnect, then try again.',
+        text: 'This assessment is saved in this browser only, so there is no vendor link yet. Check your connection, then try again.',
       });
       return;
     }
@@ -443,7 +443,7 @@ export function Assessments() {
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',
-        text: `${intentType === 'assessment_invite' ? 'Invitation' : 'Reminder'} queued to the vendor's authoritative contact ${vendor.primaryContactEmail} (queue success is not delivery proof)`,
+        text: `${intentType === 'assessment_invite' ? 'Invitation' : 'Reminder'} to ${vendor.primaryContactEmail} is queued. Guardentra cannot see whether an email arrives.`,
       });
     } catch (e) {
       if (e instanceof NotificationRequestError && e.code === 'recipient_confirmation_required' && e.recipientChange) {
@@ -463,7 +463,7 @@ export function Assessments() {
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'error' }));
       setToast({
         tone: 'err',
-        text: 'Reminder could not be queued. Confirm you are signed in with org access, then try again. Queue acceptance is not inbox delivery.',
+        text: 'The email could not be sent. Check that you are still signed in, then try again.',
       });
     }
   };
@@ -478,7 +478,7 @@ export function Assessments() {
       setReminderState((prev) => ({ ...prev, [assessment.id]: 'sent' }));
       setToast({
         tone: 'ok',
-        text: `New vendor link queued to ${to}. The earlier link no longer works. (Queue success is not delivery proof.)`,
+        text: `The email with the new link to ${to} is queued. The earlier link no longer works. Guardentra cannot see whether an email arrives.`,
       });
     } catch (e) {
       console.warn('Vendor link re-address failed', e);
@@ -572,7 +572,7 @@ export function Assessments() {
 
     if (hasEmptyQuestionSnapshot(assessment)) {
       setReviewAiError(
-        'This assessment has no snapshotted questions. Rebuild from framework packs or archive it with a reason.'
+        'This assessment has no questions. Rebuild it from its assessment packs, or archive it with a reason.'
       );
       return;
     }
@@ -645,7 +645,7 @@ export function Assessments() {
     if (!reviewAssessment) return;
     // One PDF at a time: a second click must not start a second file or audit event.
     if (kind === 'report' && reportBusyRef.current) return;
-    const exportName = kind === 'report' ? 'PDF report' : 'complete decision packet';
+    const exportName = kind === 'report' ? 'PDF report' : 'decision record';
     const current = sameOrgReviewRecord(assessments, reviewId, orgId);
     if (!current) {
       setToast({
@@ -785,7 +785,7 @@ export function Assessments() {
         tone: 'err',
         text:
           err?.message ||
-          (kind === 'report' ? 'Could not create the PDF report.' : 'Could not open decision packet.'),
+          (kind === 'report' ? 'Could not create the PDF report.' : 'Could not open the decision record.'),
       });
     }
   };
@@ -990,7 +990,7 @@ export function Assessments() {
       setArchiveReason('');
       setToast({
         tone: 'ok',
-        text: `Questionnaire rebuilt — ${patch.questionCount} questions stamped from framework packs. Portal link is ready.`,
+        text: `Questionnaire rebuilt with ${patch.questionCount} questions. The vendor’s link is ready.`,
       });
       setReviewAiError('Waiting for vendor responses before AI analysis is available.');
     } catch (e) {
@@ -1093,13 +1093,13 @@ export function Assessments() {
       {packNotices.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100/90">
           <p className="font-medium text-amber-200">
-            Newer framework pack{packNotices.length > 1 ? 's' : ''} available
+            {packNotices.length > 1 ? 'Newer assessment packs are available' : 'A newer assessment pack is available'}
           </p>
           <p className="mt-1 text-xs text-slate-400">
             {packNotices
-              .map((n) => `${n.pinnedPackId} → ${n.current.packId}`)
-              .join(' · ')}
-            . Existing assessments keep their stamped version. Review and pin defaults in{' '}
+              .map((n) => `${n.current.displayName} replaces ${getPack(n.pinnedPackId)?.displayName ?? 'an older version'}`)
+              .join(', ')}
+            . Assessments you already created keep their questions. Choose the version for new ones in{' '}
             <Link to="/settings" className="text-primary-text underline-offset-2 hover:underline">
               Settings
             </Link>
@@ -1170,7 +1170,7 @@ export function Assessments() {
         <div
           role={toast.tone === 'err' ? 'alert' : 'status'}
           className={cn(
-            'fixed bottom-4 left-4 right-4 z-[200] flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xl sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-md',
+            'fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 right-4 z-[200] flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xl sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6',
             toast.tone === 'ok' && 'border-emerald-500/40 text-emerald-100',
             toast.tone === 'warn' && 'border-amber-500/40 text-amber-100',
             toast.tone === 'err' && 'border-rose-500/50 text-rose-100'

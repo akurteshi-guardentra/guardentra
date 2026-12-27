@@ -89,7 +89,7 @@ describe('vendor register markdown export', () => {
         assessmentStatus: 'In Progress',
       },
     ]);
-    expect(md).toMatch(/Third-Party Risk Register/);
+    expect(md).toMatch(/Third-party risk register/);
     expect(md).toMatch(/Acme Cloud/);
     expect(md).toMatch(/High/);
   });

@@ -147,6 +147,75 @@ describe('ask a colleague (#436 B8)', () => {
   });
 });
 
+describe('the questionnaire on a phone', () => {
+  const question = () => screen.findByText('Access reviewed quarterly?');
+  const before = (a: Element, b: Element) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const phone = () => vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 1023px)', media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+
+  it('puts the question before the colleague and copy tools; a wide screen keeps them above', async () => {
+    const wide = page();
+    expect(before(screen.queryByTestId('portal-ask-colleague') ?? (await screen.findByTestId('portal-ask-colleague')), await question())).toBe(true);
+    wide.unmount();
+    phone();
+    page();
+    expect(before(await question(), screen.getByTestId('portal-ask-colleague'))).toBe(true);
+    expect(screen.getAllByTestId('portal-ask-colleague')).toHaveLength(1);
+  });
+
+  it('offers Save Draft on a phone only after a save failed', async () => {
+    page();
+    await question();
+    const button = () => screen.getByRole('button', { name: 'Save Draft' });
+    expect(button().className).toContain('max-sm:hidden');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(updateDoc).mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(button());
+    await waitFor(() => expect(button().className).not.toContain('max-sm:hidden'));
+    // It stays while the retry is on its way and goes once that is saved.
+    let finish = () => {};
+    vi.mocked(updateDoc).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    fireEvent.click(button());
+    await waitFor(() => expect(updateDoc).toHaveBeenCalledTimes(2));
+    expect(button().className).not.toContain('max-sm:hidden');
+    await act(async () => { finish(); });
+    await waitFor(() => expect(button().className).toContain('max-sm:hidden'));
+  });
+
+  it('saves a fresh answer at once when the vendor switches away, and only then', async () => {
+    page();
+    await question();
+    await pageIsListening();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(updateDoc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    expect(updateDoc).not.toHaveBeenCalled();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    // The other write is the vendor's progress, as after every save.
+    expect(allSaves().filter((save) => 'answers/q2' in save).map((save) => save['answers/q2'])).toEqual(['No']);
+    // The save that was waiting is not sent a second time.
+    const sent = vi.mocked(updateDoc).mock.calls.length;
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1400)); });
+    expect(updateDoc).toHaveBeenCalledTimes(sent);
+    visibility.mockRestore();
+  });
+
+  it('leaves the app manifest out while the questionnaire is open', async () => {
+    const link = document.createElement('link');
+    link.rel = 'manifest';
+    document.head.appendChild(link);
+    const view = page();
+    await question();
+    expect(document.querySelector('link[rel="manifest"]')).toBeNull();
+    view.unmount();
+    expect(document.querySelector('link[rel="manifest"]')).toBe(link);
+    link.remove();
+  });
+});
+
 describe('two browsers on one link (#436 B8)', () => {
   it("takes in a colleague's answers on return to the tab and does not write them back", async () => {
     page();
@@ -438,6 +507,11 @@ describe('two browsers on one link (#436 B8)', () => {
   const savedLists = () => allSaves().filter((s) => 'evidenceByQuestion/q2' in s)
     .map((s) => (s['evidenceByQuestion/q2'] as Array<{ fileName: string }>).map((row) => row.fileName));
 
+  // With uploads on the page also reads the file states from the same address once
+  // the files are shown. A reply held or refused for the next check has to wait for
+  // that read, or it goes to the wrong one.
+  const fileStatesRead = () => waitFor(() => expect(boundary.view).toHaveBeenCalledTimes(1));
+
   it('uploads on: one file removed here and one added by a colleague are both kept in the saved list', async () => {
     uploadsOn();
     boundary.assessment = withFiles('a.pdf');
@@ -454,6 +528,7 @@ describe('two browsers on one link (#436 B8)', () => {
     boundary.assessment = withFiles('a.pdf');
     page();
     await screen.findByText('a.pdf');
+    await fileStatesRead();
     let early: (value: unknown) => void = () => {};
     boundary.view.mockImplementationOnce(() => new Promise((resolve) => { early = resolve; }));
     await comeBackToTab();
@@ -471,6 +546,7 @@ describe('two browsers on one link (#436 B8)', () => {
     boundary.assessment = withFiles('a.pdf');
     page();
     await screen.findByText('a.pdf');
+    await fileStatesRead();
     boundary.view.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) });
     fireEvent.click(screen.getByRole('button', { name: /remove.*a\.pdf/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
