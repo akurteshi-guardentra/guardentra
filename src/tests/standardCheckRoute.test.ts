@@ -766,16 +766,44 @@ describe('#436 B11: how the routes are limited', () => {
 
   it('partner staff acting for a client are refused on every route: the standard belongs to the owner', async () => {
     const w = world();
-    // u-b belongs to org-b and sends the client workspace header for org-a's assessment.
+    // u-b is staff of a partner, properly assigned to org-a: a route that accepts partner
+    // staff would let them in with this. These three do not ask for it.
+    const partnerDeps = {
+      ...deps(w),
+      resolveWorkspace: async () => ({ organizationId: 'org-a', homeOrganizationId: 'org-b', via: 'partner', role: 'member' }),
+    } as unknown as StandardCheckDeps;
     const acting = (body: Record<string, unknown>, query = {}) =>
       ({ ...(request({ uid: 'u-b' }, body, query) as any), headers: { 'x-guardentra-workspace': 'org-a' } }) as Request;
     const [read, verdict, drafted] = [mockRes(), mockRes(), mockRes()];
-    await handleStandardCheckGet(acting({}, { assessmentId: 'a1' }), read, deps(w));
-    await handleStandardCheckVerdict(acting({ assessmentId: 'a1', standardVersion: 2, requirementId: 'r-mfa', verdict: 'met' }), verdict, deps(w));
-    await handleStandardCheckGenerate(acting({ assessmentId: 'a1' }), drafted, deps(w));
+    await handleStandardCheckGet(acting({}, { assessmentId: 'a1' }), read, partnerDeps);
+    await handleStandardCheckVerdict(acting({ assessmentId: 'a1', standardVersion: 2, requirementId: 'r-mfa', verdict: 'met' }), verdict, partnerDeps);
+    await handleStandardCheckGenerate(acting({ assessmentId: 'a1' }), drafted, partnerDeps);
     expect([read.statusCode, verdict.statusCode, drafted.statusCode]).toEqual([403, 403, 403]);
     expect(w.checks).toEqual({});
     expect(w.prompts).toEqual([]);
+  });
+
+  it('opening Settings often neither hides the card nor uses up the requests needed for saving', async () => {
+    const { default: express } = await import('express');
+    const { default: orgRoutes } = await import('../../server/routes/orgEvidence');
+    const app = express();
+    app.use(express.json());
+    app.use('/api/org', orgRoutes);
+    const server = app.listen(0);
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/org`;
+      // No token, so nothing is read; the limit is counted before that is looked at.
+      for (let i = 0; i < 40; i += 1) {
+        expect((await fetch(`${base}/standard`)).status).not.toBe(429);
+        expect((await fetch(`${base}/settings/ai-file-reading`)).status).not.toBe(429);
+      }
+      // All 30 changes a minute are still there, and still the limit.
+      const save = async () => (await fetch(`${base}/standard`, { method: 'POST' })).status;
+      for (let i = 0; i < 30; i += 1) expect(await save()).not.toBe(429);
+      expect(await save()).toBe(429);
+    } finally {
+      server.close();
+    }
   });
 
   it('the router guards seat and rate before both handlers, and the AI draft stays on the AI router behind its limits', async () => {

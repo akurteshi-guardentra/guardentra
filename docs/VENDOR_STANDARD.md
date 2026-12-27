@@ -68,7 +68,7 @@ With the feature off the first route answers `available: false`, the save answer
 - **Replay (CI):** `src/tests/vendorStandardGolden.test.ts` runs hand-written model replies through the production checks and asserts exactly which readings reach a reviewer. `npm run eval:ai -- --standard` prints the scorecard. Replay proves the checks, not the model.
 - **Live:** `npm run eval:ai -- --standard --live` with `GEMINI_API_KEY` set sends the same made-up text to the real model (one request per case, three in all) and passes when at least 80% of the requirements are read as a careful person would and none is read the wrong way round.
 
-**The prompt (`standard-check-v1`) has not had a live run.** One is required before `VENDOR_STANDARD_AI_ENABLED` is set anywhere a customer can reach; it costs a few cents and needs the owner's OK for the spend. When the prompt changes, raise `STANDARD_CHECK_PROMPT_VERSION`; stored drafts then count as out of date and are hidden until the next run.
+**Live run of the prompt (`standard-check-v1`), 27 Dec 2026: PASS** on gemini-3.5-flash, 3 made-up cases, 8 of 8 requirements read correctly, 0 the wrong way round (PR #479 comment 8121562849). One small run: it shows the prompt works, not how often it is right. A changed prompt needs a new live run before customers get it; that costs a few cents and needs the owner's OK for the spend. When the prompt changes, raise `STANDARD_CHECK_PROMPT_VERSION`; stored drafts then count as out of date and are hidden until the next run.
 
 ## Cost
 
@@ -76,6 +76,6 @@ One model call per press, only when the answers, the standard or the prompt chan
 
 ## Switching on and rollback
 
-- Staging and production: add the variables to the hosting files (release lane; production is the owner's decision). Switch the standard on first; the AI draft after its live run.
+- Staging and production: add the variables to the hosting files (release lane; production is the owner's decision). Switch the standard on first, then the AI draft.
 - Rollback: remove the variables. Stored standards and checks stay and nothing reads them; the cards disappear. Reverting the PR has the same effect.
 - Local: the local demo (`scripts/run-local-demo.mjs`) has the standard on and the AI draft off. `e2e/tests/local/vendor-standard.spec.mjs` walks Settings, the review screen and a rewording in a browser.

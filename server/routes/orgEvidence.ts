@@ -29,6 +29,12 @@ const deps = liveEvidenceDeps();
 const vendorDeps = liveVendorMutationDeps();
 const vendorContactDeps = liveVendorContactDeps();
 const limiter = createRateLimiter({ windowMs: 60_000, max: 30 });
+/**
+ * What the Settings page reads each time it opens. Counted apart from the changes above:
+ * on one shared count, opening Settings a few times used up the requests a whole office
+ * (one address) needs for saving, and a refused read made its card disappear.
+ */
+const settingsReadLimiter = createRateLimiter({ windowMs: 60_000, max: 120 });
 
 router.get('/evidence-download', limiter, (req, res) =>
   handleEvidenceDownload(req, res, deps, 'org')
@@ -62,9 +68,9 @@ router.post('/member-remove', limiter, (req, res) => handleOrgMemberRemove(req, 
 router.post('/member-invite', limiter, (req, res) => handleOrgMemberInvite(req, res, deps));
 router.post('/member-invite-revoke', limiter, (req, res) => handleOrgMemberInviteRevoke(req, res, deps));
 router.post('/settings', limiter, (req, res) => handleOrgSettings(req, res, deps));
-router.get('/settings/ai-file-reading', limiter, (req, res) => handleAiFileReadingRead(req, res, deps));
+router.get('/settings/ai-file-reading', settingsReadLimiter, (req, res) => handleAiFileReadingRead(req, res, deps));
 // The workspace's own vendor standard (#436 B11). Off unless VENDOR_STANDARD_ENABLED is set.
-router.get('/standard', limiter, (req, res) => handleVendorStandardRead(req, res, deps));
+router.get('/standard', settingsReadLimiter, (req, res) => handleVendorStandardRead(req, res, deps));
 router.post('/standard', limiter, (req, res) => handleVendorStandardSave(req, res, deps));
 
 router.post('/archive-empty-assessment', limiter, (req, res) =>
