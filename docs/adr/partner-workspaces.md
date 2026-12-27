@@ -43,7 +43,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
 | P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, on for staging only (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
-| P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, published to staging only (25 Dec 2026), switch absent everywhere |
+| P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, published to staging (25 Dec 2026) and production (26 Dec 2026); the stricter #493 rules and the switch are on staging since 27 Dec 2026, neither in production |
 | P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, on for staging only: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
 | P5 | Partner roll-up (server-built, counts only) | built, on for staging only (see "The roll-up" below) |
 
@@ -311,7 +311,7 @@ Limits and open points before any switch-on:
 
 ## Switching on: the order, and what each switch does alone (21 Dec 2026)
 
-There are three switches and they are separate on purpose (the rules cannot read server settings, and the browser flag is fixed at build time). Production: none is on. Staging, from 27 Dec 2026: the server switch and the browser flag are on, the setting is absent, and the live rules are those of 7b557ac, which contain the partner helper. The rules of PR #493 only tighten that and must be published before the setting is written.
+There are three switches and they are separate on purpose (the rules cannot read server settings, and the browser flag is fixed at build time). Production: none is on. Staging, from 27 Dec 2026: all three are on, with the rules of PR #493 live. The rules in production contain the partner helper; the rules of PR #493 only tighten that and must be published there before the setting is written.
 
 | Switch | Where | Alone it gives |
 |---|---|---|

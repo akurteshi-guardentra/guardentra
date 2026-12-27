@@ -1248,7 +1248,8 @@ audit database option, acceptance of the ADR.
 - 10:57:45Z: `system/partner_access` switched on; it did not exist before.
   Partner check with the setting on passed (run 52098258902), then smoke and
   regression (52099198052) and the journey (52099227350). Two made-up companies
-  were created and stay on staging.
+  were created and stay on staging; the later partner check on `59d3ab5` (run
+  52107773949) created the third, so the approved number is used up.
 - Impact: on staging, partner staff assigned by their admin can read and edit a
   client's vendors and assessments in the browser once both companies agreed.
   Rollback of these two steps: delete `system/partner_access`, then point the

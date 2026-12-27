@@ -58,15 +58,14 @@ authenticator codes allowed, the production switches, and `system/partner_access
 The #475 index is needed only before the production audit database is switched on
 (decided "not now", #436 comment 8089877459).
 
-Limitations: not run on staging and covered by automated tests only: downloading
-an evidence file as partner staff (uploads are off there), declining or asking
-for changes as partner staff, and the browser writes refused by the #493 rules
-(#354 comment 8120301558). The answer reuse check ran before the #493 rules were
-live. No real phone, no real authenticator app scan and no Google account with a
-second step was tested. Answer reuse looks at up to 50 questionnaires per
-vendor. The shared request limiter stays off everywhere. `infra/envs/prod` has
-never been planned or applied; `infra-ci` checks its format, validity and mocked
-guardrail tests only.
+Limitations: not run on staging: downloading an evidence file as partner staff
+(uploads are off there), declining or asking for changes as partner staff, and
+the browser writes refused by the #493 rules (#354 comment 8120301558). The
+answer reuse check ran before the #493 rules were live. No real phone, no real
+authenticator app scan and no Google account with a second step was tested.
+Answer reuse looks at up to 50 questionnaires per vendor. The shared request
+limiter stays off everywhere. `infra/envs/prod` has never been planned or
+applied; `infra-ci` checks its format, validity and mocked guardrail tests only.
 
 ## 2026-12-26 — Release 7.1 deployed to production (109fae5)
 
