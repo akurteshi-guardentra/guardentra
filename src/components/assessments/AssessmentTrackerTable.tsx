@@ -466,7 +466,7 @@ export function AssessmentTrackerTable({
                         onClick={() => void onOpenPortalLink(a)}
                         title={
                           isLocalAssessment(a)
-                            ? 'Portal link available after cloud sync'
+                            ? 'Saved in this browser only: no vendor link yet'
                             : 'Open Vendor Portal in new tab'
                         }
                         aria-label={`Open vendor portal for ${a.vendorName || 'vendor'} in a new tab`}
@@ -489,7 +489,7 @@ export function AssessmentTrackerTable({
                           onClick={() => void onSendReminder(a)}
                           title={
                             isLocalAssessment(a)
-                              ? 'Reminder available after cloud sync'
+                              ? 'Saved in this browser only: reminders are not possible yet'
                               : reminderState[a.id] === 'sent'
                                 ? 'Reminder sent'
                                 : reminderState[a.id] === 'error'

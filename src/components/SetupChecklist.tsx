@@ -37,7 +37,7 @@ export function SetupChecklist({ items, hidden }: Props) {
             : primary?.id === 'firstVendor'
               ? 'Add your first vendor to begin.'
               : ''}{' '}
-          You can do the other steps at any time.
+          You can do the remaining steps at any time.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

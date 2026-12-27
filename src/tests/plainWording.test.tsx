@@ -18,10 +18,12 @@ describe('customer and vendor screens use plain words', () => {
     'src/components/FrameworkPacksCard.tsx',
     'src/components/assessments/AssessmentReviewPanel.tsx',
     'src/lib/vendor/reportExport.ts',
+    'src/components/assessments/AssessmentTrackerTable.tsx',
+    'server/lib/notificationIntent.ts',
   ];
   it.each(screens)('%s shows no internal wording', (path) => {
     expect(readFileSync(path, 'utf8')).not.toMatch(
-      /snapshotted|authoritative (vendor )?contact|delivery proof|tenant bootstrap|into your tenant|FastTrack decision|deduplicated from|&lt;50|Empty Snapshot|stamped from/i,
+      /snapshotted|authoritative (vendor )?contact|delivery proof|tenant bootstrap|into your tenant|FastTrack decision|deduplicated from|&lt;50|Empty Snapshot|stamped (from|version)|cloud sync|Firestore reconnect|durably created|'Authoritative /i,
     );
   });
 });
