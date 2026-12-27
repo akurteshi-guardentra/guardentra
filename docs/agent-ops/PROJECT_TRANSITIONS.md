@@ -1232,3 +1232,26 @@ audit database option, acceptance of the ADR.
   B8). Limitation: the correction round was not repeated on production.
   Rollback: kept build `build-2026-12-26-002` at `cacc9bf`. Remaining owner
   decision: removing old keep policies; the others are as listed for Release 7.
+
+## 2026-12-27 — Staging: #493 security rules and partner access switched on
+
+- Issues: #354, #370, #409. Target: `guardentra-staging` only; production
+  `NOT DEPLOYED`, unchanged on `109fae5`.
+- 10:44Z: owner approval typed for the `19435b8` rules, the partner access
+  setting and one made-up partner company; 10:46Z: raised to up to three
+  companies.
+- 10:49:12Z: Firestore rules of `19435b8` published on staging while it served
+  `82eb8c3` (same rules file); read-back equal. Ruleset
+  `f9e07e08-c6f2-4025-a2c2-4b2f8967643a` to
+  `d163b09d-d8e6-45be-a51a-3b6b679cdc4c`. Partner check with the setting off
+  passed (run 52097325730).
+- 10:57:45Z: `system/partner_access` switched on; it did not exist before.
+  Partner check with the setting on passed (run 52098258902), then smoke and
+  regression (52099198052) and the journey (52099227350). Two made-up companies
+  were created.
+- Impact: on staging, partner staff can read and edit a client's vendors in the
+  browser after both sides agreed. Rollback: delete `system/partner_access`, then
+  point the release back to the earlier ruleset.
+- Next: Release 8. Remaining owner decisions: that release with its rules
+  publish, the Identity Platform upgrade of `guardentra-prod`, and switching the
+  three features on in production.
