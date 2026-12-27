@@ -100,6 +100,18 @@ describe('#436 B9: what the weekly summary says', () => {
     expect(s.lastWeek).toEqual({ sent: 1, answered: 3, decided: 2 });
   });
 
+  it('an older row that does not say whether the portal is open waits for a decision, unless it was sent back', () => {
+    const s = summarize(
+      [
+        waiting({ vendorName: 'Older row', portalOpen: undefined }),
+        waiting({ vendorName: 'Older row sent back', portalOpen: undefined, decisionOutcome: 'remediate' }),
+      ],
+      [],
+      NOW,
+    );
+    expect(s.waitingForDecision.map((l) => l.vendorName)).toEqual(['Older row']);
+  });
+
   it('counts waiting by calendar day, as the dashboard does', () => {
     const s = summarize(
       [
