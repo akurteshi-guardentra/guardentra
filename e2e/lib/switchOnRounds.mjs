@@ -4,7 +4,11 @@
  * Post-release QA runs them on staging, by hand. Synthetic data only.
  */
 import { expect } from '@playwright/test';
-import { FIRST_NOTE, answer, approveOpenReview, openReview, saveDraft, vendorFirstSubmission, vendorLinkPath } from './remediationRound.mjs';
+import { PASSED_LABEL, cleanFileName } from './journeyUploads.mjs';
+import {
+  FIRST_NOTE, answer, openReview, rejectOpenReview, reviewerApprovesCorrection, saveDraft, sendBackOpenReview,
+  vendorCorrection, vendorFirstSubmission, vendorLinkPath,
+} from './remediationRound.mjs';
 
 /** For a wait that starts early and is awaited later: its timeout then fails that await, not the whole process. */
 const later = (wait) => {
@@ -17,6 +21,12 @@ const later = (wait) => {
  * both fit the names the clean-up may archive (journeyVendorCleanup.mjs).
  */
 export const runVendorNames = (stamp) => ({ own: `E2E Journey ${stamp}`, added: `E2E Journey 2-${stamp}` });
+
+/**
+ * The vendor of the uploads rehearsal of 26 Dec 2026 (Post-release QA run 51924018510): its made-up
+ * files stay stored on staging and were found clean. Opening a stored file does not need uploads on.
+ */
+export const STORED_FILE_VENDOR = 'E2E Journey 51924018510-1';
 
 const post = (page, path) =>
   page.waitForResponse(
@@ -189,10 +199,54 @@ async function clientNumbers(partner, clientOrgId) {
   return row;
 }
 
-/** The partner's person, already in the client workspace, rates a vendor and decides on its answers. */
-async function partnerReviewSteps({ step, client, partner, partnerPerson, clientVendor, clientOrgId, newVendorPage, onSent }) {
+/**
+ * Opens the stored test file of a finished assessment the way a reviewer does, and reads it.
+ * Returns the request that asked for the file, to repeat it later.
+ */
+export async function openStoredFile(page, vendorName) {
+  await page.goto('/assessments');
+  await page.getByPlaceholder('Search assessments...').fill(vendorName);
+  await page.getByRole('row').filter({ hasText: vendorName }).click();
+  await page.locator('#review-tab-answers').click();
+  const file = page.getByTestId('review-evidence-list').locator('> div').filter({ hasText: cleanFileName(1) });
+  await expect(file).toHaveCount(1, { timeout: 45_000 });
+  await expect(file).toContainText(PASSED_LABEL);
+  const [opened] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === '/api/org/evidence-download', { timeout: 45_000 }),
+    file.getByRole('button', { name: 'Open' }).click(),
+  ]);
+  expect(opened.status(), 'file link').toBe(200);
+  const stored = await page.request.get(String((await opened.json()).url));
+  expect(stored.status(), 'stored file').toBe(200);
+  expect((await stored.body()).subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  return opened.request();
+}
+
+/** The client opens a finished assessment and finds the partner's decision, marked as partner staff. */
+async function clientSeesDecision(client, vendorName, outcome, partnerPerson) {
+  await client.goto('/assessments');
+  await client.getByPlaceholder('Search assessments...').fill(vendorName);
+  await client.getByRole('row').filter({ hasText: vendorName }).click();
+  const recorded = client.getByRole('heading', { name: 'Decision recorded', exact: true }).locator('..');
+  await expect(recorded.getByText(outcome, { exact: true })).toBeVisible({ timeout: 45_000 });
+  // A session from before the name was saved carries no name: the server then writes the plain mark.
+  await expect(recorded.getByText(new RegExp(`^(${partnerPerson} \\(partner staff\\)|Partner staff)$`))).toBeVisible();
+}
+
+/**
+ * The partner's person, already in the client workspace, rates a vendor, sends its answers back,
+ * approves the corrected ones, declines the second vendor and opens a stored file.
+ * Returns the request that asked for the file.
+ */
+async function partnerReviewSteps({
+  step, client, partner, partnerPerson, clientVendor, addedVendor, storedFileVendor, clientOrgId, newVendorPage, onSent,
+}) {
   const inClientWorkspace = (request) => request.headers()['x-guardentra-workspace'] === clientOrgId;
   const leave = () => partner.getByRole('button', { name: 'Back to my organization' }).first().click();
+  const openClientFromOverview = async () => {
+    await partner.getByTestId('client-rollup-row').getByRole('button', { name: /^Open / }).click();
+    await partner.waitForURL(/\/assessments$/);
+  };
 
   await step('partner rates the client vendor', async () => {
     await partner.goto('/assessments/triage');
@@ -211,11 +265,14 @@ async function partnerReviewSteps({ step, client, partner, partnerPerson, client
     expect(inClientWorkspace(saved.request())).toBe(true);
   });
 
-  let sent;
-  await step('client sends a questionnaire and the vendor answers', async () => {
-    const link = await sendQuestionnaire(client, clientVendor, { reuse: false, onSent: (item) => { sent = item; onSent(item); } });
-    await vendorFirstSubmission(await newVendorPage(), link);
-  });
+  const sendAndAnswer = async (vendorName) => {
+    let item;
+    const link = await sendQuestionnaire(client, vendorName, { onSent: (created) => { item = created; onSent(created); } });
+    const page = await newVendorPage();
+    await vendorFirstSubmission(page, link);
+    return { item, link, page };
+  };
+  const first = await step('client sends a questionnaire and the vendor answers', () => sendAndAnswer(clientVendor));
   const before = await step('partner overview counts the waiting review', async () => {
     await leave();
     const row = await clientNumbers(partner, clientOrgId);
@@ -224,27 +281,40 @@ async function partnerReviewSteps({ step, client, partner, partnerPerson, client
     else expect(row.toReview).toBeGreaterThan(0);
     return row;
   });
-  await step('partner opens the client from the overview and approves', async () => {
-    await partner.getByTestId('client-rollup-row').getByRole('button', { name: /^Open / }).click();
-    await partner.waitForURL(/\/assessments$/);
+  await step('partner opens the client from the overview and sends the answers back', async () => {
+    await openClientFromOverview();
     await openReview(partner, clientVendor);
-    const decision = await approveOpenReview(partner);
-    sent.closed = true;
+    expect(inClientWorkspace(await sendBackOpenReview(partner))).toBe(true);
+  });
+  await step('vendor corrects the answer and submits again', () => vendorCorrection(first.page, first.link));
+  await step('partner sees the correction and approves', async () => {
+    const decision = await reviewerApprovesCorrection(partner, clientVendor);
+    first.item.closed = true;
     expect(inClientWorkspace(decision)).toBe(true);
   });
-  await step('client sees the decision marked as partner staff', async () => {
-    await client.goto('/assessments');
-    await client.getByPlaceholder('Search assessments...').fill(clientVendor);
-    await client.getByRole('row').filter({ hasText: clientVendor }).click();
-    const recorded = client.getByRole('heading', { name: 'Decision recorded', exact: true }).locator('..');
-    await expect(recorded.getByText('Approved', { exact: true })).toBeVisible({ timeout: 45_000 });
-    // A session from before the name was saved carries no name: the server then writes the plain mark.
-    await expect(recorded.getByText(new RegExp(`^(${partnerPerson} \\(partner staff\\)|Partner staff)$`))).toBeVisible();
-  });
+  await step('client sees the approval marked as partner staff', () =>
+    clientSeesDecision(client, clientVendor, 'Approved', partnerPerson));
   await step(before.partial ? 'partner overview loads again' : 'partner overview counts one review less', async () => {
     await leave();
     const after = await clientNumbers(partner, clientOrgId);
     if (!before.partial) expect(after.toReview).toBe(before.toReview - 1);
+  });
+
+  const second = await step('client sends one to the vendor the partner added, and it answers', () => sendAndAnswer(addedVendor));
+  await step('partner declines it', async () => {
+    await partner.reload();
+    await openClientFromOverview();
+    await openReview(partner, addedVendor);
+    const decision = await rejectOpenReview(partner);
+    second.item.closed = true;
+    expect(inClientWorkspace(decision)).toBe(true);
+  });
+  await step('client sees the refusal marked as partner staff', () =>
+    clientSeesDecision(client, addedVendor, 'Rejected', partnerPerson));
+  return step('partner opens a stored test file of the client', async () => {
+    const asked = await openStoredFile(partner, storedFileVendor);
+    expect(inClientWorkspace(asked)).toBe(true);
+    return asked;
   });
 }
 
@@ -254,9 +324,13 @@ async function partnerReviewSteps({ step, client, partner, partnerPerson, client
  *
  * reads 'closed': the Firestore setting system/partner_access is absent, so the client's list
  * must stay empty for the partner. reads 'open': the list shows, a vendor can be added, and the
- * partner's person rates the client's vendor and decides on its answers.
+ * partner's person rates, sends back, approves, declines and opens a stored file for the client.
  */
-export async function partnerRound({ step, client, partner, partnerCompany, partnerPerson, clientVendor, reads, addedVendor, onAsked, newVendorPage, onSent }) {
+export async function partnerRound({
+  step, client, partner, partnerCompany, partnerPerson, clientVendor, reads, addedVendor, contact, storedFileVendor,
+  onAsked, newVendorPage, onSent,
+}) {
+  let fileRequest;
   const code = await step('partner reads its code', async () => {
     await partner.goto('/settings');
     const own = partner.getByTestId('own-partner-code');
@@ -314,13 +388,16 @@ export async function partnerRound({ step, client, partner, partnerCompany, part
       await expect(rowsNamed(partner, clientVendor)).toHaveCount(1, { timeout: 45_000 });
     });
     await step('partner adds a vendor for the client, marked as partner staff', async () => {
-      await addVendor(partner, addedVendor);
+      await addVendor(partner, addedVendor, contact);
       await client.goto('/vendors');
       await client.getByPlaceholder('Search vendors...').fill(addedVendor);
       await expect(rowsNamed(client, addedVendor)).toHaveCount(1, { timeout: 45_000 });
       await expect(rowsNamed(client, addedVendor)).toContainText('(partner staff)');
     });
-    await partnerReviewSteps({ step, client, partner, partnerPerson, clientVendor, clientOrgId: access.clientOrgId, newVendorPage, onSent });
+    fileRequest = await partnerReviewSteps({
+      step, client, partner, partnerPerson, clientVendor, addedVendor, storedFileVendor,
+      clientOrgId: access.clientOrgId, newVendorPage, onSent,
+    });
   }
   await partner.waitForTimeout(LIMITER_WINDOW_MS);
   await step('client removes the partner, and its access ends', async () => {
@@ -332,6 +409,12 @@ export async function partnerRound({ step, client, partner, partnerCompany, part
     await expect(row).toHaveCount(0, { timeout: 30_000 });
     // The same person and the same request as before the removal.
     expect(await askServerAsPartner(partner, access.authorization, access.clientOrgId)).toBe('403 workspace_access_denied');
+    if (fileRequest) {
+      const again = await partner.request.get(fileRequest.url(), {
+        headers: { Authorization: access.authorization, 'X-Guardentra-Workspace': access.clientOrgId },
+      });
+      expect(again.status(), 'the same file after the removal').toBe(403);
+    }
     await partner.goto('/vendors');
     await expect(partner.getByText('as partner staff')).toHaveCount(0, { timeout: 45_000 });
     await expect(partner.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible();

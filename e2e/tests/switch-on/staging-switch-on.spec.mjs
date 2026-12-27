@@ -6,7 +6,7 @@
  * E2E_SWITCH_ON = answer-reuse: one synthetic vendor and three questionnaire invites to E2E_MAIL_TO.
  * E2E_SWITCH_ON = partner: one new made-up partner company, whose password exists only in this
  * run. E2E_PARTNER_READS says whether the staging setting system/partner_access is on ("open",
- * which also sends one questionnaire invite) or absent ("closed").
+ * which also sends two questionnaire invites and opens one stored test file) or absent ("closed").
  * E2E_SWITCH_ON = outside-checks: one synthetic vendor whose website is set to a few public sites
  * in turn (lib/outsideChecksRound.mjs). No email is sent.
  * E2E_SWITCH_ON = vendor-standard: one synthetic vendor and one questionnaire invite; the workspace's
@@ -20,7 +20,9 @@ import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { outsideChecksRound } from '../../lib/outsideChecksRound.mjs';
-import { addVendor, answerReuseRound, closeQuestionnaires, partnerRound, runVendorNames, signUpCompany } from '../../lib/switchOnRounds.mjs';
+import {
+  STORED_FILE_VENDOR, addVendor, answerReuseRound, closeQuestionnaires, openStoredFile, partnerRound, runVendorNames, signUpCompany,
+} from '../../lib/switchOnRounds.mjs';
 import { restoreStandard, vendorStandardRound } from '../../lib/vendorStandardRound.mjs';
 
 const mode = process.env.E2E_SWITCH_ON;
@@ -123,6 +125,8 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       const partner = await freshPage();
       const partnerCompany = `E2E Partner ${stamp}`;
       const partnerPerson = 'E2E Partner Person';
+      // Before a company is made: without this file the run could not finish.
+      if (reads === 'open') await step('stored test file is still there', () => openStoredFile(admin, STORED_FILE_VENDOR));
       await step('client vendor added', () => addVendor(admin, vendorName, mailTo));
       await step('made-up partner company signs up', () =>
         signUpCompany(partner, {
@@ -135,6 +139,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       if (reads === 'open') ownVendors.push(addedVendor);
       await partnerRound({
         step, client: admin, partner, partnerCompany, partnerPerson, clientVendor: vendorName, addedVendor, reads,
+        contact: mailTo, storedFileVendor: STORED_FILE_VENDOR,
         onAsked: (code) => { askedPartner = code; }, newVendorPage: freshPage, onSent: (item) => sent.push(item),
       });
       askedPartner = '';
