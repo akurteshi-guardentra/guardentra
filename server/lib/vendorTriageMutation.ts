@@ -209,9 +209,14 @@ export async function saveVendorTriageWithDurableAudit(input: {
 
     const existing = triageSnap.exists ? triageSnap.data() || {} : {};
     // An exact retry: the stored rating was saved from these same answers (and, for
-    // partner staff, by this same person). `auditBaseEventId` is the id made from the
-    // answers; `auditEventId` differs from it when the entry needed an id of its own.
-    if (String(existing.auditEventId || '') === eventId || String(existing.auditBaseEventId || '') === eventId) {
+    // partner staff, by this same person). Its entry has the id made from the answers,
+    // or, when that id was already used, the one made from it and the time of the save.
+    const storedEventId = String(existing.auditEventId || '');
+    if (
+      storedEventId &&
+      (storedEventId === eventId ||
+        storedEventId === materialAuditEventId([eventId, String(existing.completedAt || '')]))
+    ) {
       return {
         deduplicated: true,
         completedAt: String(existing.completedAt || completedAt),
@@ -270,7 +275,6 @@ export async function saveVendorTriageWithDurableAudit(input: {
         updatedAt: completedAt,
         nextReviewAt,
         auditEventId,
-        auditBaseEventId: eventId,
       },
       { merge: true },
     );

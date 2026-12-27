@@ -82,6 +82,7 @@ export function ImpactAssessment() {
     (async () => {
       if (!vendorId) return;
       setLoading(true);
+      setError('');
       try {
         const snap = await getDoc(doc(db, 'vendors', vendorId));
         if (cancelled) return;

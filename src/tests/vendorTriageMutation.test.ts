@@ -213,6 +213,12 @@ describe('#168 server-authoritative FastTrack triage', () => {
     await save('user-1', b, '2026-12-05T00:00:00.000Z');
     expect(journal()).toHaveLength(4);
     expect(rows.get('vendor_triage/vendor-1')?.completedBy).toBe('user-1');
+
+    // The first save's id is on record twice over by now: A once more still gets its own entry.
+    const third = await save('user-1', a, '2026-12-06T00:00:00.000Z');
+    expect(third.deduplicated).toBe(false);
+    expect(journal()).toHaveLength(5);
+    expect(rows.get('vendor_triage/vendor-1')?.answers).toEqual(a);
   });
 
   it('fails closed on a cross-tenant vendor before writing triage or audit state', async () => {
