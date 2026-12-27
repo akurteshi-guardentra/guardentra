@@ -26,6 +26,7 @@ import { assertDeploymentRegionConfig, deploymentRegionHealth } from "./server/l
 import { startAssessmentReminderWorker } from "./server/lib/reminders/worker.ts";
 import { startAssessmentStatusMailWorker } from "./server/lib/reminders/statusMail.ts";
 import { startVendorReviewReminderWorker } from "./server/lib/reminders/reviewDue.ts";
+import { startVendorSignalsWorker } from "./server/lib/vendorSignals/worker.ts";
 import { startWeeklySummaryWorker } from "./server/lib/reminders/weeklySummary.ts";
 import { buildReleaseIdentity } from "./server/lib/releaseIdentity.ts";
 import { resolveListenHost } from "./server/lib/listenHost.ts";
@@ -155,6 +156,7 @@ export async function startServer(): Promise<Server> {
       startAssessmentReminderWorker();
       startAssessmentStatusMailWorker();
       startVendorReviewReminderWorker();
+      startVendorSignalsWorker();
       startWeeklySummaryWorker();
       resolve(server);
     });
