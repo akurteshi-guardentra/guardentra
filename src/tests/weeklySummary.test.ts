@@ -120,6 +120,22 @@ describe('#436 B9: what the weekly summary says', () => {
     ]);
   });
 
+  it('a questionnaire sent back for corrections is not overdue, and waits for a decision once it is submitted again', () => {
+    const back = { decisionOutcome: 'remediate', decidedAt: at(-10), dueAt: at(-30) };
+    const s = summarize(
+      [
+        waiting({ vendorName: 'Sent back', ...back, portalOpen: true }),
+        open({ vendorName: 'Correcting', ...back, portalOpen: true }),
+        waiting({ vendorName: 'Submitted again', ...back, completedAt: at(-1), submittedSnapshot: { submittedAt: at(-1) } }),
+      ],
+      [],
+      NOW,
+    );
+    expect(s.overdue).toEqual([]);
+    expect(s.dueSoon).toEqual([]);
+    expect(s.waitingForDecision).toEqual([{ vendorName: 'Submitted again', detail: 'SOC 2 questionnaire, waiting 1 day' }]);
+  });
+
   it('lists a vendor review as due only while no assessment of that vendor is under way', () => {
     const vendors = [
       { id: 'v1', name: 'Has open assessment', status: 'Active', nextReviewAt: at(-5) },
@@ -349,7 +365,7 @@ describe('#436 B9: the weekly summary worker', () => {
     for (const org of ['org_1', 'org_2', 'org_quiet']) expect(f.settings.get(org)).toEqual({ weeklySummaryFor: WEEK });
     // Answers, findings and contact details are never read.
     expect(f.selected.assessments).not.toContain('answers');
-    expect(f.selected.assessments).toContain('submittedSnapshot.submittedAt');
+    expect(f.selected.assessments).toEqual(expect.arrayContaining(['submittedSnapshot.submittedAt', 'decisionOutcome', 'portalOpen', 'dueDate']));
     expect(f.selected.vendors).toEqual(['name', 'status', 'nextReviewAt']);
   });
 

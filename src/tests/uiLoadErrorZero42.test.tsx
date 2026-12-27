@@ -256,6 +256,7 @@ describe('Assessments reminder copy (#42)', () => {
     const dir = dirname(fileURLToPath(import.meta.url));
     const src = readFileSync(join(dir, '../pages/Assessments.tsx'), 'utf8');
     expect(src).not.toMatch(/Trigger Email extension/);
-    expect(src).toMatch(/Queue acceptance is not inbox delivery/);
+    // A queued email is never presented as delivered.
+    expect(src).toMatch(/is queued\. Guardentra cannot see whether an email arrives/);
   });
 });

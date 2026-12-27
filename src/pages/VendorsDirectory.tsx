@@ -629,7 +629,7 @@ export function VendorsDirectory() {
     try {
       const vendorId = await createVendor(input);
       if (!vendorId) {
-        throw new Error('Vendor was not durably created; notification was not queued.');
+        throw new Error('The vendor was not saved online, so no email was sent.');
       }
 
       let emailQueued = false;
@@ -641,7 +641,7 @@ export function VendorsDirectory() {
         });
         emailQueued = true;
       } catch (mailEx: any) {
-        emailQueueError = mailEx?.message || 'Could not queue email';
+        emailQueueError = mailEx?.message || 'Could not send the email';
         console.warn('Invite vendor: email queue failed', mailEx);
       }
 
@@ -649,12 +649,12 @@ export function VendorsDirectory() {
       if (emailQueued) {
         setInviteBanner({
           tone: 'ok',
-          text: `Welcome email queued to the vendor's authoritative contact ${input.primaryContactEmail}. Queue success is not delivery proof.`,
+          text: `The welcome email to ${input.primaryContactEmail} is queued. Guardentra cannot see whether an email arrives.`,
         });
       } else {
         setInviteBanner({
           tone: 'warn',
-          text: `Vendor saved; email could not be queued to ${input.primaryContactEmail}. Try again later or contact support${emailQueueError ? ` (${emailQueueError})` : ''}.`,
+          text: `Vendor saved, but the email to ${input.primaryContactEmail} could not be sent. Try again later or contact support${emailQueueError ? ` (${emailQueueError})` : ''}.`,
         });
       }
       if (vendorId) {
@@ -928,8 +928,8 @@ export function VendorsDirectory() {
         <VendorsStatsGrid cards={vendorStatCards} />
 
         <PageBand>
-          <div className="flex flex-wrap items-center gap-2 px-4 pt-4 sm:px-6" role="group" aria-label="Quick views">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Quick views</span>
+          <div className="custom-scrollbar flex items-center gap-2 px-4 pt-4 max-sm:overflow-x-auto max-sm:pb-1 sm:flex-wrap sm:px-6" role="group" aria-label="Quick views">
+            <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-slate-400 max-sm:sr-only">Quick views</span>
             {VENDOR_QUICK_VIEWS.map((quick) => {
               const active = isQuickViewActive(view, quick.filters);
               return (
@@ -940,8 +940,8 @@ export function VendorsDirectory() {
                   onClick={() => setView((v) => toggleQuickView(v, quick.filters))}
                   className={
                     active
-                      ? 'min-h-8 rounded-full border border-blue-400/60 bg-blue-500/20 px-3 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
-                      : 'min-h-8 rounded-full border border-white/10 bg-white/5 px-3 text-sm text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
+                      ? 'min-h-8 shrink-0 whitespace-nowrap rounded-full max-sm:min-h-10 border border-blue-400/60 bg-blue-500/20 px-3 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
+                      : 'min-h-8 shrink-0 whitespace-nowrap rounded-full max-sm:min-h-10 border border-white/10 bg-white/5 px-3 text-sm text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text'
                   }
                 >
                   {quick.label}

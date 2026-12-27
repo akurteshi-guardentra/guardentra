@@ -23,6 +23,7 @@ import { FieldPath } from 'firebase-admin/firestore';
 import { getAdminDb } from '../adminDb.ts';
 import { buildMailQueueDocument, MAIL_COLLECTION, validateMailInput } from '../mailQueue.ts';
 import { resolvePublicAppUrl } from '../notificationIntent.ts';
+import { isBackWithVendorForRemediation } from '../../../src/lib/vendor/assessmentLifecycle.ts';
 import { reviewDueState, REVIEW_DUE_LIST_PATH } from '../../../src/lib/vendor/reviewDue.ts';
 import { submittedTimeOf } from '../../../src/lib/vendor/submittedTime.ts';
 import { DAY_MS } from './plan.ts';
@@ -159,6 +160,8 @@ export function summarize(
       continue;
     }
     if (typeof a.status !== 'string' || !WITH_VENDOR.has(a.status)) continue;
+    // Sent back for corrections (#481): the due date belonged to the first round, as on the dashboard.
+    if (isBackWithVendorForRemediation(a)) continue;
     const due = dueDayMs(a);
     if (due === null) continue;
     // By calendar day, as the app does: a questionnaire due today is not overdue yet.
@@ -252,6 +255,7 @@ const authLookup: AdminLookup = async (uid) => {
 const FIELDS = {
   assessments: [
     'vendorId', 'vendorName', 'frameworkName', 'status', 'portalOpen', 'sentAt', 'completedAt', 'decidedAt',
+    'decisionOutcome',
     'dueAt', 'dueDate', 'submittedSnapshot.submittedAt',
   ],
   vendors: ['name', 'status', 'nextReviewAt'],

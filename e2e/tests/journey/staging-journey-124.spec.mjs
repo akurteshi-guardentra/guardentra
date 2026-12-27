@@ -549,7 +549,7 @@ test('J1 #124 staging journey on the commit staging serves', async ({ page, brow
     }
     if (!uploadsRehearsal) console.log('STEP 4 note: one add-on topic (8 questions) is part of this questionnaire');
     await page.getByRole('button', { name: 'Continue to Send' }).click();
-    const locked = page.getByText(/questions locked on send/);
+    const locked = page.getByText(/questions cannot be changed after sending/);
     await expect(locked).toBeVisible();
     mark('4', 'PASS');
 

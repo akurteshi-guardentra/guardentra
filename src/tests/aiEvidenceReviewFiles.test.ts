@@ -36,6 +36,8 @@ import {
   measureIdleAddressKb,
   proveAddressLimit,
   proveParserLimitAtStart,
+  proveParserLimitBeforeListen,
+  START_PROOF_WAIT_MS,
   liveReviewFileDownload,
   readReviewFiles,
   type PdfTextResult,
@@ -217,7 +219,7 @@ describe('which files a review may read', () => {
       expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '  ' })).toBeNull();
       expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T00:00:00Z' })).toBe(from);
       expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: '2027-01-05T01:00:00+01:00' })).toBe(from);
-      for (const bad of ['2027-01-05', '2027-01-05T00:00:00', 'true', '5 January 2027', '2027-13-45T00:00:00Z', '1798000000000']) {
+      for (const bad of ['2027-01-05', '2027-01-05T00:00:00', 'true', '5 January 2027', '2027-13-45T00:00:00Z', '1798000000000', '2027-02-31T00:00:00Z', '2027-01-05T24:00:00Z', '2027-01-05T00:60:00Z', '2027-01-05T00:00:60Z', '2027-01-05T00:00:00+99:99']) {
         expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: bad })).toBeNaN();
       }
     });
@@ -701,15 +703,15 @@ describe('parsing in a separate process', () => {
         kind: 'data',
         limitKb: PARSE_DATA_LIMIT_KB,
       });
-      expect(info).toHaveBeenLastCalledWith('[ai] evidence file reader limit: data');
+      expect(info.mock.calls.at(-1)?.[0]).toMatch(/^\[ai\] evidence file reader limit: data \(ms=\d+\)$/);
       const address = await chooseParserLimit(IGNORES_LIMIT, 'ulimit -c 0; ulimit -v "$0" || exit 97; exec "$@"');
       expect(address?.kind).toBe('address');
       expect(info.mock.calls.at(-1)?.[0]).toMatch(
-        /^\[ai\] evidence file reader limit: address \(data=survived\/not_run address=stopped\/survived idle_kb=\d+\)$/,
+        /^\[ai\] evidence file reader limit: address \(data=survived\/not_run address=stopped\/survived idle_kb=\d+ ms=\d+\)$/,
       );
       expect(await chooseParserLimit(IGNORES_LIMIT, IGNORES_LIMIT)).toBeNull();
       expect(warn.mock.calls.at(-1)?.[0]).toMatch(
-        /^\[ai\] evidence file reader limit: none \(data=survived\/not_run address=survived\/not_run idle_kb=\d+\)$/,
+        /^\[ai\] evidence file reader limit: none \(data=survived\/not_run address=survived\/not_run idle_kb=\d+ ms=\d+\)$/,
       );
     } finally {
       info.mockRestore();
@@ -791,6 +793,42 @@ describe('parsing in a separate process', () => {
       resetKernelLimitProofForTests();
     }
   }, 40_000);
+
+  it('still proves the address-space limit within the start-up wait when the data run never answers', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const before = Date.now();
+      const limit = await chooseParserLimit('exec sleep 30', 'ulimit -c 0; ulimit -v "$0" || exit 97; exec "$@"');
+      expect(limit?.kind).toBe('address');
+      expect(Date.now() - before).toBeLessThan(START_PROOF_WAIT_MS);
+      expect(info.mock.calls.at(-1)?.[0]).toMatch(/ address \(data=timeout\/not_run address=stopped\/survived /);
+    } finally {
+      info.mockRestore();
+    }
+  }, 40_000);
+
+  it('waits for the start-up proof before the server listens, but never longer than the cap', async () => {
+    const order: string[] = [];
+    await proveParserLimitBeforeListen(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      order.push('proved');
+    }, 10_000);
+    order.push('listen');
+    expect(order).toEqual(['proved', 'listen']);
+    // A proof that hangs, rejects or throws does not hold up or stop the start.
+    const before = Date.now();
+    await proveParserLimitBeforeListen(() => new Promise(() => undefined), 50);
+    expect(Date.now() - before).toBeLessThan(5_000);
+    await proveParserLimitBeforeListen(() => Promise.reject(new Error('no')), 10_000);
+    await proveParserLimitBeforeListen(() => {
+      throw new Error('no');
+    }, 10_000);
+    // The server awaits it before listening, and only where file reading is deployed.
+    const server = readFileSync('server.ts', 'utf8');
+    const call = server.indexOf('if (aiReviewFilesEnabled()) await proveParserLimitBeforeListen();');
+    expect(call).toBeGreaterThan(0);
+    expect(call).toBeLessThan(server.indexOf('app.listen('));
+  });
 
   it('reads no file while the limit is unproven, and tries the proof again after a minute', async () => {
     const pdf = await makePdf([PAGE_1]);
@@ -1768,17 +1806,34 @@ describe('reruns never cost more or cover less than they should', () => {
     expect(w.reviews.a1.files).toBeUndefined();
   });
 
-  it('sets the file reading switch for staging only', () => {
-    const read = (name: string) => readFileSync(path.join(process.cwd(), name), 'utf8');
-    expect(read('apphosting.staging.yaml')).toMatch(/variable: AI_REVIEW_FILES_ENABLED\n\s+value: "true"/);
-    for (const name of ['apphosting.yaml', 'apphosting.prod.yaml', 'apphosting.production.yaml']) {
-      // Mentioned nowhere outside comments in the files production is built from.
-      const live = read(name)
+  it('sets file reading for staging, and for production only together with the moment the notice starts', () => {
+    const live = (name: string) =>
+      readFileSync(path.join(process.cwd(), name), 'utf8')
         .split('\n')
         .filter((line) => !line.trim().startsWith('#'))
         .join('\n');
-      expect(live, name).not.toContain('AI_REVIEW_FILES_ENABLED');
-    }
+    const value = (text: string, name: string) =>
+      new RegExp(`- variable: ${name}\\n\\s+value: "([^"\\n]*)"\\n\\s+availability:\\n\\s+- RUNTIME`).exec(text)?.[1];
+    expect(value(live('apphosting.staging.yaml'), 'AI_REVIEW_FILES_ENABLED')).toBe('true');
+    // Staging has no files uploaded by real vendors, so it sets no moment.
+    expect(live('apphosting.staging.yaml')).not.toContain('AI_REVIEW_FILES_NOTICE_FROM');
+    // The file every environment is built from never carries either.
+    expect(live('apphosting.yaml')).not.toContain('AI_REVIEW_FILES_');
+
+    // Production had uploads on before vendors were told (#437): file reading there is
+    // never on without a readable moment from which files may be read.
+    const moments = ['apphosting.prod.yaml', 'apphosting.production.yaml'].map((name) => {
+      const text = live(name);
+      expect(value(text, 'AI_REVIEW_FILES_ENABLED'), name).toBe('true');
+      const from = value(text, 'AI_REVIEW_FILES_NOTICE_FROM');
+      expect(from, name).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect(Number.isFinite(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })), name).toBe(true);
+      // The moment set for the first production release (26 Dec 2026, 18:00 UTC). It may
+      // move later if that rollout slips, never earlier.
+      expect(aiReviewFilesNoticeFrom({ AI_REVIEW_FILES_NOTICE_FROM: from })! >= Date.parse('2026-12-26T18:00:00Z'), name).toBe(true);
+      return from;
+    });
+    expect(moments[0]).toBe(moments[1]);
   });
 
   it('reads the daily allowance from the environment and falls back on anything odd', () => {

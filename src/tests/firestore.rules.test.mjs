@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { FieldPath, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '../..');
@@ -1166,6 +1166,42 @@ async function main() {
       }),
     ),
   );
+  // #481: what a "remediate" decision leaves behind, and what the portal session
+  // turns it into on the vendor's next visit.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const returned = {
+      ...terminalShape,
+      decisionOutcome: 'remediate',
+      status: 'Under Review',
+      portalOpen: true,
+      submittedSnapshot: { answers: { q1: 'No' }, earlierSubmissions: [{ answers: { q1: 'No' } }] },
+    };
+    await setDoc(doc(ctx.firestore(), 'assessments/asm-returned'), returned);
+    await setDoc(doc(ctx.firestore(), 'assessments/asm-correcting'), { ...returned, status: 'In Progress' });
+  });
+  const returnedPortal = (id) => testEnv.authenticatedContext(`portal-${id}`, { portalAssessmentId: id }).firestore();
+  const saveCorrection = (id) =>
+    updateDoc(
+      doc(returnedPortal(id), 'assessments', id),
+      'progressPct', 100, 'progress', 100, 'status', 'In Progress', 'updatedAt', '2026-12-26T12:00:00.000Z',
+      new FieldPath('answers', 'q1'), 'Corrected',
+    );
+  await check('portal draft on a returned assessment is refused until the server moved it on', () =>
+    assertFails(saveCorrection('asm-returned')),
+  );
+  await check('portal draft on a returned assessment is accepted once it is In Progress', () =>
+    assertSucceeds(saveCorrection('asm-correcting')),
+  );
+  for (const [who, fs] of [['portal session', returnedPortal('asm-correcting')], ['org admin', db]]) {
+    await check(`${who} CANNOT change the submissions kept from earlier rounds`, () =>
+      assertFails(
+        updateDoc(doc(fs, 'assessments', 'asm-correcting'), {
+          'submittedSnapshot.earlierSubmissions': [],
+          updatedAt: '2026-12-26T12:00:00.000Z',
+        }),
+      ),
+    );
+  }
   await check('org member CAN change a working field after a nonterminal remediate decision', () =>
     assertSucceeds(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
@@ -2336,6 +2372,54 @@ async function main() {
       q1: [...existingEvidence.q1, ...newEvidence(UPL_EV).q1],
     })),
   );
+  // #436 B8: the portal now saves one field per changed question, so two people
+  // on one link do not overwrite each other. Same session, same four fields.
+  const perQuestionSave = (fs, id, ...fields) =>
+    updateDoc(
+      doc(fs, 'assessments', id),
+      'progressPct', 50, 'progress', 50, 'status', 'In Progress', 'updatedAt', '2026-12-26T12:00:00.000Z',
+      ...fields,
+    );
+  await check('per-question portal save: one answer and its note are accepted', () =>
+    assertSucceeds(perQuestionSave(uplPortal, UPL,
+      new FieldPath('answers', 'q2'), 'No', new FieldPath('comments', 'q2'), 'Planned'))
+  );
+  await check('per-question portal save: the answer saved before is still there', async () => {
+    const snap = await assertSucceeds(getDoc(doc(uplPortal, 'assessments', UPL)));
+    const answers = snap.data().answers;
+    if (answers.q1 !== 'Yes' || answers.q2 !== 'No') throw new Error(`answers were ${JSON.stringify(answers)}`);
+  });
+  await check('per-question portal save: a question id with a dot is one field, not a path', async () => {
+    await assertSucceeds(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'soc2.cc6.1'), 'Yes'));
+    const snap = await getDoc(doc(uplPortal, 'assessments', UPL));
+    if (snap.data().answers['soc2.cc6.1'] !== 'Yes') throw new Error('dotted id was split');
+  });
+  await check('per-question portal save: clearing one answer leaves the others', async () => {
+    await assertSucceeds(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'soc2.cc6.1'), deleteField()));
+    const answers = (await getDoc(doc(uplPortal, 'assessments', UPL))).data().answers;
+    if ('soc2.cc6.1' in answers || answers.q1 !== 'Yes' || answers.q2 !== 'No') {
+      throw new Error(`answers were ${JSON.stringify(answers)}`);
+    }
+  });
+  await check('per-question portal save: a session for another assessment is refused', () =>
+    assertFails(perQuestionSave(uplPortal, UPL_EV, new FieldPath('answers', 'q2'), 'No'))
+  );
+  await check('per-question portal save: a signed-out caller is refused', () =>
+    assertFails(perQuestionSave(testEnv.unauthenticatedContext().firestore(), UPL, new FieldPath('answers', 'q2'), 'Yes'))
+  );
+  await check('per-question portal save: CANNOT carry a decision along', () =>
+    assertFails(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'q2'), 'Yes', 'decisionOutcome', 'approved'))
+  );
+  await check('per-question portal save: CANNOT reopen or close the portal', () =>
+    assertFails(perQuestionSave(uplPortal, UPL, new FieldPath('answers', 'q2'), 'Yes', 'portalOpen', false))
+  );
+  await check('uploads off: per-question portal save CANNOT attach a file reference', () =>
+    assertFails(perQuestionSave(uplPortal, UPL, new FieldPath('evidenceByQuestion', 'q1'), newEvidence(UPL).q1))
+  );
+  await check('uploads off: per-question portal save CANNOT add a reference next to existing evidence', () =>
+    assertFails(perQuestionSave(uplPortalEv, UPL_EV,
+      new FieldPath('evidenceByQuestion', 'q1'), [...existingEvidence.q1, ...newEvidence(UPL_EV).q1]))
+  );
   await check('uploads off: org member CANNOT attach a file reference to an assessment', () =>
     assertFails(updateDoc(doc(memberDb, 'assessments', UPL), { evidenceByQuestion: newEvidence(UPL) })),
   );
@@ -2781,6 +2865,20 @@ async function main() {
     // Member-like, never more: the limits a client member has also bind partner staff.
     await check('partner staff CANNOT move a client vendor to another organization', () =>
       assertFails(updateDoc(doc(pStaff, PV), { organizationId: P_ORG })));
+    // #409 point 19: the server writes "<name> (partner staff)" as the owner of a vendor
+    // that partner staff add. They cannot rewrite or drop that name from a browser,
+    // alone or inside another allowed change. A client member still can.
+    await admin((fs) => updateDoc(doc(fs, PV), { ownerName: 'Pat Partner (partner staff)' }));
+    await check('partner staff CANNOT change the owner name on a client vendor', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client' })));
+    await check('partner staff CANNOT change the owner name inside another allowed change', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client', riskScore: 41 })));
+    await check('partner staff CANNOT remove the owner name from a client vendor', () =>
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: deleteField() })));
+    await check('partner staff CAN still change another vendor field (risk score)', () =>
+      assertSucceeds(updateDoc(doc(pStaff, PV), { riskScore: 42 })));
+    await check('client member CAN still change the owner name on its own vendor', () =>
+      assertSucceeds(updateDoc(doc(clientMember, PV), { ownerName: 'Casey Client' })));
     await check('partner staff CANNOT move a client assessment to another organization', () =>
       assertFails(updateDoc(doc(pStaff, 'assessments', PA), { organizationId: P_ORG })));
     await check('partner staff CANNOT write a decision or completion onto a client assessment', async () => {
@@ -2846,6 +2944,10 @@ async function main() {
     await closed('membership names another partner', (fs) => setDoc(membershipRef(fs), { ...membershipData, partnerOrgId: X_ORG }), restoreMembership);
     await closed('membership with an unknown role', (fs) => setDoc(membershipRef(fs), { ...membershipData, role: 'admin' }), restoreMembership);
     await closed('partner link removed', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'removed' }), restoreLink);
+    // A client's request the partner has not confirmed, or has declined, opens nothing,
+    // even with an active membership record in place.
+    await closed('partner link pending (not confirmed by the partner)', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'pending' }), restoreLink);
+    await closed('partner link declined by the partner', (fs) => setDoc(linkRef(fs), { ...linkData, status: 'declined', declinedFrom: 'active' }), restoreLink);
     await closed('partner link deleted', (fs) => deleteDoc(linkRef(fs)), restoreLink);
     await closed('partner link names another client', (fs) => setDoc(linkRef(fs), { ...linkData, clientOrgId: X_ORG }), restoreLink);
     await closed('partner link names another partner', (fs) => setDoc(linkRef(fs), { ...linkData, partnerOrgId: X_ORG }), restoreLink);
@@ -3117,6 +3219,26 @@ async function main() {
       assertFails(updateDoc(doc(db, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
     await check('org member CAN still change other vendor fields (risk score)', () =>
       assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { riskScore: 60 })));
+    // Answer reuse (#370): the choice is made once, when the assessment is created
+    // through the server (recorded in the audit trail). A browser of the customer's
+    // own organization cannot switch it on or off afterwards.
+    await testEnv.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'assessments', 'asm-reuse-on'), {
+        organizationId: ORG, vendorId: 'v-contact', vendorName: 'Contact Vendor', frameworkName: 'SOC 2',
+        status: 'Sent', sentAt: 't', inviteEmail: 'real@vendor.test', dueAt: '2027-01-01T00:00:00.000Z', allowAnswerReuse: true,
+      }));
+    for (const [who, fs] of [['member', memberDb], ['admin', db]]) {
+      await check(`org ${who} CANNOT switch answer reuse on for an existing assessment from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true })));
+      await check(`org ${who} CANNOT switch answer reuse on inside another allowed change`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true, updatedAt: '2026-12-26T10:00:00.000Z' })));
+      await check(`org ${who} CANNOT switch answer reuse off from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: false })));
+      await check(`org ${who} CANNOT remove the answer reuse choice from a browser`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: deleteField() })));
+    }
+    await check('org member CAN still make another allowed change to an assessment with answer reuse on', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reuse-on'), { updatedAt: '2026-12-26T10:00:00.000Z' })));
     await check('org member CANNOT change the due date of a sent assessment from a browser', () =>
       assertFails(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }
@@ -3265,6 +3387,15 @@ async function main() {
       batch.set(doc(inviteeDb, 'users/b4-server-invitee'), { organizationId: ORG, role: 'member', inviteId: 'b4-server-made', seatCountApplied: false });
       return assertSucceeds(batch.commit());
     });
+  }
+
+  // #476: the shared request counters are server-only.
+  {
+    await testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'rate_limits/seeded'), { count: 9 }));
+    const adminDb = testEnv.authenticatedContext('admin-1', { email: 'admin@example.com', email_verified: true }).firestore();
+    await check('#476: an admin CANNOT read a request counter', () => assertFails(getDoc(doc(adminDb, 'rate_limits/seeded'))));
+    await check('#476: an admin CANNOT reset a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/seeded'), { count: 0 })));
+    await check('#476: an admin CANNOT create a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/new'), { count: 0 })));
   }
 
   await testEnv.cleanup();

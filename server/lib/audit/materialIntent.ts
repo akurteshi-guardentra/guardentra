@@ -137,12 +137,23 @@ export type MaterialAuditRelayDeps = {
   db?: Firestore;
   emit?: typeof emitAuditIntent;
   now?: () => Date;
+  logError?: (message: string) => void;
 };
 
 type ClaimedMaterialIntent = {
   ref: DocumentReference;
   data: MaterialAuditIntentDocument;
 };
+
+let missingIndexLoggedAtMs = Number.NEGATIVE_INFINITY;
+
+/** Firestore answers FAILED_PRECONDITION (gRPC code 9) when a query has no index. */
+function isMissingIndexError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  const message = String((err as { message?: unknown } | null)?.message || '');
+  const precondition = code === 9 || code === 'failed-precondition' || code === 'FAILED_PRECONDITION';
+  return precondition && /index/i.test(message);
+}
 
 /**
  * Relay the durable Firestore journal into the existing Postgres audit_outbox.
@@ -167,19 +178,40 @@ export async function processMaterialAuditIntentBatch(
   const now = deps.now || (() => new Date());
   const nowMs = now().getTime();
 
-  const snapshot = await db
-    .collection(MATERIAL_AUDIT_COLLECTION)
-    .where('state', 'in', ['pending', 'processing'])
-    .limit(Math.max(1, limit))
-    .get();
+  // Oldest first, so a backlog (for example the entries that collect while the
+  // audit database is off) enters the hash chain in the order the actions
+  // happened. Chain positions cannot be corrected afterwards. The query needs
+  // the (state, createdAt) index from firestore.indexes.json. Without it nothing
+  // is relayed and the entries stay pending: relaying in an arbitrary order
+  // would be worse than waiting.
+  let snapshot;
+  try {
+    snapshot = await db
+      .collection(MATERIAL_AUDIT_COLLECTION)
+      .where('state', 'in', ['pending', 'processing'])
+      .orderBy('createdAt', 'asc')
+      .limit(Math.max(1, limit))
+      .get();
+  } catch (err) {
+    if (!isMissingIndexError(err)) throw err;
+    const detail = String((err as { message?: unknown } | null)?.message || '').slice(0, 500);
+    // The worker polls every few seconds; say it once every ten minutes.
+    if (nowMs - missingIndexLoggedAtMs >= 10 * 60_000) {
+      missingIndexLoggedAtMs = nowMs;
+      (deps.logError || console.error)(
+        `[audit-worker] journal replay is waiting: the audit_material_intents (state, createdAt) index is missing or still building. ${detail}`,
+      );
+    }
+    return 0;
+  }
 
   let relayed = 0;
 
   for (const candidate of snapshot.docs) {
     const claimed = await db.runTransaction(
-      async (tx): Promise<ClaimedMaterialIntent | null> => {
+      async (tx): Promise<ClaimedMaterialIntent | 'gone' | 'wait'> => {
         const fresh = await tx.get(candidate.ref);
-        if (!fresh.exists) return null;
+        if (!fresh.exists) return 'gone';
         const data = fresh.data() as MaterialAuditIntentDocument;
         if (!data?.envelope?.eventId || data.eventId !== data.envelope.eventId) {
           tx.update(candidate.ref, {
@@ -188,17 +220,19 @@ export async function processMaterialAuditIntentBatch(
             updatedAt: now().toISOString(),
             leaseUntilMs: 0,
           });
-          return null;
+          return 'gone';
         }
 
+        // 'wait': this entry is still owed to the chain but cannot go now (it is
+        // backing off, or another instance holds it). 'gone': it left the queue.
         const nextAttemptAtMs = Number(data.nextAttemptAtMs || 0);
-        if (nextAttemptAtMs > nowMs) return null;
+        if (nextAttemptAtMs > nowMs) return 'wait';
 
         if (data.state === 'processing') {
           const leaseUntilMs = Number(data.leaseUntilMs || 0);
-          if (leaseUntilMs > nowMs) return null;
+          if (leaseUntilMs > nowMs) return 'wait';
         } else if (data.state !== 'pending') {
-          return null;
+          return 'gone';
         }
 
         tx.update(candidate.ref, {
@@ -215,7 +249,12 @@ export async function processMaterialAuditIntentBatch(
       },
     );
 
-    if (!claimed) continue;
+    if (claimed === 'gone') continue;
+    // Nothing newer may pass an entry that is still waiting: the chain order is
+    // final. A failing entry holds the queue until it succeeds or is marked dead
+    // (a few minutes with the default attempt limit); a crashed instance's lease
+    // holds it for the lease time.
+    if (claimed === 'wait') break;
 
     try {
       const result = await emit(claimed.data.envelope);
@@ -226,7 +265,7 @@ export async function processMaterialAuditIntentBatch(
           lastError: result.reason,
           updatedAt: now().toISOString(),
         });
-        continue;
+        break;
       }
 
       await claimed.ref.update({
@@ -248,6 +287,7 @@ export async function processMaterialAuditIntentBatch(
         lastError: safeRelayError(err),
         updatedAt: now().toISOString(),
       });
+      if (!dead) break;
     }
   }
 

@@ -9,7 +9,7 @@ import {
 export const VERIFICATION_RESEND_COOLDOWN_MS = 30_000;
 export const VERIFICATION_RESEND_ERROR_COOLDOWN_MS = 5_000;
 
-const REQUESTED_NOTICE = 'Verification email requested. Delivery is not confirmed.';
+const REQUESTED_NOTICE = 'Verification email requested. Check your inbox and spam folder.';
 const STILL_UNVERIFIED_NOTICE = 'Email is still unverified.';
 
 export function verificationFailureMessage(error: unknown): string {

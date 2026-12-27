@@ -10,7 +10,7 @@ vi.mock('../../server/lib/audit/pool.ts', () => ({
   isAuditSpineEnabled: () => true,
   getAuditPool: () => ({ connect: async () => {
     h.connects += 1;
-    return { query: h.query, release: vi.fn() };
+    return { query: h.query, release: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
   } }),
 }));
 vi.mock('../../server/lib/adminDb.ts', () => ({
@@ -71,7 +71,7 @@ beforeEach(() => {
       const row = h.rows.get(values[0]);
       return { rowCount: row ? 1 : 0, rows: row ? [row] : [] };
     }
-    if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rowCount: 0, rows: [] };
+    if (sql.startsWith('BEGIN;') || ['COMMIT', 'ROLLBACK'].includes(sql)) return { rowCount: 0, rows: [] };
     throw new Error('Unexpected SQL in synthetic fixture');
   });
 });

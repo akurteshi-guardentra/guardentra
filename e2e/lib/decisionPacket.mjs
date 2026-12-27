@@ -29,7 +29,8 @@ export async function expectFinalDecisionPacket(page, { vendorName, notes, owner
       month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
     }).format(new Date(dueDate));
     await expect(packet.getByRole('heading', {
-      name: 'Guardentra FastTrack decision packet', exact: true,
+      // The first name is the one used before the wording change; an older release may still serve it.
+      name: /^(Guardentra FastTrack decision packet|Vendor decision record)$/,
     })).toBeVisible();
     await expect(packet.getByText(vendorName, { exact: true })).toBeVisible();
     await expect(packet.getByText(outcome, { exact: true })).toBeVisible();
