@@ -1,7 +1,7 @@
 import { SelectMenu } from '../components/ui/SelectMenu';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, Sparkles } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Check, Sparkles } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
 import { useWorkspace } from '../lib/partner/activeWorkspace';
 import { authHeaders } from '../lib/authHeaders';
@@ -177,15 +177,6 @@ export function FastTrackTriage() {
       description="Answer five questions about this vendor relationship. Guardentra then recommends a Lite, Standard, or Enhanced assessment (up to 20, 50, or 100 questions, plus any add-on topics you pick)."
       className="max-w-4xl"
     >
-      <div className="flex items-center gap-3">
-        <Link
-          to={vendorId && !workspace.acting ? `/vendors/${vendorId}/impact` : '/vendors'}
-          className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back
-        </Link>
-      </div>
-
       {(!presetVendorId || !vendorId) && (
         <div className="rounded-xl border border-white/10 bg-black/20 p-4">
           <label htmlFor="triage-vendor" className="text-xs font-bold uppercase tracking-widest text-slate-400">Vendor</label>
@@ -335,7 +326,6 @@ export function FastTrackTriage() {
               <span>
                 Question {step + 1} of {TRIAGE_QUESTIONS.length}
               </span>
-              <span className="rounded-full border border-white/10 px-2 py-0.5">About 60 seconds</span>
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
               <div

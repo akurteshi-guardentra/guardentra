@@ -83,7 +83,7 @@ describe('no-upload launch: portal draft save keeps stored evidence (Dot, Dec 13
   async function editCommentAndWaitForSave() {
     // Every required question is answered, so the vendor lands on the review step.
     fireEvent.click(await screen.findByRole('button', { name: 'Back to questions' }));
-    const box = await screen.findByPlaceholderText('Explain controls, exceptions, or compensating measures…');
+    const box = await screen.findByPlaceholderText('Anything the reviewer should know about this answer…');
     fireEvent.change(box, { target: { value: 'Updated vendor context' } });
     // A draft save is a list of field, value pairs: one field per changed question.
     const draftSave = () =>
@@ -134,7 +134,7 @@ describe('#124 portal consumes safe projected data', () => {
     // Every required question is answered, so the vendor lands on the review step.
     fireEvent.click(await screen.findByRole('button', { name: 'Back to questions' }));
     expect(await screen.findByText('MFA enabled?')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Explain controls, exceptions, or compensating measures…')).toHaveValue('Saved vendor context');
+    expect(screen.getByPlaceholderText('Anything the reviewer should know about this answer…')).toHaveValue('Saved vendor context');
     expect(getDoc).not.toHaveBeenCalled();
   });
   it('labels an unconfirmed answer as an AI suggestion', async () => {

@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, CheckCircle2, ChevronRight, Circle, ClipboardList, Package, Sparkles, Users } from 'lucide-react';
+import { Building2, CheckCircle2, ChevronRight, Circle, ClipboardList, Package, Users } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
@@ -29,16 +29,15 @@ export function SetupChecklist({ items, hidden }: Props) {
   return (
     <Card className="border-primary/20 bg-primary/5" data-testid="setup-checklist">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-white">
-          <Sparkles className="h-5 w-5 text-primary-text" />
-          Get started
-        </CardTitle>
+        <CardTitle className="text-white">Get started</CardTitle>
         <CardDescription>
           Your Guardentra workspace is ready.{' '}
           {primary?.id === 'firstAssessment'
             ? 'Your first vendor is in. Send them an assessment next.'
-            : 'Add your first vendor to begin your third-party risk workflow.'}{' '}
-          You can complete your organization profile and assessment-pack defaults at any time.
+            : primary?.id === 'firstVendor'
+              ? 'Add your first vendor to begin.'
+              : ''}{' '}
+          You can do the other steps at any time.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

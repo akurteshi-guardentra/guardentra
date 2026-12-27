@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { usePageTitle } from '../lib/pageTitle';
 import { FREE_PLAN, PLANS } from '../lib/plans';
 import { PRICING_PLANS } from '../lib/pricingPlans';
-import { ArrowRight, Code2, HeartPulse, Landmark, ClipboardCheck, ClipboardList, Users, CheckCircle2, Building2, ListChecks, ChevronDown } from 'lucide-react';
+import { ArrowRight, Building2, CheckCircle2, ChevronDown, ClipboardList, Code2, HeartPulse, Landmark, Users } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DEMO_MAILTO, PublicFooter, PublicHeader } from '../components/public/PublicChrome';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
@@ -11,11 +11,12 @@ import { LANDING_FAQ } from '../lib/landingFaq';
 import { LANDING_COMPARE, LANDING_COMPARE_MANUAL_LABEL, LANDING_COMPARE_PRODUCT_LABEL } from '../lib/landingCompare';
 
 
+// The steps run from blue to green, like the headline.
 const WORKFLOW = [
-  { icon: Building2, title: 'Intake', desc: 'Add vendors and capture key information and an owner.' },
-  { icon: ClipboardList, title: 'Assessment', desc: 'Send a Guardentra assessment pack and collect the vendor’s answers.' },
-  { icon: Users, title: 'Review', desc: 'Find gaps in the answers and ask the vendor for clarification.' },
-  { icon: CheckCircle2, title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
+  { icon: Building2, tone: 'border-blue-400/40 bg-blue-500/15 text-blue-300', bar: 'from-blue-500 to-blue-400', title: 'Intake', desc: 'Add vendors and capture key information and an owner.' },
+  { icon: ClipboardList, tone: 'border-sky-400/40 bg-sky-500/15 text-sky-300', bar: 'from-blue-400 to-sky-400', title: 'Assessment', desc: 'Send a Guardentra assessment pack and collect the vendor’s answers.' },
+  { icon: Users, tone: 'border-teal-400/40 bg-teal-500/15 text-teal-300', bar: 'from-sky-400 to-teal-400', title: 'Review', desc: 'Find gaps in the answers and ask the vendor for clarification.' },
+  { icon: CheckCircle2, tone: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300', bar: 'from-teal-400 to-emerald-400', title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
 ];
 
 const priceOf = (id: 'starter' | 'growth') => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
@@ -25,25 +26,22 @@ const GROWTH_PRICE = priceOf('growth');
 const AUDIENCES = [
   {
     icon: HeartPulse,
+    tone: 'border-blue-400/40 bg-blue-500/15 text-blue-300',
     title: 'Healthcare',
     desc: 'Review vendors that handle patient data with a HIPAA-labelled assessment pack and keep each decision on record.',
   },
   {
     icon: Landmark,
+    tone: 'border-teal-400/40 bg-teal-500/15 text-teal-300',
     title: 'Fintech',
     desc: 'Assess payment and data vendors with SOC 2- and PCI DSS-labelled packs before you onboard them.',
   },
   {
     icon: Code2,
+    tone: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
     title: 'Software companies',
     desc: 'Answer enterprise customers who ask how you vet your own suppliers, with a review trail for every vendor.',
   },
-];
-
-const PILLARS = [
-  { icon: ListChecks, title: 'One vendor workflow', desc: 'Keep every vendor, assessment and next review date in one place.' },
-  { icon: ClipboardCheck, title: 'Answers in context', desc: 'Review each answer next to its question and the gaps found.' },
-  { icon: Users, title: 'People make decisions', desc: 'A reviewer records every outcome. Nothing is approved automatically.' },
 ];
 
 export function Landing() {
@@ -84,10 +82,10 @@ export function Landing() {
   }, [navigate]);
 
   return (
-    <div className="min-h-screen bg-background text-white overflow-hidden selection:bg-blue-500/30">
-      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none" aria-hidden="true">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-600/10 rounded-full blur-[120px]" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-emerald-600/10 rounded-full blur-[120px]" />
+    <div className="relative min-h-screen bg-background text-white overflow-hidden selection:bg-blue-500/30">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[1100px] overflow-hidden" aria-hidden="true">
+        <div className="absolute -left-40 -top-40 h-[620px] w-[620px] rounded-full bg-blue-600/25 blur-[140px]" />
+        <div className="absolute -right-40 top-48 h-[620px] w-[620px] rounded-full bg-emerald-500/15 blur-[140px]" />
       </div>
 
       <PublicHeader />
@@ -95,20 +93,15 @@ export function Landing() {
       <main className="relative z-10 pt-16 pb-24 md:pt-24">
         <section className="container mx-auto px-6 text-center">
           <div className="animate-landing-fade">
-            <p className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-300 text-xs font-semibold uppercase tracking-[0.2em] mb-8">
-              Vendor security reviews
-            </p>
-            <h1 className="text-5xl sm:text-6xl md:text-8xl font-bold font-display tracking-tight mb-8 leading-[0.95] text-white">
+            <h1 className="text-[2.6rem] sm:text-6xl md:text-8xl font-bold font-display tracking-tight mb-8 leading-[0.95] text-white">
               Vendor risk.
               <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-emerald-300">
+              <span className="bg-gradient-to-r from-blue-400 to-emerald-300 bg-clip-text text-transparent">
                 Clear decisions.
               </span>
             </h1>
-            <p className="max-w-3xl mx-auto text-lg md:text-xl text-slate-300 mb-12 leading-relaxed">
-              Built for US companies that need to review their vendors' security without an enterprise budget.
-              Send a questionnaire, review the answers, and record a decision a person stands behind.
-              Free for up to {FREE_PLAN.vendorCap} vendors, then plans from ${STARTER_PRICE} a month. {SAFE_PACK_BASELINE}
+            <p className="mx-auto mb-10 max-w-xl text-balance text-lg leading-relaxed text-slate-300 md:text-xl">
+              Send a security questionnaire, review the answers and record your decision.
             </p>
             <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
               <Link
@@ -126,15 +119,15 @@ export function Landing() {
               </Link>
             </div>
             <p className="mt-5 text-sm text-slate-300">
-              No card needed. Prefer a walkthrough?{' '}
-              <a href={DEMO_MAILTO} className="text-primary-text underline underline-offset-2 hover:text-white">
+              Free for up to {FREE_PLAN.vendorCap} vendors. No card needed.{' '}
+              <a href={DEMO_MAILTO} className="whitespace-nowrap text-primary-text underline underline-offset-2 hover:text-white">
                 Request a demo
               </a>
             </p>
           </div>
 
-          <figure className="mt-20 relative max-w-6xl mx-auto animate-landing-fade-delay">
-            <div className="rounded-2xl border border-white/10 bg-card/80 p-2 shadow-[0_24px_80px_-24px_rgba(0,0,0,0.8)]">
+          <figure className="mt-16 relative max-w-6xl mx-auto animate-landing-fade-delay">
+            <div className="rounded-2xl bg-gradient-to-br from-blue-500/60 via-white/10 to-emerald-400/60 p-px shadow-[0_24px_100px_-20px_rgba(37,99,235,0.45)]">
               <img
                 src="/landing/vendor-queue-preview.webp"
                 alt="Guardentra vendor list showing each vendor's risk level, assessment status, owner and next review date"
@@ -142,7 +135,7 @@ export function Landing() {
                 height={673}
                 loading="lazy"
                 decoding="async"
-                className="w-full rounded-xl"
+                className="w-full rounded-[15px]"
               />
             </div>
             <figcaption className="mt-3 text-right text-xs text-slate-400">
@@ -153,16 +146,17 @@ export function Landing() {
 
         <section id="workflow" className="container mx-auto px-6 py-28">
           <h2 className="text-3xl md:text-5xl font-bold mb-4 tracking-tight text-center">
-            From vendor intake to <span className="text-emerald-300">an accountable decision.</span>
+            How a <span className="text-emerald-300">vendor review</span> works
           </h2>
           <p className="text-slate-400 max-w-2xl mx-auto text-center text-lg mb-16">
-            One workflow for every vendor review, with a person responsible for the outcome.
+            Four steps. A person on your team makes the decision.
           </p>
           <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             {WORKFLOW.map((step, i) => (
-              <li key={step.title} className="rounded-2xl border border-white/10 bg-card/70 p-6">
+              <li key={step.title} className="relative overflow-hidden rounded-2xl border border-white/10 bg-card/70 p-6">
+                <span className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${step.bar}`} aria-hidden="true" />
                 <div className="mb-5 flex items-center gap-3">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
+                  <span className={`flex h-11 w-11 items-center justify-center rounded-xl border ${step.tone}`}>
                     <step.icon className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <span className="text-sm font-semibold text-slate-400">Step {i + 1}</span>
@@ -174,21 +168,9 @@ export function Landing() {
           </ol>
         </section>
 
-        <section className="container mx-auto px-6 pb-28">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {PILLARS.map((item) => (
-              <div key={item.title} className="rounded-2xl border border-white/10 bg-card/70 p-8">
-                <item.icon className="h-7 w-7 text-blue-400 mb-6" aria-hidden="true" />
-                <h3 className="text-2xl font-bold mb-3 tracking-tight">{item.title}</h3>
-                <p className="text-slate-300 leading-relaxed text-sm">{item.desc}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
         <section id="compare" className="container mx-auto max-w-5xl px-6 pb-28" aria-labelledby="compare-heading">
           <h2 id="compare-heading" className="text-3xl md:text-5xl font-bold mb-4 tracking-tight text-center">
-            The same review, <span className="text-emerald-300">without the spreadsheet.</span>
+            The same review, <span className="text-emerald-300">without the spreadsheet</span>
           </h2>
           <p className="text-slate-400 max-w-2xl mx-auto text-center text-lg mb-12">
             What changes at each step when vendor reviews move out of spreadsheets and email.
@@ -234,15 +216,17 @@ export function Landing() {
 
         <section className="container mx-auto px-6 pb-28">
           <h2 className="text-3xl md:text-5xl font-bold mb-4 tracking-tight text-center">
-            For teams whose customers and auditors <span className="text-emerald-300">ask about vendors.</span>
+            For teams whose customers and auditors <span className="text-emerald-300">ask about vendors</span>
           </h2>
           <p className="text-slate-400 max-w-2xl mx-auto text-center text-lg mb-16">
-            Designed for US companies of about 200 to 2,000 people in regulated or enterprise-selling sectors.
+            Made for US companies of about 200 to 2,000 people.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {AUDIENCES.map((item) => (
               <div key={item.title} className="rounded-2xl border border-white/10 bg-card/70 p-8">
-                <item.icon className="h-7 w-7 text-blue-400 mb-6" aria-hidden="true" />
+                <span className={`mb-6 flex h-12 w-12 items-center justify-center rounded-xl border ${item.tone}`}>
+                  <item.icon className="h-6 w-6" aria-hidden="true" />
+                </span>
                 <h3 className="text-2xl font-bold mb-3 tracking-tight">{item.title}</h3>
                 <p className="text-slate-300 leading-relaxed text-sm">{item.desc}</p>
               </div>
@@ -267,16 +251,14 @@ export function Landing() {
 
         <section id="packs" className="border-y border-white/5 bg-white/[0.02] py-16">
           <div className="container mx-auto px-6 text-center">
-            <h2 className="text-sm uppercase font-semibold tracking-[0.25em] text-slate-400 mb-4">
-              Assessment pack domains
-            </h2>
+            <h2 className="text-2xl font-bold tracking-tight mb-4">Assessment packs</h2>
             <p className="max-w-2xl mx-auto text-sm text-slate-400 mb-8">
-              {SAFE_PACK_BASELINE} Questionnaires collect vendor answers; they do not certify compliance or map to
-              unpublished regulatory catalogs.
+              {SAFE_PACK_BASELINE} They collect your vendor’s answers. They do not certify compliance or
+              reproduce the published standards.
             </p>
             <ul className="flex flex-wrap justify-center items-center gap-x-12 gap-y-4">
               {PUBLIC_PACK_DOMAIN_LABELS.map((label) => (
-                <li key={label} className="font-display font-bold text-xl tracking-tight uppercase text-slate-300">
+                <li key={label} className="font-display font-bold text-xl tracking-tight text-slate-300">
                   {label}
                 </li>
               ))}
@@ -305,12 +287,12 @@ export function Landing() {
         </section>
 
         <section className="container mx-auto px-6 py-28 text-center">
-          <div className="rounded-3xl border border-blue-500/20 bg-card/70 px-6 py-16">
+          <div className="rounded-3xl border border-blue-400/30 bg-gradient-to-br from-blue-600/25 via-card/70 to-emerald-500/20 px-6 py-16">
             <h2 className="text-3xl md:text-5xl font-bold mb-6">
-              See how a vendor review runs from intake to decision.
+              Try it with your first vendor
             </h2>
             <p className="text-slate-300 mb-10 max-w-xl mx-auto">
-              Tell us about your vendor reviews and we will walk you through the workflow.
+              Create an account and send a questionnaire today, or ask us for a walkthrough first.
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
               <Link

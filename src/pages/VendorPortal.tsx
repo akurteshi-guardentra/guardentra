@@ -1322,7 +1322,7 @@ export function VendorPortal() {
                 )}
                 <p className="mt-4 break-all font-mono text-xs text-slate-400">Ref: {assessmentId}</p>
                 <p className="mt-6 text-sm text-slate-400">
-                  You can close this window or return to Guardentra. This link stays available as a receipt.
+                  You can close this window. This link stays available as a receipt.
                 </p>
                 <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
                   <Button
@@ -1407,8 +1407,8 @@ export function VendorPortal() {
           </div>
           <h1 className="text-2xl font-semibold text-white">Questionnaire unavailable</h1>
           <p className="mt-2 text-sm text-slate-400">
-            This assessment has no snapshotted questions. Ask the requesting organization to
-            recreate it so the framework pack is stamped correctly.
+            This questionnaire has no questions in it. Ask the company that sent it to you to
+            create a new one.
           </p>
         </div>
       </div>
@@ -1421,7 +1421,7 @@ export function VendorPortal() {
     const ringOffset = ring - (progress / 100) * ring;
     const downloadInstructions = () => {
       const body = [
-        'Guardentra Vendor Assessment — Instructions',
+        'Guardentra vendor questionnaire: instructions',
         '',
         `Vendor: ${assessment.vendorName || 'Vendor'}`,
         `Questions: ${questions.length}`,
@@ -1431,7 +1431,7 @@ export function VendorPortal() {
         uploadsOn
           ? '2. Add optional context and upload evidence (PDF, DOCX, XLSX, PNG, JPG).'
           : '2. Add context in the comment box. File uploads are not available yet, so describe your evidence there.',
-        '3. Progress autosaves — you can leave and return with this link.',
+        '3. Your answers are saved as you go. You can leave and come back with the same link.',
         '4. Explain each "No" or "Partially" answer in the comment box.',
         '5. Submit when all required questions are complete.',
       ].join('\n');
@@ -1447,7 +1447,7 @@ export function VendorPortal() {
       <div className="min-h-screen bg-background text-slate-100">
         <header className="border-b border-white/5 bg-black/40 backdrop-blur-xl px-6 py-4">
           <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
-            <PortalBrandMark branding={branding} subtitle="Encrypted vendor questionnaire" />
+            <PortalBrandMark branding={branding} subtitle="Vendor questionnaire" />
             <p className="shrink-0 text-xs text-slate-400">Powered by Guardentra</p>
           </div>
         </header>
@@ -1461,10 +1461,7 @@ export function VendorPortal() {
                 {assessment.vendorName || 'Vendor'} questionnaire
               </h1>
               <p className="mt-2 text-sm text-slate-400">
-                Requested by {branding.requesterOrgName} · {questions.length} unique questions
-                {assessment.sourceQuestionCount
-                  ? ` (deduplicated from ${assessment.sourceQuestionCount} source questions)`
-                  : ''}
+                Requested by {branding.requesterOrgName} · {questions.length} {questions.length === 1 ? 'question' : 'questions'}
               </p>
               <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-400">
                 <span>
@@ -2028,7 +2025,7 @@ export function VendorPortal() {
                       placeholder={
                         gapAnswer
                           ? 'What is in place today, what is missing, and what is planned…'
-                          : 'Explain controls, exceptions, or compensating measures…'
+                          : 'Anything the reviewer should know about this answer…'
                       }
                     />
                   </div>

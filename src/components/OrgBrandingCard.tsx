@@ -163,8 +163,7 @@ export function OrgBrandingCard() {
           Organization profile
         </CardTitle>
         <CardDescription>
-          Complete this progressively. Your company name and logo appear in the app, on vendor
-          questionnaires and on PDF reports; industry keeps workspace defaults relevant.
+          Your company name and logo appear in the app, on vendor questionnaires and on PDF reports.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 p-6">

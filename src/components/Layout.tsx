@@ -109,26 +109,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const navGroups = [
     {
-      label: 'Command',
-      items: [{ name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, flag: 'dashboard' as FeatureKey }],
-    },
-    {
-      label: 'Operations',
+      id: 'work',
       items: [
+        { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, flag: 'dashboard' as FeatureKey },
         { name: 'Vendors', href: '/vendors', icon: ShieldCheck, flag: 'vendorSpine' as FeatureKey },
         { name: 'Assessments', href: '/assessments', icon: ClipboardCheck, flag: 'assessments' as FeatureKey },
-      ],
-    },
-    {
-      label: 'Assurance',
-      items: [
         { name: 'Audit Lab', href: '/audit-readiness', icon: Scale, flag: 'auditReadiness' as FeatureKey },
       ],
     },
     {
-      label: 'Platform',
+      id: 'workspace',
       items: [
-        { name: 'Documentation', href: '/docs', icon: BookOpen, flag: 'docs' as FeatureKey },
+        { name: 'Product guide', href: '/docs', icon: BookOpen, flag: 'docs' as FeatureKey },
         { name: 'Pricing', href: '/pricing', icon: CreditCard, flag: 'pricing' as FeatureKey },
         { name: 'Settings', href: '/settings', icon: Settings, flag: 'settings' as FeatureKey },
       ],
@@ -188,12 +180,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </Button>
         </div>
 
-        <nav aria-label="Main navigation" className="custom-scrollbar flex-1 space-y-8 overflow-y-auto px-4 py-6">
+        <nav aria-label="Main navigation" className="custom-scrollbar flex-1 overflow-y-auto px-4 py-6 [&>*+*]:mt-4 [&>*+*]:border-t [&>*+*]:border-white/10 [&>*+*]:pt-4">
           {navGroups.map((group) => (
-            <div key={group.label} className="space-y-1">
-              <h3 className="mb-2 px-3 text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
-                {group.label}
-              </h3>
+            <div key={group.id} className="space-y-1">
               {group.items.map((item) => {
                 const isActive =
                   location.pathname === item.href || location.pathname.startsWith(`${item.href}/`);
@@ -300,11 +289,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <div className="flex items-center gap-x-3">
                 <div className="mr-2 hidden flex-col items-end sm:flex">
                   <span className="text-sm font-medium text-white">
-                    {profile?.displayName || user?.displayName || 'Analyst'}
+                    {profile?.displayName || user?.displayName || user?.email}
                   </span>
-                  <span className="text-xs capitalize text-slate-400">
-                    {profile?.role || 'CISO'}
-                  </span>
+                  {profile?.role && (
+                    <span className="text-xs capitalize text-slate-400">{profile.role}</span>
+                  )}
                 </div>
                 <div className="h-8 w-8 rounded-full bg-gradient-to-tr from-primary to-blue-500 p-[1px]">
                   {user?.photoURL ? (
@@ -339,7 +328,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* Below lg the bottom padding leaves room for the bar with the main pages. */}
         <main className="flex-1 overflow-y-auto p-3 max-lg:pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-6 sm:max-lg:pb-[calc(6rem+env(safe-area-inset-bottom))] lg:p-8">
           <VerificationBanner />
-          {showBackButton && <BackButton className="mb-2 sm:mb-4" />}
+          {showBackButton && <BackButton className="mb-2 sm:mb-4" fallback={pathNorm === '/assessments/new' ? '/assessments' : '/vendors'} />}
           <div className="mx-auto max-w-7xl">
             <WorkspaceBar />
             <WorkspaceGate>{children}</WorkspaceGate>

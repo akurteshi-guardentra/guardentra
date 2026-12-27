@@ -649,7 +649,7 @@ export function VendorsDirectory() {
       if (emailQueued) {
         setInviteBanner({
           tone: 'ok',
-          text: `Welcome email queued to the vendor's authoritative contact ${input.primaryContactEmail}. Queue success is not delivery proof.`,
+          text: `The welcome email to ${input.primaryContactEmail} is queued. Guardentra cannot see whether an email arrives.`,
         });
       } else {
         setInviteBanner({
