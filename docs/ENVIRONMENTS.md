@@ -109,9 +109,13 @@ at what anyone can see from the internet (website certificate, HSTS,
 keeps the result apart from the vendor's rating. Decisions and limits:
 [ADR](adr/vendor-outside-checks.md).
 It is **off unless** `VENDOR_SIGNALS_ENABLED=true` (optional
-`VENDOR_SIGNALS_POLL_MS`, default 5 minutes). It is set in **no** apphosting file.
-Staging needs a merge slot; production needs the owner's approval, because the
-server then connects to vendor websites, public DNS and haveibeenpwned.com.
+`VENDOR_SIGNALS_POLL_MS`, default 5 minutes). It is set for **staging only**
+(`apphosting.staging.yaml`), together with `VENDOR_SIGNALS_DAILY=website_set`:
+the daily job then looks only at vendors whose website an administrator set, so
+old test vendors' contact addresses cause no requests to other companies' sites.
+"Check now" works for any vendor. Leave that variable out where all vendors
+should be checked daily. Production is not set and needs the owner's approval,
+because the server then connects to vendor websites, public DNS and haveibeenpwned.com.
 The local demo and the local browser tests never look anything up: every check
 there ends as "could not be checked".
 
@@ -124,9 +128,11 @@ sign-in address only): answers waiting for a decision, questionnaires overdue
 or due in the next 7 days, vendor reviews due, and counts for the last 7 days.
 It is **off unless** `WEEKLY_SUMMARY_ENABLED=true` (optional
 `WEEKLY_SUMMARY_POLL_MS`, default 15 minutes). It also needs `PUBLIC_APP_URL`.
-It is **set in no environment**. Staging goes through the release lane; production
-needs the owner's approval, because it is a new recurring customer email.
+It is switched on for **staging only** (`apphosting.staging.yaml`); production is not set
+and needs the owner's approval, because it is a new recurring customer email.
 
+- `WEEKLY_SUMMARY_ONLY_DOMAIN` limits it to sign-in addresses at exactly that domain
+  (staging: `guardentra.com`). Unset means no limit; an invalid value means nobody.
 - Nothing is sent to a workspace with nothing open and no activity in the last 7 days.
 - An administrator can turn it off for the workspace in Settings (the card shows
   only where the switch above is on). The choice and the "sent for this week"

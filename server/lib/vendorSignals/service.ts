@@ -46,6 +46,15 @@ export function vendorSignalsEnabled(env: NodeJS.ProcessEnv = process.env): bool
   return raw === 'true' || raw === '1';
 }
 
+/**
+ * `VENDOR_SIGNALS_DAILY=website_set`: the daily job only looks at vendors whose
+ * website an administrator set, never at a contact address's domain. For
+ * staging, where old test vendors carry addresses of real companies' domains.
+ */
+export function dailyOnlyWebsiteSet(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.VENDOR_SIGNALS_DAILY || '').trim().toLowerCase() === 'website_set';
+}
+
 export class VendorSignalsError extends Error {
   constructor(
     public readonly status: number,
@@ -274,9 +283,14 @@ export const WEB_STOP_MARGIN_MS = REQUEST_HARD_STOP_MS + 3 * 1000;
 
 /** Checks running in this server process at one time, worker and "Check now" together. */
 export const MAX_CHECKS_IN_FLIGHT = 6;
+/** Of those, how many "Check now" may use, so that the daily job always has room; and how many one workspace may use. */
+export const MAX_MANUAL_IN_FLIGHT = 3;
+export const MAX_MANUAL_PER_WORKSPACE = 2;
 let checksInFlight = 0;
+let manualInFlight = 0;
+const manualByWorkspace = new Map<string, number>();
 
-export type CheckOutcome = 'checked' | 'no_website' | 'removed' | 'busy' | 'too_soon' | 'superseded';
+export type CheckOutcome = 'checked' | 'no_website' | 'removed' | 'busy' | 'full' | 'skipped' | 'too_soon' | 'superseded';
 
 /**
  * Checks one vendor now. Safe to call from several server instances at once:
@@ -290,15 +304,30 @@ export async function checkVendor(input: {
   nowMs: number;
   /** Set by "Check now": the caller's organization, and a minimum gap since the last check. */
   manual?: { organizationId: string };
+  /** The daily job's narrower scope, see `dailyOnlyWebsiteSet`. "Check now" ignores it. */
+  onlyWebsiteSet?: boolean;
   random?: () => number;
   clock?: () => number;
 }): Promise<CheckOutcome> {
-  if (checksInFlight >= MAX_CHECKS_IN_FLIGHT) return 'busy';
+  const workspace = input.manual?.organizationId;
+  const ofWorkspace = workspace === undefined ? 0 : manualByWorkspace.get(workspace) ?? 0;
+  if (checksInFlight >= MAX_CHECKS_IN_FLIGHT) return 'full';
+  if (workspace !== undefined && (manualInFlight >= MAX_MANUAL_IN_FLIGHT || ofWorkspace >= MAX_MANUAL_PER_WORKSPACE)) return 'full';
   checksInFlight += 1;
+  if (workspace !== undefined) {
+    manualInFlight += 1;
+    manualByWorkspace.set(workspace, ofWorkspace + 1);
+  }
   try {
     return await checkVendorNow(input);
   } finally {
     checksInFlight -= 1;
+    if (workspace !== undefined) {
+      manualInFlight -= 1;
+      const left = (manualByWorkspace.get(workspace) ?? 1) - 1;
+      if (left > 0) manualByWorkspace.set(workspace, left);
+      else manualByWorkspace.delete(workspace);
+    }
   }
 }
 
@@ -334,6 +363,10 @@ async function checkVendorNow(input: Parameters<typeof checkVendor>[0]): Promise
     const claimUntil = Date.parse(str(record.claimUntil));
     if (Number.isFinite(claimUntil) && claimUntil > nowMs) return { outcome: 'busy' as const };
     const resolved = resolveVendorDomain({ manualDomain: record.manualDomain, contactEmail: vendor.primaryContactEmail });
+    if (input.onlyWebsiteSet && !manual && resolved.source !== 'manual') {
+      tx.update(ref, { nextCheckAt: nextIso(nowMs), updatedAt: nowIso });
+      return { outcome: 'skipped' as const };
+    }
     const sameDomain = str(record.domain) === resolved.domain;
     if (manual && sameDomain) {
       const last = Date.parse(str(record.checkedAt));

@@ -215,6 +215,8 @@ export interface WebObservation {
   certValidToMs: number | null;
   hsts: boolean | null;
   securityTxt: 'present' | 'missing' | 'unknown';
+  /** The site answered, but with a bot filter's or a failing server's page. */
+  noNormalPage?: { front: boolean; securityTxt: boolean };
 }
 
 const hstsOn = (value: string | undefined): boolean => {
@@ -283,5 +285,6 @@ export async function observeWebsite(domain: string, deps: WebDeps): Promise<Web
     certValidToMs: outcome.response.certValidToMs,
     hsts: hsts || !notTheSite(outcome.response.status) ? hsts : null,
     securityTxt,
+    noNormalPage: { front: notTheSite(outcome.response.status), securityTxt: file.ok && notTheSite(file.response.status) },
   };
 }

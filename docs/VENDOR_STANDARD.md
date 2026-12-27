@@ -2,7 +2,7 @@
 
 Issue #436, item B11. A workspace writes its own requirements for vendors in plain words, and a reviewer judges each vendor against them on the assessment review screen.
 
-**Off everywhere except the local demo.** Nothing is stored or shown unless `VENDOR_STANDARD_ENABLED=true`. While it is off the two screens still ask the server (Settings: one request that reads the caller's own user record; the review screen: one request that reads nothing) and are told there is nothing to show. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Neither variable is in any hosting file.
+**On for staging and the local demo, off in production.** Nothing is stored or shown unless `VENDOR_STANDARD_ENABLED=true`. While it is off the two screens still ask the server (Settings: one request that reads the caller's own user record; the review screen: one request that reads nothing) and are told there is nothing to show. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Staging sets the first one only (`apphosting.staging.yaml`); production sets neither.
 
 ## What it does
 
@@ -58,7 +58,7 @@ With the feature off the first route answers `available: false`, the save answer
 - A "not covered" draft cannot be proven by a quote. It is worded as what the AI found, not as a fact.
 - A requirement is judged per assessment. There is no vendor-list column or report line for it yet.
 - Rewording a requirement asks for its verdict again on every open assessment. Verdicts already given for the old wording stay stored and are not shown.
-- The check record is not removed when an administrator deletes an assessment from the browser: the same gap, and the same owner gate (deletion), as `assessment_ai_reviews` (see `docs/AI_EVIDENCE_REVIEW.md`, Retention).
+- The check record stays as long as its assessment. An assessment that went to a vendor cannot be deleted in the app (`firestore.rules`); removing one for a customer request is a manual owner-gated step that must include this record (see `docs/AI_EVIDENCE_REVIEW.md`, Retention).
 - The one-run-at-a-time guard is per server process, as for the evidence review.
 
 ## Quality gate for the AI reading
@@ -72,10 +72,11 @@ With the feature off the first route answers `available: false`, the save answer
 
 ## Cost
 
-One model call per press, only when the answers, the standard or the prompt changed since the last one. Estimated 1 to 5 cents on gemini-3.5-flash, the same size as a written-answers evidence review. Not measured yet.
+One model call per press, only when the answers, the standard or the prompt changed since the last one. The live run above took 3 requests and cost about US$0.035 in all on gemini-3.5-flash, so roughly 1 cent per press on short made-up answers. A long questionnaire costs more: estimated up to 5 cents.
 
 ## Switching on and rollback
 
-- Staging and production: add the variables to the hosting files (release lane; production is the owner's decision). Switch the standard on first, then the AI draft.
+- Staging: the standard is on, the AI draft is off. Proof: Post-release QA, suite `vendor-standard`, on `deploy/staging` (made-up data; the run causes no model call).
+- Production: add the variables to the hosting files (release lane, the owner's decision). Switch the standard on first, then the AI draft.
 - Rollback: remove the variables. Stored standards and checks stay and nothing reads them; the cards disappear. Reverting the PR has the same effect.
 - Local: the local demo (`scripts/run-local-demo.mjs`) has the standard on and the AI draft off. `e2e/tests/local/vendor-standard.spec.mjs` walks Settings, the review screen and a rewording in a browser.
