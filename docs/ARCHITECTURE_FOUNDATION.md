@@ -294,6 +294,8 @@ Grounded in `docs/CYNOMI_GAP_NOTES.md` and shipped spine — **not** roadmap vap
 
 **Intent:** blend lightweight external signal ingestion into vendor risk between assessment cycles, so risk isn't static until the next questionnaire — a Growth/Gov-tier differentiator vs. SecurityScorecard/BitSight-style continuous monitoring. This section is a design spike only — deliberately no code yet, per the roadmap's own sequencing (design first, build later, once the open questions below have real answers).
 
+> **26 Dec 2026:** a first slice is built and switched off (#472). The choices that were made are in [`docs/adr/vendor-outside-checks.md`](adr/vendor-outside-checks.md): free sources only, results kept apart from the rating. The questions below are kept as the history of the spike.
+
 ### Open questions this spike surfaces (need your answers before any code)
 
 1. **Which signals, and from where?** Realistic v1 candidates using cheap/free public APIs rather than a commercial threat-intel subscription:

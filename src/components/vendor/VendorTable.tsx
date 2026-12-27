@@ -8,6 +8,7 @@ import {
   Circle,
   Loader2,
   RefreshCw,
+  Radar,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -26,6 +27,7 @@ import {
 } from '../../lib/vendor/risk';
 import { deriveAssessmentStatus } from './vendorsHelpers';
 import { reviewDueState, startReviewHref, type ReviewDueState } from '../../lib/vendor/reviewDue';
+import { outsideSummaryLabel, type OutsideSummary } from '../../lib/vendor/outsideChecks';
 
 /**
  * "Review due" once a vendor's next review date has arrived and no assessment
@@ -42,6 +44,45 @@ function ReviewDueChip({ state }: { state: ReviewDueState }) {
       <RefreshCw className="h-3 w-3" aria-hidden="true" />
       Review due
     </span>
+  );
+}
+
+/**
+ * Outside checks (#472): a small button, kept away from the rating column on
+ * purpose. It opens the dialog; it never changes what the rating shows.
+ */
+function OutsideChecksChip({
+  summary,
+  vendorName,
+  onOpen,
+}: {
+  summary: OutsideSummary | undefined;
+  vendorName: string;
+  onOpen: () => void;
+}) {
+  if (!summary) return null;
+  const tone =
+    summary.state !== 'checked'
+      ? 'border-white/15 text-slate-400'
+      : summary.worst === 'alert'
+        ? 'border-rose-400/40 bg-rose-400/10 text-rose-200'
+        : summary.attention > 0
+          ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+          : 'border-white/15 text-slate-300';
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn(
+        'mt-1 inline-flex max-w-full items-center gap-1 truncate rounded-full border px-2 py-0.5 text-[11px] font-medium hover:bg-white/5',
+        tone,
+      )}
+      aria-label={`${outsideSummaryLabel(summary)} for ${vendorName}. Open the outside checks.`}
+      title="Seen from outside, between reviews. Not part of the rating."
+    >
+      <Radar className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">{outsideSummaryLabel(summary)}</span>
+    </button>
   );
 }
 
@@ -193,6 +234,9 @@ type VendorTableProps = {
   onArchiveVendor?: (vendor: Vendor) => void;
   /** Administrators only: opens the recorded "change contact" dialog. */
   onEditContact?: (vendor: Vendor) => void;
+  /** Outside checks (#472). Leave both out where the feature is off: nothing is drawn then. */
+  outsideByVendor?: ReadonlyMap<string, OutsideSummary>;
+  onOpenOutsideChecks?: (vendor: Vendor) => void;
   canArchiveVendor?: boolean;
   archivingVendorId?: string | null;
   sort?: VendorSortKey | null;
@@ -220,6 +264,8 @@ export function VendorTable({
   onNavigate,
   onArchiveVendor,
   onEditContact,
+  outsideByVendor,
+  onOpenOutsideChecks,
   canArchiveVendor = false,
   archivingVendorId = null,
   sort = null,
@@ -338,6 +384,15 @@ export function VendorTable({
                   <ReviewDueChip state={review} />
                   <span className="text-xs text-slate-400">Next review: {formatDate(v.nextReviewAt)}</span>
                 </div>
+                {onOpenOutsideChecks && (
+                  <div>
+                    <OutsideChecksChip
+                      summary={outsideByVendor?.get(v.id)}
+                      vendorName={v.name}
+                      onOpen={() => onOpenOutsideChecks(v)}
+                    />
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Link
                     to={review === 'due' ? startReviewHref(v.id) : `/assessments/triage?vendorId=${v.id}`}
@@ -472,6 +527,13 @@ export function VendorTable({
                         <p className="truncate text-xs text-slate-400" title={v.category || undefined}>
                           {v.category || 'No category'}
                         </p>
+                        {onOpenOutsideChecks && (
+                          <OutsideChecksChip
+                            summary={outsideByVendor?.get(v.id)}
+                            vendorName={v.name}
+                            onOpen={() => onOpenOutsideChecks(v)}
+                          />
+                        )}
                       </div>
                     </div>
                   </td>
@@ -575,6 +637,18 @@ export function VendorTable({
                           >
                             View assessments ({linked.length})
                           </button>
+                          {onOpenOutsideChecks && (
+                            <button
+                              type="button"
+                              className="block w-full px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/5"
+                              onClick={() => {
+                                setMenuVendorId(null);
+                                onOpenOutsideChecks(v);
+                              }}
+                            >
+                              Outside checks
+                            </button>
+                          )}
                           {onEditContact && (
                             <button
                               type="button"
