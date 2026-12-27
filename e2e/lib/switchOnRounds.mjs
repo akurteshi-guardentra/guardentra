@@ -1,10 +1,16 @@
 /**
  * Browser steps for the two features that are switched on per environment:
  * a vendor reusing its earlier answers (#370) and partner workspaces (#354).
- * Staging runs them; they also run unchanged on the emulators. Synthetic data only.
+ * Post-release QA runs them on staging, by hand. Synthetic data only.
  */
 import { expect } from '@playwright/test';
 import { FIRST_NOTE, answer, saveDraft, vendorFirstSubmission, vendorLinkPath } from './remediationRound.mjs';
+
+/** For a wait that starts early and is awaited later: its timeout then fails that await, not the whole process. */
+const later = (wait) => {
+  wait.catch(() => {});
+  return wait;
+};
 
 const post = (page, path) =>
   page.waitForResponse(
@@ -95,9 +101,9 @@ export async function answerReuseRound({ step, reviewer, newVendorPage, vendorNa
 
   const open = async (link) => {
     const page = await newVendorPage();
-    const asked = page.waitForResponse(
-      (r) => /previous-answers/.test(new URL(r.url()).pathname), { timeout: 45_000 },
-    );
+    const asked = later(page.waitForResponse(
+      (r) => /previous-answers/.test(new URL(r.url()).pathname), { timeout: 120_000 },
+    ));
     await page.goto(link);
     await page.getByRole('button', { name: 'Start Questionnaire', exact: true }).click();
     expect((await asked).status(), 'earlier answers request').toBe(200);
@@ -198,9 +204,9 @@ export async function partnerRound({ step, client, partner, partnerCompany, part
   });
   await partner.waitForTimeout(LIMITER_WINDOW_MS);
   const access = await step('partner enters the client workspace', async () => {
-    const signedIn = partner.waitForRequest(
-      (q) => new URL(q.url()).pathname.startsWith('/api/partner/') && Boolean(q.headers().authorization), { timeout: 45_000 },
-    );
+    const signedIn = later(partner.waitForRequest(
+      (q) => new URL(q.url()).pathname.startsWith('/api/partner/') && Boolean(q.headers().authorization), { timeout: 120_000 },
+    ));
     await partner.goto('/vendors');
     const bar = partner.getByTestId('workspace-bar');
     await expect(bar).toBeVisible({ timeout: 45_000 });

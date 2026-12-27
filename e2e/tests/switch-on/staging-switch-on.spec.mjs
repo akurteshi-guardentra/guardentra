@@ -112,14 +112,14 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
     if (askedPartner) {
       // Whatever failed, no partner keeps access to the test workspace.
       let ended = 0;
-      for (let attempt = 1; attempt <= 4 && ended !== 200; attempt += 1) {
+      for (let attempt = 1; attempt <= 4 && ended !== 200 && ended !== 404; attempt += 1) {
         // 429: both companies share the 30 requests a minute of one address.
         if (attempt > 1) await admin.waitForTimeout(ended === 429 ? 61_000 : 5_000);
         ended = await admin.request
           .post('/api/partner/links/remove', { data: { partnerOrgId: askedPartner }, headers: { Authorization: authorization } })
           .then((r) => r.status(), () => 0);
       }
-      console.log(ended === 200 ? 'CLEANUP partner removed' : `CLEANUP partner NOT removed (${ended}): remove it in Settings`);
+      console.log(ended === 200 ? 'CLEANUP partner removed' : ended === 404 ? 'CLEANUP no partner to remove' : `CLEANUP partner NOT removed (${ended}): remove it in Settings`);
     }
     if (admin) {
       const open = await closeQuestionnaires(admin.request, sent, freshPage).catch(() => sent.length);

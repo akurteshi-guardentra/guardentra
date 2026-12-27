@@ -33,7 +33,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 4. **Every server call names its organization** and is checked by
    `server/lib/partner/workspaceAccess.ts` (`resolveWorkspaceAccess`). Nothing
    relies on a remembered current workspace.
-5. **Two switches, both off:** server `PARTNER_WORKSPACES_ENABLED` (`true`,
+5. **Two switches, off by default (on for staging from 27 Dec 2026):** server `PARTNER_WORKSPACES_ENABLED` (`true`,
    ignoring case and surrounding spaces) and web `VITE_FEATURE_PARTNER_WORKSPACES`.
 
 ## Slices
@@ -42,10 +42,10 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 |---|---|---|
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
-| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, switched off (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
+| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, on for staging only (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
 | P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, published to staging only (25 Dec 2026), switch absent everywhere |
-| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, switched off: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
-| P5 | Partner roll-up (server-built, counts only) | built, switched off (see "The roll-up" below) |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, on for staging only: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
+| P5 | Partner roll-up (server-built, counts only) | built, on for staging only (see "The roll-up" below) |
 
 ## What the first P2b data routes do and do not do (21 Dec 2026)
 

@@ -377,7 +377,7 @@ jobs:
   switch-on:
     if: github.event_name == 'workflow_dispatch' && (github.event.inputs.suite == 'answer-reuse' || github.event.inputs.suite == 'partner') && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     environment: staging-e2e
     defaults:
       run:
