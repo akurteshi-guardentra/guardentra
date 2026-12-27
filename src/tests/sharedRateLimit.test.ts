@@ -9,7 +9,9 @@ import {
   type SharedRateLimitStore,
 } from '../../server/middleware/rateLimit';
 import {
+  RATE_LIMIT_TRANSACTION_DEADLINE_MS,
   alignedWindowStart,
+  createFirestoreRateLimitStore,
   rateLimitDocId,
   sharedRateLimitStoreEnabled,
 } from '../../server/lib/sharedRateLimitStore';
@@ -216,6 +218,27 @@ describe('rate limits shared across server processes (#436 B12)', () => {
     const read = (file: string) => readFileSync(new URL(`../../server/${file}`, import.meta.url), 'utf8');
     expect(read('routes/notify.ts')).toContain("shared: 'notify'");
     expect(read('lib/aiGenerateGuard.ts')).toContain("shared: 'ai-generate-org'");
+  });
+
+  it('a transaction that never answers does not hold back later requests of that caller', async () => {
+    vi.useFakeTimers();
+    let transactions = 0;
+    const db = {
+      collection: () => ({ doc: () => ({}) }),
+      runTransaction: () => {
+        transactions += 1;
+        return transactions === 1
+          ? new Promise(() => {})
+          : Promise.resolve({ before: 0, windowStart: 0 });
+      },
+    };
+    const store = createFirestoreRateLimitStore(() => db as any);
+    const first = store.hit('notify', 'user-1', 60_000, 1).catch((err: Error) => err.message);
+    const second = store.hit('notify', 'user-1', 60_000, 2);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_TRANSACTION_DEADLINE_MS + 1);
+    expect(await first).toContain('no answer');
+    expect((await second).count).toBe(1);
+    expect(transactions).toBe(2);
   });
 
   it('is off unless the environment asks for firestore', () => {

@@ -12,6 +12,12 @@ import type { RateLimitHit, SharedRateLimitStore } from '../middleware/rateLimit
 export const RATE_LIMIT_COLLECTION = 'rate_limits';
 /** How long a record stays useful after its window ended. */
 export const RATE_LIMIT_RECORD_KEEP_MS = 24 * 60 * 60 * 1000;
+/**
+ * A transaction without an answer for this long is given up, so later requests
+ * of that caller are not stuck behind it. Longer than a contended transaction
+ * needs, shorter than the limiter's pause after a timeout.
+ */
+export const RATE_LIMIT_TRANSACTION_DEADLINE_MS = 20_000;
 
 /** The key can hold a uid or an organization id; the record id shows neither. */
 export function rateLimitDocId(bucket: string, key: string): string {
@@ -41,21 +47,36 @@ export function createFirestoreRateLimitStore(db: () => Firestore): SharedRateLi
    */
   const waiting = new Map<string, WaitingHit[]>();
 
-  /** Adds `amount` to the record and returns the count before it. */
-  async function add(id: string, bucket: string, windowMs: number, windowStart: number, amount: number) {
+  /** Adds `amount` to the record. Returns the count before it and the window it was counted in. */
+  async function add(id: string, bucket: string, windowMs: number, ownWindow: number, amount: number) {
     const firestore = db();
     const ref = firestore.collection(RATE_LIMIT_COLLECTION).doc(id);
-    // Not read by this code. It lets a Firestore TTL policy on `expireAt` clear
-    // records of callers who never return (adding that policy is an owner step).
-    const expireAt = Timestamp.fromMillis(windowStart + windowMs + RATE_LIMIT_RECORD_KEEP_MS);
     return firestore.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const data = snap.exists ? snap.data() : undefined;
-      const sameWindow = data?.windowStart === windowStart && typeof data?.count === 'number';
-      const before = sameWindow ? (data.count as number) : 0;
+      const stored = typeof data?.windowStart === 'number' ? data.windowStart : null;
+      // A request can arrive here after another process has opened the next
+      // window (queueing, clock difference). It is counted in that window.
+      const windowStart = stored === ownWindow + windowMs ? stored : ownWindow;
+      const before = stored === windowStart && typeof data?.count === 'number' ? data.count : 0;
+      // Not read by this code. It lets a Firestore TTL policy on `expireAt` clear
+      // records of callers who never return (adding that policy is an owner step).
+      const expireAt = Timestamp.fromMillis(windowStart + windowMs + RATE_LIMIT_RECORD_KEEP_MS);
       tx.set(ref, { bucket, windowStart, windowMs, count: before + amount, expireAt });
-      return before;
+      return { before, windowStart };
     });
+  }
+
+  function withDeadline<T>(work: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`no answer within ${RATE_LIMIT_TRANSACTION_DEADLINE_MS} ms`)),
+        RATE_LIMIT_TRANSACTION_DEADLINE_MS,
+      );
+      timer.unref?.();
+    });
+    return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
   }
 
   async function drain(id: string, bucket: string, windowMs: number, queue: WaitingHit[]) {
@@ -64,8 +85,10 @@ export function createFirestoreRateLimitStore(db: () => Firestore): SharedRateLi
       const next = queue.findIndex((hit) => hit.windowStart !== windowStart);
       const batch = queue.splice(0, next === -1 ? queue.length : next);
       try {
-        const before = await add(id, bucket, windowMs, windowStart, batch.length);
-        batch.forEach((hit, i) => hit.resolve({ count: before + i + 1, resetAt: windowStart + windowMs }));
+        const counted = await withDeadline(add(id, bucket, windowMs, windowStart, batch.length));
+        batch.forEach((hit, i) =>
+          hit.resolve({ count: counted.before + i + 1, resetAt: counted.windowStart + windowMs }),
+        );
       } catch (err) {
         batch.forEach((hit) => hit.reject(err));
       }
