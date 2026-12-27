@@ -93,6 +93,16 @@ test('F2 the first assessment goes out with a US buyer pack', async ({ page }) =
     page.getByText('Can you change the cryptographic algorithms in your products without a redesign (crypto-agility)?'),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Continue to Send' }).click();
+
+  // On a phone every field of the send step ends inside the screen.
+  const laptop = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 740 });
+  for (const field of [page.getByLabel('Recipient email'), page.getByLabel(/^Due in/), page.getByRole('combobox', { name: 'Reminder schedule' })]) {
+    const box = await field.boundingBox();
+    expect(box.x + box.width).toBeLessThan(360.5);
+  }
+  await page.setViewportSize(laptop);
+
   const [created] = await Promise.all([
     page.waitForResponse(
       (r) => r.url().endsWith('/api/org/assessment-create') && r.request().method() === 'POST',

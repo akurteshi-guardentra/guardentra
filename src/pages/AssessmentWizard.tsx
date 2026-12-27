@@ -896,7 +896,7 @@ export function AssessmentWizard() {
             </p>
           </div>
 
-          <div className="grid gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 rounded-xl border border-white/10 bg-slate-900/50 p-5 sm:grid-cols-2">
             <label className="block text-sm">
               <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Recipient email</span>
               <Input
