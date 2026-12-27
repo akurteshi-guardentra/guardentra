@@ -4,7 +4,7 @@
 
 **Source and staging only, not in production (production stays on `109fae5`, see
 the next section).** Release candidate at
-`c8a0cf7c8695c17a564aaa872def69d05804cfc4`, verified on staging on 27 Dec 2026.
+`59d3ab541d8ae43acaddb7296f4afde1f445dc12`, verified on staging on 27 Dec 2026.
 Merged since Release 7.1:
 
 - Vendor and customer screens: #486, #487, #497 (phone layout, home-screen app),
@@ -21,7 +21,7 @@ Merged since Release 7.1:
   the server accepts requests, waiting at most 10 seconds; #437).
 - Hardening: #477 (shared validation on nine AI routes, `cross-spawn` update,
   shared request limiter, production infrastructure as code; #476, #402).
-- Staging switches and checks #494; docs #482.
+- Staging switches and checks #494, #499; docs #482.
 
 Staging only settings, all three features off in production:
 
@@ -43,8 +43,9 @@ Hosted checks on staging, all passed:
 | Answer reuse | 52052853527 | `94cfb1a` |
 | Partner access, setting off | 52097325730 | `82eb8c3` |
 | Partner access, setting on | 52098258902 | `82eb8c3` |
-| Smoke and regression | 52103827416 | `c8a0cf7` |
-| Journey | 52104965140 | `c8a0cf7` |
+| Partner access, setting on, with rating and approval | 52107773949 | `59d3ab5` |
+| Smoke and regression | 52106336003 | `59d3ab5` |
+| Journey (only test code and notes changed after it) | 52104965140 | `c8a0cf7` |
 
 Audit queue after #496 (27 Dec 04:33Z to 10:49Z): no timeout or lost connection
 in the staging log, 0 entries waiting or given up. From 26 Dec 20:43Z to 27 Dec
@@ -57,13 +58,13 @@ authenticator codes allowed, the production switches, and `system/partner_access
 The #475 index is needed only before the production audit database is switched on
 (decided "not now", #436 comment 8089877459).
 
-Limitations: on staging the partner check covered seeing and adding a vendor and
-the end of access. Rating, deciding and downloading a file as partner staff, the
-clients card and the browser writes refused by the #493 rules are covered by
-automated tests only (#354 comment 8118818668). The answer reuse check ran before
-the #493 rules were live. No real phone, no real authenticator app scan and no Google account
-with a second step was tested. Answer reuse looks at up to 50 questionnaires per
-vendor. The shared request limiter stays off everywhere. `infra/envs/prod` has
+Limitations: not run on staging and covered by automated tests only: downloading
+an evidence file as partner staff (uploads are off there), declining or asking for
+changes as partner staff, and the browser writes refused by the #493 rules (#354
+comment 8120301558). The answer reuse check ran before
+the #493 rules were live. No real phone, no real
+authenticator app scan and no Google account with a second step was tested.
+Answer reuse looks at up to 50 questionnaires per vendor. The shared request limiter stays off everywhere. `infra/envs/prod` has
 never been planned or applied; `infra-ci` checks its format, validity and mocked
 guardrail tests only.
 
