@@ -49,7 +49,7 @@ The reviewer still records the assessment decision. Nothing here records or chan
 | `POST /api/standard-check/verdict` | same | records, changes or withdraws (`clear`) one verdict |
 | `POST /api/ai/standard-check` | same | one model call for the draft readings |
 
-With the feature off the first route answers `available: false` without reading anything, the save answers 409 and the three check routes answer 404. The check routes are not shown to partner staff working in a client's workspace, like the AI evidence review.
+With the feature off the first route answers `available: false`, the save answers 409, reading the check answers `{ check: null }` before anything is read, and the verdict and draft routes answer 404. The check is not shown to partner staff working in a client's workspace, like the AI evidence review, and the routes refuse them (403): only the organization that owns the assessment has a say in its own standard.
 
 ## Limits to state plainly
 

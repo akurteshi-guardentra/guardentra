@@ -744,7 +744,41 @@ describe('#436 B11: how the routes are limited', () => {
     }
   });
 
-  it('the router keeps the seat guard first, and the AI draft stays on the AI router behind its limits', async () => {
+  it('while the feature is off the read answers before the seat guard, so a failing guard shows nobody a warning', async () => {
+    const { default: express } = await import('express');
+    const { createStandardCheckRouter } = await import('../../server/routes/standardCheck');
+    const w = world({ enabled: false });
+    const app = express();
+    app.use('/api/standard-check', createStandardCheckRouter(deps(w), (_req, res) => void res.status(503).json({ error: 'down' })));
+    const server = app.listen(0);
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/standard-check`;
+      const off = await fetch(`${base}?assessmentId=a1`);
+      expect(off.status).toBe(200);
+      expect(await off.json()).toEqual({ check: null });
+      expect((await fetch(`${base}/verdict`, { method: 'POST' })).status).toBe(503);
+      w.enabled = true;
+      expect((await fetch(`${base}?assessmentId=a1`)).status).toBe(503);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('partner staff acting for a client are refused on every route: the standard belongs to the owner', async () => {
+    const w = world();
+    // u-b belongs to org-b and sends the client workspace header for org-a's assessment.
+    const acting = (body: Record<string, unknown>, query = {}) =>
+      ({ ...(request({ uid: 'u-b' }, body, query) as any), headers: { 'x-guardentra-workspace': 'org-a' } }) as Request;
+    const [read, verdict, drafted] = [mockRes(), mockRes(), mockRes()];
+    await handleStandardCheckGet(acting({}, { assessmentId: 'a1' }), read, deps(w));
+    await handleStandardCheckVerdict(acting({ assessmentId: 'a1', standardVersion: 2, requirementId: 'r-mfa', verdict: 'met' }), verdict, deps(w));
+    await handleStandardCheckGenerate(acting({ assessmentId: 'a1' }), drafted, deps(w));
+    expect([read.statusCode, verdict.statusCode, drafted.statusCode]).toEqual([403, 403, 403]);
+    expect(w.checks).toEqual({});
+    expect(w.prompts).toEqual([]);
+  });
+
+  it('the router guards seat and rate before both handlers, and the AI draft stays on the AI router behind its limits', async () => {
     type Layer = {
       handle: { name: string };
       route?: { path: string; methods: Record<string, boolean>; stack: { handle: { name: string } }[] };
@@ -752,8 +786,9 @@ describe('#436 B11: how the routes are limited', () => {
     const { default: aiRoutes } = await import('../../server/routes/ai');
     const { default: checkRoutes } = await import('../../server/routes/standardCheck');
     const own = (checkRoutes as unknown as { stack: Layer[] }).stack;
-    expect(own.slice(0, 2).map((l) => l.handle.name)).toEqual(['requireClaimedInviteSeat', 'rateLimit']);
-    expect(own.filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods).join()} ${l.route!.path}`)).toEqual([
+    // First the "off" answer (tested above), then the guard and the limit, then the handlers.
+    expect(own.slice(1, 3).map((l) => l.handle.name)).toEqual(['requireClaimedInviteSeat', 'rateLimit']);
+    expect(own.slice(3).filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods).join()} ${l.route!.path}`)).toEqual([
       'get /',
       'post /verdict',
     ]);

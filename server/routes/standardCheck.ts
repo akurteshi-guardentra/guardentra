@@ -19,6 +19,13 @@ import { aiRateLimitKey, standardCheckDeps } from './ai.ts';
  */
 export function createStandardCheckRouter(deps: StandardCheckDeps, seatGuard: RequestHandler = requireClaimedInviteSeat) {
   const router = Router();
+  // The review screen asks on every open. While the feature is off the answer is "nothing to
+  // show" before the seat guard or the limit can fail, so nobody sees a warning about it.
+  router.get('/', (_req, res, next) => {
+    if (deps.enabled()) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ check: null });
+  });
   router.use(seatGuard);
   router.use(
     createRateLimiter({
