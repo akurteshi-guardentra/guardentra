@@ -152,6 +152,6 @@ describe('Dashboard progressive setup (#67)', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByTestId('dashboard-pipeline')).toHaveTextContent('500+in total');
-    expect(screen.getByTestId('dashboard-answering')).not.toHaveTextContent('See all 500');
+    expect(screen.getByTestId('dashboard-answering')).toHaveTextContent('Open Assessments to see the rest');
   });
 });

@@ -456,7 +456,7 @@ export function Dashboard() {
               )}
             </CardContent>
           </Card>
-          {overview.answering.length > 0 && <AnsweringCard items={overview.answering} truncated={assessmentsCutOff} />}
+          {overview.answering.length > 0 && <AnsweringCard items={overview.answering} />}
           {overview.matrix.rows.length > 0 && <RiskMatrixCard matrix={overview.matrix} />}
           </div>
 
@@ -584,11 +584,12 @@ function RiskMatrixCard({ matrix }: { matrix: RiskMatrix }) {
   );
 }
 
-function AnsweringCard({ items, truncated }: { items: AnsweringItem[]; truncated: boolean }) {
+function AnsweringCard({ items }: { items: AnsweringItem[] }) {
   return (
     <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-answering">
       <CardHeader className="pb-3">
         <CardTitle className="text-base text-white">Questionnaires with vendors</CardTitle>
+        <CardDescription>Share of questions answered so far.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <ul className="-mx-2">
@@ -618,7 +619,7 @@ function AnsweringCard({ items, truncated }: { items: AnsweringItem[]; truncated
         </ul>
         {items.length > ANSWERING_LIMIT && (
           <Link to="/assessments" className="inline-block text-sm text-primary-text hover:underline">
-            {truncated ? 'Open Assessments for the full list' : `See all ${items.length}`}
+            Open Assessments to see the rest
           </Link>
         )}
       </CardContent>

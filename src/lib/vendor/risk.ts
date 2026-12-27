@@ -87,6 +87,7 @@ export function assessmentStatusChartClass(status: string): string {
   if (s.includes('progress')) return 'text-sky-500';
   if (s.includes('review')) return 'text-violet-500';
   if (s.includes('sent')) return 'text-slate-400';
+  if (s.includes('not started')) return 'text-amber-600';
   return 'text-slate-500';
 }
 
