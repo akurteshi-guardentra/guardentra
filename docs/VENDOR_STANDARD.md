@@ -2,7 +2,7 @@
 
 Issue #436, item B11. A workspace writes its own requirements for vendors in plain words, and a reviewer judges each vendor against them on the assessment review screen.
 
-**Off everywhere except the local demo.** Nothing is stored or shown unless `VENDOR_STANDARD_ENABLED=true`. While it is off the two screens still ask the server (Settings: one request that reads the caller's own user record; the review screen: one request that reads nothing) and are told there is nothing to show. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Neither variable is in any hosting file.
+**On for staging and the local demo, off in production.** Nothing is stored or shown unless `VENDOR_STANDARD_ENABLED=true`. While it is off the two screens still ask the server (Settings: one request that reads the caller's own user record; the review screen: one request that reads nothing) and are told there is nothing to show. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Staging sets the first one only (`apphosting.staging.yaml`); production sets neither.
 
 ## What it does
 
@@ -72,10 +72,11 @@ With the feature off the first route answers `available: false`, the save answer
 
 ## Cost
 
-One model call per press, only when the answers, the standard or the prompt changed since the last one. Estimated 1 to 5 cents on gemini-3.5-flash, the same size as a written-answers evidence review. Not measured yet.
+One model call per press, only when the answers, the standard or the prompt changed since the last one. The live run above took 3 requests and cost about US$0.035 in all on gemini-3.5-flash, so roughly 1 cent per press on short made-up answers. A long questionnaire costs more: estimated up to 5 cents.
 
 ## Switching on and rollback
 
-- Staging and production: add the variables to the hosting files (release lane; production is the owner's decision). Switch the standard on first, then the AI draft.
+- Staging: the standard is on, the AI draft is off. Proof: Post-release QA, suite `vendor-standard`, on `deploy/staging` (made-up data, no model call).
+- Production: add the variables to the hosting files (release lane, the owner's decision). Switch the standard on first, then the AI draft.
 - Rollback: remove the variables. Stored standards and checks stay and nothing reads them; the cards disappear. Reverting the PR has the same effect.
 - Local: the local demo (`scripts/run-local-demo.mjs`) has the standard on and the AI draft off. `e2e/tests/local/vendor-standard.spec.mjs` walks Settings, the review screen and a rewording in a browser.

@@ -1,11 +1,13 @@
 /**
- * Proof on staging for two features that are switched on per environment:
- * answer reuse (#370) and partner workspaces (#354). Manual dispatch only.
+ * Proof on staging for features that are switched on per environment: answer reuse
+ * (#370), partner workspaces (#354), vendor standard (#436 B11). Manual dispatch only.
  *
  * E2E_SWITCH_ON = answer-reuse: one synthetic vendor and three questionnaire invites to E2E_MAIL_TO.
  * E2E_SWITCH_ON = partner: one new made-up partner company, whose password exists only in this
  * run. E2E_PARTNER_READS says whether the staging setting system/partner_access is on ("open",
  * which also sends one questionnaire invite) or absent ("closed").
+ * E2E_SWITCH_ON = vendor-standard: one synthetic vendor and one questionnaire invite; the workspace's
+ * standard is replaced for the run and put back (lib/vendorStandardRound.mjs). No model call.
  *
  * Public output is limited to fixed step names. Nothing is uploaded.
  */
@@ -14,6 +16,7 @@ import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
 import { addVendor, answerReuseRound, closeQuestionnaires, partnerRound, runVendorNames, signUpCompany } from '../../lib/switchOnRounds.mjs';
+import { restoreStandard, vendorStandardRound } from '../../lib/vendorStandardRound.mjs';
 
 const mode = process.env.E2E_SWITCH_ON;
 const reads = process.env.E2E_PARTNER_READS || 'closed';
@@ -39,7 +42,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
     ref: process.env.GITHUB_REF,
     mailTo: process.env.E2E_MAIL_TO,
   });
-  if (mode !== 'answer-reuse' && mode !== 'partner') throw new Error('E2E_SWITCH_ON must be answer-reuse or partner.');
+  if (!['answer-reuse', 'partner', 'vendor-standard'].includes(mode)) throw new Error('E2E_SWITCH_ON must be answer-reuse, partner or vendor-standard.');
   if (reads !== 'closed' && reads !== 'open') throw new Error('partner_reads must be closed or open.');
 
   const contexts = [];
@@ -62,6 +65,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
   let admin;
   let authorization = '';
   let askedPartner = '';
+  let standardBefore = null;
   let failed = '';
   try {
     admin = await freshPage();
@@ -80,6 +84,18 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       await answerReuseRound({ step, reviewer: admin, newVendorPage: freshPage, vendorName, contact: mailTo, onSent: (item) => sent.push(item) });
       await step('test questionnaires closed and vendor archived', async () => {
         expect(await closeQuestionnaires(admin.request, sent, freshPage)).toBe(0);
+        const { archived } = await archiveJourneyVendors(admin, target.baseURL, { exactName: vendorName, max: 1 });
+        expect(archived).toBe(1);
+      });
+      ownVendors.length = 0;
+    } else if (mode === 'vendor-standard') {
+      await vendorStandardRound({
+        step, reviewer: admin, authorization, newVendorPage: freshPage, vendorName, contact: mailTo, stamp,
+        onBefore: (requirements) => { standardBefore = requirements; }, onSent: (item) => sent.push(item),
+      });
+      await step('earlier standard put back and vendor archived', async () => {
+        expect(await restoreStandard(admin.request, authorization, standardBefore)).toBe(true);
+        standardBefore = null;
         const { archived } = await archiveJourneyVendors(admin, target.baseURL, { exactName: vendorName, max: 1 });
         expect(archived).toBe(1);
       });
@@ -119,6 +135,10 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
           .then((r) => r.status(), () => 0);
       }
       console.log(ended === 200 ? 'CLEANUP partner removed' : ended === 404 ? 'CLEANUP no partner to remove' : `CLEANUP partner NOT removed (${ended}): remove it in Settings`);
+    }
+    if (standardBefore) {
+      const restored = await restoreStandard(admin.request, authorization, standardBefore).catch(() => false);
+      console.log(restored ? 'CLEANUP earlier standard put back' : 'CLEANUP earlier standard NOT put back: check it in Settings');
     }
     if (admin) {
       const open = await closeQuestionnaires(admin.request, sent, freshPage).catch(() => sent.length);
