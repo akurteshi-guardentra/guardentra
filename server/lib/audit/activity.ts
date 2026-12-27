@@ -21,8 +21,8 @@ export const ACTIVITY_FILTERS = {
   everything: null,
   vendors: ['vendor.%', 'triage.%'],
   assessments: ['assessment.%', 'answer.%', 'evidence.%'],
-  decisions: ['decision.%', 'exception.%'],
-  ai: ['ai_review.%', 'ai.%'],
+  decisions: ['decision.%', 'exception.%', 'standard_check.requirement_judged'],
+  ai: ['ai_review.%', 'ai.%', 'standard_check.ai_drafted'],
   reports: ['report.%', 'audit.%'],
 } as const satisfies Record<string, readonly string[] | null>;
 

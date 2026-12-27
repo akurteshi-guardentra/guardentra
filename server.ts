@@ -8,6 +8,7 @@ import type { Server } from "http";
 
 import aiRoutes from "./server/routes/ai.ts";
 import stripeRoutes from "./server/routes/stripe.ts";
+import standardCheckRoutes from "./server/routes/standardCheck.ts";
 import notifyRoutes from "./server/routes/notify.ts";
 import portalRoutes from "./server/routes/portal.ts";
 import brandingRoutes from "./server/routes/branding.ts";
@@ -100,6 +101,7 @@ export async function createApp() {
   });
 
   app.use("/api/ai", requireFirebaseAuth, aiRoutes);
+  app.use("/api/standard-check", requireFirebaseAuth, standardCheckRoutes);
   app.use("/api/notify", requireFirebaseAuth, notifyRoutes);
   app.use("/api/audit", requireFirebaseAuth, auditRoutes);
   app.use("/api/stripe", stripeRoutes);
