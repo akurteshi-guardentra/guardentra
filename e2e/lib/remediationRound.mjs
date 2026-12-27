@@ -127,14 +127,19 @@ async function recordDecision(page, button) {
   return decided.request();
 }
 
-export async function reviewerSendsBack(page, vendorName) {
-  await openReview(page, vendorName);
+/** Sends the review that is open on the page back to the vendor; returns the request that recorded it. */
+export async function sendBackOpenReview(page) {
   await page.getByRole('button', { name: 'Remediate', exact: true }).click();
   await page.getByPlaceholder(/^Required:/).fill('Synthetic decision: correct the first answer.');
   await page.getByPlaceholder('Accountable owner').fill('E2E Journey');
   await page.getByLabel('Due date').fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
   await setResidualRisk(page);
-  await recordDecision(page, 'Record remediation');
+  return recordDecision(page, 'Record remediation');
+}
+
+export async function reviewerSendsBack(page, vendorName) {
+  await openReview(page, vendorName);
+  await sendBackOpenReview(page);
 }
 
 /** Approves the review that is open on the page; returns the request that recorded it. */
@@ -144,11 +149,18 @@ export async function approveOpenReview(page) {
   return recordDecision(page, 'Approve & close');
 }
 
-/** The reviewer sees the corrected answer, not the returned one, and approves. */
+/** Declines the review that is open on the page; returns the request that recorded it. */
+export async function rejectOpenReview(page) {
+  await page.getByRole('button', { name: 'Reject', exact: true }).click();
+  await setResidualRisk(page);
+  return recordDecision(page, 'Reject & close');
+}
+
+/** The reviewer sees the corrected answer, not the returned one, and approves; returns the request that recorded it. */
 export async function reviewerApprovesCorrection(page, vendorName) {
   await openReview(page, vendorName);
   await page.locator('#review-tab-answers').click();
   await expect(page.getByText(CORRECTED_NOTE).first()).toBeVisible();
   await expect(page.getByText(FIRST_NOTE)).toHaveCount(0);
-  await approveOpenReview(page);
+  return approveOpenReview(page);
 }
