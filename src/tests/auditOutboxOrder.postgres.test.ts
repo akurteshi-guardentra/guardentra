@@ -200,20 +200,77 @@ describe('#436 outbox entries are chained in queue order on PostgreSQL 16', () =
     expect((await verifyTenantChain('org-a')).ok).toBe(true);
   }, 30000);
 
-  it('an instance frozen while it claims does not stop the others for good', async () => {
+  it('gives up on a held claim lock after a while and goes on once it is free', async () => {
     await queue('org-a', 1, 3);
-    const frozen = new pg.Client({ ...FIXTURE, user: APP_USER });
-    frozen.on('error', () => undefined);
-    await frozen.connect();
+    const holder = new pg.Client({ ...FIXTURE, user: APP_USER });
+    await holder.connect();
     try {
-      await frozen.query('BEGIN');
-      // The limit the claim sets for itself, shortened for the test.
-      await frozen.query(`SET LOCAL idle_in_transaction_session_timeout = '1s'`);
-      await frozen.query('SELECT pg_advisory_xact_lock(15004036)');
+      await holder.query('SELECT pg_advisory_lock(15004036)');
+      await expect(processAuditOutboxBatch(20)).rejects.toThrow('lock timeout');
+      expect(await chained('org-a')).toEqual([]);
+    } finally {
+      await holder.end();
+    }
+    await processAuditOutboxBatch(20);
+    expect(await chained('org-a')).toEqual([1, 2, 3]);
+  }, 15000);
+
+  it('a connection lost while chaining costs no attempt and keeps the order', async () => {
+    process.env.AUDIT_OUTBOX_MAX_ATTEMPTS = '1';
+    try {
+      await queue('org-a', 1, 3);
+      await asAdmin((admin) =>
+        admin.query(`
+          CREATE FUNCTION drop_connection() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+          BEGIN
+            IF NEW.object_id = '2' THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF;
+            RETURN NEW;
+          END $$;
+          CREATE TRIGGER drop_connection BEFORE INSERT ON audit_events
+            FOR EACH ROW EXECUTE FUNCTION drop_connection();
+        `),
+      );
+      expect(await processAuditOutboxBatch(20)).toBe(1);
+      const rows = await getAuditPool()!.query(
+        `SELECT payload->>'objectId' AS step, status, attempts FROM audit_outbox ORDER BY id`,
+      );
+      expect(rows.rows).toEqual([
+        { step: '1', status: 'acked', attempts: 0 },
+        { step: '2', status: 'pending', attempts: 0 },
+        { step: '3', status: 'pending', attempts: 0 },
+      ]);
+
+      await asAdmin(async (admin) => {
+        await admin.query('DROP TRIGGER drop_connection ON audit_events');
+        await admin.query('UPDATE audit_outbox SET next_attempt_at = now()');
+      });
       await processAuditOutboxBatch(20);
       expect(await chained('org-a')).toEqual([1, 2, 3]);
+      expect((await verifyTenantChain('org-a')).ok).toBe(true);
     } finally {
-      await frozen.end().catch(() => undefined);
+      delete process.env.AUDIT_OUTBOX_MAX_ATTEMPTS;
     }
-  }, 15000);
+  });
+
+  it('chains with a limit on waiting and on an open, idle transaction', async () => {
+    await queue('org-a', 1, 1);
+    await asAdmin((admin) =>
+      admin.query(`
+        CREATE FUNCTION need_limits() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF current_setting('idle_in_transaction_session_timeout') <> '15s'
+            OR current_setting('lock_timeout') <> '10s' THEN
+            RAISE EXCEPTION 'limits missing';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER need_limits BEFORE INSERT ON audit_events
+          FOR EACH ROW EXECUTE FUNCTION need_limits();
+      `),
+    );
+    expect(await processAuditOutboxBatch(20)).toBe(1);
+    // The limits end with the transaction and do not stay on the pooled connection.
+    const after = await getAuditPool()!.query(`SHOW idle_in_transaction_session_timeout`);
+    expect(after.rows[0].idle_in_transaction_session_timeout).toBe('0');
+  });
 });

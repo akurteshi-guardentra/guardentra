@@ -74,16 +74,25 @@ async function claimOutboxRows(
   db: NonNullable<ReturnType<typeof getAuditPool>>,
   limit: number,
 ): Promise<OutboxRow[]> {
+  // The worker polls every few seconds and the queue is nearly always empty:
+  // look first, without a transaction or the lock.
+  const due = await db.query(
+    `SELECT 1 FROM audit_outbox WHERE status = 'pending' AND next_attempt_at <= now() LIMIT 1`,
+  );
+  if (!due.rows.length) return [];
+
+  const max = Math.max(1, Math.trunc(Number(limit)) || 1);
   const { client, rollback, release } = await checkoutAuditConnection(db);
   try {
-    await client.query('BEGIN');
-    // An instance that is frozen in here must not stop the others: the database
-    // ends its transaction, which frees the lock, and nobody waits without limit.
-    await client.query(`SET LOCAL idle_in_transaction_session_timeout = '15s'`);
-    await client.query(`SET LOCAL lock_timeout = '10s'`);
-    await client.query('SELECT pg_advisory_xact_lock($1)', [OUTBOX_CLAIM_LOCK_KEY]);
-    const claimed = await client.query(
-      `UPDATE audit_outbox
+    // One message for the whole transaction. The host pauses an instance's CPU
+    // between requests; sent step by step, a paused instance would keep the
+    // transaction and its lock open. This way the database finishes on its own.
+    // A message with several statements takes no parameters; max is an integer.
+    const results = (await client.query(
+      `BEGIN;
+       SET LOCAL lock_timeout = '5s';
+       SELECT pg_advisory_xact_lock(${OUTBOX_CLAIM_LOCK_KEY});
+       UPDATE audit_outbox
        SET status = 'processing', updated_at = now()
        WHERE id IN (
          SELECT due.id FROM audit_outbox due
@@ -97,21 +106,27 @@ async function claimOutboxRows(
            )
          ORDER BY due.id
          FOR UPDATE OF due SKIP LOCKED
-         LIMIT $1
+         LIMIT ${max}
        )
-       RETURNING id, event_id, tenant_id, payload, attempts`,
-      [limit],
-    );
-    await client.query('COMMIT');
-    return (claimed.rows as OutboxRow[]).sort((a, b) =>
-      BigInt(a.id) < BigInt(b.id) ? -1 : 1,
-    );
+       RETURNING id, event_id, tenant_id, payload, attempts;
+       COMMIT`,
+    )) as unknown as Array<{ command: string; rows: OutboxRow[] }>;
+    const claimed = results.find((result) => result.command === 'UPDATE');
+    if (!claimed) throw new Error('audit outbox claim returned no result');
+    return claimed.rows.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
   } catch (err) {
     await rollback();
     throw err;
   } finally {
     release();
   }
+}
+
+/** The connection or a wait limit failed, not the entry itself. */
+function isConnectionFailure(err: unknown): boolean {
+  const code = String((err as { code?: unknown } | null)?.code || '');
+  // lock_timeout, idle-in-transaction limit, server shutting down, connection class
+  return code === '55P03' || code === '25P03' || code.startsWith('57P') || code.startsWith('08');
 }
 
 export async function processAuditOutboxBatch(limit = 20): Promise<number> {
@@ -127,9 +142,14 @@ export async function processAuditOutboxBatch(limit = 20): Promise<number> {
   let ok = 0;
   for (const row of rows) {
     if (held.has(row.tenant_id)) continue;
-    const { client, rollback, release } = await checkoutAuditConnection(db);
+    const { client, rollback, release, isBroken } = await checkoutAuditConnection(db);
     try {
-      await client.query('BEGIN');
+      // An instance paused in here must not hold up the others without limit.
+      await client.query(
+        `BEGIN;
+         SET LOCAL idle_in_transaction_session_timeout = '15s';
+         SET LOCAL lock_timeout = '10s'`,
+      );
       const envelope = row.payload as AuditEmitEnvelope & { eventId?: string };
       // Validate the claimed row in place. Do not derive a second id or rewrite
       // the stored outbox payload. The canonical column UUID is used only for
@@ -146,9 +166,12 @@ export async function processAuditOutboxBatch(limit = 20): Promise<number> {
       ok += 1;
     } catch (err: any) {
       await rollback();
-      const attempts = Number(row.attempts || 0) + 1;
-      const dead = attempts >= maxAttempts();
-      const backoffSec = Math.min(3600, 2 ** Math.min(attempts, 10));
+      // A lost connection says nothing about the entry: try again, uncounted, so
+      // pauses and short outages never make an entry give up.
+      const counted = !isBroken() && !isConnectionFailure(err);
+      const attempts = Number(row.attempts || 0) + (counted ? 1 : 0);
+      const dead = counted && attempts >= maxAttempts();
+      const backoffSec = Math.min(3600, 2 ** Math.min(Math.max(1, attempts), 10));
       await db.query(
         `UPDATE audit_outbox
          SET status = $2,
