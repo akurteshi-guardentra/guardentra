@@ -226,3 +226,11 @@ env:
     value: "true"
     availability:
       - RUNTIME
+
+  # The customer's own vendor standard (#436 B11). Its AI draft stays off:
+  # VENDOR_STANDARD_AI_ENABLED is not set, so this feature makes no model call.
+  # Rollback: set this to "false" (stored standards and verdicts stay, nothing reads them).
+  - variable: VENDOR_STANDARD_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
