@@ -140,6 +140,8 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
     if (admin) {
       const open = await closeQuestionnaires(admin.request, sent, freshPage).catch(() => sent.length);
       if (open) console.log(`CLEANUP questionnaires still open: ${open}`);
+      // A failed step can leave a dialog open over the list the clean-up works on.
+      if (ownVendors.length) await admin.goto('/vendors').catch(() => {});
       for (const exactName of ownVendors) {
         await tidyJourneyVendors(admin, target.baseURL, 'own vendor', { exactName, max: 1, budgetMs: 60_000 });
       }

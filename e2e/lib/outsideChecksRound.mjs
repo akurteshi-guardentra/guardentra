@@ -1,30 +1,10 @@
 /**
  * Outside checks (#472) against real websites, once they are on for staging.
- * One made-up vendor is pointed at a few public sites in turn. The badssl.com
- * hosts are run for exactly this: testing how a program handles certificates.
- * Only site names from this file and fixed result codes are printed.
+ * One made-up vendor is pointed at a few public sites in turn. Only site names
+ * from outsideChecksSites.mjs and fixed result codes are printed.
  */
 import { expect } from '@playwright/test';
-
-export const REAL_SITES = [
-  { website: 'www.wikipedia.org', expected: { https: 'valid', cert_expiry: 'plenty', hsts: 'present' } },
-  { website: 'expired.badssl.com', expected: { https: 'cert_expired', cert_expiry: 'expired' } },
-  { website: 'wrong.host.badssl.com', expected: { https: 'cert_name_mismatch' } },
-  { website: 'self-signed.badssl.com', expected: { https: 'cert_untrusted' } },
-];
-/** Our own site is left to the daily job: nobody presses "Check now". SPF and DMARC are published for it. */
-export const DAILY_SITE = {
-  website: 'guardentra.com',
-  expected: { https: 'valid', spf: 'present', dmarc: 'enforced', breach: 'none' },
-};
-
-/** What differs, as "check: code instead of code". Empty when all is as expected. */
-export function differences(checks, expected) {
-  const codes = new Map((Array.isArray(checks) ? checks : []).map((c) => [c.id, c.code]));
-  return Object.entries(expected)
-    .filter(([id, code]) => codes.get(id) !== code)
-    .map(([id, code]) => `${id}: ${codes.get(id) ?? 'nothing'} instead of ${code}`);
-}
+import { DAILY_SITE, REAL_SITES, differences } from './outsideChecksSites.mjs';
 
 const row = (page, name) => page.getByRole('row').filter({ hasText: name });
 /** Cells: checkbox, name, contact, rating. */

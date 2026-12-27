@@ -362,11 +362,11 @@ async function checkVendorNow(input: Parameters<typeof checkVendor>[0]): Promise
     }
     const claimUntil = Date.parse(str(record.claimUntil));
     if (Number.isFinite(claimUntil) && claimUntil > nowMs) return { outcome: 'busy' as const };
-    if (input.onlyWebsiteSet && !manual && !str(record.manualDomain)) {
+    const resolved = resolveVendorDomain({ manualDomain: record.manualDomain, contactEmail: vendor.primaryContactEmail });
+    if (input.onlyWebsiteSet && !manual && resolved.source !== 'manual') {
       tx.update(ref, { nextCheckAt: nextIso(nowMs), updatedAt: nowIso });
       return { outcome: 'skipped' as const };
     }
-    const resolved = resolveVendorDomain({ manualDomain: record.manualDomain, contactEmail: vendor.primaryContactEmail });
     const sameDomain = str(record.domain) === resolved.domain;
     if (manual && sameDomain) {
       const last = Date.parse(str(record.checkedAt));

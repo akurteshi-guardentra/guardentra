@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { differences, REAL_SITES } from './outsideChecksRound.mjs';
+import { differences, REAL_SITES } from './outsideChecksSites.mjs';
 
 test('differences names each check that is not as expected, and only those', () => {
   const checks = [{ id: 'https', code: 'valid' }, { id: 'hsts', code: 'missing' }];
@@ -9,6 +9,7 @@ test('differences names each check that is not as expected, and only those', () 
     'hsts: missing instead of present',
     'spf: nothing instead of present',
   ]);
+  assert.deepEqual(differences(checks, { https: ['expired', 'valid'] }), []);
   assert.deepEqual(differences(null, { https: 'valid' }), ['https: nothing instead of valid']);
 });
 
