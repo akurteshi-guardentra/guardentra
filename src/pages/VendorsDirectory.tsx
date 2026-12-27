@@ -35,6 +35,7 @@ import {
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import { useWorkspace } from '../lib/partner/activeWorkspace';
+import { useOutsideSummaries } from '../lib/vendor/outsideChecksClient';
 import { PageBand } from '../components/spine/PageShell';
 import { VendorsPageHeader, VendorsStatsGrid } from '../components/vendor/VendorsPageHeader';
 import { VendorsFiltersBar } from '../components/vendor/VendorsFiltersBar';
@@ -44,6 +45,9 @@ import { reviewDueState } from '../lib/vendor/reviewDue';
 
 const AddVendorDialog = lazy(() =>
   import('../components/vendor/AddVendorDialog').then((m) => ({ default: m.AddVendorDialog }))
+);
+const OutsideChecksDialog = lazy(() =>
+  import('../components/vendor/OutsideChecksDialog').then((m) => ({ default: m.OutsideChecksDialog }))
 );
 const EditVendorContactDialog = lazy(() =>
   import('../components/vendor/EditVendorContactDialog').then((m) => ({ default: m.EditVendorContactDialog }))
@@ -150,6 +154,10 @@ export function VendorsDirectory() {
   const [menuVendorId, setMenuVendorId] = useState<string | null>(null);
   const [archivingVendorId, setArchivingVendorId] = useState<string | null>(null);
   const [contactVendor, setContactVendor] = useState<Vendor | null>(null);
+  // Outside checks between reviews (#472). The server says whether they exist here;
+  // never asked in the local demo or while a partner looks at a client.
+  const [outsideVendor, setOutsideVendor] = useState<Vendor | null>(null);
+  const outside = useOutsideSummaries(Boolean(orgId) && !workspace.acting && dataMode === 'firestore');
   const [contactSaving, setContactSaving] = useState(false);
   const [contactError, setContactError] = useState('');
   const [archiveBanner, setArchiveBanner] = useState<{ tone: 'ok' | 'err'; text: string } | null>(
@@ -1058,6 +1066,8 @@ export function VendorsDirectory() {
             canArchiveVendor={canArchiveVendor && dataMode === 'firestore'}
             archivingVendorId={archivingVendorId}
             onArchiveVendor={(v) => void handleArchiveVendor(v)}
+            outsideByVendor={outside.enabled ? outside.byVendor : undefined}
+            onOpenOutsideChecks={outside.enabled ? setOutsideVendor : undefined}
             onEditContact={
               canArchiveVendor && dataMode === 'firestore'
                 ? (v) => {
@@ -1100,6 +1110,24 @@ export function VendorsDirectory() {
             inviteSaving={inviteSaving}
             onClose={() => setShowInvite(false)}
             onSubmit={handleInviteVendor}
+          />
+        </Suspense>
+      )}
+
+      {outsideVendor && outside.enabled && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 text-sm text-slate-300">
+              Opening…
+            </div>
+          }
+        >
+          <OutsideChecksDialog
+            key={outsideVendor.id}
+            vendorId={outsideVendor.id}
+            vendorName={outsideVendor.name}
+            onClose={() => setOutsideVendor(null)}
+            onChanged={outside.refresh}
           />
         </Suspense>
       )}
