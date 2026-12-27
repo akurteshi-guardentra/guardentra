@@ -86,6 +86,7 @@ export function isIsolatedLocalStartup(env = process.env) {
     ASSESSMENT_REMINDER_WORKER_ENABLED: 'false',
     ASSESSMENT_STATUS_MAIL_ENABLED: 'false',
     VENDOR_REVIEW_REMINDER_ENABLED: 'false',
+    WEEKLY_SUMMARY_ENABLED: 'false',
   };
   for (const [key, value] of Object.entries(exact)) {
     if (env[key] !== value) refuse(`invalid ${key}`);
