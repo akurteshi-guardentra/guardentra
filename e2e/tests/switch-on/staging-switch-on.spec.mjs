@@ -4,8 +4,8 @@
  *
  * E2E_SWITCH_ON = answer-reuse: one synthetic vendor and three questionnaire invites to E2E_MAIL_TO.
  * E2E_SWITCH_ON = partner: one new made-up partner company, whose password exists only in this
- * run. E2E_PARTNER_READS says whether the staging setting system/partner_access is on ("open")
- * or absent ("closed").
+ * run. E2E_PARTNER_READS says whether the staging setting system/partner_access is on ("open",
+ * which also sends one questionnaire invite) or absent ("closed").
  *
  * Public output is limited to fixed step names. Nothing is uploaded.
  */
@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
-import { addVendor, answerReuseRound, closeQuestionnaires, partnerRound, signUpCompany } from '../../lib/switchOnRounds.mjs';
+import { addVendor, answerReuseRound, closeQuestionnaires, partnerRound, runVendorNames, signUpCompany } from '../../lib/switchOnRounds.mjs';
 
 const mode = process.env.E2E_SWITCH_ON;
 const reads = process.env.E2E_PARTNER_READS || 'closed';
@@ -74,7 +74,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
     // Leftovers of earlier runs can fill the test workspace's vendor limit.
     await tidyJourneyVendors(admin, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
 
-    const vendorName = `E2E Journey ${stamp}`;
+    const { own: vendorName, added: addedVendor } = runVendorNames(stamp);
     ownVendors.push(vendorName);
     if (mode === 'answer-reuse') {
       await answerReuseRound({ step, reviewer: admin, newVendorPage: freshPage, vendorName, contact: mailTo, onSent: (item) => sent.push(item) });
@@ -88,7 +88,7 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
       const partner = await freshPage();
       const partnerCompany = `E2E Partner ${stamp}`;
       const partnerPerson = 'E2E Partner Person';
-      await step('client vendor added', () => addVendor(admin, vendorName));
+      await step('client vendor added', () => addVendor(admin, vendorName, mailTo));
       await step('made-up partner company signs up', () =>
         signUpCompany(partner, {
           name: partnerPerson,
@@ -97,11 +97,10 @@ test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, 
           email: mailTo.replace(/(\+[^@]*)?@/, `+e2e-partner-${stamp}@`),
           password: `E2e-${randomBytes(18).toString('base64url')}`,
         }));
-      const addedVendor = `E2E Journey ${stamp}2`;
       if (reads === 'open') ownVendors.push(addedVendor);
       await partnerRound({
         step, client: admin, partner, partnerCompany, partnerPerson, clientVendor: vendorName, addedVendor, reads,
-        onAsked: (code) => { askedPartner = code; },
+        onAsked: (code) => { askedPartner = code; }, newVendorPage: freshPage, onSent: (item) => sent.push(item),
       });
       askedPartner = '';
     }
