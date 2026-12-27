@@ -629,7 +629,7 @@ export function VendorsDirectory() {
     try {
       const vendorId = await createVendor(input);
       if (!vendorId) {
-        throw new Error('Vendor was not durably created; notification was not queued.');
+        throw new Error('The vendor was not saved online, so no email was sent.');
       }
 
       let emailQueued = false;
@@ -641,7 +641,7 @@ export function VendorsDirectory() {
         });
         emailQueued = true;
       } catch (mailEx: any) {
-        emailQueueError = mailEx?.message || 'Could not queue email';
+        emailQueueError = mailEx?.message || 'Could not send the email';
         console.warn('Invite vendor: email queue failed', mailEx);
       }
 
@@ -654,7 +654,7 @@ export function VendorsDirectory() {
       } else {
         setInviteBanner({
           tone: 'warn',
-          text: `Vendor saved; email could not be queued to ${input.primaryContactEmail}. Try again later or contact support${emailQueueError ? ` (${emailQueueError})` : ''}.`,
+          text: `Vendor saved, but the email to ${input.primaryContactEmail} could not be sent. Try again later or contact support${emailQueueError ? ` (${emailQueueError})` : ''}.`,
         });
       }
       if (vendorId) {
