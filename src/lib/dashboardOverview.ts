@@ -2,6 +2,8 @@ import { submittedTimeOf } from './vendor/submittedTime';
 import { deriveAttentionItems, deriveReassessItems, type AttentionItem } from './dashboardAttention';
 import { effectiveRiskLevel } from './vendor/risk';
 import type { RiskLevel } from './vendor/types';
+import { isBackWithVendorForRemediation } from './vendor/assessmentLifecycle';
+import { assessmentDueDay } from './vendor/dueDate';
 
 export const PIPELINE_ORDER = ['Not Started', 'Sent', 'In Progress', 'Under Review', 'Completed'] as const;
 export const RISK_ORDER: RiskLevel[] = ['Critical', 'High', 'Medium', 'Low'];
@@ -19,6 +21,8 @@ export type DashboardOverview = {
   /** Assessments by stored status, in workflow order; statuses with none are left out. */
   pipeline: OverviewCount[];
   pipelineTotal: number;
+  /** Questionnaires that are with the vendor, first due first. */
+  answering: AnsweringItem[];
   /** Vendors by risk level, highest first; vendors without a usable level are left out. */
   risk: OverviewCount<RiskLevel>[];
   /** Vendors the Vendors page lists (archived ones are left out there too). */
@@ -63,6 +67,37 @@ export function deriveRiskMatrix(activeVendors: Row[]): RiskMatrix {
   };
 }
 
+export type AnsweringItem = {
+  id: string;
+  vendorName: string;
+  href: string;
+  /** The stored share of answered questions, 0 to 100. */
+  percent: number;
+  dueDay: string | null;
+};
+
+/**
+ * Questionnaires that are with the vendor, with the stored progress. Rows sent
+ * back after a "remediate" decision are left out: their progress is from the
+ * first round and would read as finished.
+ */
+export function deriveAnsweringItems(assessments: Row[]): AnsweringItem[] {
+  return assessments
+    .filter((row) => row.status !== 'Completed' && row.status !== 'Under Review' && !isBackWithVendorForRemediation(row))
+    .map((row) => {
+      const progress = Number(row.progressPct ?? row.progress ?? 0);
+      const vendorId = typeof row.vendorId === 'string' ? row.vendorId : '';
+      return {
+        id: row.id,
+        vendorName: typeof row.vendorName === 'string' && row.vendorName.trim() ? row.vendorName.trim() : 'Vendor',
+        href: vendorId ? `/assessments?vendorId=${encodeURIComponent(vendorId)}` : '/assessments',
+        percent: Number.isFinite(progress) ? Math.min(100, Math.max(0, Math.round(progress))) : 0,
+        dueDay: assessmentDueDay(row),
+      };
+    })
+    .sort((a, b) => (a.dueDay ?? '9999').localeCompare(b.dueDay ?? '9999') || a.vendorName.localeCompare(b.vendorName));
+}
+
 export type SinceLastVisit = { submitted: number; decided: number };
 
 /**
@@ -83,7 +118,13 @@ export function deriveSinceLastVisit(assessments: Row[], since: string | null): 
   return { submitted, decided };
 }
 
-type Row = Record<string, unknown> & { id: string };
+type Row = Record<string, unknown> & {
+  id: string;
+  decisionOutcome?: unknown;
+  portalOpen?: unknown;
+  dueDate?: unknown;
+  dueAt?: unknown;
+};
 
 const RISK_LEVELS = new Set<string>(RISK_ORDER);
 
@@ -134,6 +175,7 @@ export function deriveDashboardOverview(
     reassessCount: attention.filter((a) => a.kind === 'reassess').length,
     pipeline,
     pipelineTotal: assessments.length,
+    answering: deriveAnsweringItems(assessments),
     activeVendorCount: activeVendors.length,
     risk: RISK_ORDER.filter((l) => byRisk.has(l)).map((l) => ({ label: l, count: byRisk.get(l)! })),
     matrix: deriveRiskMatrix(activeVendors),

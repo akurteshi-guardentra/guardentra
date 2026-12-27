@@ -96,3 +96,22 @@ describe('overview risk matrix and since-last-visit', () => {
     expect(deriveSinceLastVisit(rows, 'not a time')).toEqual({ submitted: 0, decided: 0 });
   });
 });
+
+describe('questionnaires with vendors', () => {
+  it('lists questionnaires that are with the vendor, first due first, with the stored progress', async () => {
+    const { deriveAnsweringItems } = await import('../lib/dashboardOverview');
+    const items = deriveAnsweringItems([
+      { id: 'late', status: 'In Progress', vendorId: 'v 1', vendorName: 'Beta', progressPct: 40.4, dueDate: '2026-12-30' },
+      { id: 'none', status: 'Sent', vendorName: ' ', progressPct: 'x' },
+      { id: 'soon', status: 'Sent', vendorId: 'v2', vendorName: 'Alpha', progress: 140, dueDate: '2026-12-21' },
+      { id: 'review', status: 'Under Review', progressPct: 100 },
+      { id: 'done', status: 'Completed', progressPct: 100 },
+      { id: 'back', status: 'In Progress', progressPct: 100, decisionOutcome: 'remediate', portalOpen: true },
+    ]);
+    expect(items).toEqual([
+      { id: 'soon', vendorName: 'Alpha', href: '/assessments?vendorId=v2', percent: 100, dueDay: '2026-12-21' },
+      { id: 'late', vendorName: 'Beta', href: '/assessments?vendorId=v%201', percent: 40, dueDay: '2026-12-30' },
+      { id: 'none', vendorName: 'Vendor', href: '/assessments', percent: 0, dueDay: null },
+    ]);
+  });
+});

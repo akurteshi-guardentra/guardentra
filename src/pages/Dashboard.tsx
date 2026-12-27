@@ -2,10 +2,23 @@ import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography'
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
-import { AlertTriangle, Building2, CheckCircle2, ChevronRight, ClipboardCheck, Loader2, Plus, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  Loader2,
+  Plus,
+  RefreshCw,
+  type LucideIcon,
+} from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/src/components/ui/card';
 import { Button } from '@/src/components/ui/button';
 import { ScoreRing } from '@/src/components/ui/ScoreRing';
+import { StatusDonut } from '@/src/components/ui/StatusDonut';
 import { SetupChecklist } from '../components/SetupChecklist';
 import { ClientRollupCard } from '../components/ClientRollupCard';
 import { db } from '../firebase';
@@ -22,6 +35,7 @@ import {
   deriveDashboardOverview,
   deriveSinceLastVisit,
   overviewHeadline,
+  type AnsweringItem,
   type DashboardOverview,
   type RiskMatrix,
   type SinceLastVisit,
@@ -29,10 +43,12 @@ import {
 import { formatWaiting } from '../lib/dashboardAttention';
 import { REVIEW_DUE_LIST_PATH } from '../lib/vendor/reviewDue';
 import { readAndMarkOverviewVisit } from '../lib/overviewVisit';
-import { assessmentStatusClasses, riskBandClasses } from '../lib/vendor/risk';
+import { formatDueDay } from '../lib/vendor/dueDate';
+import { assessmentStatusChartClass, riskBandClasses, riskBarClass } from '../lib/vendor/risk';
 import { cn } from '../lib/utils';
 
 const ATTENTION_LIMIT = 5;
+const ANSWERING_LIMIT = 5;
 const READ_LIMIT = 500;
 
 type DashStats = {
@@ -57,6 +73,7 @@ const EMPTY_OVERVIEW: DashboardOverview = {
   reassessCount: 0,
   pipeline: [],
   pipelineTotal: 0,
+  answering: [],
   risk: [],
   activeVendorCount: 0,
   matrix: { rows: [], importantNotReviewed: 0 },
@@ -319,6 +336,8 @@ export function Dashboard() {
         <StatTile
           to="/vendors"
           label="Vendors"
+          icon={Building2}
+          iconClassName="bg-sky-500/15 text-sky-300"
           value={vendorDisplay}
           valueTestId="dashboard-vendor-count"
           caption={countUnavailable ? 'Count unavailable' : 'Companies in your register'}
@@ -326,6 +345,8 @@ export function Dashboard() {
         <StatTile
           to="/assessments"
           label="Open assessments"
+          icon={ClipboardList}
+          iconClassName="bg-violet-500/15 text-violet-300"
           value={pendingDisplay}
           valueTestId="dashboard-pending-count"
           caption={completedLabel}
@@ -333,6 +354,8 @@ export function Dashboard() {
         <StatTile
           to="/assessments"
           label="Ready for review"
+          icon={ClipboardCheck}
+          iconClassName="bg-emerald-500/15 text-emerald-300"
           value={countUnavailable ? '—' : String(overview.reviewCount)}
           valueTestId="dashboard-review-count"
           caption="Answers are in"
@@ -341,6 +364,8 @@ export function Dashboard() {
         <StatTile
           to="/assessments"
           label="Overdue"
+          icon={Clock}
+          iconClassName="bg-amber-500/15 text-amber-300"
           value={countUnavailable ? '—' : String(overview.overdueCount)}
           valueTestId="dashboard-overdue-count"
           caption="Past the due date"
@@ -429,18 +454,26 @@ export function Dashboard() {
               )}
             </CardContent>
           </Card>
+          {overview.answering.length > 0 && <AnsweringCard items={overview.answering} />}
           {overview.matrix.rows.length > 0 && <RiskMatrixCard matrix={overview.matrix} />}
           </div>
 
           <div className="min-w-0 space-y-4">
-            <BreakdownCard
-              title="Assessment progress"
-              testId="dashboard-pipeline"
-              to="/assessments"
-              linkLabel="Open Assessments"
-              total={overview.pipelineTotal}
-              rows={overview.pipeline.map((p) => ({ ...p, className: assessmentStatusClasses(p.label) }))}
-            />
+            <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-pipeline">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base text-white">Assessment progress</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <StatusDonut
+                  parts={overview.pipeline.map((p) => ({ ...p, className: assessmentStatusChartClass(p.label) }))}
+                  total={overview.pipelineTotal}
+                  totalLabel="in total"
+                />
+                <Link to="/assessments" className="inline-block text-sm text-primary-text hover:underline">
+                  Open Assessments
+                </Link>
+              </CardContent>
+            </Card>
             {overview.risk.length > 0 && (
               <BreakdownCard
                 title="Vendors by risk level"
@@ -448,7 +481,7 @@ export function Dashboard() {
                 to="/vendors"
                 linkLabel="Open Vendors"
                 total={overview.risk.reduce((n, r) => n + r.count, 0)}
-                rows={overview.risk.map((r) => ({ ...r, className: riskBandClasses(r.label) }))}
+                rows={overview.risk.map((r) => ({ ...r, className: riskBandClasses(r.label), barClassName: riskBarClass(r.label) }))}
               />
             )}
           </div>
@@ -549,6 +582,48 @@ function RiskMatrixCard({ matrix }: { matrix: RiskMatrix }) {
   );
 }
 
+function AnsweringCard({ items }: { items: AnsweringItem[] }) {
+  return (
+    <Card className="border-white/10 bg-slate-900/40" data-testid="dashboard-answering">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base text-white">Questionnaires with vendors</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <ul className="-mx-2">
+          {items.slice(0, ANSWERING_LIMIT).map((item) => (
+            <li key={item.id}>
+              <Link
+                to={item.href}
+                className="block rounded-md px-2 py-2.5 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
+              >
+                <span className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="min-w-0 break-words font-medium text-white">{item.vendorName}</span>
+                  <span className="flex shrink-0 items-baseline gap-3">
+                    {item.dueDay && (
+                      <span className="text-xs text-slate-400">Due {formatDueDay(item.dueDay, 'en-US')}</span>
+                    )}
+                    <span className="min-w-10 text-right font-mono tabular-nums text-white">
+                      {item.percent}%<span className="sr-only"> answered</span>
+                    </span>
+                  </span>
+                </span>
+                <span className="mt-2 block h-2 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
+                  <span className="block h-full rounded-full bg-sky-500" style={{ width: `${item.percent}%` }} />
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        {items.length > ANSWERING_LIMIT && (
+          <Link to="/assessments" className="inline-block text-sm text-primary-text hover:underline">
+            See all {items.length}
+          </Link>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function BreakdownCard({
   title,
   testId,
@@ -562,7 +637,7 @@ function BreakdownCard({
   to: string;
   linkLabel: string;
   total: number;
-  rows: { label: string; count: number; className: string }[];
+  rows: { label: string; count: number; className: string; barClassName: string }[];
 }) {
   return (
     <Card className="border-white/10 bg-slate-900/40" data-testid={testId}>
@@ -581,7 +656,7 @@ function BreakdownCard({
               </div>
               <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/5" aria-hidden="true">
                 <div
-                  className="h-full rounded-full bg-slate-400/70"
+                  className={cn('h-full rounded-full', row.barClassName)}
                   style={{ width: `${total > 0 ? Math.max(4, Math.round((row.count / total) * 100)) : 0}%` }}
                 />
               </div>
@@ -605,6 +680,8 @@ function StatTile({
   captionTestId,
   tone,
   ring,
+  icon: Icon,
+  iconClassName,
 }: {
   to: string;
   label: string;
@@ -616,6 +693,8 @@ function StatTile({
   tone?: 'action';
   /** A percentage to draw as a ring next to the number; null draws an empty ring. */
   ring?: number | null;
+  icon?: LucideIcon;
+  iconClassName?: string;
 }) {
   return (
     <Link
@@ -641,6 +720,11 @@ function StatTile({
             >
               {value}
             </CardTitle>
+            {Icon && (
+              <span className={cn('inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', iconClassName)}>
+                <Icon className="h-5 w-5" aria-hidden="true" />
+              </span>
+            )}
             {/* Hidden from lg to xl, where five tiles share the row and the ring would not fit. */}
             {ring !== undefined && (
               <ScoreRing value={ring} size={40} className="text-primary-text lg:hidden xl:inline-flex" />

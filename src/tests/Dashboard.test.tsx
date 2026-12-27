@@ -111,4 +111,30 @@ describe('Dashboard progressive setup (#67)', () => {
     });
     expect(screen.getByRole('button', { name: /New Assessment/i })).toBeInTheDocument();
   });
+
+  it('shows the status ring and the progress of questionnaires that are with vendors', async () => {
+    const row = (id: string, data: Record<string, unknown>) => ({ id, data: () => data });
+    let call = 0;
+    vi.mocked(firestore.getDocs).mockImplementation(async () => {
+      call += 1;
+      if (call !== 2) return emptySnap() as any;
+      const docs = [
+        row('a1', { status: 'In Progress', vendorId: 'v1', vendorName: 'Brightpath Payroll', progressPct: 35, dueDate: '2099-01-11' }),
+        row('a2', { status: 'Completed', vendorId: 'v2', vendorName: 'Riverbend Legal', progressPct: 100 }),
+      ];
+      return { size: 2, empty: false, docs } as any;
+    });
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    );
+    const card = await screen.findByTestId('dashboard-answering');
+    expect(card).toHaveTextContent('Brightpath Payroll');
+    expect(card).toHaveTextContent('35% answered');
+    expect(card).not.toHaveTextContent('Riverbend Legal');
+    const ring = screen.getByTestId('dashboard-pipeline');
+    expect([...ring.querySelectorAll('[data-donut-part]')].map((e) => e.getAttribute('data-donut-part'))).toEqual(['In Progress', 'Completed']);
+    expect(ring).toHaveTextContent('2in total');
+  });
 });
