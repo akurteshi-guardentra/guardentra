@@ -90,7 +90,9 @@ score that argues with the reviewer's own.
    be checked". A certificate's day count is never kept. One vendor's check
    is recorded after 60 seconds at the latest, and its website requests
    start nothing new in the last 15 seconds, so they are over by then too.
-   One server process runs at most six checks at a time.
+   One server process runs at most six checks at a time. A slow part costs
+   only its own answer. A page from a bot filter or a failing server is not
+   read as a missing setting.
 
 ## Not in this slice
 

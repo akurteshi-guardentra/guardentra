@@ -222,6 +222,12 @@ const hstsOn = (value: string | undefined): boolean => {
   return Boolean(match && Number(match[1]) > 0);
 };
 
+/**
+ * A page served by a bot filter, or a server in trouble, says nothing about how
+ * the site is set up: what is missing from it is not counted as missing.
+ */
+const notTheSite = (status: number): boolean => [401, 403, 407, 408, 429].includes(status) || status >= 500;
+
 /** RFC 9116: a text file with at least one "Contact:" line. An HTML error page served with 200 does not count. */
 export function looksLikeSecurityTxt(response: Extract<RawHttpsResult, { ok: true }>): boolean {
   if (response.status !== 200) return false;
@@ -266,13 +272,16 @@ export async function observeWebsite(domain: string, deps: WebDeps): Promise<Web
 
   let securityTxt: WebObservation['securityTxt'] = 'unknown';
   const file = await fetchFollowing(answeredHost, '/.well-known/security.txt', deps);
-  if (file.ok) securityTxt = looksLikeSecurityTxt(file.response) ? 'present' : 'missing';
+  if (file.ok && !notTheSite(file.response.status)) {
+    securityTxt = looksLikeSecurityTxt(file.response) ? 'present' : 'missing';
+  }
+  const hsts = hstsOn(outcome.response.headers['strict-transport-security']);
 
   return {
     reach: 'ok',
     answeredHost,
     certValidToMs: outcome.response.certValidToMs,
-    hsts: hstsOn(outcome.response.headers['strict-transport-security']),
+    hsts: hsts || !notTheSite(outcome.response.status) ? hsts : null,
     securityTxt,
   };
 }

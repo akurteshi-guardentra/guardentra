@@ -174,6 +174,53 @@ describe('#168 server-authoritative FastTrack triage', () => {
     );
   });
 
+  it('records the return to an earlier rating (A, B, A), and keeps exact retries silent (#406)', async () => {
+    const { db, rows } = fakeDb({
+      'users/user-1': { organizationId: 'org-1', role: 'admin' },
+      'users/user-2': { organizationId: 'org-1', role: 'member' },
+      'vendors/vendor-1': { organizationId: 'org-1', name: 'Vendor One' },
+    });
+    const a = parseTriageAnswers(answers);
+    const b = parseTriageAnswers({ ...answers, businessCriticality: 'low' });
+    const journal = () =>
+      [...rows.entries()].filter(([key]) => key.startsWith('audit_material_intents/')).map(([, row]) => row as any);
+    const save = (actorId: string, value: typeof a, at: string) =>
+      saveVendorTriageWithDurableAudit({ db, organizationId: 'org-1', actorId, vendorId: 'vendor-1', answers: value, now: new Date(at) });
+
+    await save('user-1', a, '2026-12-01T00:00:00.000Z');
+    await save('user-1', b, '2026-12-02T00:00:00.000Z');
+    expect(journal()).toHaveLength(2);
+
+    // Back to A, by someone else: the stored rating changes, so the trail must say so.
+    const back = await save('user-2', a, '2026-12-03T00:00:00.000Z');
+    expect(back.deduplicated).toBe(false);
+    expect(back.completedAt).toBe('2026-12-03T00:00:00.000Z');
+    expect(journal()).toHaveLength(3);
+    const entry = journal().find((row) => row.envelope.actorId === 'user-2');
+    expect(entry.envelope).toMatchObject({ eventType: 'triage.completed', tenantId: 'org-1', objectId: 'vendor-1', createdAt: '2026-12-03T00:00:00.000Z' });
+    expect(entry.envelope.payload.businessCriticality).toBe(a.businessCriticality);
+    expect(rows.get('vendor_triage/vendor-1')).toMatchObject({ completedBy: 'user-2', auditEventId: entry.eventId });
+    expect(new Set(journal().map((row) => row.eventId)).size).toBe(3);
+
+    // The same answers again, a double click or a later repeat: nothing new, nothing moves.
+    const retry = await save('user-2', a, '2026-12-04T00:00:00.000Z');
+    expect(retry.deduplicated).toBe(true);
+    expect(retry.completedAt).toBe('2026-12-03T00:00:00.000Z');
+    expect(journal()).toHaveLength(3);
+    expect(rows.get('vendor_triage/vendor-1')?.completedAt).toBe('2026-12-03T00:00:00.000Z');
+
+    // And on to B again: a fourth entry.
+    await save('user-1', b, '2026-12-05T00:00:00.000Z');
+    expect(journal()).toHaveLength(4);
+    expect(rows.get('vendor_triage/vendor-1')?.completedBy).toBe('user-1');
+
+    // The first save's id is on record twice over by now: A once more still gets its own entry.
+    const third = await save('user-1', a, '2026-12-06T00:00:00.000Z');
+    expect(third.deduplicated).toBe(false);
+    expect(journal()).toHaveLength(5);
+    expect(rows.get('vendor_triage/vendor-1')?.answers).toEqual(a);
+  });
+
   it('fails closed on a cross-tenant vendor before writing triage or audit state', async () => {
     const { db, rows } = fakeDb({
       'users/user-1': { organizationId: 'org-1', role: 'admin' },

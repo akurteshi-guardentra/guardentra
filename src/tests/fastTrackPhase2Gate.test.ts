@@ -87,7 +87,7 @@ describe('E2E gate: decision packet', () => {
       exceptions: [{ question: 'Do you use MFA?', reason: 'negative', answer: 'No' }],
       triageTier: 'Standard',
     });
-    expect(html).toContain('Decision packet');
+    expect(html).toContain('Vendor decision record');
     expect(html).toContain('Acme Vendor');
     expect(html).toContain('conditional');
     expect(html).toContain('MFA gap by Q3');

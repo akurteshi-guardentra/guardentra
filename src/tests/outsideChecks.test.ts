@@ -225,6 +225,30 @@ describe('outside checks: looking at the website', () => {
     expect(await fetchFollowing('vendor.com', '/', deps)).toEqual({ ok: false, failure: 'bad_redirect' });
     expect(calls).toHaveLength(4);
   });
+  it('a bot filter or a server error is not counted as a missing setting', async () => {
+    for (const status of [403, 429, 503]) {
+      const { deps } = site({
+        'vendor.com/': page({ status }),
+        'vendor.com/.well-known/security.txt': page({ status }),
+      });
+      expect(await observeWebsite('vendor.com', deps)).toMatchObject({ reach: 'ok', hsts: null, securityTxt: 'unknown' });
+    }
+    const { deps } = site({
+      'vendor.com/': page({ status: 403, headers: { 'strict-transport-security': 'max-age=600' } }),
+      'vendor.com/.well-known/security.txt': page({ status: 404 }),
+    });
+    expect(await observeWebsite('vendor.com', deps)).toMatchObject({ hsts: true, securityTxt: 'missing' });
+  });
+  it('one slow part does not cost the others their answer', async () => {
+    const { deps } = site({ 'vendor.com/': page(), 'vendor.com/.well-known/security.txt': page({ status: 404 }) });
+    const results = await runOutsideChecks('vendor.com', {
+      ...deps,
+      resolveTxt: () => new Promise(() => {}),
+      loadBreachCatalogue: async () => [],
+    }, NOW, { partMs: 30 });
+    const byId = Object.fromEntries(results.map((r) => [r.id, r.status]));
+    expect(byId).toMatchObject({ https: 'ok', hsts: 'warn', security_txt: 'note', spf: 'unknown', dmarc: 'unknown', breach: 'ok' });
+  });
   it('starts no lookup and no request once its stop time has passed', async () => {
     let lookups = 0;
     let requests = 0;

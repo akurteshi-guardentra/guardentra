@@ -97,6 +97,20 @@ describe.skipIf(!host)('outside checks, real Firestore (local emulator only)', (
     expect((await record(a))?.marker).toBe('kept');
   });
 
+  it('a record the workspace query did not return is left alone and does not stop the others from being enrolled', async () => {
+    const org = newOrg();
+    const known = await vendor(org);
+    const fresh = await vendor(org);
+    // Not in the query's answer, as in a workspace above the read limit.
+    await db.doc(`${SIGNALS_COLLECTION}/${known}`).set({ organizationId: newOrg(), marker: 'kept', checks: [{ id: 'https', status: 'alert', code: 'cert_expired' }] });
+    const list = await listForOrganization(db, org, NOW);
+    expect(list.map((s) => s.vendorId).sort()).toEqual([known, fresh].sort());
+    // Another workspace's record is not shown.
+    expect(list.find((s) => s.vendorId === known)).toMatchObject({ state: 'pending', attention: 0 });
+    expect((await record(known))?.marker).toBe('kept');
+    expect(await record(fresh)).toMatchObject({ organizationId: org, nextCheckAt: new Date(NOW).toISOString() });
+  });
+
   it('a check stores its results apart from the vendor, whose rating stays exactly as it was', async () => {
     const org = newOrg();
     const vendorId = await vendor(org);

@@ -1183,3 +1183,79 @@ audit database option, acceptance of the ADR.
   there. Rollback: kept build `build-2026-12-24-002` at `9e20b48`. Remaining
   owner decisions: AI file reading in production (after a fix and the privacy
   wording), the vendor review reminder email, legal page wording.
+
+## 2026-12-26 — Release 7 deployed to production (cacc9bf); AI provider key replaced
+
+- 26 Dec 2026 08:47Z to 09:01Z: staging rehearsal with uploads on, on `4f4cdc5`
+  (before #471), passed (run 51924018510): no file read with the workspace
+  switch off, 2 of 34 files read with it on. The notices and the upload-time
+  condition were not checked by this run. Staging uploads and scanner off
+  again. #437 comment 8089253620.
+- 11:35Z: owner approval typed, naming `cacc9bf`, the #466 rules publish and AI
+  file reading (off per workspace). `main` fast-forwarded `84ef497` to
+  `cacc9bf` (no force). 13:58:19Z rollout created; 14:01:26Z finished, revision
+  `guardentra-prod-build-2026-12-26-001`. Production smoke run 51958293640
+  passed.
+- 14:06:38Z: security rules published (Firestore ruleset
+  `96ddcfc6-da7b-4c26-9e8e-4681df006ae1`). Production smoke run 51958774604
+  passed. #124 comment 8094983003.
+- 16:20Z: owner approval typed to replace the production AI provider key. New
+  key stored as secret version 3; same commit serving on revision
+  `guardentra-prod-build-2026-12-26-002`, seen live at 16:35:27Z; production smoke run
+  51976467820 passed; old key deleted 17:06:56Z. #124 comment 8098585083.
+- Impact: more actions recorded in the server-side audit journal (the
+  separate audit database stays off), tighter security rules, AI file reading available for each workspace to turn on.
+  Limitation: AI file reading not proven in production (no file is read
+  unless the memory-limit proof passes; it failed at start-up and is tried
+  again at the first file review, #437); no AI answer with the new key seen yet;
+  #481 open. Rollback: the previous rulesets, then kept build
+  `build-2026-12-24-003` at `84ef497` (its AI features need the deleted key).
+  Remaining owner decisions: the vendor review reminder email, legal page
+  wording, scanner VM size and engine update, removal of the synthetic test
+  files. The production audit database was decided "not now" on 26 Dec (#436
+  comment 8089877459).
+
+## 2026-12-26 — Release 7.1 deployed to production (109fae5)
+
+- 26 Dec 2026 18:11Z: #485 merged, release candidate at `109fae5` (#478, #484,
+  #485). Staging runs 51988476033, 51989959729, 51989703493 and 51989821571
+  passed by 18:31Z.
+- 18:52Z: owner approval typed, naming `109fae5`. 18:55Z: a new keep policy for
+  the rollback image was refused (limit of 10 cleanup policies per
+  repository); 18:58Z: the image was added to the existing policy
+  `keep-rollback-84ef497`, the other nine unchanged. `main` fast-forwarded
+  `cacc9bf` to `109fae5` (no force). 19:05:50Z production seen on the commit,
+  revision `guardentra-prod-build-2026-12-26-003`. No rules step. Production
+  smoke run 51994453963 passed. #124 comment 8101191992.
+- Impact: a vendor's corrections after "Remediate" are saved and recorded
+  (#481); vendors can keep a copy of their answers and ask a colleague (#436
+  B8). Limitation: the correction round was not repeated on production.
+  Rollback: kept build `build-2026-12-26-002` at `cacc9bf`. Remaining owner
+  decision: removing old keep policies; the others are as listed for Release 7.
+
+## 2026-12-27 — Staging: #493 security rules and partner access switched on
+
+- Issues: #354, #370, #409. Target: `guardentra-staging` only; production
+  `NOT DEPLOYED`, unchanged on `109fae5`.
+- 10:44Z: owner approval typed for the `19435b8` rules, the partner access
+  setting and one made-up partner company; 10:46Z: raised to up to three
+  companies.
+- 10:49:12Z: Firestore rules of `19435b8` published on staging while it served
+  `82eb8c3` (same rules file); read-back equal. Ruleset
+  `f9e07e08-c6f2-4025-a2c2-4b2f8967643a` to
+  `d163b09d-d8e6-45be-a51a-3b6b679cdc4c`. Partner check with the setting off
+  passed (run 52097325730).
+- 10:57:45Z: `system/partner_access` switched on; it did not exist before.
+  Partner check with the setting on passed (run 52098258902), then smoke and
+  regression (52099198052) and the journey (52099227350). Two made-up companies
+  were created and stay on staging; the later partner check on `59d3ab5` (run
+  52107773949) created the third, so the approved number is used up.
+- Impact: on staging, partner staff assigned by their admin can read and edit a
+  client's vendors and assessments in the browser once both companies agreed.
+  Rollback of these two steps: delete `system/partner_access`, then point the
+  release back to the earlier ruleset. That closes the browser access only; to
+  close partner access fully, also switch off `PARTNER_WORKSPACES_ENABLED` on
+  staging and roll out again (`docs/adr/partner-workspaces.md`).
+- Next: Release 8. Remaining owner decisions: that release with its rules
+  publish, the Identity Platform upgrade of `guardentra-prod`, and switching the
+  three features on in production.

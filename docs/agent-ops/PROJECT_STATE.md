@@ -1,5 +1,157 @@
 # GuardEntra Project State
 
+## 2026-12-27 — After Release 7.1: release candidate ahead of production
+
+**Source and staging only, not in production (production stays on `109fae5`, see
+the next section).** Release candidate at
+`59d3ab541d8ae43acaddb7296f4afde1f445dc12`, verified on staging on 27 Dec 2026.
+Merged since Release 7.1:
+
+- Vendor and customer screens: #486, #487, #497 (phone layout, home-screen app),
+  #490, #492 (plain wording, home page; #489), #498 (dashboard).
+- Sign-in: #488 (optional second step with an authenticator app; #360).
+- Partner workspaces (#354): #473 (the partner confirms or declines a request),
+  #491 (organization check on the impact page; #409), #493 (rules: partner staff
+  cannot change a vendor's owner name; #409).
+- Answer reuse (#370): #493 (rules: the choice is fixed after creation).
+- Audit record: #475, #496 (waiting entries are relayed oldest first; a paused
+  server no longer holds the queue; #436), #491 (entry when a rating returns to
+  an earlier value; #406).
+- AI file reading: #483 (the check of the reader's memory limit now runs before
+  the server accepts requests, waiting at most 10 seconds; #437).
+- Hardening: #477 (shared validation on nine AI routes, `cross-spawn` update,
+  shared request limiter, production infrastructure as code; #476, #402).
+- Staging switches and checks #494, #499; docs #482.
+
+Staging only settings, all three features off in production:
+
+- Answer reuse, partner workspaces and the second sign-in step are switched on
+  in `apphosting.staging.yaml` (#488, #494).
+- Authenticator codes are allowed on `guardentra-staging` since 26 Dec 18:20Z.
+- Firestore rules of `19435b8` (#493) are live on staging since 27 Dec
+  10:49:12Z: ruleset `d163b09d-d8e6-45be-a51a-3b6b679cdc4c`, before that
+  `f9e07e08-c6f2-4025-a2c2-4b2f8967643a`. The setting `system/partner_access` is
+  on since 10:57:45Z. Owner approval typed 10:44Z, staging only.
+- The index `audit_material_intents (state, createdAt)` (#475) is live on
+  staging since 26 Dec 18:26Z.
+
+Hosted checks on staging, all passed:
+
+| Check | Run | Commit |
+|---|---|---|
+| Second sign-in step | 52030639372 | `0b17c54` |
+| Answer reuse | 52052853527 | `94cfb1a` |
+| Partner access, setting off | 52097325730 | `82eb8c3` |
+| Partner access, setting on | 52098258902 | `82eb8c3` |
+| Partner access, setting on, with rating and approval | 52107773949 | `59d3ab5` |
+| Smoke and regression | 52106336003 | `59d3ab5` |
+| Journey (only test code and notes changed after it) | 52104965140 | `c8a0cf7` |
+
+Audit queue after #496 (27 Dec 04:33Z to 10:49Z): no timeout or lost connection
+in the staging log, 0 entries waiting or given up. From 26 Dec 20:43Z to 27 Dec
+03:41Z the log held 42 such lines, most likely caused by #475; no entry was lost.
+
+What production still needs before these features can be used there, each with
+the owner's specific approval: the release itself, the #493 rules publish after
+the app is live, the Identity Platform upgrade of `guardentra-prod` with
+authenticator codes allowed, the production switches, and `system/partner_access`.
+The #475 index is needed only before the production audit database is switched on
+(decided "not now", #436 comment 8089877459).
+
+Limitations: not run on staging: downloading an evidence file as partner staff
+(uploads are off there), declining or asking for changes as partner staff, and
+the browser writes refused by the #493 rules (#354 comment 8120301558). The
+answer reuse check ran before the #493 rules were live. No real phone, no real
+authenticator app scan and no Google account with a second step was tested.
+Answer reuse looks at up to 50 questionnaires per vendor. The shared request
+limiter stays off everywhere. `infra/envs/prod` has never been planned or
+applied; `infra-ci` checks its format, validity and mocked guardrail tests only.
+
+## 2026-12-26 — Release 7.1 deployed to production (109fae5)
+
+**Production and `main` are at `109fae505610f6b36bc30d069d0ff514ca6c8adc`.**
+Revision `guardentra-prod-build-2026-12-26-003`, seen live at 19:05:50Z on 26 Dec
+2026. Owner approval typed in the release thread at 18:52Z, naming the commit.
+Evidence: #124 comment 8101191992.
+
+- Contents since Release 7 (`cacc9bf`): #478 (vendor portal: copy of the
+  answers, ask a colleague, safe saving for two people on one link; #436 B8),
+  #485 (corrections after a "Remediate" decision are saved and recorded, the
+  earlier submission is kept; #481), and test-only #484.
+- App only: `firestore.rules`, `storage.rules`, the index file,
+  `firebase.json`, the hosting files and the package files are unchanged. The
+  switches and rulesets are the ones listed for Release 7 below. The two vendor
+  portal buttons are on by default (`VITE_FEATURE_PORTAL_KEEP_AND_SHARE`).
+- Checks: staging smoke and regression run 51988476033, journey run
+  51989959729 and correction rounds 51989703493 (returned before the fix) and
+  51989821571 (new) on the commit; read-only production pre-checks PASS (known
+  stale pins excepted); production smoke run 51994453963; production log
+  19:04Z to 19:17Z with 0 ERROR entries and 0 responses with a 5xx status.
+- Limitations: the correction round was proven on staging, not repeated on
+  production, and no signed-in check was made there. The audit entry of the
+  second submission is covered by unit tests only. Corrections that were not
+  stored before this release have to be entered again. The AI file reader's
+  memory-limit proof passed at start on this revision (`address`) after failing
+  on the two before; no file has been read in production yet (#437).
+- Rollback (not used): the kept build `build-2026-12-26-002` at `cacc9bf`; no
+  rules step. It would bring #481 back (see the rollback note in #485). The
+  image repository has reached its limit of 10 cleanup policies, so this image
+  is kept by the existing policy `keep-rollback-84ef497`; the next release
+  needs one freed first or the same approach.
+
+## 2026-12-26 — Release 7 deployed to production (cacc9bf); AI provider key replaced
+
+**Production and `main` were at `cacc9bfc3bfddb2ae3b624e522c5602bc3d9b245` until
+Release 7.1 the same day.**
+Release rollout created 26 Dec 2026 13:58:19Z, finished 14:01:26Z (revision
+`guardentra-prod-build-2026-12-26-001`). The same commit was rolled out again
+for the key replacement below; production served revision
+`guardentra-prod-build-2026-12-26-002`, seen live at 16:35:27Z. Owner approval
+for the release typed on 26 Dec 11:35Z, naming the commit, the security rules
+publish and AI file reading. Evidence: #124 comments 8094983003 and
+8098585083.
+
+- Contents since Release 6 (`84ef497`): #457, #460, #461, #462 (audit record:
+  uploaded files, workspace settings, scheduled tamper check, AI provenance),
+  #466 (rules: browser write paths replaced by server routes are closed),
+  #455, #463, #467, #468, #469, #470, #471 (AI evidence review: file reader
+  limit, 60 s deadline, choice per workspace, quote check limits, notices,
+  start time, production setting; #437), #459 (due date shown at once), and
+  docs or test-only #458, #465.
+- Security rules published after a green smoke, 14:06:38Z: Firestore ruleset
+  `96ddcfc6-da7b-4c26-9e8e-4681df006ae1` (#466), Storage ruleset
+  `e85f6746-520b-4455-a396-1a18a011e053` (content unchanged); both read back
+  equal to the files at the commit. No index change.
+- Switches in production: uploads on; assessment emails on; AI file reading
+  available (`AI_REVIEW_FILES_ENABLED`), off for each workspace until its
+  admin turns it on, only for files uploaded from 26 Dec 18:00Z
+  (`AI_REVIEW_FILES_NOTICE_FROM`). Not set, so off: the vendor review reminder
+  and the legal pages build switch. The audit database stays off, so the
+  scheduled tamper check (#461) does not run in production and recorded
+  actions stay in the Firestore journal.
+- AI provider key: new key created, accepted by the provider in two test
+  calls, stored as secret version 3, the same commit rolled out again, old key
+  deleted 17:06:56Z. Owner approval typed 16:20Z.
+- Checks: staging push QA run 51927815650 and journey run 51929055964 on the
+  commit, journey run 51861398790 on the same rules file; read-only production
+  pre-checks PASS (known stale pins excepted); production smoke runs
+  51958293640 (old rules), 51958774604 (new rules) and 51976467820 (new key);
+  production log 14:01Z to 14:09Z and 16:35Z to 17:04Z with 0 ERROR entries
+  and 0 responses with a 5xx status.
+- Limitations: AI file reading is not proven in production. Both revisions
+  logged `[ai] evidence file reader limit: none` at start. No file is read
+  unless that proof passes; the first file review tries it again, and until
+  then a review uses the written answers (#437). No AI answer with the new
+  key, no test upload and no signed-in check was made on production after the
+  release. #481 (a vendor's corrections after a "remediate" decision are not
+  saved) was present in this release and is fixed in Release 7.1.
+- Rollback (not used): rulesets first (Firestore
+  `82ff4675-f2d1-4d7d-9bbe-fb4d55f6a58d`, Storage
+  `58d616ac-b79f-42bd-b917-0538685ef4d3`), then the kept build
+  `build-2026-12-24-003` at `84ef497` (keep policy `keep-rollback-84ef497`).
+  Builds from before 16:35Z use an older secret version, so their AI features
+  do not work unless the deleted key is restored (possible for 30 days).
+
 ## 2026-12-24 — Release 6 deployed to production (84ef497)
 
 **Production and `main` are at `84ef497e3ba68c4fe84018159411cce5b170e60a`.**

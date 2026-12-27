@@ -5,17 +5,20 @@
  * Design: docs/adr/partner-workspaces.md.
  *
  * - The CLIENT stays in control: a link exists only because a client admin
- *   accepted that partner, and a client admin can remove it at any time. Removal
+ *   asked for that partner, and a client admin can remove it at any time. Removal
  *   ends the link and every membership through it in one transaction.
+ * - The PARTNER has to agree: the client's step leaves the link `pending`, which
+ *   grants nothing (every access check wants `active`). An admin of the partner
+ *   organization confirms or declines it, and may end an active link later. Until
+ *   the partner confirms, the client is not told the partner organization's name.
  * - Per person, per client: a partner admin assigns named staff of the partner's
  *   own organization to a client that accepted the partner. Role is always
  *   `member`.
  * - Every change is journalled for the audit trail in the same transaction, in the
  *   CLIENT organization's trail, with the actor's home organization and the
  *   organization acted in.
- * - These operations manage the records only. No route that reads or writes
- *   tenant data accepts a membership yet (that is the next slice), so nothing
- *   here opens client data.
+ * - These operations manage the records only. What an active membership opens is
+ *   decided elsewhere (`workspaceAccess.ts`, `callerWorkspace.ts`, the slice 3 rules).
  *
  * Every function takes the caller's uid from a verified ID token and reads the
  * caller's organization and role from `users/{uid}` on the server. Nothing about
@@ -41,11 +44,18 @@ export const PARTNER_LIST_LIMIT = 100;
 const PAIR_SCAN_LIMIT = MAX_PARTNER_STAFF_PER_CLIENT * 2;
 
 /**
- * The list methods return ACTIVE records only (the store filters on status), so
- * ended records, which are kept, can never crowd active ones out of a capped list.
+ * The list methods return records of ONE status (the store filters on it; active
+ * unless said otherwise), so ended records, which are kept, can never crowd
+ * active ones out of a capped list.
  */
 export interface PartnerAuditEvent {
-  eventType: 'partner.accepted' | 'partner.removed' | 'partner.staff_assigned' | 'partner.staff_removed';
+  eventType:
+    | 'partner.accepted'
+    | 'partner.confirmed'
+    | 'partner.declined'
+    | 'partner.removed'
+    | 'partner.staff_assigned'
+    | 'partner.staff_removed';
   /** The CLIENT organization: the event is about who may reach its data, so it belongs in its trail. */
   tenantId: string;
   actorId: string;
@@ -54,6 +64,8 @@ export interface PartnerAuditEvent {
   payload: Data;
   at: string;
 }
+
+export type PartnerListStatus = 'active' | 'pending' | 'declined';
 
 export interface PartnerTx {
   /**
@@ -73,8 +85,9 @@ export interface PartnerStore {
   getOrganization(orgId: string): Promise<Data | null>;
   getLink(id: string): Promise<Data | null>;
   getMembership(id: string): Promise<Data | null>;
-  listLinksByClient(clientOrgId: string, limit: number): Promise<Data[]>;
-  listLinksByPartner(partnerOrgId: string, limit: number): Promise<Data[]>;
+  /** Links of one status only (`active` unless said otherwise), so other records never use up the limit. */
+  listLinksByClient(clientOrgId: string, limit: number, status?: PartnerListStatus): Promise<Data[]>;
+  listLinksByPartner(partnerOrgId: string, limit: number, status?: PartnerListStatus): Promise<Data[]>;
   listActiveMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
   listMembershipsByUid(uid: string, limit: number): Promise<Data[]>;
   transaction<T>(run: (tx: PartnerTx) => Promise<T>): Promise<T>;
@@ -124,6 +137,9 @@ function history(previous: Data | null): Data {
   const kept: Data = {};
   if (previous.removedAt || previous.lastRemovedAt) kept.lastRemovedAt = previous.removedAt || previous.lastRemovedAt;
   if (previous.removedBy || previous.lastRemovedBy) kept.lastRemovedBy = previous.removedBy || previous.lastRemovedBy;
+  // When, not by whom: admins of both sides can read the link, and the partner admin's
+  // account id is not theirs to see. The audit event holds the actor.
+  if (previous.declinedAt || previous.lastDeclinedAt) kept.lastDeclinedAt = previous.declinedAt || previous.lastDeclinedAt;
   return kept;
 }
 
@@ -153,7 +169,13 @@ export interface PartnerDeps {
 
 type Principal = { uid?: unknown; portalAssessmentId?: unknown };
 
-/** A client admin accepts a partner organization. Idempotent. */
+/**
+ * A client admin asks for a partner organization by its code. Idempotent.
+ *
+ * The link is written `pending`: it opens nothing until an admin of the partner
+ * organization confirms it. The answer does not name the partner organization,
+ * so a code alone never tells the caller whose it is.
+ */
 export async function acceptPartner(principal: Principal, body: { partnerOrgId?: unknown }, deps: PartnerDeps): Promise<PartnerResult> {
   if (!deps.enabled) return DISABLED();
   const caller = await loadCaller(deps.store, principal);
@@ -169,12 +191,11 @@ export async function acceptPartner(principal: Principal, body: { partnerOrgId?:
   if (!partner) return fail(400, 'A valid partner code is required.', 'invalid_partner');
   const at = (deps.now || (() => new Date()))().toISOString();
   const id = partnerLinkDocId(partnerOrgId, caller.organizationId);
-  await deps.store.transaction(async (tx) => {
+  const status = await deps.store.transaction(async (tx): Promise<'active' | 'pending'> => {
     const existing = await tx.getLink(id);
-    if (existing && existing.status === 'active' &&
-      existing.partnerOrgId === partnerOrgId && existing.clientOrgId === caller.organizationId) {
-      return;
-    }
+    const samePair = existing && existing.partnerOrgId === partnerOrgId && existing.clientOrgId === caller.organizationId;
+    if (samePair && existing.status === 'active') return 'active';
+    if (samePair && existing.status === 'pending') return 'pending';
     await tx.audit({
       eventType: 'partner.accepted',
       tenantId: caller.organizationId,
@@ -188,13 +209,110 @@ export async function acceptPartner(principal: Principal, body: { partnerOrgId?:
       ...history(existing),
       partnerOrgId,
       clientOrgId: caller.organizationId,
-      status: 'active',
+      status: 'pending',
       acceptedBy: caller.uid,
       acceptedAt: at,
       updatedAt: at,
     });
+    return 'pending';
   });
-  return { status: 200, body: { ok: true, partnerOrgId, partnerName: orgName(partner), status: 'active' } };
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      partnerOrgId,
+      status,
+      // Named only once the partner itself has confirmed the connection.
+      ...(status === 'active' ? { partnerName: orgName(partner) } : {}),
+    },
+  };
+}
+
+/** The client a partner admin names, checked the same way in confirm and decline. */
+function requestedClient(caller: Caller, body: { clientOrgId?: unknown }): string | PartnerResult {
+  const clientOrgId = text(body.clientOrgId).trim();
+  if (!isSafeWorkspaceId(clientOrgId) || clientOrgId === caller.organizationId) {
+    return fail(400, 'A valid client is required.', 'invalid_client');
+  }
+  return clientOrgId;
+}
+
+const NO_REQUEST = () => fail(404, 'This client has not asked for your organization as a partner.', 'no_partner_request');
+
+/** A partner admin confirms a client's request: the link becomes active. Idempotent. */
+export async function confirmPartnerLink(principal: Principal, body: { clientOrgId?: unknown }, deps: PartnerDeps): Promise<PartnerResult> {
+  if (!deps.enabled) return DISABLED();
+  const caller = await loadCaller(deps.store, principal);
+  if (isResult(caller)) return caller;
+  if (!caller.isAdmin) return ADMIN_ONLY();
+  const clientOrgId = requestedClient(caller, body);
+  if (typeof clientOrgId !== 'string') return clientOrgId;
+  const at = (deps.now || (() => new Date()))().toISOString();
+  const id = partnerLinkDocId(caller.organizationId, clientOrgId);
+  const found = await deps.store.transaction(async (tx) => {
+    const link = await tx.getLink(id);
+    if (!link || link.partnerOrgId !== caller.organizationId || link.clientOrgId !== clientOrgId) return false;
+    if (link.status === 'active') return true;
+    // Only a request the client made and has not withdrawn can be confirmed.
+    if (link.status !== 'pending') return false;
+    await tx.audit({
+      eventType: 'partner.confirmed',
+      tenantId: clientOrgId,
+      actorId: caller.uid,
+      objectType: 'partner_link',
+      objectId: id,
+      payload: acting(caller.organizationId, clientOrgId, caller.organizationId, at),
+      at,
+    });
+    tx.setLink(id, { ...link, status: 'active', confirmedAt: at, updatedAt: at });
+    return true;
+  });
+  if (!found) return NO_REQUEST();
+  return { status: 200, body: { ok: true, clientOrgId, status: 'active' } };
+}
+
+/**
+ * A partner admin declines a client's request, or ends an active connection from
+ * the partner's side. Every membership through the link ends in the same
+ * transaction. The client may ask again later.
+ */
+export async function declinePartnerLink(principal: Principal, body: { clientOrgId?: unknown }, deps: PartnerDeps): Promise<PartnerResult> {
+  if (!deps.enabled) return DISABLED();
+  const caller = await loadCaller(deps.store, principal);
+  if (isResult(caller)) return caller;
+  if (!caller.isAdmin) return ADMIN_ONLY();
+  const clientOrgId = requestedClient(caller, body);
+  if (typeof clientOrgId !== 'string') return clientOrgId;
+  const at = (deps.now || (() => new Date()))().toISOString();
+  const id = partnerLinkDocId(caller.organizationId, clientOrgId);
+  const outcome = await deps.store.transaction(async (tx) => {
+    const link = await tx.getLink(id);
+    if (!link || link.partnerOrgId !== caller.organizationId || link.clientOrgId !== clientOrgId) return null;
+    if (link.status === 'declined') return 0;
+    if (link.status !== 'pending' && link.status !== 'active') return null;
+    const memberships = await tx.listActiveMembershipsByPair(caller.organizationId, clientOrgId, PAIR_SCAN_LIMIT);
+    const ending = memberships.filter((m) => m.data.status === 'active');
+    await tx.audit({
+      eventType: 'partner.declined',
+      tenantId: clientOrgId,
+      actorId: caller.uid,
+      objectType: 'partner_link',
+      objectId: id,
+      payload: {
+        ...acting(caller.organizationId, clientOrgId, caller.organizationId, at),
+        previousStatus: text(link.status),
+        membershipsEnded: ending.length,
+      },
+      at,
+    });
+    tx.setLink(id, { ...link, status: 'declined', declinedFrom: text(link.status), declinedAt: at, updatedAt: at });
+    for (const m of ending) {
+      tx.setMembership(m.id, { ...m.data, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
+    }
+    return ending.length;
+  });
+  if (outcome === null) return NO_REQUEST();
+  return { status: 200, body: { ok: true, clientOrgId, status: 'declined', membershipsEnded: outcome } };
 }
 
 /**
@@ -218,15 +336,24 @@ export async function removePartner(principal: Principal, body: { partnerOrgId?:
     if (!link || link.partnerOrgId !== partnerOrgId || link.clientOrgId !== caller.organizationId) return null;
     const memberships = await tx.listActiveMembershipsByPair(partnerOrgId, caller.organizationId, PAIR_SCAN_LIMIT);
     const ending = memberships.filter((m) => m.data.status === 'active');
-    // Removing an already removed link with nothing left to end changes nothing and records nothing.
-    if (link.status !== 'active' && !ending.length) return 0;
+    // Removing an already ended link with nothing left to end changes nothing and records nothing.
+    // A pending request is withdrawn, and a declined one cleared from the client's list,
+    // the same way an active partner is removed.
+    if (!['active', 'pending', 'declined'].includes(text(link.status)) && !ending.length) return 0;
     await tx.audit({
       eventType: 'partner.removed',
       tenantId: caller.organizationId,
       actorId: caller.uid,
       objectType: 'partner_link',
       objectId: id,
-      payload: { ...acting(caller.organizationId, caller.organizationId, partnerOrgId, at), membershipsEnded: ending.length },
+      payload: {
+        ...acting(caller.organizationId, caller.organizationId, partnerOrgId, at),
+        membershipsEnded: ending.length,
+        previousStatus: text(link.status),
+        // What the removal was, for the wording in the activity history: only an
+        // active partner had access to end.
+        change: link.status === 'pending' ? 'request_withdrawn' : link.status === 'declined' ? 'declined_cleared' : 'partner_removed',
+      },
       at,
     });
     tx.setLink(id, { ...link, status: 'removed', removedBy: caller.uid, removedAt: at, updatedAt: at });
@@ -313,7 +440,7 @@ export async function assignPartnerStaff(
     return 'ok';
   });
   // "Not accepted" and "no such client" read the same to the partner.
-  if (outcome === 'no_link') return fail(404, 'This client has not accepted your organization as a partner.', 'no_partner_link');
+  if (outcome === 'no_link') return fail(404, 'This client is not connected to your organization.', 'no_partner_link');
   if (outcome === 'full') {
     return fail(409, `At most ${MAX_PARTNER_STAFF_PER_CLIENT} people can be assigned to one client.`, 'staff_limit');
   }
@@ -364,8 +491,11 @@ export async function unassignPartnerStaff(
 
 /**
  * What the caller may know about partner connections:
- * - `partners`: for an admin, the partners this organization accepted (as client).
- * - `clients`: for an admin, the clients that accepted this organization (as partner), with assigned staff.
+ * - `partners`: for an admin, the partners this organization asked for (as client), each
+ *   `active`, still `pending`, or `declined` by the partner. Only an active partner is named;
+ *   the others are shown by their code.
+ * - `clients`: for an admin, the clients this organization confirmed (as partner), with assigned staff.
+ * - `requests`: for an admin, the clients that asked for this organization and wait for an answer.
  * - `workspaces`: for anyone, the client organizations this person may act in right now
  *   (each one re-checked through the access decision, link included).
  */
@@ -378,9 +508,28 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
 
   const partners: Data[] = [];
   const clients: Data[] = [];
+  const requests: Data[] = [];
   if (caller.isAdmin) {
     const asClient = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT))
       .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'active');
+    const waiting = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT, 'pending'))
+      .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'pending');
+    // So the client learns the answer: a request the partner declined stays listed until the client clears it or asks again.
+    const refused = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT, 'declined'))
+      .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'declined');
+    partners.push(...await Promise.all([...waiting, ...refused].map(async (link) => {
+      // A partner that confirmed once and later ended the connection is already known to the client by name.
+      const wasConnected = link.status === 'declined' && link.declinedFrom === 'active';
+      return {
+        partnerOrgId: text(link.partnerOrgId),
+        // Not named unless the partner confirmed.
+        partnerName: wasConnected ? orgName(await store.getOrganization(text(link.partnerOrgId))) : null,
+        status: text(link.status),
+        ...(wasConnected ? { wasConnected: true } : {}),
+        acceptedAt: text(link.acceptedAt) || null,
+        staffCount: 0,
+      };
+    })));
     partners.push(...await Promise.all(asClient.map(async (link) => {
       const partnerOrgId = text(link.partnerOrgId);
       const [staff, org] = await Promise.all([
@@ -390,6 +539,7 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
       return {
         partnerOrgId,
         partnerName: orgName(org),
+        status: 'active',
         acceptedAt: text(link.acceptedAt) || null,
         // Counts only: the client sees how many partner staff have access, named in the activity history later.
         staffCount: staff.filter((m) => m.data.status === 'active').length,
@@ -413,6 +563,21 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
     })));
   }
 
+  if (caller.isAdmin) {
+    const asked = (await store.listLinksByPartner(home, PARTNER_LIST_LIMIT, 'pending'))
+      .filter((link) => link.partnerOrgId === home && isSafeWorkspaceId(text(link.clientOrgId)) && link.status === 'pending');
+    requests.push(...await Promise.all(asked.map(async (link) => {
+      const clientOrgId = text(link.clientOrgId);
+      return {
+        clientOrgId,
+        clientName: orgName(await store.getOrganization(clientOrgId)),
+        requestedAt: text(link.acceptedAt) || null,
+        // So the partner's admins can see they already said no to this client.
+        declinedBefore: Boolean(link.lastDeclinedAt),
+      };
+    })));
+  }
+
   const workspaces: Data[] = [];
   for (const membership of await store.listMembershipsByUid(caller.uid, PARTNER_LIST_LIMIT)) {
     const organizationId = text(membership.organizationId);
@@ -429,5 +594,5 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
     workspaces.push({ organizationId, name: orgName(await store.getOrganization(organizationId)), role: 'member' });
   }
 
-  return { status: 200, body: { homeOrganizationId: home, partnerCode: caller.isAdmin ? home : null, partners, clients, workspaces } };
+  return { status: 200, body: { homeOrganizationId: home, partnerCode: caller.isAdmin ? home : null, partners, clients, requests, workspaces } };
 }

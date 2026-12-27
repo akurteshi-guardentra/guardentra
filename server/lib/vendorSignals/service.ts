@@ -142,15 +142,22 @@ export async function listForOrganization(db: Firestore, organizationId: string,
   ]);
   const records = new Map<string, Data>(signalsSnap.docs.map((d) => [d.id, d.data() || {}]));
   const nowIso = new Date(nowMs).toISOString();
-  const out: OutsideSummary[] = [];
+  const monitored = vendorsSnap.docs.filter((d) => vendorIsMonitored(d.data() || {}));
+  // Both reads above stop at LIST_LIMIT, so in a very large workspace a record
+  // can exist without being among them: ask for those by name before enrolling.
+  const unseen = monitored.filter((d) => !records.has(d.id)).map((d) => db.collection(SIGNALS_COLLECTION).doc(d.id));
   const toEnrol: string[] = [];
-  for (const docSnap of vendorsSnap.docs) {
-    const vendor = docSnap.data() || {};
-    if (!vendorIsMonitored(vendor)) continue;
-    const record = records.get(docSnap.id) || null;
-    if (!record) toEnrol.push(docSnap.id);
-    out.push(toSummary(toDetail(docSnap.id, vendor, record)));
+  if (unseen.length > 0) {
+    for (const snap of await db.getAll(...unseen)) {
+      if (snap.exists) records.set(snap.id, snap.data() || {});
+      else toEnrol.push(snap.id);
+    }
   }
+  const out = monitored.map((d) => {
+    const record = records.get(d.id);
+    // A record under another organization's name is never shown.
+    return toSummary(toDetail(d.id, d.data() || {}, record && str(record.organizationId) === organizationId ? record : null));
+  });
   for (let i = 0; i < toEnrol.length; i += 400) {
     const batch = db.batch();
     for (const vendorId of toEnrol.slice(i, i + 400)) {
@@ -361,7 +368,10 @@ async function checkVendorNow(input: Parameters<typeof checkVendor>[0]): Promise
   // One check has a hard end well inside the claim, so a claim never runs out under a live check.
   const startedMs = Date.now();
   const fresh = await withDeadline(
-    runOutsideChecks(claim.domain, deps, nowMs, { stopAtMs: startedMs + CHECK_DEADLINE_MS - WEB_STOP_MARGIN_MS }),
+    runOutsideChecks(claim.domain, deps, nowMs, {
+      partMs: CHECK_DEADLINE_MS - 1000,
+      stopAtMs: startedMs + CHECK_DEADLINE_MS - WEB_STOP_MARGIN_MS,
+    }),
     CHECK_DEADLINE_MS,
   );
   const doneMs = Math.max(nowMs, clock());

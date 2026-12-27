@@ -1,4 +1,5 @@
 import { submittedTimeOf } from './vendor/submittedTime';
+import { isBackWithVendorForRemediation } from './vendor/assessmentLifecycle';
 import { assessmentDueDay, formatDueDay } from './vendor/dueDate';
 import { reviewDaysPast, reviewDueState, startReviewHref } from './vendor/reviewDue';
 
@@ -26,6 +27,7 @@ type AssessmentRow = {
   dueDate?: unknown;
   dueAt?: unknown;
   decisionOutcome?: unknown;
+  portalOpen?: unknown;
   completedAt?: unknown;
   submittedSnapshot?: unknown;
 };
@@ -66,9 +68,10 @@ export function deriveAttentionItems(rows: AssessmentRow[], today: string): Atte
     const href = vendorId ? `/assessments?vendorId=${encodeURIComponent(vendorId)}` : '/assessments';
     const status = typeof row.status === 'string' ? row.status : 'Sent';
     if (status === 'Completed') continue;
+    // After a "remediate" decision the row is with the vendor until they submit again.
+    // The first due date no longer applies.
+    if (isBackWithVendorForRemediation(row)) continue;
     if (status === 'Under Review') {
-      // After a "remediate" decision the row stays Under Review while the vendor follows up.
-      if (row.decisionOutcome === 'remediate') continue;
       review.push({ id: row.id, kind: 'review', vendorId, vendorName, detail: 'Answers are in. Ready for your review.', href, action: 'Review answers', waitingDays: daysBetween(submittedTimeOf(row), today) });
       continue;
     }

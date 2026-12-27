@@ -60,6 +60,30 @@ async function openPage() {
 }
 const payload = () => vi.mocked(updateDoc).mock.calls[0]?.[1] as unknown as Record<string, unknown>;
 
+describe('impact page opened by its address (#409 point 7)', () => {
+  it('treats a readable vendor of another organization as not found: no name, no files, no save', async () => {
+    // What assigned partner staff would get once the partner rules are published: the read succeeds.
+    state.vendor = { ...state.vendor, organizationId: 'org-client' };
+    render(<MemoryRouter initialEntries={['/vendors/v1/impact']}><Routes>
+      <Route path="/vendors/:vendorId/impact" element={<ImpactAssessment />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText('Vendor not found.')).toBeInTheDocument();
+    expect(screen.queryByText('Impact Co')).toBeNull();
+    expect(screen.queryByText('a.pdf')).toBeNull();
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+    expect(impactFetch).not.toHaveBeenCalled();
+  });
+
+  it('treats a vendor record without an organization the same way', async () => {
+    state.vendor = { ...state.vendor, organizationId: undefined };
+    render(<MemoryRouter initialEntries={['/vendors/v1/impact']}><Routes>
+      <Route path="/vendors/:vendorId/impact" element={<ImpactAssessment />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText('Vendor not found.')).toBeInTheDocument();
+    expect(screen.queryByText('Impact Co')).toBeNull();
+  });
+});
+
 describe('impact page with stored attachments while uploads are off (#304)', () => {
   it('saves level and notes through the server, without writing the vendor from the browser', async () => {
     await openPage();

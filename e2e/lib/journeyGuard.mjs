@@ -43,6 +43,21 @@ export function journeyHoldMinutes(raw) {
 }
 
 /**
+ * What the remediation run does (workflow input remediation_round, #481):
+ * blank = one full round; "leave" = submit and send back, then stop, so a returned
+ * assessment waits on staging for a later release; "<assessment id>:<run>-<attempt>"
+ * (as "leave" printed it) = finish that one. Synthetic records only.
+ */
+export function remediationRoundMode(raw) {
+  const text = String(raw ?? '').trim();
+  if (text === '') return { mode: 'full' };
+  if (text === 'leave') return { mode: 'leave' };
+  const match = /^([A-Za-z0-9_-]{6,128}):(\d+-\d+)$/.exec(text);
+  if (!match) throw new Error('remediation_round must be blank, "leave" or "<assessment id>:<run>-<attempt>".');
+  return { mode: 'finish', assessmentId: match[1], stamp: match[2] };
+}
+
+/**
  * Scanner rehearsal switch (workflow input uploads_rehearsal). Only for a run while the
  * staging uploads switch and the staging scanner are on (#73): the journey then uploads
  * synthetic files and checks the reviewer side, where it normally checks that uploads

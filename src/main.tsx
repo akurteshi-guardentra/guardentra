@@ -5,8 +5,10 @@ import App from './App';
 import './index.css';
 // i18n loads with the authenticated shell (Layout) — not on public Landing.
 import { installErrorReporter } from './lib/errorReporter';
+import { listenForInstallPrompt } from './lib/installApp';
 
 installErrorReporter();
+listenForInstallPrompt();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {

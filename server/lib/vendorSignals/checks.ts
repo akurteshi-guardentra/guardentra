@@ -147,21 +147,35 @@ export async function breachResult(domain: string, loadCatalogue: CatalogueLoade
     : { id: 'breach', status: 'note', code: 'older', facts };
 }
 
+/** The answer, or `fallback` when the work fails or takes longer than `ms`. */
+function within<T>(work: Promise<T>, fallback: T, ms: number | undefined): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const stop = ms === undefined ? undefined : setTimeout(() => resolve(fallback), ms);
+    stop?.unref?.();
+    work.then((value) => resolve(value), () => resolve(fallback)).finally(() => clearTimeout(stop));
+  });
+}
+
 /** All checks for one domain. Never throws: a part that fails comes back as "could not be checked". */
 export async function runOutsideChecks(
   domain: string,
   deps: CheckDeps,
   nowMs: number,
-  /** When set, the website part starts no lookup or request at or after `stopAtMs`. */
-  limit: { stopAtMs?: number; clock?: () => number } = {},
+  /**
+   * `partMs`: each part has this long; a slow one comes back as "could not be
+   * checked" and the others keep their answer. `stopAtMs`: the website part
+   * starts no lookup or request at or after this time.
+   */
+  limit: { partMs?: number; stopAtMs?: number; clock?: () => number } = {},
 ): Promise<OutsideCheckResult[]> {
   const mailDomain = mailDomainOf(domain);
   const unknownSite: WebObservation = { reach: 'unreachable', answeredHost: domain, certValidToMs: null, hsts: null, securityTxt: 'unknown' };
+  const web = { resolve4: deps.resolve4, rawGet: deps.rawGet, stopAtMs: limit.stopAtMs, clock: limit.clock };
   const [site, spf, dmarc, breach] = await Promise.all([
-    observeWebsite(domain, { resolve4: deps.resolve4, rawGet: deps.rawGet, stopAtMs: limit.stopAtMs, clock: limit.clock }).catch(() => unknownSite),
-    spfResult(mailDomain, deps.resolveTxt).catch((): OutsideCheckResult => ({ id: 'spf', status: 'unknown', code: 'lookup_failed' })),
-    dmarcResult(mailDomain, deps.resolveTxt).catch((): OutsideCheckResult => ({ id: 'dmarc', status: 'unknown', code: 'lookup_failed' })),
-    breachResult(mailDomain, deps.loadBreachCatalogue, nowMs),
+    within(observeWebsite(domain, web), unknownSite, limit.partMs),
+    within<OutsideCheckResult>(spfResult(mailDomain, deps.resolveTxt), { id: 'spf', status: 'unknown', code: 'lookup_failed' }, limit.partMs),
+    within<OutsideCheckResult>(dmarcResult(mailDomain, deps.resolveTxt), { id: 'dmarc', status: 'unknown', code: 'lookup_failed' }, limit.partMs),
+    within<OutsideCheckResult>(breachResult(mailDomain, deps.loadBreachCatalogue, nowMs), { id: 'breach', status: 'unknown', code: 'list_unavailable' }, limit.partMs),
   ]);
   return [...websiteResults(site, nowMs), spf, dmarc, breach];
 }
