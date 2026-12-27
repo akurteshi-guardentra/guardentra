@@ -38,16 +38,19 @@ export async function addVendor(page, name, contact) {
 }
 
 /** Sends one questionnaire. `onSent` hears about it at once, so a failed run can still close it. */
-async function sendQuestionnaire(page, vendorName, { reuse, onSent }) {
+export async function sendQuestionnaire(page, vendorName, { reuse, onSent }) {
   await page.goto('/assessments/new');
   await page.getByPlaceholder('Search vendors...').fill(vendorName);
   await page.getByRole('button', { name: new RegExp(vendorName) }).click();
   await expect(page.getByText('Selected vendor')).toBeVisible();
   await page.getByRole('button', { name: 'Preview questionnaire' }).click();
   await page.getByRole('button', { name: 'Continue to Send' }).click();
-  const choice = page.getByRole('checkbox', { name: /Let this vendor reuse their earlier answers/ });
-  await expect(choice).not.toBeChecked();
-  if (reuse) await choice.check();
+  // Without `reuse` the choice is left alone: it is only there where answer reuse is switched on.
+  if (reuse !== undefined) {
+    const choice = page.getByRole('checkbox', { name: /Let this vendor reuse their earlier answers/ });
+    await expect(choice).not.toBeChecked();
+    if (reuse) await choice.check();
+  }
   const [sent, notified] = await Promise.all([
     post(page, '/api/org/assessment-create').then(async (created) => {
       expect(created.status(), 'assessment create').toBe(200);

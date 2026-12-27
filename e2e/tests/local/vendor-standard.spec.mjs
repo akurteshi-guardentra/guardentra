@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
-import { emulatorSignIn, getDocFields, waitForProfile } from '../../lib/emulatorAdmin.mjs';
+import { emulatorSignIn, getDocFields, markEmailVerified, waitForProfile } from '../../lib/emulatorAdmin.mjs';
+import { restoreStandard, vendorStandardRound } from '../../lib/vendorStandardRound.mjs';
 
 // Issue #436 B11: an administrator writes the company's own vendor standard in plain
 // words, and a reviewer judges a vendor against it. Emulators only; never a cloud target.
@@ -214,4 +215,40 @@ test('S3 rewording a requirement asks for that verdict again; the others stay', 
     await expect(phone.getByTestId('standard-check-item').first().getByRole('button', { name, exact: true })).toBeInViewport();
   }
   await shot(page, '6-review-phone');
+});
+
+test('S4 the round Post-release QA runs on staging, with the earlier standard put back', async ({ page, browser }) => {
+  test.setTimeout(240_000);
+  expect(orgId, 'S1 must run first').not.toBe('');
+  const texts = async () => (await getDocFields(`organizations/${orgId}/serverSettings/vendorStandard`))
+    .requirements.arrayValue.values.map((v) => v.mapValue.fields.text.stringValue);
+  const earlier = await texts();
+  // Only a verified account sends an invitation, and a vendor can only answer a sent questionnaire.
+  const { uid } = await emulatorSignIn(email, PASSWORD);
+  await markEmailVerified(uid);
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  const signedIn = page.waitForResponse((r) => r.url().includes('accounts:signInWithPassword') && r.request().method() === 'POST');
+  await signIn(page);
+  const authorization = `Bearer ${(await (await signedIn).json()).idToken}`;
+  let before = null;
+  const vendorContext = await browser.newContext();
+  await vendorStandardRound({
+    step: (_name, work) => work(),
+    reviewer: page,
+    authorization,
+    newVendorPage: () => vendorContext.newPage(),
+    vendorName: `Round Co ${run}`,
+    contact: `round-${run}@example.test`,
+    stamp: run,
+    onBefore: (requirements) => { before = requirements; },
+    onSent: () => {},
+  });
+  expect(await texts()).not.toEqual(earlier);
+  const wait = (ms) => page.waitForTimeout(ms);
+  expect(await restoreStandard(page.request, authorization, before, wait)).toBe('restored');
+  expect(await texts()).toEqual(earlier);
+  // A standard that is not the run's own is never overwritten.
+  expect(await restoreStandard(page.request, authorization, [], wait)).toBe('changed since');
+  expect(await texts()).toEqual(earlier);
+  await vendorContext.close();
 });
