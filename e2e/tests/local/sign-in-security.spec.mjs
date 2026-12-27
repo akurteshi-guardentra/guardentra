@@ -93,7 +93,7 @@ test('P4 after "Log out" the workspace pages ask for a sign-in again', async ({ 
   }
 });
 
-test('P5 an administrator changes a role and removes a teammate, who loses access at once', async ({ page, browser }) => {
+test('P5 an administrator changes a role and removes a teammate, whose old token opens nothing', async ({ page, browser }) => {
   await fillSignIn(page, adminEmail, NEW_PASSWORD);
   await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
   await page.goto('/settings');
@@ -117,9 +117,12 @@ test('P5 an administrator changes a role and removes a teammate, who loses acces
   await role.click();
   await page.getByRole('option', { name: 'Admin', exact: true }).click();
   await expect.poll(async () => (await getDocFields(`users/${uid}`))?.role).toBe('admin');
+  // Wait for the page too: picking the role it still shows does nothing.
+  await expect(role).toHaveText('Admin');
   await role.click();
   await page.getByRole('option', { name: 'Member', exact: true }).click();
   await expect.poll(async () => (await getDocFields(`users/${uid}`))?.role).toBe('member');
+  await expect(role).toHaveText('Member');
 
   // A sign-in token from before the removal is still unexpired; it must open nothing.
   const { idToken } = await emulatorSignIn(teammateEmail, PASSWORD);

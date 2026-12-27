@@ -33,7 +33,7 @@ const expectFitsPhone = async (page, step) => {
     const cutOff = await page.evaluate((limit) => {
       const inScroller = (el) => {
         for (let p = el.parentElement; p; p = p.parentElement) {
-          if (/auto|scroll/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth) return true;
+          if (p.matches('[class*="overflow-x-auto"]') && p.scrollWidth > p.clientWidth) return true;
         }
         return false;
       };
