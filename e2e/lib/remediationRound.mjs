@@ -72,7 +72,11 @@ export async function vendorFirstSubmission(page, linkPath) {
   await questionPanel(page).locator('textarea').first().fill(FIRST_NOTE);
   const next = page.getByRole('button', { name: 'Next Question' });
   for (let i = 0; i < 200 && (await next.isVisible()); i += 1) {
+    const title = questionPanel(page).locator('h2').first();
+    const previous = await title.innerText();
     await next.click();
+    // Without this wait the choices of the question just left can still be read.
+    await expect(title).not.toHaveText(previous);
     await answer(page, 'Yes');
   }
   await saveDraft(page);
@@ -98,7 +102,7 @@ export async function vendorCorrection(page, linkPath) {
   await expect(page.getByText(RECEIPT, { exact: true })).toBeVisible({ timeout: 45_000 });
 }
 
-async function openReview(page, vendorName) {
+export async function openReview(page, vendorName) {
   await page.goto('/assessments');
   await page.getByPlaceholder('Search assessments...').fill(vendorName);
   await page.getByRole('row').filter({ hasText: vendorName }).click();
@@ -120,6 +124,7 @@ async function recordDecision(page, button) {
     page.getByRole('button', { name: button, exact: true }).click(),
   ]);
   expect(decided.status(), 'decision').toBe(200);
+  return decided.request();
 }
 
 export async function reviewerSendsBack(page, vendorName) {
@@ -132,13 +137,18 @@ export async function reviewerSendsBack(page, vendorName) {
   await recordDecision(page, 'Record remediation');
 }
 
+/** Approves the review that is open on the page; returns the request that recorded it. */
+export async function approveOpenReview(page) {
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await setResidualRisk(page);
+  return recordDecision(page, 'Approve & close');
+}
+
 /** The reviewer sees the corrected answer, not the returned one, and approves. */
 export async function reviewerApprovesCorrection(page, vendorName) {
   await openReview(page, vendorName);
   await page.locator('#review-tab-answers').click();
   await expect(page.getByText(CORRECTED_NOTE).first()).toBeVisible();
   await expect(page.getByText(FIRST_NOTE)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Approve', exact: true }).click();
-  await setResidualRisk(page);
-  await recordDecision(page, 'Approve & close');
+  await approveOpenReview(page);
 }
