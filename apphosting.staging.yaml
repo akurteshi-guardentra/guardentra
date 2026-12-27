@@ -88,6 +88,29 @@ env:
     availability:
       - BUILD
 
+  # Vendors may reuse their earlier answers (#370) and partner workspaces (#354) — STAGING ONLY.
+  # The server switch and the browser switch of a feature go on and off together. Partner reads in
+  # the browser also need the Firestore setting system/partner_access (docs/adr/partner-workspaces.md).
+  - variable: VENDOR_ANSWER_REUSE_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: VITE_FEATURE_VENDOR_ANSWER_REUSE
+    value: "true"
+    availability:
+      - BUILD
+
+  - variable: PARTNER_WORKSPACES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: VITE_FEATURE_PARTNER_WORKSPACES
+    value: "true"
+    availability:
+      - BUILD
+
   # Two-step sign-in card in Settings (#360) — STAGING ONLY. Needs the authenticator
   # step allowed on the guardentra-staging project first. Remove to hide the card.
   - variable: VITE_TWO_STEP_SIGN_IN

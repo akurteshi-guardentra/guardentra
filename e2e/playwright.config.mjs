@@ -71,6 +71,14 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 45_000, navigationTimeout: 60_000 },
     },
     {
+      // Answer reuse (#370) and partner workspaces (#354), once they are on for staging. Manual only.
+      name: 'switch-on',
+      testDir: './tests/switch-on',
+      retries: 0,
+      timeout: 15 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 60_000, navigationTimeout: 90_000 },
+    },
+    {
       // Signup, teammate invite and plan limit on the Firebase emulators only
       // (scripts/run-local-browser-tests.mjs). Never runs against a cloud target.
       name: 'emulator-flows',

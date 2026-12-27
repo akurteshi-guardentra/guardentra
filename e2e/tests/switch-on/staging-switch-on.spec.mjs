@@ -1,0 +1,120 @@
+/**
+ * Proof on staging for two features that are switched on per environment:
+ * answer reuse (#370) and partner workspaces (#354). Manual dispatch only.
+ *
+ * E2E_SWITCH_ON = answer-reuse: one synthetic vendor and three questionnaire invites to E2E_MAIL_TO.
+ * E2E_SWITCH_ON = partner: one new made-up partner company, whose password exists only in this
+ * run. E2E_PARTNER_READS says whether the staging setting system/partner_access is on ("open")
+ * or absent ("closed").
+ *
+ * Public output is limited to fixed step names. Nothing is uploaded.
+ */
+import { randomBytes } from 'node:crypto';
+import { test, expect } from '../../lib/fixtures.mjs';
+import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
+import { tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
+import { answerReuseRound, addVendor, partnerRound, signUpCompany } from '../../lib/switchOnRounds.mjs';
+
+const mode = process.env.E2E_SWITCH_ON;
+const reads = process.env.E2E_PARTNER_READS || 'closed';
+const stamp = `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+
+async function signInAdmin(page) {
+  await page.goto('/login');
+  await page.getByPlaceholder('Email Address').fill(process.env.E2E_ADMIN_EMAIL || '');
+  await page.getByPlaceholder('Password').fill(process.env.E2E_ADMIN_PASSWORD || '');
+  const [answer] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes('accounts:signInWithPassword') && r.request().method() === 'POST'),
+    page.getByRole('button', { name: 'Sign In', exact: true }).click(),
+  ]);
+  await page.waitForURL(/\/dashboard/, { timeout: 90_000 });
+  return `Bearer ${(await answer.json()).idToken}`;
+}
+
+test(`switch-on proof on the commit staging serves: ${mode}`, async ({ browser, target }) => {
+  const { expectedSha, mailTo } = assertJourneyRun({
+    target: process.env.E2E_TARGET,
+    sha: process.env.E2E_EXPECT_SHA,
+    workflowSha: process.env.GITHUB_SHA,
+    ref: process.env.GITHUB_REF,
+    mailTo: process.env.E2E_MAIL_TO,
+  });
+  if (mode !== 'answer-reuse' && mode !== 'partner') throw new Error('E2E_SWITCH_ON must be answer-reuse or partner.');
+  if (reads !== 'closed' && reads !== 'open') throw new Error('partner_reads must be closed or open.');
+
+  const contexts = [];
+  const freshPage = async () => {
+    const context = await browser.newContext({ baseURL: target.baseURL });
+    contexts.push(context);
+    await context.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+    return context.newPage();
+  };
+  let current = '';
+  const step = async (name, run) => {
+    current = name;
+    const result = await run();
+    console.log(`SWITCH_ON ${name} PASS`);
+    return result;
+  };
+
+  const ownVendors = [];
+  let admin;
+  let authorization = '';
+  let askedPartner = '';
+  let failed = '';
+  try {
+    admin = await freshPage();
+    await step('staging serves the pinned commit', async () => {
+      const health = await (await admin.request.get('/api/health')).json();
+      expect(health.release?.sourceSha).toBe(expectedSha);
+      expect(health.release?.projectId).toBe('guardentra-staging');
+    });
+    authorization = await step('administrator signs in', () => signInAdmin(admin));
+    // Leftovers of earlier runs can fill the test workspace's vendor limit.
+    await tidyJourneyVendors(admin, target.baseURL, 'leftovers', { max: 12, budgetMs: 120_000 });
+
+    const vendorName = `E2E Journey ${stamp}`;
+    ownVendors.push(vendorName);
+    if (mode === 'answer-reuse') {
+      await answerReuseRound({ step, reviewer: admin, newVendorPage: freshPage, vendorName, contact: mailTo });
+    } else {
+      const partner = await freshPage();
+      const partnerCompany = `E2E Partner ${stamp}`;
+      const partnerPerson = 'E2E Partner Person';
+      await step('client vendor added', () => addVendor(admin, vendorName));
+      await step('made-up partner company signs up', () =>
+        signUpCompany(partner, {
+          name: partnerPerson,
+          company: partnerCompany,
+          // Our own mailbox, one address per run.
+          email: mailTo.replace(/(\+[^@]*)?@/, `+e2e-partner-${stamp}@`),
+          password: `E2e-${randomBytes(18).toString('base64url')}`,
+        }));
+      const addedVendor = `E2E Journey ${stamp}2`;
+      if (reads === 'open') ownVendors.push(addedVendor);
+      await partnerRound({
+        step, client: admin, partner, partnerCompany, partnerPerson, clientVendor: vendorName, addedVendor, reads,
+        onAsked: (code) => { askedPartner = code; },
+      });
+      askedPartner = '';
+    }
+  } catch (err) {
+    // The raw error can carry a vendor's private link or a typed value, so only its kind is printed.
+    failed = `${current} (${/timeout/i.test(`${err?.name} ${err?.message}`) ? 'a wait timed out' : 'a check failed'})`;
+  } finally {
+    if (askedPartner) {
+      // Whatever failed, no partner keeps access to the test workspace.
+      const ended = await admin.request
+        .post('/api/partner/links/remove', { data: { partnerOrgId: askedPartner }, headers: { Authorization: authorization } })
+        .then((r) => r.status(), () => 0);
+      console.log(ended === 200 ? 'CLEANUP partner removed' : `CLEANUP partner NOT removed (${ended}): remove it in Settings`);
+    }
+    if (admin) {
+      for (const exactName of ownVendors) {
+        await tidyJourneyVendors(admin, target.baseURL, 'own vendor', { exactName, max: 1, budgetMs: 60_000 });
+      }
+    }
+    for (const context of contexts) await context.close().catch(() => {});
+  }
+  if (failed) throw new Error(`Switch-on proof stopped at: ${failed}`);
+});
