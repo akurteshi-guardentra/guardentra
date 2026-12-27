@@ -51,3 +51,48 @@ export function evidenceReviewConfig(withFiles = false) {
     temperature: 0,
   };
 }
+
+/**
+ * Response schema for the draft reading against the workspace's own vendor standard
+ * (#436 B11): one entry per requirement. The server still checks every quote.
+ */
+export function standardCheckSchema() {
+  return {
+    type: Type.OBJECT,
+    properties: {
+      checks: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            requirementId: { type: Type.STRING },
+            reading: { type: Type.STRING, enum: ['supports', 'conflicts', 'not_addressed'] },
+            detail: { type: Type.STRING },
+            citations: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sourceId: { type: Type.STRING },
+                  field: { type: Type.STRING, enum: ['answer', 'comment'] },
+                  quote: { type: Type.STRING },
+                },
+                required: ['sourceId', 'field', 'quote'],
+              },
+            },
+          },
+          required: ['requirementId', 'reading', 'detail', 'citations'],
+        },
+      },
+    },
+    required: ['checks'],
+  };
+}
+
+export function standardCheckConfig() {
+  return {
+    responseMimeType: 'application/json',
+    responseSchema: standardCheckSchema(),
+    temperature: 0,
+  };
+}

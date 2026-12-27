@@ -35,7 +35,13 @@ import {
   liveAiReviewStore,
   type AiReviewDeps,
 } from '../lib/aiEvidenceReview';
-import { evidenceReviewConfig } from '../lib/aiEvidenceReviewSchema';
+import { evidenceReviewConfig, standardCheckConfig } from '../lib/aiEvidenceReviewSchema';
+import {
+  handleStandardCheckGenerate,
+  liveStandardCheckStore,
+  type StandardCheckDeps,
+} from '../lib/standardCheck.ts';
+import { vendorStandardAiEnabled, vendorStandardEnabled } from '../lib/vendorStandard.ts';
 import { getStorage } from 'firebase-admin/storage';
 import { getConfiguredStorageBucket } from '../lib/adminConfig.ts';
 import {
@@ -1479,6 +1485,46 @@ router.post('/assessment-review', resolveGenerateOrganization, aiGenerateOrgLimi
 );
 router.post('/assessment-review-decision', (req, res) =>
   handleAiReviewDecision(req, res, aiReviewDeps),
+);
+
+/**
+ * The AI draft for the workspace's own vendor standard (#436 B11).
+ *
+ * Shares the per-organization budget with POST /generate (#291) and reads the stored
+ * written answers only, never uploaded files and never text from the request. Answers
+ * 404 unless VENDOR_STANDARD_ENABLED and VENDOR_STANDARD_AI_ENABLED are both set.
+ * Reading the check and recording a verdict make no model call: server/routes/standardCheck.ts.
+ */
+export const standardCheckDeps: StandardCheckDeps = {
+  ...liveStandardCheckStore(adminDbForAiReview),
+  enabled: () => vendorStandardEnabled(),
+  aiEnabled: () => vendorStandardAiEnabled(),
+  aiAvailable: () => Boolean(hasAIApi),
+  async generate(prompt) {
+    const result = await generateWithModelFallback({
+      prompt,
+      config: standardCheckConfig(),
+      timeoutMs: GEMINI_EVIDENCE_REVIEW_TIMEOUT_MS,
+    });
+    return { text: result.text || '', model: result.modelVersion || DEFAULT_MODEL };
+  },
+  sendUpstreamError: (res, err) => {
+    console.warn('[ai] standard check failed:', err);
+    return sendAIError(res, err);
+  },
+};
+
+/** Off means off before anything is counted: a switched-off draft route uses none of the organization's AI budget. */
+function standardAiSwitchedOn(_req: Request, res: Response, next: () => void) {
+  if (!vendorStandardAiEnabled()) {
+    res.status(404).json({ error: 'Not found.' });
+    return;
+  }
+  next();
+}
+
+router.post('/standard-check', standardAiSwitchedOn, resolveGenerateOrganization, aiGenerateOrgLimit, (req, res) =>
+  handleStandardCheckGenerate(req, res, standardCheckDeps),
 );
 
 export default router;
