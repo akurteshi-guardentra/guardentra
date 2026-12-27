@@ -19,6 +19,32 @@ const shots = process.env.E2E_KEEP_SHARE_SHOTS || '';
 const mapOf = (value) =>
   Object.fromEntries(Object.entries(value?.mapValue?.fields || {}).map(([k, v]) => [k, v.stringValue]));
 const stored = async (id, field) => mapOf((await getDocFields(`assessments/${id}`))[field]);
+/** Nothing on the vendor's page runs past the side of a phone screen. */
+const expectFitsPhone = async (page, step) => {
+  const laptop = page.viewportSize();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), {
+        message: `${step} at ${width} px`,
+      })
+      .toBeLessThanOrEqual(1);
+    // Buttons in a strip that scrolls sideways on purpose (the topic tabs) are left out.
+    const cutOff = await page.evaluate((limit) => {
+      const inScroller = (el) => {
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          if (p.matches('[class*="overflow-x-auto"]') && p.scrollWidth > p.clientWidth) return true;
+        }
+        return false;
+      };
+      return [...document.querySelectorAll('button, a')]
+        .filter((el) => el.getClientRects().length && el.getBoundingClientRect().right > limit + 1 && !inScroller(el))
+        .map((el) => el.textContent.trim());
+    }, width);
+    expect(cutOff, `${step} at ${width} px`).toEqual([]);
+  }
+  await page.setViewportSize(laptop);
+};
 const shot = async (page, name) => {
   if (shots) await page.screenshot({ path: path.join(shots, name), fullPage: true });
 };
@@ -87,8 +113,11 @@ test('B8 a colleague answers on the same link and nobody loses answers; the vend
   const vendorContext = await browser.newContext({ acceptDownloads: true });
   const vendor = await vendorContext.newPage();
   await vendor.goto(vendorLink.pathname + vendorLink.hash);
+  await expect(vendor.getByRole('button', { name: 'Start Questionnaire' })).toBeVisible();
+  await expectFitsPhone(vendor, 'welcome');
   await vendor.getByRole('button', { name: 'Start Questionnaire' }).click();
   const firstQuestion = (await vendor.locator('#portal-question').innerText()).trim();
+  await expectFitsPhone(vendor, 'question');
   await vendor.getByRole('button', { name: 'Yes', exact: true }).click();
   await expect
     .poll(async () => Object.keys(await stored(assessmentId, 'answers')).length, { timeout: 15_000 })
@@ -140,6 +169,7 @@ test('B8 a colleague answers on the same link and nobody loses answers; the vend
   await expect(vendor.getByTestId('portal-answers-from-elsewhere')).toContainText(secondQuestion);
   await vendor.getByTestId('portal-review-step-link').click();
   await expect(vendor.getByTestId('portal-review-step')).toBeVisible();
+  await expectFitsPhone(vendor, 'review');
   await shot(vendor, '3-vendor-sees-the-colleagues-answer.png');
 
   // The vendor's copy is a real PDF with a plain name.
