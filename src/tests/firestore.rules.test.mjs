@@ -3380,6 +3380,15 @@ async function main() {
     });
   }
 
+  // #476: the shared request counters are server-only.
+  {
+    await testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'rate_limits/seeded'), { count: 9 }));
+    const adminDb = testEnv.authenticatedContext('admin-1', { email: 'admin@example.com', email_verified: true }).firestore();
+    await check('#476: an admin CANNOT read a request counter', () => assertFails(getDoc(doc(adminDb, 'rate_limits/seeded'))));
+    await check('#476: an admin CANNOT reset a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/seeded'), { count: 0 })));
+    await check('#476: an admin CANNOT create a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/new'), { count: 0 })));
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
