@@ -160,7 +160,7 @@ export interface PartnerRouterOptions {
  * /api/partner: management of partner links and memberships (slice P2a) and
  * the read-only roll-up of counts per client (slice P5).
  * Every route verifies the ID token itself and answers 404 while
- * PARTNER_WORKSPACES_ENABLED is not "true", which is the state everywhere today.
+ * PARTNER_WORKSPACES_ENABLED is not "true". Only staging sets it.
  */
 export function createPartnerRouter(options: PartnerRouterOptions = {}): Router {
   const router = Router();

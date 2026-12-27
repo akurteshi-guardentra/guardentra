@@ -30,7 +30,7 @@ export async function vendorLinkPath(request, assessmentId, authorization) {
 }
 
 /** Picks "Yes" (or the first choice), or "No" (or the last choice). */
-async function answer(page, want) {
+export async function answer(page, want) {
   const panel = questionPanel(page);
   const named = panel.getByRole('button', { name: want, exact: true });
   if (await named.count()) return named.first().click();
@@ -39,7 +39,7 @@ async function answer(page, want) {
   return (want === 'Yes' ? choices.first() : choices.last()).click();
 }
 
-async function saveDraft(page) {
+export async function saveDraft(page) {
   await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
   const saved = page.getByText('Saved', { exact: true });
   const failed = page.getByText(/^Save failed/);
