@@ -762,7 +762,10 @@ service cloud.firestore {
                  'vendorMailHeld', 'submittedAt', 'submittedNoticeFor', 'decisionNoticeFor',
                  // Due date (#436): changed only by the recorded server route.
                  'dueAt', 'dueDate', 'dueRevision', 'dueDateChangedAt', 'dueDateChangedBy',
-                 'lastReminderRevision']);
+                 'lastReminderRevision',
+                 // Archiving goes through the recorded server route; the creation
+                 // date is set once.
+                 'archivedAt', 'archivedBy', 'archiveReason', 'createdAt']);
     }
 
     // The vendor's statement belongs to the vendor. An org browser can never

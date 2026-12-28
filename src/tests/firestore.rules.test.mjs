@@ -2097,6 +2097,10 @@ async function main() {
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { remediationDueAt: '2027-06-01T00:00:00.000Z' })));
   await check('org member CANNOT hide a remediation due date behind an allowed change', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { status: 'In Progress', remediationDueAt: '2027-06-01T00:00:00.000Z' })));
+  for (const patch of [{ archivedAt: '2027-01-01' }, { archivedBy: 'x' }, { archiveReason: 'x' }, { createdAt: '2020-01-01' }]) {
+    await check(`org member CANNOT set ${Object.keys(patch)[0]} on an assessment`, () =>
+      assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), patch)));
+  }
   await check('org member CANNOT reinsert residualRiskLevel on an assessment', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { residualRiskLevel: 'Low' })),
   );
