@@ -55,8 +55,8 @@ Firestore create time (not the queue's string timestamp) enforces cutover owners
 | Result | State / code | Recovery |
 |---|---|---|
 | HTTP 202 | SUCCESS / ACCEPTED | No resend; acceptance is not inbox receipt |
-| HTTP 429 | RETRY / RATE_LIMITED | 60s exponential delay, honor longer Retry-After |
-| Fifth confirmed temporary rejection | ERROR / RETRY_EXHAUSTED | Operator review |
+| Sending limit (HTTP 429, Gmail 403 limit reasons) | RETRY / RATE_LIMITED, from the fifth refusal RETRY / LIMIT_WAIT | Not counted as an attempt. Waits 1, 2, 4 ... up to 60 minutes (or a longer Retry-After) and keeps trying for 7 days from queueing. The sweep stops at the first refusal; the other mails stay due |
+| Fifth other temporary rejection, or a sending limit for longer than 7 days | ERROR / RETRY_EXHAUSTED | Operator review |
 | Definite 4xx except 408/429 | ERROR / PROVIDER_REJECTED | Correct config/input, reconcile, then authorized new submission |
 | Timeout, transport failure, 408, 5xx, unexpected response | ERROR / OUTCOME_UNKNOWN | Reconcile provider activity; no automatic resend |
 | Expired 120s PROCESSING lease | ERROR / OUTCOME_UNKNOWN | Same; includes crash before/after acceptance |
@@ -217,7 +217,7 @@ it does not. Tests: `src/tests/mailReconcile.test.ts` (unit, CLI guards) and
 
 ## Observability and staging acceptance gate
 
-Create log-based alerts for ERROR codes, RETRY_EXHAUSTED, OUTCOME_UNKNOWN,
+Create log-based alerts for ERROR codes, RETRY_EXHAUSTED, LIMIT_WAIT (logged as a warning), OUTCOME_UNKNOWN,
 MAIL_WORKER_FAILED, sustained retries, stale PROCESSING, oldest queue age, and
 backlog growth. Logs contain event/state/code/attempt count only. Operators correlate
 using authorized queue inspection; provider responses and addresses are never logged.

@@ -5,12 +5,20 @@ import type { MailProvider, ProviderMail, ProviderResult } from './provider';
 export const WORKER_OWNER = 'guardentra.mail.v1';
 export const LEASE_MS = 120_000;
 export const MAX_ATTEMPTS = 5;
-export type DeliveryCode = 'ACCEPTED' | 'RATE_LIMITED' | 'PROVIDER_REJECTED' |
+/** Longest pause between two tries while the provider's sending limit is reached. */
+export const MAX_LIMIT_PAUSE_MS = 60 * 60_000;
+/** A mail refused only by a sending limit keeps waiting this long, counted from when it was queued. */
+export const MAX_LIMIT_WAIT_MS = 7 * 24 * 60 * 60_000;
+/** From this many limit refusals the mail is reported as LIMIT_WAIT: it is no short burst any more. */
+export const LIMIT_WAIT_REPORT_AFTER = 5;
+export type DeliveryCode = 'ACCEPTED' | 'RATE_LIMITED' | 'LIMIT_WAIT' | 'PROVIDER_REJECTED' |
   'OUTCOME_UNKNOWN' | 'INVALID_QUEUE' | 'RETRY_EXHAUSTED';
 export type Delivery = {
   owner: typeof WORKER_OWNER;
   state: 'PROCESSING' | 'RETRY' | 'SUCCESS' | 'ERROR';
   attempts: number;
+  /** Times a sending limit refused this mail. Those tries are not counted in `attempts`. */
+  limitWaits?: number;
   attemptId: string;
   startedAt: number;
   updatedAt: number;
@@ -54,7 +62,10 @@ export function createMailWorker(deps: {
     } catch { /* Observability cannot alter a durable delivery outcome. */ }
   }
   async function process(id: string): Promise<'skipped' | Delivery['state']> {
-    if (!deps.options.enabled) return 'skipped';
+    return (await attempt(id)).state;
+  }
+  async function attempt(id: string): Promise<{ state: 'skipped' | Delivery['state']; limited?: boolean }> {
+    if (!deps.options.enabled) return { state: 'skipped' };
     if (!Number.isFinite(deps.options.cutoverMs)) throw new Error('MAIL_CUTOVER_INVALID');
     const attemptId = randomUUID();
     const claimed = await deps.store.transact<{ delivery?: Delivery; mail?: ProviderMail }>(id, record => {
@@ -72,12 +83,13 @@ export function createMailWorker(deps: {
         owner: WORKER_OWNER, attemptId, state: code ? 'ERROR' : 'PROCESSING',
         attempts: (existing?.attempts || 0) + (code ? 0 : 1),
         startedAt: at, updatedAt: at, dueAt: code ? null : at + LEASE_MS, code,
+        ...(existing?.limitWaits ? { limitWaits: existing.limitWaits } : {}),
       };
       return { delivery, value: { delivery, ...(code ? {} : { mail: mail! }) } };
     });
-    if (!claimed.delivery) return 'skipped';
+    if (!claimed.delivery) return { state: 'skipped' };
     observe(claimed.delivery);
-    if (!claimed.mail) return claimed.delivery.state;
+    if (!claimed.mail) return { state: claimed.delivery.state };
     let result: ProviderResult;
     try { result = await deps.provider.send(claimed.mail); }
     catch { result = { outcome: 'unknown' }; }
@@ -87,6 +99,18 @@ export function createMailWorker(deps: {
         return { value: null };
       }
       const at = now();
+      if (result?.outcome === 'temporary' && result.limited && at - record!.createdAtMs < MAX_LIMIT_WAIT_MS) {
+        // Refused by a sending limit: nothing was sent and nothing is wrong with
+        // the mail, so the try is not counted and the mail waits its turn.
+        const limitWaits = (delivery.limitWaits || 0) + 1;
+        const asked = Number.isFinite(result.retryAfterMs) ? Math.max(0, result.retryAfterMs!) : 0;
+        const waiting: Delivery = {
+          ...delivery, state: 'RETRY', attempts: Math.max(0, delivery.attempts - 1), limitWaits,
+          code: limitWaits >= LIMIT_WAIT_REPORT_AFTER ? 'LIMIT_WAIT' : 'RATE_LIMITED', updatedAt: at,
+          dueAt: at + Math.max(Math.min(60_000 * 2 ** (limitWaits - 1), MAX_LIMIT_PAUSE_MS), asked),
+        };
+        return { delivery: waiting, value: waiting };
+      }
       const retry = result?.outcome === 'temporary' && delivery.attempts < MAX_ATTEMPTS;
       const code: DeliveryCode = result?.outcome === 'accepted' ? 'ACCEPTED' :
         result?.outcome === 'temporary' ? (retry ? 'RATE_LIMITED' : 'RETRY_EXHAUSTED') :
@@ -100,13 +124,17 @@ export function createMailWorker(deps: {
       return { delivery: next, value: next };
     });
     if (updated) observe(updated);
-    return updated?.state || 'skipped';
+    return { state: updated?.state || 'skipped', limited: result?.outcome === 'temporary' && result.limited === true };
   }
   return {
     process,
     async sweep() {
       if (!deps.options.enabled) return;
-      for (const id of await deps.store.due(now(), 20)) await process(id);
+      for (const id of await deps.store.due(now(), 20)) {
+        // The limit counts for the whole mailbox: once one mail is refused, the
+        // others would be too. They stay due and lead the next sweep.
+        if ((await attempt(id)).limited) break;
+      }
     },
   };
 }
