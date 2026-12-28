@@ -82,7 +82,7 @@ export function partnerLinkDocId(partnerOrgId: string, clientOrgId: string): str
   return `${partnerOrgId}_${clientOrgId}`;
 }
 
-/** Server switch. Off unless set to "true" (case and surrounding spaces ignored). Off in every environment today. */
+/** Server switch. Off unless set to "true" (case and surrounding spaces ignored). */
 export function partnerWorkspacesEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
