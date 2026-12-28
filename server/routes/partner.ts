@@ -101,6 +101,10 @@ export function firestorePartnerStore(database?: () => ReturnType<typeof getAdmi
             if (prepared.exists) throw new PartnerAuditCollisionError();
             journal.push(prepared);
           },
+          getUser: async (uid) => {
+            const snap = await tx.get(db().collection('users').doc(uid));
+            return snap.exists ? (snap.data() as Data) || {} : null;
+          },
           getLink: async (id) => {
             const snap = await tx.get(links.doc(id));
             return snap.exists ? (snap.data() as Data) || {} : null;
