@@ -28,13 +28,26 @@ let timer: ReturnType<typeof setInterval> | null = null;
 
 /**
  * Assessments read per page and pages per tick: a bounded scan, oldest due date
- * first. Every tick starts from the oldest again, so the limit is a hard one:
- * with more than PAGE_SIZE x MAX_PAGES assessments due inside the scan window,
- * the later due dates are not reached until older ones leave the window. That
- * is far above today's volume; raise it, or filter the query, before it is not.
+ * first. A tick that reaches the limit leaves the rest to the next tick, which
+ * continues behind the last assessment read; after the end the scan starts from
+ * the oldest again. So every assessment in the window gets its turn, and a tick
+ * never reads more than PAGE_SIZE x MAX_PAGES. A "before" or "due today"
+ * reminder is due for 24 hours: at the default poll that leaves room for about
+ * 570,000 assessments in the window.
  */
 const PAGE_SIZE = 200;
 const MAX_PAGES = 10;
+
+/**
+ * Where the next tick continues, or null to start from the oldest. Kept in this
+ * process only: after a restart, or on a second instance, the scan starts from
+ * the oldest, and nothing is sent twice because the queue ids are deterministic.
+ */
+let resumeAfter: { snap: unknown; dueAt: string } | null = null;
+
+export function resetReminderScanForTests(): void {
+  resumeAfter = null;
+}
 
 /** The vendor can still answer in these states; anything else gets no reminder. */
 const OPEN_STATUSES = new Set(['Sent', 'In Progress', 'Due Soon', 'Overdue']);
@@ -209,7 +222,8 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
     const newest = new Date(nowMs + (MAX_DAYS_BEFORE_DUE + 1) * DAY_MS).toISOString();
 
     let queued = 0;
-    let cursor: unknown = null;
+    // A place that has left the window (or a clock that moved back) is no place to continue from.
+    if (resumeAfter && (resumeAfter.dueAt < oldest || resumeAfter.dueAt > newest)) resumeAfter = null;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       let query = db
         .collection('assessments')
@@ -217,9 +231,12 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
         .where('dueAt', '<=', newest)
         .orderBy('dueAt')
         .limit(PAGE_SIZE);
-      if (cursor) query = query.startAfter(cursor);
+      if (resumeAfter) query = query.startAfter(resumeAfter.snap);
       const snap = await query.get();
-      if (!snap.docs.length) break;
+      if (!snap.docs.length) {
+        resumeAfter = null;
+        break;
+      }
 
       for (const docSnap of snap.docs) {
         try {
@@ -230,10 +247,15 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
         }
       }
 
-      if (snap.docs.length < PAGE_SIZE) break;
-      cursor = snap.docs[snap.docs.length - 1];
+      const last = snap.docs[snap.docs.length - 1];
+      const lastDueAt = (last.data() as AssessmentData | undefined)?.dueAt;
+      if (snap.docs.length < PAGE_SIZE || typeof lastDueAt !== 'string') {
+        resumeAfter = null;
+        break;
+      }
+      resumeAfter = { snap: last, dueAt: lastDueAt };
       if (page === MAX_PAGES - 1) {
-        console.warn('[reminder-worker] scan limit reached; later due dates were not checked this tick (raise PAGE_SIZE x MAX_PAGES)');
+        console.log(`[reminder-worker] ${PAGE_SIZE * MAX_PAGES} assessments read; the next tick continues with later due dates`);
       }
     }
     if (queued) console.log(`[reminder-worker] queued ${queued} reminder(s)`);

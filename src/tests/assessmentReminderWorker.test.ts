@@ -42,6 +42,7 @@ import {
   assessmentReminderQueueId,
   buildReminderMail,
   processAssessmentReminders,
+  resetReminderScanForTests,
 } from '../../server/lib/reminders/worker';
 import { buildPortalUrl } from '../../server/lib/portalLink';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -124,6 +125,7 @@ function queuedMail(call = 0) {
 }
 
 beforeEach(() => {
+  resetReminderScanForTests();
   process.env.ASSESSMENT_REMINDER_WORKER_ENABLED = 'true';
   process.env.APP_ENV = 'staging';
   process.env.PUBLIC_APP_URL = 'https://app.example.test';
@@ -475,6 +477,43 @@ describe('#365 overdue reminders', () => {
     h.assessmentGet.mockResolvedValue({ docs: fullPage });
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.assessmentGet).toHaveBeenCalledTimes(10);
+  });
+
+  it('continues behind the scan limit on the next tick, then starts from the oldest again', async () => {
+    const fullPage = Array.from({ length: 200 }, (_, i) =>
+      overdue(3, { lastReminderKind: 'after_3' }, `asm_${i}`),
+    );
+    h.assessmentGet.mockResolvedValue({ docs: fullPage });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+
+    h.assessmentGet.mockReset();
+    h.startAfter.mockClear();
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, {}, 'asm_behind_the_limit')] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.startAfter).toHaveBeenCalledExactlyOnceWith(fullPage[199]);
+
+    h.startAfter.mockClear();
+    await processAssessmentReminders(NOW);
+    expect(h.startAfter).not.toHaveBeenCalled();
+  });
+
+  it('keeps its place when a page cannot be read, and drops a place that left the window', async () => {
+    const fullPage = Array.from({ length: 200 }, (_, i) =>
+      overdue(3, { lastReminderKind: 'after_3' }, `asm_${i}`),
+    );
+    h.assessmentGet.mockResolvedValueOnce({ docs: fullPage }).mockRejectedValueOnce(new Error('unavailable'));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    h.startAfter.mockClear();
+    h.assessmentGet.mockReset();
+    h.assessmentGet.mockResolvedValueOnce({ docs: fullPage }).mockRejectedValueOnce(new Error('unavailable'));
+    await processAssessmentReminders(NOW);
+    expect(h.startAfter).toHaveBeenNthCalledWith(1, fullPage[199]);
+
+    h.startAfter.mockClear();
+    h.assessmentGet.mockReset();
+    h.assessmentGet.mockResolvedValue({ docs: [] });
+    await processAssessmentReminders(NOW + 30 * DAY);
+    expect(h.startAfter).not.toHaveBeenCalled();
   });
 });
 
