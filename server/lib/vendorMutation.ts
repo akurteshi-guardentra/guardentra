@@ -9,6 +9,7 @@ import {
   materialAuditEventId,
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
+import { inOrganizationTurn, isWriteConflict } from './organizationTurn.ts';
 import { effectiveVendorEntitlement, type VendorEntitlement } from './plans.ts';
 import {
   actingAuditFields,
@@ -20,6 +21,9 @@ import {
   WorkspaceRefusedError,
   type CallerWorkspace,
 } from './partner/callerWorkspace.ts';
+
+const VENDOR_BUSY_MESSAGE =
+  'Several people are changing vendors at the same moment. Nothing was saved. Please try again.';
 
 const RISK_LEVELS = new Set(['Critical', 'High', 'Medium', 'Low']);
 
@@ -500,17 +504,15 @@ export function liveVendorMutationDeps(): VendorMutationDeps {
     },
     async createVendor(args) {
       ensureAdmin();
-      return createVendorWithDurableAudit({
-        db: getAdminDb(),
-        ...args,
-      });
+      return inOrganizationTurn(args.organizationId, () =>
+        createVendorWithDurableAudit({ db: getAdminDb(), ...args }),
+      );
     },
     async archiveVendor(args) {
       ensureAdmin();
-      return archiveVendorWithDurableAudit({
-        db: getAdminDb(),
-        ...args,
-      });
+      return inOrganizationTurn(args.organizationId, () =>
+        archiveVendorWithDurableAudit({ db: getAdminDb(), ...args }),
+      );
     },
   };
 }
@@ -601,6 +603,10 @@ export async function handleOrgVendorCreate(
       res.status(err.status).json({ error: err.message, code: err.code });
       return;
     }
+    if (isWriteConflict(err)) {
+      res.status(503).json({ error: VENDOR_BUSY_MESSAGE, code: 'vendor_busy' });
+      return;
+    }
     console.error('[vendor-create] failed', err);
     res.status(500).json({ error: 'Could not create vendor.' });
   }
@@ -669,6 +675,10 @@ export async function handleOrgVendorArchive(
   } catch (err) {
     if (err instanceof VendorMutationError) {
       res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    if (isWriteConflict(err)) {
+      res.status(503).json({ error: VENDOR_BUSY_MESSAGE, code: 'vendor_busy' });
       return;
     }
     console.error('[vendor-archive] failed', err);
