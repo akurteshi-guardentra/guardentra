@@ -117,7 +117,7 @@ describe('vendor rating (impact + security)', () => {
     expect(combineImpactAndSecurity('Critical', 'Medium')).toBe('Critical');
     expect(combineImpactAndSecurity('Medium', undefined)).toBeNull();
     expect(vendorRatingLabel('Medium', undefined).ready).toBe(false);
-    expect(vendorRatingLabel('Medium', 72).ready).toBe(true);
-    expect(vendorRatingLabel('Medium', 72).rating).toBe('High');
+    expect(vendorRatingLabel('Medium', 'High').ready).toBe(true);
+    expect(vendorRatingLabel('Medium', 'High').rating).toBe('High');
   });
 });

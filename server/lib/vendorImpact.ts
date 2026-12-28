@@ -9,7 +9,7 @@ import {
   materialAuditEventId,
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
-import { combineImpactAndSecurity, securityLevelFromScore } from '../../src/lib/vendor/vendorRating.ts';
+import { combineImpactAndSecurity } from '../../src/lib/vendor/vendorRating.ts';
 import type { RiskLevel } from '../../src/lib/vendor/types.ts';
 import { requestedWorkspaceId, WorkspaceRefusedError } from './partner/callerWorkspace.ts';
 
@@ -113,10 +113,10 @@ export async function saveVendorImpactWithDurableAudit(input: {
       throw new VendorImpactError(409, 'vendor_archived', 'This vendor is archived. Restore it before changing its impact.');
     }
 
-    // The rating is worked out here from the stored security score; a rating
-    // sent by a browser is never used.
-    const riskScore = typeof vendor.riskScore === 'number' ? vendor.riskScore : undefined;
-    const finalRating = combineImpactAndSecurity(impact.impactLevel, securityLevelFromScore(riskScore));
+    // The rating is worked out here from the residual risk a reviewer recorded
+    // with the last decision, which only the server writes. A rating sent by a
+    // browser is never used, and neither is a stored score.
+    const finalRating = combineImpactAndSecurity(impact.impactLevel, level(vendor.residualRiskLevel) ?? undefined);
     const result: VendorImpactResult = {
       vendorId: impact.vendorId,
       changed: true,

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { getDoc, updateDoc } from 'firebase/firestore';
@@ -95,6 +95,16 @@ describe('impact page with stored attachments while uploads are off (#304)', () 
     // Only the three inputs: the server works out the rating and the organization.
     expect(sentImpact()?.body).toEqual({ vendorId: 'v1', impactLevel: 'Medium', impactNotes: 'Core workflow' });
     expect(updateDoc).not.toHaveBeenCalled();
+  });
+
+  it('shows the rating from the reviewer\'s recorded residual risk, never from a stored score', async () => {
+    state.vendor = { ...state.vendor, riskScore: 95 };
+    await openPage();
+    expect(screen.getByText('Security assessment required for a final rating.')).toBeInTheDocument();
+    cleanup();
+    state.vendor = { ...state.vendor, riskScore: 1, residualRiskLevel: 'High' };
+    await openPage();
+    expect(screen.getByText('Final rating: High')).toBeInTheDocument();
   });
 
   it('stays on the page and shows the reason when the server refuses the save', async () => {

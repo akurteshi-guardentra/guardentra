@@ -553,8 +553,8 @@ service cloud.firestore {
 
     // Server-only vendor fields. (The helper keeps its older name; it now covers
     // more than the archive fields.)
-    // Soft-archive fields (#226): client updates may still edit risk/impact, but
-    // cannot flip lifecycle status or forge archive metadata.
+    // Soft-archive fields (#226): client updates may still edit other
+    // fields, but cannot flip lifecycle status or forge archive metadata.
     // Identity and contact (#360): the vendor's name and contact are set by the
     // server at creation. The contact decides who receives the vendor's
     // assessment link and the name is shown in the vendor's emails, so a change
@@ -566,6 +566,9 @@ service cloud.firestore {
     // to. Lists, the dashboard, the readiness count and reports show them as
     // the latest review result, so a browser can never change, add or remove
     // them.
+    // Scores: shown as part of the vendor's risk, so only the server may set
+    // them. The old page /vendors/legacy (switched off) wrote them from the
+    // browser and needs a server route before it is ever switched on again.
     function vendorArchiveFieldsUnchanged() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       // Impact rating (#436 B4): saved by POST /api/org/vendor-impact, which
@@ -574,6 +577,7 @@ service cloud.firestore {
                                'name', 'primaryContactEmail', 'primaryContactName',
                                'residualRiskLevel', 'nextReviewAt', 'lastAssessmentAt',
                                'assessmentStatus', 'reviewReminderFor',
+                               'riskScore', 'trustScore',
                                'impactLevel', 'criticality', 'finalRating', 'impactNotes',
                                'impactCompletedAt', 'impactCompletedBy']);
     }
