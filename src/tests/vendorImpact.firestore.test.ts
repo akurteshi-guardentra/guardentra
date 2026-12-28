@@ -60,7 +60,8 @@ describe.skipIf(!host)('#436 B4: saving a vendor impact, real Firestore transact
   };
 
   it('saves level, criticality and the server-made rating with one audit entry', async () => {
-    const s = await seed({ riskScore: 90 });
+    // The stored score says little risk; the reviewer recorded Critical. Only the review counts.
+    const s = await seed({ riskScore: 1, residualRiskLevel: 'Critical' });
     const result = await save(s, 'Medium', 'Handles payroll data', '2026-12-23T12:00:00.000Z');
     expect(result.changed).toBe(true);
     const v = await vendor(s.vendorId);
@@ -68,7 +69,7 @@ describe.skipIf(!host)('#436 B4: saving a vendor impact, real Firestore transact
       impactLevel: 'Medium', criticality: 'Medium', impactNotes: 'Handles payroll data',
       impactCompletedAt: '2026-12-23T12:00:00.000Z', impactCompletedBy: s.uid, name: 'Vendor Co',
     });
-    // The rating is the higher of impact and the stored security result.
+    // The rating is the higher of impact and the reviewer's recorded residual risk.
     expect(v.finalRating).toBe(result.finalRating);
     expect(v.finalRating).toBe('Critical');
     const entries = await journal(s.org);
@@ -83,10 +84,19 @@ describe.skipIf(!host)('#436 B4: saving a vendor impact, real Firestore transact
     expect(JSON.stringify(entries[0])).not.toContain('payroll');
   });
 
-  it('gives no final rating while there is no security result', async () => {
-    const s = await seed({ riskScore: 0 });
-    expect((await save(s, 'High')).finalRating).toBeNull();
-    expect((await vendor(s.vendorId)).finalRating).toBeNull();
+  it('gives no final rating while no review is recorded, whatever score is stored', async () => {
+    for (const extra of [{ riskScore: 0 }, { riskScore: 95 }, { riskScore: 95, residualRiskLevel: 'Extreme' }, { residualRiskLevel: null }]) {
+      const s = await seed(extra);
+      expect((await save(s, 'High')).finalRating, JSON.stringify(extra)).toBeNull();
+      expect((await vendor(s.vendorId)).finalRating).toBeNull();
+    }
+  });
+
+  it('a stored score neither raises nor lowers a recorded review', async () => {
+    const high = await seed({ riskScore: 100, residualRiskLevel: 'Low' });
+    expect((await save(high, 'Low')).finalRating).toBe('Low');
+    const low = await seed({ riskScore: 1, residualRiskLevel: 'High' });
+    expect((await save(low, 'Medium')).finalRating).toBe('High');
   });
 
   it('writes nothing and records nothing when nothing changed', async () => {

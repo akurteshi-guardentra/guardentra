@@ -97,6 +97,8 @@ await row('I9g', 'DENY', 'member saves an impact assessment from a browser (reco
 await row('I4b', 'DENY', 'member switches off or rewrites the reminders of a sent assessment', () => updateDoc(doc(member(), 'assessments/sent'), { reminderScheduleId: 'none' }));
 await row('I4c', 'DENY', 'member marks a reminder as already sent', () => updateDoc(doc(member(), 'assessments/sent'), { lastReminderKind: 'on-due' }));
 await row('I4d', 'DENY', 'member stamps the notes that say which status emails were sent', () => updateDoc(doc(member(), 'assessments/sent'), { submittedAt: 'now', submittedNoticeFor: 'x', decisionNoticeFor: 'x' }));
+await row('I9h', 'DENY', 'member changes the risk score of a vendor', () => updateDoc(doc(member(), 'vendors/v1'), { riskScore: 1 }));
+await row('I9i', 'DENY', 'admin changes the trust score of a vendor from a browser', () => updateDoc(doc(admin(), 'vendors/v1'), { trustScore: 99 }));
 await row('I10', 'DENY', 'member archives vendor via status field', () => updateDoc(doc(member(), 'vendors/v1'), { status: 'archived' }));
 await row('I11', 'DENY', 'member writes decision fields', () => updateDoc(doc(member(), 'assessments/sub'), { decisionOutcome: 'approved', decidedAt: 'now' }));
 await row('I12', 'DENY', 'member writes evidence trust map', () => updateDoc(doc(member(), 'assessments/sub'), { evidenceTrustByStoragePath: { a: { state: 'clean' } } }));
@@ -173,6 +175,9 @@ await row('W17', 'DENY', 'client ADMIN writes a membership from the browser', ()
 await row('W18', 'DENY', 'other-org admin reads the org1 partner link', () => getDoc(doc(other(), 'partner_links/org3_org1')));
 await row('W20', 'ALLOW', 'switch on: assigned partner staff edits a client vendor (works like a member)', () => updateDoc(doc(partner(), 'vendors/v1'), { name: 'Vendor' }));
 await row('W25', 'DENY', 'switch on: assigned partner staff changes the owner name on a client vendor (#409 point 19)', () => updateDoc(doc(partner(), 'vendors/v1'), { ownerName: 'Someone Else' }));
+await row('W20d', 'DENY', 'switch on: assigned partner staff changes the scores of a client vendor', () => updateDoc(doc(partner(), 'vendors/v1'), { riskScore: 1, trustScore: 99 }));
+await row('W20e', 'DENY', 'switch on: assigned partner staff changes the due date of a decision', () => updateDoc(doc(partner(), 'assessments/sent'), { remediationDueAt: '2027-06-01' }));
+await row('W20f', 'DENY', 'switch on: assigned partner staff marks a client assessment as archived', () => updateDoc(doc(partner(), 'assessments/sent'), { archivedAt: '2027-01-01', archiveReason: 'x' }));
 await row('W20b', 'DENY', 'switch on: assigned partner staff lowers the recorded residual risk of a client vendor', () => updateDoc(doc(partner(), 'vendors/v1'), { residualRiskLevel: 'Low' }));
 await row('W20c', 'DENY', 'switch on: assigned partner staff switches off the reminders of a client assessment', () => updateDoc(doc(partner(), 'assessments/sent'), { reminderScheduleId: 'none' }));
 await row('W21', 'DENY', 'switch on: assigned partner staff (an admin at home) changes the client organization record', () => updateDoc(doc(partner(), 'organizations/org1'), { name: 'Renamed' }));
