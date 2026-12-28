@@ -33,7 +33,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 4. **Every server call names its organization** and is checked by
    `server/lib/partner/workspaceAccess.ts` (`resolveWorkspaceAccess`). Nothing
    relies on a remembered current workspace.
-5. **Two switches, off by default (on for staging from 27 Dec 2026):** server `PARTNER_WORKSPACES_ENABLED` (`true`,
+5. **Two switches, off by default (on for staging from 27 Dec 2026, for production from Release 8):** server `PARTNER_WORKSPACES_ENABLED` (`true`,
    ignoring case and surrounding spaces) and web `VITE_FEATURE_PARTNER_WORKSPACES`.
 
 ## Slices
@@ -223,9 +223,7 @@ settings.
   `system/partner_access`, which closes the access at once.
 - Open before the switch goes on anywhere: the switch is global, so creating
   `system/partner_access` opens every active membership and link pair in that
-  project at once, leftover test records included; a staff member who leaves the
-  partner and is invited back regains access if the old membership was left
-  active (the server must end memberships when a person leaves); a browser
+  project at once, leftover test records included; a browser
   batch across several clients spends three extra reads per client; the
   1000-expression limit of the assessment update has only been seen to hold in
   the emulator; direct partner edits carry no audit event naming the acting
@@ -329,7 +327,7 @@ Order to switch off in a hurry: delete `system/partner_access` first. That close
 
 ## Partner staff are marked in the client's records (21 Dec 2026)
 
-A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server. On a decision the person cannot drop it (the decision fields are not writable from a browser). On a vendor the rules keep it: assigned partner staff may edit a client vendor like a member, but not its owner name (only the client's own members may change that), so they cannot drop the mark from a browser (issue #409, point 19, closed 26 Dec 2026). Records written before this change (none on a hosted environment, the feature has never been on) keep the unmarked name.
+A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server. On a decision the person cannot drop it (the decision fields are not writable from a browser). On a vendor the rules keep it: assigned partner staff may edit a client vendor like a member, but not its owner name (only the client's own members may change that), so they cannot drop the mark from a browser (issue #409, point 19, closed 26 Dec 2026). Records written before this change would keep the unmarked name; there are none on a hosted environment, because the feature was first switched on (staging, 27 Dec 2026) after it.
 
 ## The partner confirms or declines (26 Dec 2026)
 
@@ -344,4 +342,24 @@ Closes issue #409, point 16 (21 Dec security review): a client admin could conne
 - In the client's activity history the partner's steps read "A partner administrator confirmed (or declined or ended) the connection to this workspace": the partner's admin is not a member of the client and is not named there.
 - Trail, always the client's: `partner.accepted` (the client asked), `partner.confirmed`, `partner.declined` (with the earlier status and the number of memberships ended), `partner.removed` (with the earlier status too, so a withdrawn request or a cleared decline is not worded as access that ended).
 - Screen (Settings, Partners card): the client sees "Waiting for the partner to confirm" with the code and a withdraw button; the partner sees the request with Confirm and Decline. Ending an active connection from the partner's side is a server route only; there is no button for it yet.
-- Links written before this change would be `active` already and stay so (there are none on a hosted environment: the feature has never been on).
+- Links written before this change would be `active` already and stay so (there are none on a hosted environment: the feature was first switched on, on staging, on 27 Dec 2026, after this change).
+
+## Settled for Release 8 (28 Dec 2026)
+
+The sections above list points to settle before the switch goes on. This is what became of them. "Accepted" means: known, left as it is for Release 8, and named to the owner with the release request.
+
+Done:
+
+- **A person who leaves the partner loses the client workspaces for good.** Removing a member (`server/lib/orgMembers.ts`) ends every active assignment that person had through this organization, in the same transaction and whether or not the partner switch is on, with a `partner.staff_removed` entry in each client's trail. Inviting the person back opens no client; an admin has to assign them again. An assignment made at the same moment as the removal reads the person again inside its own transaction, so none is left behind.
+- Issue #409, points 1, 2, 7 and 15 to 19.
+- On staging, on 27 Dec 2026, as partner staff: rating, approving, sending back, declining, opening a stored file, the "Your clients" card, and refusal after removal.
+
+Accepted:
+
+| Point | What it means for a customer | Why it can wait |
+|---|---|---|
+| Report and decision packet exports by partner staff leave no entry in the client's trail (#409, 10) | The client does not see that partner staff saved a report. Opening an evidence file and every decision are recorded | The report holds only what the assigned person may already read on screen, and the browser builds it, so an entry would depend on that browser. Do this first when a client asks who exported what |
+| A declined client may ask again without limit, a request never expires, and the partner's request list shows the first 100 (#409, 20) | A partner admin could see an unwanted request again | A request opens nothing until the partner confirms it, there is at most one per client organization, and the client must know the partner's code. Settle before large partners use it |
+| Direct edits by partner staff in the browser carry no audit event naming the partner (slice 3) | The same as for a member's direct edits today | Ratings, decisions, new vendors and opened files go through the server and are recorded |
+| Roll-up limits: 20 clients, 500 records each, up to about 20,000 reads for one request (#409, 12 to 14) | A person with more than 20 clients sees 20 on the card; the workspace switcher shows up to 100 | No partner of that size exists yet |
+| Wording, a missing "end connection" button on the partner's side, local-only fallback, test clean-up (#409, 3 to 6, 8, 9, 11, 21 to 24) | Small rough edges; the client can always end the connection | No access or data is affected |
