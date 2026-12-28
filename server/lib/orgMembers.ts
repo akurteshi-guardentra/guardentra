@@ -147,6 +147,38 @@ export function liveMemberChangeStore(
         const inviteDocs = new Map(
           [...(byEmail?.docs ?? []), ...byAcceptor.docs, ...fromProfile].map((d) => [d.ref.path, d] as const),
         );
+        // Work this person does for client workspaces through this organization
+        // (docs/adr/partner-workspaces.md). An assignment left active would open
+        // the clients again if the person is invited back. Ended whether or not
+        // the partner switch is on, each with an entry in the client's own trail.
+        const assignments = await tx.get(
+          db.collection('org_memberships')
+            .where('uid', '==', targetUid)
+            .where('partnerOrgId', '==', organizationId)
+            .where('status', '==', 'active'),
+        );
+        const assignmentAudits = await Promise.all(
+          assignments.docs.map((assignment) => {
+            const clientOrgId = text(assignment.data().organizationId);
+            return prepareMaterialAuditIntent(tx, db, {
+              eventId: materialAuditEventId([clientOrgId, 'partner.staff_removed', assignment.id, at]),
+              tenantId: clientOrgId,
+              eventType: 'partner.staff_removed',
+              actorId: actorUid,
+              actorType: 'user',
+              objectType: 'org_membership',
+              objectId: assignment.id,
+              payload: {
+                homeOrganizationId: organizationId,
+                actingOrganizationId: clientOrgId,
+                partnerOrgId: organizationId,
+                occurredAt: at,
+                staffUid: targetUid,
+              },
+              createdAt: at,
+            });
+          }),
+        );
         const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
           eventId: materialAuditEventId([organizationId, 'member.removed', targetUid, at]),
           tenantId: organizationId,
@@ -173,6 +205,10 @@ export function liveMemberChangeStore(
             removedBy: actorUid,
           });
         }
+        for (const assignment of assignments.docs) {
+          tx.update(assignment.ref, { status: 'removed', removedBy: actorUid, removedAt: at, updatedAt: at });
+        }
+        for (const prepared of assignmentAudits) commitPreparedMaterialAuditIntent(tx, prepared);
         // A seat that was counted is given back; an unclaimed invite seat never was.
         const seatCount = orgSnap.exists ? orgSnap.data()?.seatCount : undefined;
         if (!inviteSeatUnclaimed(target) && typeof seatCount === 'number' && seatCount > 1) {

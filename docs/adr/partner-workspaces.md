@@ -2,7 +2,7 @@
 
 Status: **proposed** (20 Dec 2026). Design document for the owner:
 "Single sign-on and partner workspaces: design" (Claude Doc, linked from the
-governing issue #354). Switched on for staging only (see "Switching on"), and this ADR is
+governing issue #354). Switched on for staging, in production with Release 8 (see "Switching on"), and this ADR is
 not approval to deploy rules, spend money or offer the feature to anyone.
 
 ## Context
@@ -33,7 +33,7 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 4. **Every server call names its organization** and is checked by
    `server/lib/partner/workspaceAccess.ts` (`resolveWorkspaceAccess`). Nothing
    relies on a remembered current workspace.
-5. **Two switches, off by default (on for staging from 27 Dec 2026):** server `PARTNER_WORKSPACES_ENABLED` (`true`,
+5. **Two switches, off by default (on for staging from 27 Dec 2026, for production from Release 8):** server `PARTNER_WORKSPACES_ENABLED` (`true`,
    ignoring case and surrounding spaces) and web `VITE_FEATURE_PARTNER_WORKSPACES`.
 
 ## Slices
@@ -42,10 +42,10 @@ not approval to deploy rules, spend money or offer the feature to anyone.
 |---|---|---|
 | P1 | The two record collections with read-only client rules, the access decision module and its tests, the switches | this change |
 | P2a | Server routes that write the two record collections (`/api/partner`: a client admin accepts or removes a partner, a partner admin assigns or takes off named staff, an overview for each side). 404 while the switch is off | added 20 Dec 2026 |
-| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, on for staging only (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
-| P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, live on staging since 22 Dec 2026 at the latest and in production since 23 Dec 2026 (Release 4); the stricter #493 rules and the switch are on staging since 27 Dec 2026, neither in production |
-| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, on for staging only: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
-| P5 | Partner roll-up (server-built, counts only) | built, on for staging only (see "The roll-up" below) |
+| P2b | Audit events for partner changes with home and acting organization (added 20 Dec 2026). Tenant data routes take the named organization through the decision module | five data routes added 21 Dec 2026, on for staging, in production with Release 8 (add a vendor, start an assessment, save a vendor's risk rating, record a decision, open an evidence file); AI review, mail and the administrator routes stay closed |
+| P3 | Firestore rules accept an active membership for vendor and assessment working data (member-level, behind the server-written `system/partner_access` switch) | rules added 20 Dec 2026, live on staging since 22 Dec 2026 at the latest and in production since 23 Dec 2026 (Release 4); the stricter #493 rules and the switch are on staging since 27 Dec 2026, in production with Release 8 |
+| P4 | Workspace switcher, partner client list, client screen to accept and remove a partner | built 21 Dec 2026, on for staging, in production with Release 8: Settings "Partners" card, workspace bar, and inside a client workspace the vendor list, "add vendor", risk rating, and the assessments list with review, evidence download and decision. Not built: sending an assessment, mail, the vendor's private link, AI review and the dashboard inside a client workspace |
+| P5 | Partner roll-up (server-built, counts only) | built, on for staging, in production with Release 8 (see "The roll-up" below) |
 
 ## What the first P2b data routes do and do not do (21 Dec 2026)
 
@@ -223,9 +223,7 @@ settings.
   `system/partner_access`, which closes the access at once.
 - Open before the switch goes on anywhere: the switch is global, so creating
   `system/partner_access` opens every active membership and link pair in that
-  project at once, leftover test records included; a staff member who leaves the
-  partner and is invited back regains access if the old membership was left
-  active (the server must end memberships when a person leaves); a browser
+  project at once, leftover test records included; a browser
   batch across several clients spends three extra reads per client; the
   1000-expression limit of the assessment update has only been seen to hold in
   the emulator; direct partner edits carry no audit event naming the acting
@@ -311,7 +309,7 @@ Limits and open points before any switch-on:
 
 ## Switching on: the order, and what each switch does alone (21 Dec 2026)
 
-There are three switches and they are separate on purpose (the rules cannot read server settings, and the browser flag is fixed at build time). Production: none is on. Staging, from 27 Dec 2026: all three are on, with the rules of PR #493 live. The rules in production contain the partner helper; the rules of PR #493 only tighten that and must be published there before the setting is written.
+There are three switches and they are separate on purpose (the rules cannot read server settings, and the browser flag is fixed at build time). Production: the server switch and the browser flag come with Release 8; the rules of the release commit, which include those of PR #493, are published right after the app, and the setting is written last, each on the owner's typed yes. The rules in production before that already contain the partner helper; the rules of PR #493 only tighten that and must be published there before the setting is written. Staging, from 27 Dec 2026: all three are on, with the rules of PR #493 live.
 
 | Switch | Where | Alone it gives |
 |---|---|---|
@@ -329,7 +327,7 @@ Order to switch off in a hurry: delete `system/partner_access` first. That close
 
 ## Partner staff are marked in the client's records (21 Dec 2026)
 
-A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server. On a decision the person cannot drop it (the decision fields are not writable from a browser). On a vendor the rules keep it: assigned partner staff may edit a client vendor like a member, but not its owner name (only the client's own members may change that), so they cannot drop the mark from a browser (issue #409, point 19, closed 26 Dec 2026). Records written before this change (none on a hosted environment, the feature has never been on) keep the unmarked name.
+A name that partner staff leave in a client's data (the vendor owner on a vendor they add, "Decided by" on a decision they record) is written by the server as `<display name> (partner staff)`, or `Partner staff` when the display name is empty, an email address or the sign-up placeholder. People choose their own display name; the mark is added by the server. On a decision the person cannot drop it (the decision fields are not writable from a browser). On a vendor the rules keep it: assigned partner staff may edit a client vendor like a member, but not its owner name (only the client's own members may change that), so they cannot drop the mark from a browser (issue #409, point 19, closed 26 Dec 2026). Records written before this change would keep the unmarked name; there are none on a hosted environment, because the feature was first switched on (staging, 27 Dec 2026) after it.
 
 ## The partner confirms or declines (26 Dec 2026)
 
@@ -344,4 +342,31 @@ Closes issue #409, point 16 (21 Dec security review): a client admin could conne
 - In the client's activity history the partner's steps read "A partner administrator confirmed (or declined or ended) the connection to this workspace": the partner's admin is not a member of the client and is not named there.
 - Trail, always the client's: `partner.accepted` (the client asked), `partner.confirmed`, `partner.declined` (with the earlier status and the number of memberships ended), `partner.removed` (with the earlier status too, so a withdrawn request or a cleared decline is not worded as access that ended).
 - Screen (Settings, Partners card): the client sees "Waiting for the partner to confirm" with the code and a withdraw button; the partner sees the request with Confirm and Decline. Ending an active connection from the partner's side is a server route only; there is no button for it yet.
-- Links written before this change would be `active` already and stay so (there are none on a hosted environment: the feature has never been on).
+- Links written before this change would be `active` already and stay so (there are none on a hosted environment: the feature was first switched on, on staging, on 27 Dec 2026, after this change).
+
+## Settled for Release 8 (28 Dec 2026)
+
+The sections above list points to settle before the switch goes on. This is what became of them. "Accepted" means: known, left as it is for Release 8, and named to the owner with the release request.
+
+Done:
+
+- **A person who leaves the partner loses the client workspaces for good.** Removing a member (`server/lib/orgMembers.ts`) ends every active assignment that person had through this organization, in the same transaction and whether or not the partner switch is on, with a `partner.staff_removed` entry in each client's trail. Inviting the person back opens no client; an admin has to assign them again. An assignment made at the same moment as the removal reads the person again inside its own transaction, so none is left behind.
+- Issue #409, points 1, 2, 7 and 15 to 19.
+- On staging, on 27 Dec 2026, as partner staff: rating, approving, sending back, declining, opening a stored file, the "Your clients" card, and refusal after removal.
+
+Accepted:
+
+| Point | What it means for a customer | Why it can wait |
+|---|---|---|
+| In production nobody can look at the audit trail yet: `AUDIT_SPINE_ENABLED` is off there. "Recorded" in this table means written to the server's journal, not visible to the customer | The Activity history in a client's workspace says it is not switched on, so the client cannot look up there what partner staff did. On the records themselves, decisions and vendors added by partner staff carry the "(partner staff)" mark, and the client's admins see the connected partner and how many of its people have access | The production audit database is a paid service the owner has postponed until the first paying customer. The entries are kept in the journal meanwhile. The owner is told this in so many words before partner workspaces go live |
+| Report and decision packet exports by partner staff leave no entry in the client's trail (#409, 10) | The client does not see that partner staff saved a report. Opening an evidence file and every decision are recorded | The report holds only what the assigned person may already read on screen, and the browser builds it, so an entry would depend on that browser. Do this first when a client asks who exported what |
+| A declined client may ask again without limit, a request never expires, and the partner's request list shows the first 100 (#409, 20) | A partner admin could see an unwanted request again | A request opens nothing until the partner confirms it, there is at most one per client organization, and the client must know the partner's code. Settle before large partners use it |
+| Direct edits by partner staff in the browser carry no audit event naming the partner (slice 3) | The same as for a member's direct edits today | Ratings, decisions, new vendors and opened files go through the server and are recorded |
+| Roll-up limits: 20 clients, 500 records each, up to about 20,000 reads for one request (#409, 12 to 14) | A person with more than 20 clients sees 20 on the card; the workspace switcher reads up to 100 assignments, ended ones included | No partner of that size exists yet |
+| Wording, a missing "end connection" button on the partner's side, local-only fallback, test clean-up (#409, 3 to 6, 8, 9, 11, 21 to 24) | Small rough edges; the client can always end the connection | No access or data is affected |
+| A signed file link stays usable for up to 300 seconds after access was removed | A file opened just before the removal can be opened again for up to five minutes | The same limit applies to a removed member of the client's own team |
+| Any member of the client, not only an admin, can read the partner's code in the audit export | A member learns an organization id | The code opens nothing: only an admin can ask, and the partner must confirm. There is no export in production while the trail is off |
+| Emails after an assessment or a decision by partner staff were not walked through | Such an email could read oddly to a vendor | They are the same emails as for a member's action |
+| The partner has no trail of its own for its actions, and the request limit counts per address and server process | A partner cannot look up in its own history who assigned whom | The entry is in the client's trail, where the access is |
+
+After a rollback to a build before Release 8, removing a member no longer ends that person's assignments. Look for leftover active assignments before switching on again.

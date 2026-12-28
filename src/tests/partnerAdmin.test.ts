@@ -39,6 +39,7 @@ function memoryStore(seed: { users?: Record<string, Data>; orgs?: Record<string,
       if (wrote) throw new Error('audit() called after a write');
       audits.push(event);
     },
+    getUser: async (uid) => users.get(uid) || null,
     getLink: async (id) => links.get(id) || null,
     getMembership: async (id) => memberships.get(id) || null,
     listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),
@@ -287,6 +288,17 @@ describe('memberships: per person, per client, member only', () => {
     expect(await canAct(t, 'partnerStaff2', 'partner1', 'client1')).toBe(false);
     expect(await canAct(t, 'partnerAdmin', 'partner1', 'client1')).toBe(false);
     expect(await canAct(t, 'partnerStaff', 'partner1', 'client2')).toBe(false);
+  });
+
+  it('a person removed from the partner while being assigned gets no assignment', async () => {
+    const t = await linked();
+    const { transaction } = t.store;
+    // The first read still finds the person; the removal lands before the transaction reads.
+    t.store.transaction = (run) => { t.users.delete('partnerStaff'); return transaction(run); };
+    const r = await assignPartnerStaff(as('partnerAdmin'), { clientOrgId: 'client1', uid: 'partnerStaff' }, t.deps);
+    expect(r).toMatchObject({ status: 400, body: { code: 'invalid_staff' } });
+    expect(t.memberships.size).toBe(0);
+    expect(t.audits.map((a) => a.eventType)).not.toContain('partner.staff_assigned');
   });
 
   it('refuses without an accepted link, for other organizations\' people, and for non-admins', async () => {

@@ -73,6 +73,7 @@ export interface PartnerTx {
    * it must be called before the first `setLink` / `setMembership` of the transaction.
    */
   audit(event: PartnerAuditEvent): Promise<void>;
+  getUser(uid: string): Promise<Data | null>;
   getLink(id: string): Promise<Data | null>;
   getMembership(id: string): Promise<Data | null>;
   listActiveMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
@@ -384,15 +385,18 @@ export async function assignPartnerStaff(
     return fail(400, 'A valid client is required.', 'invalid_client');
   }
   if (!isSafeWorkspaceId(staffUid)) return fail(400, 'A valid team member is required.', 'invalid_staff');
-  const staff = await deps.store.getUser(staffUid);
   // Only people whose home organization is the partner, with a settled seat.
-  if (!staff || text(staff.organizationId) !== caller.organizationId || inviteSeatUnclaimed(staff)) {
-    return fail(400, 'A valid team member is required.', 'invalid_staff');
-  }
+  const isOwnStaff = (staff: Data | null) =>
+    Boolean(staff) && text(staff?.organizationId) === caller.organizationId && !inviteSeatUnclaimed(staff);
+  const INVALID_STAFF = () => fail(400, 'A valid team member is required.', 'invalid_staff');
+  if (!isOwnStaff(await deps.store.getUser(staffUid))) return INVALID_STAFF();
   const at = (deps.now || (() => new Date()))().toISOString();
   const linkId = partnerLinkDocId(caller.organizationId, clientOrgId);
   const membershipId = orgMembershipDocId(staffUid, clientOrgId);
-  const outcome = await deps.store.transaction(async (tx): Promise<'ok' | 'no_link' | 'full'> => {
+  const outcome = await deps.store.transaction(async (tx): Promise<'ok' | 'no_link' | 'full' | 'not_staff'> => {
+    // Read again here: a person removed from the partner at this moment must not
+    // be left with an assignment written after the removal ended the others.
+    if (!isOwnStaff(await tx.getUser(staffUid))) return 'not_staff';
     const link = await tx.getLink(linkId);
     if (!link || link.status !== 'active' ||
       link.partnerOrgId !== caller.organizationId || link.clientOrgId !== clientOrgId) {
@@ -439,6 +443,7 @@ export async function assignPartnerStaff(
     });
     return 'ok';
   });
+  if (outcome === 'not_staff') return INVALID_STAFF();
   // "Not accepted" and "no such client" read the same to the partner.
   if (outcome === 'no_link') return fail(404, 'This client is not connected to your organization.', 'no_partner_link');
   if (outcome === 'full') {

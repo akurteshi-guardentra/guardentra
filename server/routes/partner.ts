@@ -101,6 +101,10 @@ export function firestorePartnerStore(database?: () => ReturnType<typeof getAdmi
             if (prepared.exists) throw new PartnerAuditCollisionError();
             journal.push(prepared);
           },
+          getUser: async (uid) => {
+            const snap = await tx.get(db().collection('users').doc(uid));
+            return snap.exists ? (snap.data() as Data) || {} : null;
+          },
           getLink: async (id) => {
             const snap = await tx.get(links.doc(id));
             return snap.exists ? (snap.data() as Data) || {} : null;
@@ -160,7 +164,7 @@ export interface PartnerRouterOptions {
  * /api/partner: management of partner links and memberships (slice P2a) and
  * the read-only roll-up of counts per client (slice P5).
  * Every route verifies the ID token itself and answers 404 while
- * PARTNER_WORKSPACES_ENABLED is not "true". Only staging sets it.
+ * PARTNER_WORKSPACES_ENABLED is not "true".
  */
 export function createPartnerRouter(options: PartnerRouterOptions = {}): Router {
   const router = Router();
