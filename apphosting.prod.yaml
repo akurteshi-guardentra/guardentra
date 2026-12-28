@@ -222,8 +222,8 @@ env:
 
   # Weekly summary email (#436 B9): on Mondays from 13:00 UTC one email to each workspace's
   # verified admins (up to 5). Nothing is sent to a workspace with nothing to report. An
-  # administrator can turn it off in Settings. If this goes live on a Monday after 13:00 UTC or
-  # on a Tuesday, that week's email goes out at once (36-hour catch-up).
+  # administrator can turn it off in Settings. If this goes live between Monday 13:00 UTC
+  # and Wednesday 01:00 UTC, that week's email goes out at once (36-hour catch-up).
   # Rollback: set this to "false" (queued documents stay, nothing new is queued).
   - variable: WEEKLY_SUMMARY_ENABLED
     value: "true"
