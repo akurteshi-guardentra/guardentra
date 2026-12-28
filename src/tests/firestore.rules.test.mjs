@@ -2093,6 +2093,10 @@ async function main() {
   await check('org member CANNOT write decidedByName on an assessment via the browser', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { decidedByName: 'Forged Reviewer' })),
   );
+  await check('org member CANNOT change the remediation due date of a decision', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { remediationDueAt: '2027-06-01T00:00:00.000Z' })));
+  await check('org member CANNOT hide a remediation due date behind an allowed change', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { status: 'In Progress', remediationDueAt: '2027-06-01T00:00:00.000Z' })));
   await check('org member CANNOT reinsert residualRiskLevel on an assessment', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { residualRiskLevel: 'Low' })),
   );
@@ -2925,6 +2929,7 @@ async function main() {
     await check('partner staff CANNOT write a decision or completion onto a client assessment', async () => {
       await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { completedAt: '2026-12-20T00:00:00.000Z' }));
       await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { decisionOutcome: 'approve', decidedAt: '2026-12-20T00:00:00.000Z' }));
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { remediationDueAt: '2027-06-01T00:00:00.000Z' }));
       await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { answers: { q1: 'Yes' } }));
     });
     await check('partner staff CANNOT create a client vendor or assessment from the browser', async () => {

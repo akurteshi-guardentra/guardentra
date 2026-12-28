@@ -733,6 +733,7 @@ service cloud.firestore {
           'decidedByName',
           'residualRiskLevel',
           'remediationOwner',
+          'remediationDueAt',
           'approvalBasis'
         ]);
     }
