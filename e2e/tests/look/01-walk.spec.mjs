@@ -230,8 +230,14 @@ test('F fill the workspace: vendors, sent questionnaires, vendor pages', async (
   await openReviewOf(vendors[2]);
   await page.waitForTimeout(1200);
   await lookAt(page, 'review/01-review-panel', { who: 'admin' });
-  for (const tab of await page.locator('[id^="review-tab-"]').all()) {
-    const id = await tab.getAttribute('id');
+  // The "Decision" tab exists only below 1024 px. Safari's engine reports the size set
+  // back by lookAt a moment later, so the tabs are listed after a pause and by id, and
+  // one that is gone at this size is passed over.
+  await page.waitForTimeout(800);
+  const tabIds = await page.locator('[id^="review-tab-"]').evaluateAll((tabs) => tabs.map((t) => t.id));
+  for (const id of tabIds) {
+    const tab = page.locator(`#${id}`);
+    if (!(await tab.count())) continue;
     await tab.click();
     await page.waitForTimeout(700);
     await lookAt(page, `review/02-${id}`, { who: 'admin' });

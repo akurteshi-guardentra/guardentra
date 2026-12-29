@@ -260,7 +260,11 @@ export async function lookAt(page, name, { who = '', sizes = SIZES, settle = 700
       `${JSON.stringify({ name, who, size: size.name, width: size.width, url: new URL(page.url()).pathname, picture: path.relative(dir, file), findings, pageErrors: problems.splice(0) })}\n`,
     );
   }
-  if (before) await page.setViewportSize(before);
+  if (before) {
+    await page.setViewportSize(before);
+    // Let the page take up its old size before the walk goes on (Safari's engine is slower at it).
+    await page.waitForTimeout(300);
+  }
 }
 
 /** Collects browser errors of a page so `lookAt` can report them with the picture. */
