@@ -273,6 +273,20 @@ describe('#124 portal consumes safe projected data', () => {
     expect(receipt).toContain('Submitted at (UTC): Unknown');
     expect(receipt).toContain('Assessment reference: a');
   });
+  it('the receipt says who, when and how much; a closed questionnaire claims no time', async () => {
+    boundary.assessment = { ...editable(), status: 'Under Review', portalOpen: false, completedAt: '2026-11-26T12:00:00Z' };
+    const view = page();
+    const sent = (await screen.findByText('Sent')).parentElement!;
+    expect(sent).toHaveTextContent('Nov 26, 2026');
+    expect(screen.getByText('Answered').parentElement).toHaveTextContent(/\d+ of \d+ questions/);
+    expect(screen.getByText('Vendor').parentElement).toHaveTextContent(String(boundary.assessment.vendorName));
+    view.unmount();
+    boundary.assessment = { ...editable(), status: 'Completed', portalOpen: false };
+    delete boundary.assessment.completedAt;
+    page();
+    expect(await screen.findByText('This questionnaire is closed')).toBeInTheDocument();
+    expect(screen.queryByText('Sent')).toBeNull();
+  });
   it('fails closed if the server does not provide the safe projection', async () => {
     boundary.session = false;
     page();

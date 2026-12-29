@@ -24,7 +24,7 @@ const question = (id, category, text) =>
   });
 const base = {
   organizationId: str(org),
-  requesterOrgName: str("New User's Organization International"),
+  requesterOrgName: str('Donaudampfschifffahrtsgesellschaft International'),
   vendorId: str('v1'),
   vendorName: str('Harbor Logistics Worldwide'),
   status: str('Sent'),
@@ -77,7 +77,7 @@ const stickingOut = (page) =>
       }
       return false;
     };
-    for (const el of document.querySelectorAll('button, a, h1, h2, p, dd')) {
+    for (const el of document.querySelectorAll('button, a, h1, h2, p, li, dt, dd')) {
       if (!el.getClientRects().length || el.closest('.sr-only') || inScroller(el)) continue;
       const box = el.getBoundingClientRect();
       if (box.width <= 1) continue; // there for screen readers only
@@ -89,7 +89,7 @@ const stickingOut = (page) =>
     return found;
   });
 
-for (const [name, { ready, fields }] of Object.entries(PAGES)) {
+for (const [index, [name, { ready, fields }]] of Object.entries(PAGES).entries()) {
   test(`vendor page "${name}" keeps everything inside its box`, async ({ page }) => {
     const id = `layout-${name}-${run}`;
     if (fields) {
@@ -98,6 +98,10 @@ for (const [name, { ready, fields }] of Object.entries(PAGES)) {
         organizationId: str(org), key: str(KEY), createdAt: str(NOW), version: { integerValue: '0' },
       });
     }
+    // Opening links is limited per address (20 a minute). Each page here comes from its own
+    // made-up address, so this spec takes nothing from the other vendor specs' allowance.
+    await page.route('**/api/**', (route) =>
+      route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': `10.9.0.${index + 1}` } }));
     await page.goto(`/portal/${id}#k=${KEY}`);
     await expect(ready(page)).toBeVisible({ timeout: 45_000 });
     for (const width of [320, 390, 768, 1024, 1440]) {

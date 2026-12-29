@@ -1280,7 +1280,7 @@ export function VendorPortal() {
             title={unreachable ? 'Portal service unreachable' : 'Assessment link unavailable'}
             titleTestId={unreachable ? 'portal-service-unreachable' : 'portal-link-unavailable'}
           >
-            <p className="mt-3 text-balance text-slate-300">
+            <p className="mt-3 break-words text-balance text-slate-300">
               {unreachable
                 ? 'We could not check your link just now. Please try again in a few minutes.'
                 : 'Open the full link from your invitation email. If it still does not work, ask the company that sent it for a new one.'}
@@ -1322,7 +1322,7 @@ export function VendorPortal() {
           tone={closedUnsent ? 'info' : 'success'}
           title={closedUnsent ? 'This questionnaire is closed' : 'Submission received'}
         >
-          <p className="mt-3 text-balance text-slate-300">
+          <p className="mt-3 break-words text-balance text-slate-300">
             {closedUnsent ? (
               <>
                 <span className="font-medium text-white">{branding.requesterOrgName}</span> has closed it. Answers can no
@@ -1382,8 +1382,8 @@ export function VendorPortal() {
               The copy could not be created. Please try again.
             </p>
           )}
-          <p className="mt-6 text-balance text-sm text-slate-400">
-            You can close this page.
+          <p className="mt-6 break-words text-balance text-sm text-slate-400">
+            You can close this page. The same link opens it again.
             {!closedUnsent && ` ${branding.requesterOrgName} will email you if they need more detail.`}
           </p>
         </PortalMessageCard>
@@ -1395,7 +1395,7 @@ export function VendorPortal() {
     return (
       <PortalPage branding={branding}>
         <PortalMessageCard icon={AlertTriangle} tone="warning" title="Questionnaire unavailable">
-          <p className="mt-3 text-balance text-slate-300">
+          <p className="mt-3 break-words text-balance text-slate-300">
             This questionnaire has no questions in it. Ask {branding.requesterOrgName === 'Requesting organization' ? 'the company that sent it' : branding.requesterOrgName} to create a new one.
           </p>
         </PortalMessageCard>
@@ -1437,7 +1437,7 @@ export function VendorPortal() {
             <h1 className="break-words font-display text-4xl font-bold leading-[1.05] tracking-tight text-white sm:text-5xl">
               {assessment.vendorName || 'Vendor'} <span className={PORTAL_GRADIENT_TEXT}>questionnaire</span>
             </h1>
-            <p className="mt-5 text-lg text-slate-300">
+            <p className="mt-5 break-words text-lg text-slate-300">
               {branding.requesterOrgName} asks you to answer {questions.length} security{' '}
               {questions.length === 1 ? 'question' : 'questions'}.
             </p>
@@ -1607,7 +1607,7 @@ export function VendorPortal() {
               {saveState === 'saved' && 'Saved'}
               {saveState === 'error' && 'Save failed — retrying on next change'}
               {(saveState === 'idle' || (saveState === 'saving' && !showSavingLabel)) && (
-                <span className="inline-flex items-center gap-1 opacity-70">
+                <span className="inline-flex items-center gap-1">
                   <Save className="h-3 w-3" aria-hidden="true" />
                   Autosaved
                 </span>
@@ -1705,7 +1705,7 @@ export function VendorPortal() {
               data-testid="portal-corrections-asked"
             >
               <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
-              <p>
+              <p className="min-w-0 break-words">
                 <strong className="font-semibold text-white">{branding.requesterOrgName} asked for corrections.</strong>{' '}
                 Change your answers, then submit again{correctionsDue ? ` by ${correctionsDue}` : ''}.
               </p>
