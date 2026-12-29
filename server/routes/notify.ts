@@ -118,6 +118,7 @@ router.post('/mail', async (req, res) => {
         to: resolved.recipient,
         subject: resolved.subject,
         text: resolved.text,
+        html: resolved.html,
       }),
       notification: {
         intentType: resolved.intentType,

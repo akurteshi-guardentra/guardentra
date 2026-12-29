@@ -240,7 +240,7 @@ describe('#152 assessment reminder idempotency', () => {
     // Only recipient and content reach the provider; reminder metadata stays on the queue doc.
     expect(send.mock.calls[0]?.[0]).toEqual({
       to: ['security@example.com'],
-      message: { subject: expect.any(String), text: expect.any(String) },
+      message: { subject: expect.any(String), text: expect.any(String), html: expect.any(String) },
     });
   });
 });
@@ -273,12 +273,16 @@ describe('#365 overdue reminders', () => {
     expect(message.subject).toBe('Overdue: security assessment for Northwind Health');
     expect(message.text).toBe(
       'Hi Dana,\n\nNorthwind Health asked Example Vendor Inc to complete SOC 2 readiness. ' +
-        'It was due on 2026-12-13 and is now 7 days overdue.\n\n' +
+        'It was due on 13 December 2026 and is now 7 days overdue.\n\n' +
         'Complete it here: https://app.example.test/portal/asm_123\n\n' +
         'Your progress saves automatically, so you can continue where you stopped.\n\n' +
         'If you need more time, please contact Northwind Health directly.',
     );
-    expect(message.html).toBeUndefined();
+    // The HTML part says the same and carries the same link, as a button and in full.
+    expect(message.html).toContain('It was due on 13 December 2026 and is now 7 days overdue.');
+    expect(message.html).toContain('<a href="https://app.example.test/portal/asm_123"');
+    expect(message.html).toContain('>https://app.example.test/portal/asm_123</a>');
+    expect(message.html).not.toMatch(/<script|<img|<form|<link|@import|url\(/i);
     expect(validateMailInput({ to: 'a@b.co', ...message })).toBeNull();
   });
 
@@ -405,8 +409,8 @@ describe('#365 overdue reminders', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
     expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due');
     const { message } = queuedMail();
-    expect(message.subject).toBe('Due 2026-12-19: security assessment for Northwind Health');
-    expect(message.text).toContain('It was due on 2026-12-19.');
+    expect(message.subject).toBe('Due 19 December 2026: security assessment for Northwind Health');
+    expect(message.text).toContain('It was due on 19 December 2026.');
     expect(message.text).not.toContain('today');
   });
 
@@ -537,7 +541,7 @@ describe('#365 reminder wording', () => {
       planned: { kind: 'before_3', phase: 'before', daysUntilDue: 3 },
     });
     expect(before.subject).toBe('Due in 3 days: security assessment for Northwind Health');
-    expect(before.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete SOC 2 readiness. It is due on 2026-12-23, in 3 days.');
+    expect(before.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete SOC 2 readiness. It is due on 23 December 2026, in 3 days.');
     expect(before.text).toContain(`Complete it here: ${base.portalUrl}`);
 
     const due = buildReminderMail({

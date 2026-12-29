@@ -1,5 +1,6 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { safeMailLabel } from '../mailText.ts';
+import { longDate, renderMailHtml } from '../mailHtml.ts';
 import { getAdminDb } from '../adminDb.ts';
 import {
   commitPreparedMaterialAuditIntent,
@@ -129,41 +130,51 @@ export type ReminderMailInput = {
   portalUrl: string;
 };
 
-/** Subject and plain text for one automatic reminder. No html: same as every other notification. */
-export function buildReminderMail(input: ReminderMailInput): { subject: string; text: string } {
-  const { planned, organizationName, vendorName, frameworkName, dueDay, portalUrl } = input;
+/**
+ * Subject, plain text and HTML for one automatic reminder. The plain text is the
+ * full message; the HTML is the same content with a button (see mailHtml.ts).
+ */
+export function buildReminderMail(input: ReminderMailInput): { subject: string; text: string; html?: string } {
+  const { planned, organizationName, vendorName, frameworkName, portalUrl } = input;
   const greeting = input.contactName ? `Hi ${input.contactName}` : 'Hello';
+  // Written out ("12 January 2027"), so nobody has to work out which number is the month.
+  const dueDay = input.dueDay ? longDate(input.dueDay) : '';
   const dueOn = dueDay ? ` on ${dueDay}` : '';
   const link = `Complete it here: ${portalUrl}`;
   const saved = 'Your progress saves automatically, so you can continue where you stopped.';
+  const asked = `${organizationName} asked ${vendorName} to complete ${frameworkName}.`;
 
+  let subject: string;
+  let when: string;
+  let closing = '';
   if (planned.phase === 'before') {
-    return {
-      subject: `Due in ${days(planned.daysUntilDue)}: security assessment for ${organizationName}`,
-      text:
-        `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
-        `It is due${dueOn}, in ${days(planned.daysUntilDue)}.\n\n${link}\n\n${saved}`,
-    };
-  }
-  if (planned.phase === 'due') {
+    subject = `Due in ${days(planned.daysUntilDue)}: security assessment for ${organizationName}`;
+    when = `It is due${dueOn}, in ${days(planned.daysUntilDue)}.`;
+  } else if (planned.phase === 'due') {
     const today = planned.dueIsToday || !dueDay;
-    return {
-      subject: today
-        ? `Due today: security assessment for ${organizationName}`
-        : `Due ${dueDay}: security assessment for ${organizationName}`,
-      text:
-        `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
-        `${today ? 'It is due today.' : `It was due on ${dueDay}.`}\n\n${link}\n\n${saved}`,
-    };
+    subject = today
+      ? `Due today: security assessment for ${organizationName}`
+      : `Due ${dueDay}: security assessment for ${organizationName}`;
+    when = today ? 'It is due today.' : `It was due on ${dueDay}.`;
+  } else {
+    subject = `Overdue: security assessment for ${organizationName}`;
+    when = `It was due${dueOn} and is now ${days(planned.daysLate)} overdue.`;
+    closing = planned.isLast
+      ? `This is the last automatic reminder. If you need more time, please contact ${organizationName} directly.`
+      : `If you need more time, please contact ${organizationName} directly.`;
   }
-  const closing = planned.isLast
-    ? `This is the last automatic reminder. If you need more time, please contact ${organizationName} directly.`
-    : `If you need more time, please contact ${organizationName} directly.`;
+  const html = renderMailHtml({
+    preview: when,
+    greeting,
+    paragraphs: [`${asked} ${when}`],
+    action: { label: 'Open the questionnaire', url: portalUrl },
+    closing: closing ? [saved, closing] : [saved],
+    organizationName,
+  });
   return {
-    subject: `Overdue: security assessment for ${organizationName}`,
-    text:
-      `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
-      `It was due${dueOn} and is now ${days(planned.daysLate)} overdue.\n\n${link}\n\n${saved}\n\n${closing}`,
+    subject,
+    text: `${greeting},\n\n${asked} ${when}\n\n${link}\n\n${saved}${closing ? `\n\n${closing}` : ''}`,
+    ...(html ? { html } : {}),
   };
 }
 
@@ -438,7 +449,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
     dueDay: dueDayOf(data, dueMs),
     portalUrl,
   });
-  const input = { to: recipient, subject: mail.subject, text: mail.text };
+  const input = { to: recipient, subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}) };
   if (validateMailInput(input)) return false;
 
   const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version, dueRevision));
