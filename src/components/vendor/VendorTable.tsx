@@ -358,7 +358,7 @@ export function VendorTable({
           in its header. The cards have no header, so both live in this bar. */}
       {(selectable || onSort) && (
         <div
-          className="hidden flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/5 px-4 py-3 text-xs text-slate-300 md:flex min-[1180px]:hidden"
+          className="hidden flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/5 px-4 py-3 text-xs text-slate-300 md:max-[1179px]:flex"
           data-testid="vendor-cards-bar"
         >
           {selectable && (
