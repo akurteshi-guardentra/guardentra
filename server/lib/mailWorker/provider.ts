@@ -3,7 +3,8 @@ import type { MailQueueMessage } from '../mailQueue';
 export type ProviderMail = { to: string[]; message: MailQueueMessage };
 export type ProviderResult =
   | { outcome: 'accepted' }
-  | { outcome: 'temporary'; retryAfterMs?: number }
+  /** `limited`: refused only because a sending limit is reached. Nothing was sent, and it passes with time. */
+  | { outcome: 'temporary'; retryAfterMs?: number; limited?: true }
   | { outcome: 'permanent' }
   | { outcome: 'unknown' };
 
@@ -50,7 +51,7 @@ export function createSendGridProvider(config: {
         if (response.status === 429) {
           const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 0;
           const dateDelay = retryAfter ? Date.parse(retryAfter) - Date.now() : 0;
-          return { outcome: 'temporary', retryAfterMs: Math.max(0, seconds * 1000 || dateDelay || 0) };
+          return { outcome: 'temporary', limited: true, retryAfterMs: Math.max(0, seconds * 1000 || dateDelay || 0) };
         }
         // 408 / 5xx / transport errors may follow acceptance. Never auto-replay.
         if (response.status >= 400 && response.status < 500 && response.status !== 408) {

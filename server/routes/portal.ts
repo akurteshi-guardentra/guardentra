@@ -2,6 +2,7 @@ import { needsRemediationReopen, reopenForRemediation } from '../lib/portalRemed
 import { Router } from 'express';
 import { getAuth } from 'firebase-admin/auth';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
+import { createPersonRateLimiter } from '../middleware/personRateLimit.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { getAdminDb } from '../lib/adminDb.ts';
 import { readUploadsEnabled } from '../lib/uploadsSwitch.ts';
@@ -168,9 +169,11 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
   }
 });
 
-const evidenceLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
+// Counted for each questionnaire session (its token names one assessment), so vendors
+// behind one network address do not use up each other's requests.
+const evidenceLimiter = createPersonRateLimiter({ windowMs: 60_000, max: 30, addressMax: 300 });
 // Scan refresh must not consume the allowance needed to submit or access evidence.
-const assessmentViewLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
+const assessmentViewLimiter = createPersonRateLimiter({ windowMs: 60_000, max: 30, addressMax: 300 });
 
 // Historical records can still carry reviewer-only fields. Never send the raw
 // Admin document: the same scoped identity and allowlist apply on every refresh.
@@ -212,7 +215,7 @@ router.post('/assessment-view', assessmentViewLimiter, async (req, res) => {
 // scoped identity as assessment-view. Off unless the server switch is on and
 // the requesting organization opted in for this assessment; when off the
 // answer is an empty result, so the portal needs no special case.
-const previousAnswersLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
+const previousAnswersLimiter = createPersonRateLimiter({ windowMs: 60_000, max: 10, addressMax: 300 });
 router.post('/previous-answers', previousAnswersLimiter, (req, res) =>
   handlePreviousAnswers(req, res, {
     verifyIdToken: async (token) => {

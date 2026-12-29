@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createPersonRateLimiter } from '../middleware/personRateLimit.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import {
   handleArchiveEmptyAssessment,
@@ -34,13 +35,14 @@ const router = Router();
 const deps = liveEvidenceDeps();
 const vendorDeps = liveVendorMutationDeps();
 const vendorContactDeps = liveVendorContactDeps();
-const limiter = createRateLimiter({ windowMs: 60_000, max: 30 });
+/** 30 a minute for each signed-in person; 600 a minute for one network address in total. */
+const limiter = createPersonRateLimiter({ windowMs: 60_000, max: 30, addressMax: 600 });
 /**
- * What the Settings page reads each time it opens. Counted apart from the changes above:
- * on one shared count, opening Settings a few times used up the requests a whole office
- * (one address) needs for saving, and a refused read made its card disappear.
+ * What the Settings page reads each time it opens. Counted apart from the changes
+ * above: on one shared count, opening Settings a few times used up the requests needed
+ * for saving, and a refused read made its card disappear.
  */
-const settingsReadLimiter = createRateLimiter({ windowMs: 60_000, max: 120 });
+const settingsReadLimiter = createPersonRateLimiter({ windowMs: 60_000, max: 120, addressMax: 600 });
 
 router.get('/evidence-download', limiter, (req, res) =>
   handleEvidenceDownload(req, res, deps, 'org')
@@ -88,7 +90,7 @@ router.post('/archive-empty-assessment', limiter, (req, res) =>
 // "Check now" makes outbound requests, so it has its own, tighter limit.
 // The list is asked for on every visit to the vendor list, so reading has a
 // limit of its own: it must never use up the limit the actions above share.
-const signalsReadLimiter = createRateLimiter({ windowMs: 60_000, max: 60 });
+const signalsReadLimiter = createPersonRateLimiter({ windowMs: 60_000, max: 60, addressMax: 600 });
 const signalsWriteLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
 const checkNowLimiter = createRateLimiter({ windowMs: 60_000, max: 6 });
 router.get('/vendor-signals', signalsReadLimiter, (req, res) => handleVendorSignalsList(req, res, vendorContactDeps));

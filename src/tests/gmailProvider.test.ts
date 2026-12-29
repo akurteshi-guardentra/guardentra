@@ -90,7 +90,22 @@ describe('createGmailApiProvider', () => {
   it('waits an hour after the daily sending limit', async () => {
     const fetcher = vi.fn(async () => res(403, { error: { errors: [{ reason: 'dailyLimitExceeded' }] } }));
     const provider = createGmailApiProvider({ from: SENDER, tokens: tokens() }, fetcher as typeof fetch);
-    expect(await provider.send(mail)).toEqual({ outcome: 'temporary', retryAfterMs: 3_600_000 });
+    expect(await provider.send(mail)).toEqual({ outcome: 'temporary', limited: true, retryAfterMs: 3_600_000 });
+  });
+
+  it.each([
+    [429, {}, true],
+    [403, { error: { errors: [{ reason: 'rateLimitExceeded' }] } }, true],
+    [403, { error: { errors: [{ reason: 'userRateLimitExceeded' }] } }, true],
+    [403, { error: { errors: [{ reason: 'quotaExceeded' }] } }, true],
+    [403, { error: { errors: [{ reason: 'backendError' }] } }, undefined],
+    [401, {}, undefined],
+  ])('marks HTTP %i %j as a sending limit only when it is one: %s', async (status, body, limited) => {
+    const fetcher = vi.fn(async () => res(status as number, body));
+    const provider = createGmailApiProvider({ from: SENDER, tokens: tokens() }, fetcher as typeof fetch);
+    const result = await provider.send(mail);
+    expect(result.outcome).toBe('temporary');
+    expect((result as { limited?: true }).limited).toBe(limited);
   });
 
   it('invalidates the token on 401 and retries later (nothing sent)', async () => {
