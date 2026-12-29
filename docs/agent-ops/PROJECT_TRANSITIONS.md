@@ -1279,7 +1279,8 @@ audit database option, acceptance of the ADR.
 - 09:25Z: authenticator app allowed in the production sign-in service. 09:26:18Z:
   12-character minimum for new passwords. 09:27Z: rollback image added to the
   existing policy `keep-rollback-84ef497`, the other nine unchanged. 09:28Z: `main`
-  fast-forwarded `109fae5` to `c35197f` (no force).
+  fast-forwarded `109fae5` to `c35197f` (no force; the direct push used the owner's
+  bypass of the pull-request rule, as in earlier releases).
 - 09:32:41Z: production seen on the commit, revision
   `guardentra-prod-build-2026-12-29-001`. 09:33:12Z: security rules published and
   read back. Production smoke run 52492134834 passed.
@@ -1290,4 +1291,4 @@ audit database option, acceptance of the ADR.
   access off, the previous rulesets, then kept build `build-2026-12-26-003` at
   `109fae5`. Remaining owner decisions: removing old keep policies, outside checks
   in production, the vendor review reminder email, legal page wording, scanner VM
-  size, and the production audit database once a customer needs it.
+  size and engine update, removal of the synthetic test files, and the production audit database once a customer needs it.

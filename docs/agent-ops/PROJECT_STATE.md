@@ -22,8 +22,9 @@ features, the security rules, the sign-in changes and partner access. Evidence:
 - First use in production: partner workspaces, answer reuse, the weekly summary
   email, the vendor standard without its AI part (`PARTNER_WORKSPACES_ENABLED`,
   `VENDOR_ANSWER_REUSE_ENABLED`, `WEEKLY_SUMMARY_ENABLED`,
-  `VENDOR_STANDARD_ENABLED` and their build flags) and an authenticator app as
-  an optional second sign-in step. Still off: outside checks, the AI part of the
+  `VENDOR_STANDARD_ENABLED`; the first two also have a build flag) and an
+  authenticator app as an optional second sign-in step (build flag
+  `VITE_TWO_STEP_SIGN_IN`). Still off: outside checks, the AI part of the
   vendor standard, the vendor review reminder, the legal pages, the shared
   request limiter and the audit database.
 - Sign-in service of `guardentra-prod`: upgraded to Identity Platform by the owner
@@ -54,7 +55,9 @@ features, the security rules, the sign-in changes and partner access. Evidence:
   `build-2026-12-26-003` at `109fae5`, whose image is kept by the policy
   `keep-rollback-84ef497`. The server part of partner workspaces closes only with
   the build. The authenticator setting stays on, so nobody loses a second step they
-  added.
+  added. After such a rollback, removing a team member no longer ends that
+  person's assignments to client workspaces: look for leftovers before switching
+  partner access on again.
 
 ## 2026-12-27 — After Release 7.1: release candidate ahead of production
 
@@ -211,7 +214,8 @@ publish and AI file reading. Evidence: #124 comments 8094983003 and
 
 ## 2026-12-24 — Release 6 deployed to production (84ef497)
 
-**Production and `main` are at `84ef497e3ba68c4fe84018159411cce5b170e60a`.**
+**Production and `main` were at `84ef497e3ba68c4fe84018159411cce5b170e60a` until
+Release 7 on 26 Dec 2026.**
 Revision `guardentra-prod-build-2026-12-24-003`, rollout created 24 Dec 2026
 23:41:56Z, serving by 23:45:21Z. Owner approval typed in the release thread on
 24 Dec 23:32Z, naming the commit. Evidence: #124 comment 8050110728.

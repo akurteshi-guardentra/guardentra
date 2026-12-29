@@ -13,7 +13,7 @@ The owner switched uploads on in production on 24 Dec 2026 at 21:25Z, after the 
 - staging keeps uploads off outside an approved rehearsal, so step 9 of the staging journey stays required there. Steps 10 and 11 are proven only by a rehearsal with uploads on, never by the normal journey;
 - the audit database is still off in production, so step 15 stays DEFERRED there.
 
-The next section records the launch decision of 13 Dec. Where it says that uploads are off in production, this section applies instead.
+The next section records the launch decision of 13 Dec. Where it or the preconditions say that uploads are off in production, or that the production scanner is missing or deferred, this section applies instead.
 
 ## Launch mode: no uploads (Dec 13 launch checklist)
 
