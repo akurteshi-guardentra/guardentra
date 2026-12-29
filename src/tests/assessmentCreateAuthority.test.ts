@@ -150,6 +150,33 @@ describe('#162 hosted assessment create authority', () => {
     }
   });
 
+  it('refuses a due date that is already past, more than 12 months ahead or not a date', async () => {
+    const now = () => new Date('2026-10-07T16:00:00.000Z');
+    const attempt = async (dueAt: string) => {
+      const { db, rows } = fakeDb({
+        'users/user-1': { organizationId: 'org-1', role: 'admin' },
+        'vendors/vendor-1': { organizationId: 'org-1', name: 'Vendor One' },
+        'organizations/org-1': { name: 'Customer Co' },
+      });
+      const res = mockRes();
+      await handleAssessmentCreate(request({ ...createBody, dueAt }), res, {
+        db,
+        verifyIdToken: vi.fn(async () => ({ uid: 'user-1' } as any)),
+        now,
+      });
+      const written = [...rows.keys()].filter((key) => key.startsWith('assessments/')).length;
+      return { status: res.statusCode, error: String(res.body?.error || ''), written };
+    };
+    expect(await attempt('2020-01-01T00:00:00.000Z')).toEqual({ status: 400, error: 'The due date cannot be in the past.', written: 0 });
+    expect(await attempt('1')).toMatchObject({ status: 400, written: 0 });
+    expect(await attempt('2040-09-06T00:00:00.000Z')).toEqual({ status: 400, error: 'Choose a due date within the next 12 months.', written: 0 });
+    expect(await attempt('+275760-09-13T00:00:00.000Z')).toMatchObject({ status: 400, written: 0 });
+    expect(await attempt('next tuesday')).toMatchObject({ status: 400, error: 'A valid dueAt is required.', written: 0 });
+    // Today (a browser a few hours behind) and the far end of the window still pass.
+    expect(await attempt('2026-10-07T00:00:00.000Z')).toMatchObject({ status: 200, written: 1 });
+    expect(await attempt('2027-10-07T16:00:00.000Z')).toMatchObject({ status: 200, written: 1 });
+  });
+
   it('commits assessment, vendor state and durable audit intent together', async () => {
     const { db, rows } = fakeDb({
       'users/user-1': { organizationId: 'org-1', role: 'admin' },

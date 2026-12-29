@@ -20,8 +20,10 @@ export interface BulkParseResult {
   duplicatesInFile: string[];
 }
 
+export type CsvDelimiter = ',' | ';' | '\t';
+
 /** Minimal CSV line splitter supporting quoted fields. */
-export function splitCsvLine(line: string, delimiter: ',' | ';' = ','): string[] {
+export function splitCsvLine(line: string, delimiter: CsvDelimiter = ','): string[] {
   const out: string[] = [];
   let cur = '';
   let inQuotes = false;
@@ -48,9 +50,10 @@ export function splitCsvLine(line: string, delimiter: ',' | ';' = ','): string[]
 }
 
 /** Excel in some locales exports `;` — pick the denser delimiter on the header row. */
-export function detectCsvDelimiter(headerLine: string): ',' | ';' {
+export function detectCsvDelimiter(headerLine: string): CsvDelimiter {
   let commas = 0;
   let semis = 0;
+  let tabs = 0;
   let inQuotes = false;
   for (let i = 0; i < headerLine.length; i++) {
     const ch = headerLine[i];
@@ -61,8 +64,31 @@ export function detectCsvDelimiter(headerLine: string): ',' | ';' {
     if (inQuotes) continue;
     if (ch === ',') commas += 1;
     if (ch === ';') semis += 1;
+    if (ch === '\t') tabs += 1;
   }
+  // Excel's "Unicode Text" export separates with tabs.
+  if (tabs > commas && tabs > semis) return '\t';
   return semis > commas ? ';' : ',';
+}
+
+/**
+ * The text of an uploaded vendor file. Excel does not always save UTF-8: its
+ * plain "CSV" in German, French or Spanish Windows is Windows-1252, and
+ * "Unicode Text" is UTF-16. Read as UTF-8 those turned "Müller" into "M\uFFFDller"
+ * without a word. Order: a UTF-16 mark, then strict UTF-8, then Windows-1252.
+ */
+export function decodeVendorFile(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
 }
 
 export function normalizeCriticality(value?: string): string {

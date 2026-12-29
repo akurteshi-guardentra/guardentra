@@ -58,6 +58,12 @@ describe('#436 B4: who may invite, and the seat check', () => {
     expect(seatAvailable(null)).toBe(true);
     expect(seatAvailable({ seatCount: 3 })).toBe(false);
     expect(seatAvailable({ seatCount: 9, seatCap: 10 })).toBe(true);
+    // An open invitation holds a seat.
+    expect(seatAvailable({ seatCount: 1, seatCap: 3 }, 1)).toBe(true);
+    expect(seatAvailable({ seatCount: 1, seatCap: 3 }, 2)).toBe(false);
+    expect(seatAvailable({ seatCount: 2, seatCap: 3 }, 1)).toBe(false);
+    expect(seatAvailable({}, 2)).toBe(false);
+    expect(seatAvailable({ seatCount: 2, seatCap: 3 }, -4)).toBe(true);
   });
 
   it('stores addresses lower-case and refuses what is not an address', () => {

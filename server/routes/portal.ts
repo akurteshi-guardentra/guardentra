@@ -1,4 +1,5 @@
 import { needsRemediationReopen, reopenForRemediation } from '../lib/portalRemediation.ts';
+import { markSentOnFirstOpen, needsFirstOpenSend } from '../lib/portalFirstOpen.ts';
 import { Router } from 'express';
 import { getAuth } from 'firebase-admin/auth';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
@@ -91,6 +92,15 @@ router.post('/session', portalSessionLimiter, async (req, res) => {
       } catch (err) {
         // The vendor still gets in and can submit; only draft saving waits for the next visit.
         console.error('[portal] Could not move a returned assessment back to In Progress', err);
+      }
+    }
+    if (needsFirstOpenSend(data)) {
+      // Never emailed, link passed on by hand: without this the rules refuse every draft save.
+      try {
+        data = (await markSentOnFirstOpen(getAdminDb(), assessmentId)) || data;
+      } catch (err) {
+        // The vendor still gets in; the next opening tries again.
+        console.error('[portal] Could not mark a hand-delivered assessment as sent', err);
       }
     }
     const status = String(data.status || '');

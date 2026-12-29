@@ -3,7 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { getDoc, onSnapshot } from 'firebase/firestore';
 import { AuthProvider, useAuth } from '../lib/AuthContext';
-import { claimInviteSeat } from '../lib/orgBootstrap';
+import { claimInviteSeat, inviteWorkspaceIsFull } from '../lib/orgBootstrap';
 
 type UserStub = { uid: string; email: string; displayName: string };
 
@@ -17,6 +17,7 @@ const gates = vi.hoisted(() => ({
 
 vi.mock('../lib/orgBootstrap', () => ({
   bootstrapUserProfile: vi.fn(async () => undefined),
+  inviteWorkspaceIsFull: vi.fn(async () => false),
   claimInviteSeat: vi.fn(
     () =>
       new Promise<void>((resolve) => {
@@ -48,8 +49,9 @@ const settled = {
 };
 
 function Probe() {
-  const { user, profile } = useAuth();
+  const { user, profile, profileError } = useAuth();
   if (!user) return <div>LoggedOut profile={profile?.organizationId ?? 'none'}</div>;
+  if (!profile && profileError) return <div>Error: {profileError}</div>;
   if (!profile) return <div>Loading uid={user.uid}</div>;
   return (
     <div>
@@ -257,6 +259,28 @@ describe('AuthContext seat-claim snapshot lifetime', () => {
     });
     expect(claimInviteSeat).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Profile uid=user-a org=org-a seat=true')).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('tells an invited person that the team has no free seat and stops retrying', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(claimInviteSeat).mockRejectedValueOnce(new Error('permission-denied'));
+    vi.mocked(inviteWorkspaceIsFull).mockResolvedValueOnce(true);
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+    await signIn(userA);
+    await act(async () => {
+      await startUnclaimed();
+    });
+    expect(screen.getByText(/Error: Your team has no free seat for you yet/)).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(claimInviteSeat).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/connection/i)).toBeNull();
     vi.useRealTimers();
   });
 });

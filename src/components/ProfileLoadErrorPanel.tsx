@@ -1,7 +1,7 @@
 import React from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { Button } from './ui/button';
-import { INVITE_EMAIL_UNVERIFIED_MESSAGE, useAuth } from '../lib/AuthContext';
+import { INVITE_EMAIL_UNVERIFIED_MESSAGE, INVITE_NO_SEAT_MESSAGE, useAuth } from '../lib/AuthContext';
 import { logOut, resendVerificationEmail } from '../lib/firebase-utils';
 
 /**
@@ -45,7 +45,11 @@ export function ProfileLoadErrorPanel() {
           <AlertCircle className="h-6 w-6 text-amber-400 shrink-0 mt-0.5" aria-hidden />
           <div className="space-y-3">
             <h1 className="text-lg font-semibold tracking-tight">
-              {awaitingInviteVerification ? 'Verify your email to join your team' : 'Profile could not be loaded'}
+              {awaitingInviteVerification
+                ? 'Verify your email to join your team'
+                : profileError === INVITE_NO_SEAT_MESSAGE
+                  ? 'No free seat in your team'
+                  : 'Profile could not be loaded'}
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">{profileError}</p>
             {resendNote && <p className="text-xs text-slate-400">{resendNote}</p>}
