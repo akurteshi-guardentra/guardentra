@@ -87,5 +87,14 @@ export default defineConfig({
       timeout: 120_000,
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 20_000, navigationTimeout: 60_000 },
     },
+    {
+      // Look check: pictures of every page, state and screen size plus layout measurements
+      // (scripts/run-look-check.mjs). Emulators only; never runs against a cloud target.
+      name: 'look-check',
+      testDir: './tests/look',
+      retries: 0,
+      timeout: 15 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 20_000, navigationTimeout: 60_000 },
+    },
   ],
 });
