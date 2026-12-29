@@ -5,7 +5,9 @@ import { useParams } from 'react-router-dom';
 import { FieldPath, deleteField, doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { signInWithCustomToken } from 'firebase/auth';
 import { 
-  Shield, 
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2, 
   Upload, 
   Send, 
@@ -18,6 +20,9 @@ import {
   Circle,
   Clock,
   Download,
+  Link2Off,
+  RotateCcw,
+  WifiOff,
 } from 'lucide-react';
 import { getPortalAuth, getPortalAuthHeaders, getPortalDb } from '../lib/vendor/portalAuth';
 import { portalLinkKeyFromLocation } from '../lib/vendor/portalLinkKey';
@@ -74,7 +79,6 @@ import {
 import { whyWeAsk } from '../lib/vendor/questionRationale';
 import { createAuditBatcher } from '../lib/auditClient';
 import { startProjectedTrustRefresh } from '../lib/vendor/projectedTrustRefresh';
-import { safeOrgLogoPath } from '../lib/orgLogo';
 import { isFeatureEnabled } from '../lib/featureFlags';
 import {
   NO_PREVIOUS_ANSWERS,
@@ -84,6 +88,16 @@ import {
   type PreviousAnswers,
 } from '../lib/vendor/previousAnswers';
 import { PreviousAnswerHint } from '../components/portal/PreviousAnswerHint';
+import {
+  PORTAL_GRADIENT_BAR,
+  PORTAL_GRADIENT_TEXT,
+  PortalBrandMark,
+  PortalGlow,
+  PortalMessageCard,
+  PortalPage,
+  PortalTopicIcon,
+  type PortalBranding,
+} from '../components/portal/PortalShell';
 import { PortalKeepAndShare } from '../components/portal/PortalKeepAndShare';
 import {
   DRAFT_MAP_NAMES,
@@ -103,39 +117,6 @@ import { downloadAnswersCopyPdf, submissionTimeOnRecord } from '../lib/vendor/po
 type AnswersMap = Record<string, AnswerValue | string | string[] | undefined>;
 type CommentsMap = Record<string, string>;
 type EvidenceMap = Record<string, UploadedEvidence[]>;
-
-type PortalBranding = {
-  requesterOrgName: string;
-  requesterLogoUrl: string | null;
-};
-
-function PortalBrandMark({ branding, subtitle }: { branding: PortalBranding; subtitle?: string }) {
-  // Only a logo served by this site is ever loaded in the vendor's browser (#359).
-  const logoUrl = safeOrgLogoPath(branding.requesterLogoUrl);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [logoUrl]);
-  return (
-    <div className="flex items-center gap-3">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-primary/30 bg-primary/10">
-        {logoUrl && !failed ? (
-          <img
-            src={logoUrl}
-            alt=""
-            data-testid="portal-requester-logo"
-            className="h-full w-full object-contain"
-            onError={() => setFailed(true)}
-          />
-        ) : (
-          <Shield className="h-5 w-5 text-primary-text" aria-hidden="true" />
-        )}
-      </div>
-      <div className="min-w-0">
-        <p className="font-semibold text-white max-sm:line-clamp-2 max-sm:text-sm">{branding.requesterOrgName}</p>
-        <p className="text-xs text-slate-400 max-sm:line-clamp-2">{subtitle || 'Vendor security assessment'}</p>
-      </div>
-    </div>
-  );
-}
 
 export function VendorPortal() {
   usePageTitle('Vendor questionnaire');
@@ -1254,9 +1235,10 @@ export function VendorPortal() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background flex flex-col items-center justify-center" role="status">
-        <Loader2 className="h-8 w-8 text-primary-text animate-spin mb-3" aria-hidden="true" />
-        <p className="text-sm text-slate-400">Loading secure questionnaire…</p>
+      <div className="relative min-h-screen overflow-hidden bg-background flex flex-col items-center justify-center" role="status">
+        <PortalGlow />
+        <Loader2 className="relative h-8 w-8 text-primary-text animate-spin mb-3" aria-hidden="true" />
+        <p className="relative text-sm text-slate-300">Loading secure questionnaire…</p>
       </div>
     );
   }
@@ -1288,137 +1270,142 @@ export function VendorPortal() {
       URL.revokeObjectURL(url);
     };
 
+    if (!isSuccess) {
+      const unreachable = portalAccess === 'unreachable';
+      return (
+        <PortalPage>
+          <PortalMessageCard
+            icon={unreachable ? WifiOff : Link2Off}
+            tone={unreachable ? 'warning' : 'danger'}
+            title={unreachable ? 'Portal service unreachable' : 'Assessment link unavailable'}
+            titleTestId={unreachable ? 'portal-service-unreachable' : 'portal-link-unavailable'}
+          >
+            <p className="mt-3 break-words text-balance text-slate-300">
+              {unreachable
+                ? 'We could not check your link just now. Please try again in a few minutes.'
+                : 'Open the full link from your invitation email. If it still does not work, ask the company that sent it for a new one.'}
+            </p>
+            <Button type="button" className="mt-8 h-11 px-6" onClick={() => window.location.reload()}>
+              <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
+              Try again
+            </Button>
+          </PortalMessageCard>
+        </PortalPage>
+      );
+    }
+
+    const sentAt = submissionTimeOnRecord(assessment);
+    const sentTime = sentAt ? Date.parse(sentAt) : NaN;
+    const canDownloadAnswers = isFeatureEnabled('portalKeepAndShare') && questions.length > 0;
+    const answeredCount = questions.filter((q) => isAnswered(progressAnswers[q.id])).length;
+    const facts: [string, string][] = [];
+    if (assessment?.vendorName) facts.push(['Vendor', String(assessment.vendorName)]);
+    if (!closedUnsent && Number.isFinite(sentTime)) {
+      facts.push(['Sent', new Date(sentTime).toLocaleString('en-US', {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+      })]);
+    }
+    if (questions.length > 0) facts.push(['Answered', `${answeredCount} of ${questions.length} questions`]);
+
     return (
-      <div className="min-h-screen bg-background flex flex-col">
-        <header className="border-b border-white/5 bg-black/40 px-6 py-4">
-          <div className="mx-auto flex max-w-lg items-center justify-between gap-4">
-            <PortalBrandMark branding={branding} subtitle="Vendor assessment portal" />
-            <p className="shrink-0 text-xs text-slate-400">Powered by Guardentra</p>
-          </div>
-        </header>
-        <div className="flex flex-1 items-center justify-center p-6">
-          <div className="max-w-lg w-full rounded-2xl border border-white/10 bg-card p-8 text-center">
-            {isSuccess ? (
+      <PortalPage
+        branding={branding}
+        footer={
+          /* A vendor has no account, so this goes to the public homepage, not the app. */
+          <a href="/" className="inline-flex min-h-11 items-center text-primary-text underline-offset-4 hover:underline">
+            About Guardentra
+          </a>
+        }
+      >
+        <PortalMessageCard
+          icon={closedUnsent ? Lock : CheckCircle2}
+          tone={closedUnsent ? 'info' : 'success'}
+          title={closedUnsent ? 'This questionnaire is closed' : 'Submission received'}
+        >
+          <p className="mt-3 break-words text-balance text-slate-300">
+            {closedUnsent ? (
               <>
-                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/10">
-                  <CheckCircle2 className="h-7 w-7 text-emerald-400" />
-                </div>
-                {closedUnsent ? (
-                  <>
-                    <h1 className="text-2xl font-semibold text-white">This questionnaire is closed</h1>
-                    <p className="mt-2 text-sm text-slate-400">
-                      <span className="text-slate-200">{branding.requesterOrgName}</span> has closed it. Answers can no
-                      longer be changed.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <h1 className="text-2xl font-semibold text-white">Submission received</h1>
-                    <p className="mt-2 text-sm text-slate-400">
-                      Thank you. Your responses were sent to{' '}
-                      <span className="text-slate-200">{branding.requesterOrgName}</span> for review.
-                    </p>
-                  </>
-                )}
-                <p className="mt-4 break-all font-mono text-xs text-slate-400">Ref: {assessmentId}</p>
-                <p className="mt-6 text-sm text-slate-400">
-                  You can close this window. This link stays available as a receipt.
-                </p>
-                <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="border-white/10 text-slate-200"
-                    onClick={downloadReceipt}
-                  >
-                    <Download className="mr-2 h-4 w-4" />
-                    Download receipt
-                  </Button>
-                  {isFeatureEnabled('portalKeepAndShare') && questions.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="border-white/10 text-slate-200"
-                      data-testid="portal-receipt-download-copy"
-                      onClick={() => {
-                        setCopyFailed(false);
-                        void downloadAnswersCopy().catch((err) => {
-                          console.error('Answer copy could not be created', err);
-                          setCopyFailed(true);
-                        });
-                      }}
-                    >
-                      <Download className="mr-2 h-4 w-4" />
-                      Download a copy of your answers
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    className="bg-primary text-white hover:bg-primary/90"
-                    onClick={() => window.close()}
-                  >
-                    Close window
-                  </Button>
-                </div>
-                {copyFailed && (
-                  <p className="mt-3 text-sm text-rose-300" role="alert">
-                    The copy could not be created. Please try again.
-                  </p>
-                )}
-                {/* A vendor has no account, so this goes to the public homepage, not the app. */}
-                <a
-                  href="/"
-                  className="mt-4 inline-block text-sm text-primary-text underline-offset-4 hover:underline"
-                >
-                  About Guardentra
-                </a>
-                <p className="mt-4 text-xs text-slate-400">
-                  If review needs more detail, {branding.requesterOrgName} will email you a new
-                  link.
-                </p>
+                <span className="font-medium text-white">{branding.requesterOrgName}</span> has closed it. Answers can no
+                longer be changed.
               </>
             ) : (
               <>
-                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-rose-500/10">
-                  <AlertTriangle className="h-7 w-7 text-rose-400" />
-                </div>
-                <h1 className="text-2xl font-semibold text-white" data-testid={portalAccess === 'unreachable' ? 'portal-service-unreachable' : 'portal-link-unavailable'}>
-                  {portalAccess === 'unreachable' ? 'Portal service unreachable' : 'Assessment link unavailable'}
-                </h1>
-                <p className="mt-2 text-sm text-slate-400">
-                  {portalAccess === 'unreachable'
-                    ? 'The portal service could not be reached. This does not say whether the link is valid.'
-                    : 'This assessment link is not available.'}
-                </p>
+                Thank you. Your answers are with{' '}
+                <span className="font-medium text-white">{branding.requesterOrgName}</span> for review.
               </>
             )}
+          </p>
+
+          <dl className="mt-8 divide-y divide-white/10 rounded-xl border border-white/10 bg-background/60 text-left text-sm">
+            {facts.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-4 px-4 py-3">
+                <dt className="shrink-0 text-slate-400">{label}</dt>
+                <dd className="min-w-0 break-words text-right font-medium text-white">{value}</dd>
+              </div>
+            ))}
+            <div className="px-4 py-3 sm:flex sm:items-baseline sm:justify-between sm:gap-4">
+              <dt className="shrink-0 text-slate-400">Reference</dt>
+              <dd className="min-w-0 break-all font-mono text-xs text-slate-300 max-sm:mt-1 sm:text-right">{assessmentId}</dd>
+            </div>
+          </dl>
+
+          <div className={cn('mt-6 grid gap-3', canDownloadAnswers && 'sm:grid-cols-2')}>
+            {canDownloadAnswers && (
+              <Button
+                type="button"
+                className="h-11 w-full"
+                data-testid="portal-receipt-download-copy"
+                onClick={() => {
+                  setCopyFailed(false);
+                  void downloadAnswersCopy().catch((err) => {
+                    console.error('Answer copy could not be created', err);
+                    setCopyFailed(true);
+                  });
+                }}
+              >
+                <Download className="mr-2 h-4 w-4 shrink-0" aria-hidden="true" />
+                Download answers
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 w-full border-white/20 bg-transparent text-slate-100 hover:bg-white/5"
+              onClick={downloadReceipt}
+            >
+              <Download className="mr-2 h-4 w-4 shrink-0" aria-hidden="true" />
+              Download receipt
+            </Button>
           </div>
-        </div>
-      </div>
+          {copyFailed && (
+            <p className="mt-3 text-sm text-rose-300" role="alert">
+              The copy could not be created. Please try again.
+            </p>
+          )}
+          <p className="mt-6 break-words text-balance text-sm text-slate-400">
+            You can close this page. The same link opens it again.
+            {!closedUnsent && ` ${branding.requesterOrgName} will email you if they need more detail.`}
+          </p>
+        </PortalMessageCard>
+      </PortalPage>
     );
   }
 
   if (!questions.length) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-6">
-        <div className="max-w-lg w-full rounded-2xl border border-white/10 bg-card p-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/10">
-            <AlertTriangle className="h-7 w-7 text-amber-400" />
-          </div>
-          <h1 className="text-2xl font-semibold text-white">Questionnaire unavailable</h1>
-          <p className="mt-2 text-sm text-slate-400">
-            This questionnaire has no questions in it. Ask the company that sent it to you to
-            create a new one.
+      <PortalPage branding={branding}>
+        <PortalMessageCard icon={AlertTriangle} tone="warning" title="Questionnaire unavailable">
+          <p className="mt-3 break-words text-balance text-slate-300">
+            This questionnaire has no questions in it. Ask {branding.requesterOrgName === 'Requesting organization' ? 'the company that sent it' : branding.requesterOrgName} to create a new one.
           </p>
-        </div>
-      </div>
+        </PortalMessageCard>
+      </PortalPage>
     );
   }
 
   if (!started) {
     const dueLabel = formatDueDay(assessmentDueDay(assessment));
-    const ring = 2 * Math.PI * 36;
-    const ringOffset = ring - (progress / 100) * ring;
+    const topics = QUESTION_CATEGORIES.filter((cat) => catStats[cat].total > 0);
     const downloadInstructions = () => {
       const body = [
         'Guardentra vendor questionnaire: instructions',
@@ -1444,97 +1431,78 @@ export function VendorPortal() {
       URL.revokeObjectURL(url);
     };
     return (
-      <div className="min-h-screen bg-background text-slate-100">
-        <header className="border-b border-white/5 bg-black/40 backdrop-blur-xl px-6 py-4">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
-            <PortalBrandMark branding={branding} subtitle="Vendor questionnaire" />
-            <p className="shrink-0 text-xs text-slate-400">Powered by Guardentra</p>
-          </div>
-        </header>
-        <main className="mx-auto max-w-5xl p-6 lg:p-10">
-          <div className="grid gap-6 rounded-2xl border border-white/10 bg-card p-8 lg:grid-cols-[1fr_auto] lg:items-center">
-            <div>
-              <p className="text-sm text-slate-400">
-                Security assessment from {branding.requesterOrgName}
-              </p>
-              <h1 className="mt-2 font-display text-2xl font-bold text-white sm:text-3xl">
-                {assessment.vendorName || 'Vendor'} questionnaire
-              </h1>
-              <p className="mt-2 text-sm text-slate-400">
-                Requested by {branding.requesterOrgName} · {questions.length} {questions.length === 1 ? 'question' : 'questions'}
-              </p>
-              <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-400">
-                <span>
-                  Due: <strong className="text-slate-200">{dueLabel}</strong>
-                </span>
-                <span>Save and return anytime</span>
-                <span className="inline-flex items-center gap-1">
-                  <Lock className="h-3.5 w-3.5" aria-hidden="true" /> Responses encrypted in transit
-                </span>
-              </div>
-              <div className="mt-8 flex flex-wrap gap-3">
-                <Button className="bg-primary text-white hover:bg-primary/90" onClick={() => setStarted(true)}>
-                  Start Questionnaire
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-white/10 text-slate-300"
-                  onClick={downloadInstructions}
-                >
-                  <Download className="mr-2 h-4 w-4" />
-                  Download instructions
-                </Button>
-              </div>
-              <p className="mt-3 text-xs text-slate-400">
+      <PortalPage branding={branding}>
+        <div className="mx-auto grid w-full max-w-5xl gap-10 lg:grid-cols-[1.15fr_1fr] lg:items-center lg:gap-14">
+          <div className="min-w-0">
+            <h1 className="break-words font-display text-4xl font-bold leading-[1.05] tracking-tight text-white sm:text-5xl">
+              {assessment.vendorName || 'Vendor'} <span className={PORTAL_GRADIENT_TEXT}>questionnaire</span>
+            </h1>
+            <p className="mt-5 break-words text-lg text-slate-300">
+              {branding.requesterOrgName} asks you to answer {questions.length} security{' '}
+              {questions.length === 1 ? 'question' : 'questions'}.
+            </p>
+            <ul className="mt-6 space-y-3 text-sm text-slate-200">
+              <li className="flex items-center gap-3">
+                <Clock className="h-5 w-5 shrink-0 text-blue-300" aria-hidden="true" />
+                <span>Due: <strong className="font-semibold text-white">{dueLabel}</strong></span>
+              </li>
+              <li className="flex items-center gap-3">
+                <Save className="h-5 w-5 shrink-0 text-cyan-300" aria-hidden="true" />
+                Answers save as you go. Come back any time with the same link.
+              </li>
+              <li className="flex items-center gap-3">
+                <FileText className="h-5 w-5 shrink-0 text-teal-300" aria-hidden="true" />
                 {uploadsOn
-                  ? 'You can upload supporting evidence with each answer.'
+                  ? 'You can add documents to each answer.'
                   : 'Describe your evidence in the comment box for each answer.'}
-              </p>
-              {questions.length > 0 && (
-                <div className="mt-6 border-t border-white/5 pt-4" data-testid="portal-sections-overview">
-                  <p className="text-xs font-semibold text-slate-400">What is inside</p>
-                  <ul className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-                    {QUESTION_CATEGORIES.filter((cat) => catStats[cat].total > 0).map((cat) => (
-                      <li key={cat} className="flex items-baseline justify-between gap-3">
-                        <span className="min-w-0 text-slate-200">{cat}</span>
-                        <span className="shrink-0 text-xs tabular-nums text-slate-400">
-                          {catStats[cat].answered > 0
-                            ? `${catStats[cat].answered} of ${catStats[cat].total} answered`
-                            : `${catStats[cat].total} ${catStats[cat].total === 1 ? 'question' : 'questions'}`}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-            <div className="flex flex-col items-center justify-center">
-              <div className="relative h-28 w-28">
-                <svg className="h-28 w-28 -rotate-90" viewBox="0 0 80 80" aria-hidden>
-                  <circle cx="40" cy="40" r="36" fill="none" stroke="currentColor" strokeWidth="6" className="text-white/10" />
-                  <circle
-                    cx="40"
-                    cy="40"
-                    r="36"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="6"
-                    strokeLinecap="round"
-                    strokeDasharray={ring}
-                    strokeDashoffset={ringOffset}
-                    className="text-primary-text transition-all"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-2xl font-bold tabular-nums text-white">{progress}%</span>
-                  <span className="text-xs text-slate-400">complete</span>
-                </div>
-              </div>
+              </li>
+              <li className="flex items-center gap-3">
+                <Lock className="h-5 w-5 shrink-0 text-emerald-300" aria-hidden="true" />
+                Answers are encrypted in transit.
+              </li>
+            </ul>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <Button className="h-12 px-6 text-base font-semibold" onClick={() => setStarted(true)}>
+                Start Questionnaire
+                <ArrowRight className="ml-2 h-5 w-5" aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-12 border-white/20 bg-transparent px-6 text-base text-slate-100 hover:bg-white/5"
+                onClick={downloadInstructions}
+              >
+                <Download className="mr-2 h-4 w-4" aria-hidden="true" />
+                Download instructions
+              </Button>
             </div>
           </div>
-        </main>
-      </div>
+
+          <section
+            className="relative overflow-hidden rounded-2xl border border-white/10 bg-card/80 p-5 sm:p-6"
+            data-testid="portal-sections-overview"
+            aria-labelledby="portal-topics-heading"
+          >
+            <span className={cn('absolute inset-x-0 top-0 h-1', PORTAL_GRADIENT_BAR)} aria-hidden="true" />
+            <h2 id="portal-topics-heading" className="font-display text-lg font-bold text-white">
+              {topics.length === 1 ? '1 topic' : `${topics.length} topics`}
+            </h2>
+            <ul className="mt-3 divide-y divide-white/5">
+              {topics.map((cat) => (
+                <li key={cat} className="flex items-center gap-3 py-3 last:pb-0">
+                  <PortalTopicIcon category={cat} />
+                  <span className="min-w-0 flex-1 font-medium text-slate-100">{cat}</span>
+                  <span className="shrink-0 text-sm tabular-nums text-slate-400">
+                    {catStats[cat].answered > 0
+                      ? `${catStats[cat].answered} of ${catStats[cat].total} answered`
+                      : `${catStats[cat].total} ${catStats[cat].total === 1 ? 'question' : 'questions'}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </PortalPage>
     );
   }
 
@@ -1571,6 +1539,11 @@ export function VendorPortal() {
     focusAfterRender('portal-review-heading');
   };
   const attestationReady = attestationsComplete(attestations) && Boolean(attestedByName.trim());
+  // Sent back by the reviewer ("remediate"): the vendor sees why the form is open again.
+  const correctionsAsked = assessment.decisionOutcome === 'remediate' && assessment.portalOpen === true;
+  const correctionsDay =
+    typeof assessment.remediationDueAt === 'string' ? assessment.remediationDueAt.slice(0, 10) : '';
+  const correctionsDue = /^\d{4}-\d{2}-\d{2}$/.test(correctionsDay) ? formatDueDay(correctionsDay) : '';
   const keepAndShareOn = isFeatureEnabled('portalKeepAndShare');
   const colleagueLink = buildColleagueLink(window.location, reviewStep ? undefined : currentQuestion?.id);
   const globalIndex = orderedQuestions.findIndex((q) => q.id === currentQuestion?.id);
@@ -1592,7 +1565,8 @@ export function VendorPortal() {
   ) : null;
 
   return (
-    <div className="min-h-screen bg-background text-slate-100">
+    <div className="relative min-h-screen bg-background text-slate-100">
+      <PortalGlow />
       <header className="sticky top-0 z-40 border-b border-white/5 bg-background/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <div className="min-w-0">
@@ -1606,7 +1580,7 @@ export function VendorPortal() {
             />
           </div>
           <div className="flex items-center gap-4">
-            <div className="hidden w-40 shrink-0 sm:block">
+            <div className="hidden w-40 shrink-0 sm:block lg:w-56">
               <div className="mb-1 flex justify-between text-xs font-medium text-slate-400">
                 <span id="portal-progress-label">Progress</span>
                 <span>{progress}%</span>
@@ -1619,7 +1593,7 @@ export function VendorPortal() {
                 aria-valuemax={100}
                 aria-valuenow={progress}
               >
-                <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
+                <div className={cn('h-full transition-all', PORTAL_GRADIENT_BAR)} style={{ width: `${progress}%` }} />
               </div>
             </div>
             <span
@@ -1633,7 +1607,7 @@ export function VendorPortal() {
               {saveState === 'saved' && 'Saved'}
               {saveState === 'error' && 'Save failed — retrying on next change'}
               {(saveState === 'idle' || (saveState === 'saving' && !showSavingLabel)) && (
-                <span className="inline-flex items-center gap-1 opacity-70">
+                <span className="inline-flex items-center gap-1">
                   <Save className="h-3 w-3" aria-hidden="true" />
                   Autosaved
                 </span>
@@ -1643,18 +1617,18 @@ export function VendorPortal() {
         </div>
         {/* Phones have no room for the labelled progress bar above; this line shows the same value. */}
         <div className="h-0.5 bg-white/10 sm:hidden" aria-hidden="true" data-testid="portal-phone-progress">
-          <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
+          <div className={cn('h-full transition-all', PORTAL_GRADIENT_BAR)} style={{ width: `${progress}%` }} />
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-6xl gap-4 p-4 sm:gap-6 lg:grid-cols-[240px_1fr] lg:p-6">
+      <div className="relative mx-auto grid max-w-6xl gap-4 p-4 sm:gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:py-8">
         <aside
           // "relative" keeps the screen-reader-only status text inside this scrolling
           // row; without it that text widened the whole page on a phone.
-          className="h-fit space-y-1 rounded-xl border border-white/5 bg-card p-3 max-lg:relative max-lg:flex max-lg:gap-2 max-lg:space-y-0 max-lg:overflow-x-auto"
-          aria-label="Question categories"
+          className="h-fit min-w-0 space-y-1 rounded-2xl border border-white/10 bg-card/80 p-3 lg:sticky lg:top-24 max-lg:relative max-lg:flex max-lg:gap-2 max-lg:space-y-0 max-lg:overflow-x-auto"
+          aria-label="Question topics"
         >
-          <p className="px-2 pb-2 text-xs font-semibold text-slate-400 max-lg:sr-only">Categories</p>
+          <p className="px-2 pb-2 text-xs font-semibold text-slate-400 max-lg:sr-only">Topics</p>
           {QUESTION_CATEGORIES.map((cat) => {
             const stats = catStats[cat];
             if (!stats.total) return null;
@@ -1672,18 +1646,18 @@ export function VendorPortal() {
                 }}
                 aria-current={!reviewStep && activeCategory === cat ? 'true' : undefined}
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap',
+                  'flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap',
                   !reviewStep && activeCategory === cat
-                    ? 'border border-primary/30 bg-primary/15 text-white'
-                    : 'text-slate-300 hover:bg-white/5'
+                    ? 'border-primary/50 bg-primary/20 text-white'
+                    : 'border-transparent text-slate-300 hover:bg-white/5'
                 )}
               >
                 {done ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
                 ) : inProgress ? (
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+                  <Clock className="h-4 w-4 shrink-0 text-sky-400" aria-hidden="true" />
                 ) : (
-                  <Circle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                  <Circle className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
                 )}
                 <span className="min-w-0 flex-1 leading-snug max-lg:flex-none">
                   {cat}
@@ -1714,17 +1688,29 @@ export function VendorPortal() {
             onClick={openReviewStep}
             aria-current={reviewStep ? 'true' : undefined}
             className={cn(
-              'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap lg:mt-2 lg:border-t lg:border-white/5 lg:pt-3',
-              reviewStep ? 'border border-primary/30 bg-primary/15 text-white' : 'text-slate-200 hover:bg-white/5'
+              'flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm font-medium max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap',
+              reviewStep ? 'border-primary/50 bg-primary/20 text-white' : 'border-transparent text-slate-200 hover:bg-white/5'
             )}
           >
-            <Send className="h-3.5 w-3.5 shrink-0 text-primary-text" aria-hidden="true" />
+            <Send className="h-4 w-4 shrink-0 text-primary-text" aria-hidden="true" />
             Review and submit
           </button>
           )}
         </aside>
 
-        <main className="space-y-4">
+        <main className="min-w-0 space-y-4">
+          {correctionsAsked && (
+            <div
+              className="flex items-start gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+              data-testid="portal-corrections-asked"
+            >
+              <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+              <p className="min-w-0 break-words">
+                <strong className="font-semibold text-white">{branding.requesterOrgName} asked for corrections.</strong>{' '}
+                Change your answers, then submit again{correctionsDue ? ` by ${correctionsDue}` : ''}.
+              </p>
+            </div>
+          )}
           {changedElsewhere.length > 0 && (
             <div
               className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-slate-200"
@@ -1744,7 +1730,7 @@ export function VendorPortal() {
                       <li key={q.id}>
                         <button
                           type="button"
-                          className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                          className="py-1 text-left text-sm text-primary-text underline-offset-2 hover:underline"
                           onClick={() => goToQuestion(q)}
                         >
                           <span className="sr-only">Check: </span>
@@ -1768,8 +1754,8 @@ export function VendorPortal() {
           )}
           {!narrowScreen && keepAndShare}
           {reviewStep && (
-            <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6" data-testid="portal-review-step">
-              <h2 id="portal-review-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none">
+            <div className="rounded-2xl border border-white/10 bg-card/90 p-4 sm:p-8" data-testid="portal-review-step">
+              <h2 id="portal-review-heading" tabIndex={-1} className="font-display text-2xl font-bold text-white outline-none">
                 Review and submit
               </h2>
               <p className="mt-1 text-sm text-slate-300" data-testid="portal-review-status">
@@ -1801,7 +1787,7 @@ export function VendorPortal() {
                           <li key={q.id}>
                             <button
                               type="button"
-                              className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                              className="py-1 text-left text-sm text-primary-text underline-offset-2 hover:underline"
                               onClick={() => goToQuestion(q as PortalQuestion)}
                             >
                               <span className="sr-only">Answer: </span>
@@ -1821,7 +1807,7 @@ export function VendorPortal() {
                               <li key={q.id}>
                                 <button
                                   type="button"
-                                  className="text-left text-sm text-primary-text underline-offset-2 hover:underline"
+                                  className="py-1 text-left text-sm text-primary-text underline-offset-2 hover:underline"
                                   onClick={() => goToQuestion(q)}
                                 >
                                   <span className="sr-only">Explain: </span>
@@ -1836,22 +1822,22 @@ export function VendorPortal() {
                 ))}
               </ul>
 
-              <div className="mt-6 space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
-                <p className="text-sm font-medium text-amber-100">Attestations required to submit</p>
-                <label className="flex items-start gap-2 text-sm text-slate-300">
+              <div className="mt-6 space-y-4 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:p-5">
+                <p className="font-semibold text-white">Confirm before you submit</p>
+                <label className="flex cursor-pointer items-start gap-3 text-sm text-slate-200">
                   <input
                     type="checkbox"
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
+                    className="mt-0.5 h-5 w-5 shrink-0 accent-blue-500"
                     checked={attestations.accuracy}
                     disabled={isSubmitting}
                     onChange={(e) => setAttestations((a) => ({ ...a, accuracy: e.target.checked }))}
                   />
                   I attest that the answers and evidence provided are accurate to the best of my knowledge.
                 </label>
-                <label className="flex items-start gap-2 text-sm text-slate-300">
+                <label className="flex cursor-pointer items-start gap-3 text-sm text-slate-200">
                   <input
                     type="checkbox"
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
+                    className="mt-0.5 h-5 w-5 shrink-0 accent-blue-500"
                     checked={attestations.authority}
                     disabled={isSubmitting}
                     onChange={(e) => setAttestations((a) => ({ ...a, authority: e.target.checked }))}
@@ -1865,7 +1851,7 @@ export function VendorPortal() {
                     disabled={isSubmitting}
                     onChange={(e) => setAttestedByName(e.target.value)}
                     autoComplete="name"
-                    className="mt-1 w-full rounded-lg border border-input bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400"
+                    className="mt-1 w-full rounded-lg border border-input bg-background/60 px-3 py-2.5 text-base text-white sm:text-sm placeholder:text-slate-400"
                     placeholder="Your name"
                   />
                 </label>
@@ -1888,7 +1874,7 @@ export function VendorPortal() {
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
                 <Button
                   variant="outline"
-                  className="border-white/10 text-slate-300"
+                  className="h-11 border-white/20 bg-transparent text-slate-100 hover:bg-white/5"
                   onClick={() => {
                     const open = firstUnansweredRequired(orderedQuestions, progressAnswers);
                     const target = open || orderedQuestions[orderedQuestions.length - 1];
@@ -1898,7 +1884,7 @@ export function VendorPortal() {
                   Back to questions
                 </Button>
                 <Button
-                  className="bg-emerald-600 text-white hover:bg-emerald-500"
+                  className="h-11 bg-emerald-700 px-6 text-white hover:bg-emerald-600 max-sm:flex-1"
                   aria-describedby={!attestationReady || reviewMissing > 0 || reviewUnexplained.length > 0 ? 'portal-submit-hint' : undefined}
                   disabled={isSubmitting || !attestationReady || reviewMissing > 0 || reviewUnexplained.length > 0 || questions.length === 0}
                   onClick={() => void handleSubmit()}
@@ -1914,12 +1900,13 @@ export function VendorPortal() {
             </div>
           )}
           {!reviewStep && currentQuestion && (
-            <div className="rounded-xl border border-white/5 bg-card p-4 sm:p-6">
+            <div className="rounded-2xl border border-white/10 bg-card/90 p-4 sm:p-8">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                <p className="flex items-center gap-3 text-sm font-medium text-slate-300">
+                  <PortalTopicIcon category={currentQuestion.category} />
                   {currentQuestion.category}
                 </p>
-                <p className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs font-medium tabular-nums text-slate-300">
+                <p className="text-sm font-medium tabular-nums text-slate-200">
                   Question {Math.max(1, globalIndex + 1)} of {questions.length}
                   <span className="text-slate-400" data-testid="portal-questions-left">
                     {' · '}
@@ -1927,7 +1914,7 @@ export function VendorPortal() {
                   </span>
                 </p>
               </div>
-              <h2 id="portal-question" tabIndex={-1} className="outline-none text-lg font-semibold leading-snug text-white sm:text-xl">{currentQuestion.question}</h2>
+              <h2 id="portal-question" tabIndex={-1} className="outline-none font-display text-xl font-bold leading-snug text-white sm:text-2xl">{currentQuestion.question}</h2>
               {whyWeAsk(currentQuestion.controlKey) && (
                 <p className="mt-2 text-sm leading-relaxed text-slate-400" data-testid="portal-why-we-ask">
                   <span className="font-medium text-slate-300">Why we ask: </span>
@@ -1935,14 +1922,13 @@ export function VendorPortal() {
                 </p>
               )}
 
-              <div className="mt-6 grid gap-2 sm:grid-cols-2" role="group" aria-labelledby="portal-question">
+              <div className="mt-6 grid gap-3 sm:grid-cols-2" role="group" aria-labelledby="portal-question">
                 {currentQuestion.options.map((option) => {
                   const isMulti = currentQuestion.type === 'multiple_choice';
                   const currentValue = answers[currentQuestion.id];
                   const selected = isMulti
                     ? Array.isArray(currentValue) && currentValue.includes(option)
                     : currentValue === option;
-                  const isNo = !isMulti && option === 'No';
                   return (
                     <button
                       key={option}
@@ -1954,20 +1940,29 @@ export function VendorPortal() {
                       }
                       aria-pressed={selected}
                       className={cn(
-                        'flex min-h-[48px] items-center gap-2 rounded-xl border px-4 py-3 text-left text-sm font-medium transition',
+                        'flex min-h-[56px] items-center gap-3 rounded-xl border px-4 py-3 text-left text-base font-medium transition',
                         selected
-                          ? isNo
-                            ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-                            : 'border-primary bg-primary/20 text-white'
-                          : 'border-white/10 text-slate-300 hover:bg-white/5'
+                          ? 'border-primary bg-primary/25 text-white'
+                          : 'border-white/15 bg-background/50 text-slate-200 hover:border-white/30 hover:bg-white/5'
                       )}
                     >
-                      {isMulti &&
-                        (selected ? (
-                          <CheckSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {isMulti ? (
+                        selected ? (
+                          <CheckSquare className="h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
                         ) : (
-                          <Square className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        ))}
+                          <Square className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true" />
+                        )
+                      ) : (
+                        <span
+                          className={cn(
+                            'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border',
+                            selected ? 'border-transparent bg-primary text-white' : 'border-slate-500',
+                          )}
+                          aria-hidden="true"
+                        >
+                          {selected && <Check className="h-3.5 w-3.5" />}
+                        </span>
+                      )}
                       {option}
                     </button>
                   );
@@ -2012,7 +2007,7 @@ export function VendorPortal() {
                     <textarea
                       id="portal-comment"
                       className={cn(
-                        'mt-1 w-full rounded-xl border bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-400',
+                        'mt-2 w-full rounded-xl border bg-background/60 px-4 py-3 text-base sm:text-sm text-white placeholder:text-slate-400',
                         explanationOpen ? 'border-amber-400/60' : 'border-input'
                       )}
                       rows={3}
@@ -2163,7 +2158,7 @@ export function VendorPortal() {
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
                 <Button
                   variant="outline"
-                  className="border-white/10 text-slate-300"
+                  className="h-11 border-white/20 bg-transparent text-slate-100 hover:bg-white/5"
                   disabled={questionIndex === 0 && QUESTION_CATEGORIES.indexOf(activeCategory as any) <= 0}
                   onClick={() => {
                     if (questionIndex > 0) setQuestionIndex(questionIndex - 1);
@@ -2180,24 +2175,25 @@ export function VendorPortal() {
                     }
                   }}
                 >
+                  <ArrowLeft className="mr-2 h-4 w-4" aria-hidden="true" />
                   Previous
                 </Button>
-                <div className="flex gap-2">
+                <div className="flex gap-2 max-sm:flex-1 max-sm:justify-end">
                   {/* Answers save by themselves, so a phone shows this button only after a save failed. */}
                   <Button
-                    variant="outline"
-                    className={cn('border-white/10 text-slate-300', !saveFailed && 'max-sm:hidden')}
+                    variant="ghost"
+                    className={cn('h-11 text-slate-300', !saveFailed && 'max-sm:hidden')}
                     onClick={() => void persistDraft()}
                   >
                     Save Draft
                   </Button>
                   {globalIndex >= questions.length - 1 ? (
-                    <Button className="bg-primary text-white hover:bg-primary/90" onClick={openReviewStep}>
+                    <Button className="h-11 px-5" onClick={openReviewStep}>
                       Review and submit
                     </Button>
                   ) : (
                     <Button
-                      className="bg-primary text-white hover:bg-primary/90"
+                      className="h-11 px-5"
                       onClick={() => {
                         if (assessment?.organizationId && assessmentId && currentQuestion) {
                           portalAudit.enqueue({
@@ -2212,6 +2208,7 @@ export function VendorPortal() {
                       }}
                     >
                       Next Question
+                      <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
                     </Button>
                   )}
                 </div>
