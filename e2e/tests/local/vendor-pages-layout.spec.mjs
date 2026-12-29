@@ -44,6 +44,7 @@ const submitted = {
   completedAt: str(NOW),
   attestations: map({ accuracy: bool(true), authority: bool(true), attestedAt: str(NOW), attestedByName: str('Dana') }),
 };
+const TOPICS = ['Company Profile', 'Access Control', 'Data Protection', 'Incident Response', 'Business Continuity'];
 const PAGES = {
   start: { ready: (page) => page.getByRole('button', { name: 'Start Questionnaire' }), fields: {} },
   question: {
@@ -89,20 +90,23 @@ const stickingOut = (page) =>
     return found;
   });
 
+async function openPage(page, id, fields, address) {
+  if (fields) {
+    await putDocFields(`assessments/${id}`, { ...base, ...fields });
+    await putDocFields(`assessment_portal_links/${id}`, {
+      organizationId: str(org), key: str(KEY), createdAt: str(NOW), version: { integerValue: '0' },
+    });
+  }
+  // Opening links is limited per address (20 a minute). Each page here comes from its own
+  // made-up address, so this spec takes nothing from the other vendor specs' allowance.
+  await page.route('**/api/**', (route) =>
+    route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': address } }));
+  await page.goto(`/portal/${id}#k=${KEY}`);
+}
+
 for (const [index, [name, { ready, fields }]] of Object.entries(PAGES).entries()) {
   test(`vendor page "${name}" keeps everything inside its box`, async ({ page }) => {
-    const id = `layout-${name}-${run}`;
-    if (fields) {
-      await putDocFields(`assessments/${id}`, { ...base, ...fields });
-      await putDocFields(`assessment_portal_links/${id}`, {
-        organizationId: str(org), key: str(KEY), createdAt: str(NOW), version: { integerValue: '0' },
-      });
-    }
-    // Opening links is limited per address (20 a minute). Each page here comes from its own
-    // made-up address, so this spec takes nothing from the other vendor specs' allowance.
-    await page.route('**/api/**', (route) =>
-      route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': `10.9.0.${index + 1}` } }));
-    await page.goto(`/portal/${id}#k=${KEY}`);
+    await openPage(page, `layout-${name}-${run}`, fields, `10.9.0.${index + 1}`);
     await expect(ready(page)).toBeVisible({ timeout: 45_000 });
     for (const width of [320, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 800 });
@@ -110,3 +114,33 @@ for (const [index, [name, { ready, fields }]] of Object.entries(PAGES).entries()
     }
   });
 }
+
+test('on a phone the row of topics shows the current topic', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  // Everything but the last topic is answered, so the vendor lands on the last one.
+  await openPage(page, `layout-topics-${run}`, {
+    status: str('In Progress'),
+    progressPct: { integerValue: '80' },
+    questions: list(TOPICS.map((topic, i) => question(`t${i}`, topic, `Is ${topic} covered?`))),
+    answers: map(Object.fromEntries(TOPICS.slice(0, -1).map((_, i) => [`t${i}`, str('Yes')]))),
+  }, '10.9.0.20');
+  const topics = page.getByLabel('Question topics');
+  const current = topics.locator('[aria-current="true"]');
+  await expect(current).toContainText('Business Continuity', { timeout: 45_000 });
+  await expect(current).toBeInViewport({ ratio: 1 });
+  // Going back to the first topic moves the row too ("dispatchEvent" does not scroll by itself, a click would).
+  await topics.getByRole('button', { name: /Company Profile/ }).dispatchEvent('click');
+  await expect(current).toContainText('Company Profile');
+  await expect(current).toBeInViewport({ ratio: 1 });
+});
+
+test('the link under the receipt opens the homepage without the address of the private page', async ({ page }) => {
+  await openPage(page, `layout-home-${run}`, PAGES.receipt.fields, '10.9.0.21');
+  const link = page.getByRole('link', { name: 'Check your own vendors with Guardentra' });
+  await expect(link).toBeVisible({ timeout: 45_000 });
+  const home = page.waitForRequest((request) => request.isNavigationRequest() && new URL(request.url()).pathname === '/');
+  await link.click();
+  expect((await (await home).allHeaders()).referer).toBeUndefined();
+  await expect(page).toHaveURL(/\/$/);
+  expect(await page.evaluate(() => document.referrer)).toBe('');
+});
