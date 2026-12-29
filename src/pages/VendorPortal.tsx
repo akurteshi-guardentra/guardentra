@@ -210,6 +210,14 @@ export function VendorPortal() {
   }, [portalAudit]);
   const [isSuccess, setIsSuccess] = useState(false);
   const [started, setStarted] = useState(false);
+  // On a phone or tablet the topics stand in a row that scrolls sideways: keep the current one in view.
+  const topicStripRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const strip = topicStripRef.current;
+    const current = strip?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!strip || !current || strip.scrollWidth <= strip.clientWidth) return;
+    strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2;
+  }, [activeCategory, reviewStep, started, isLoading]);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [showSavingLabel, setShowSavingLabel] = useState(false);
   // Stays true while a failed save is tried again, until one succeeds.
@@ -1311,10 +1319,17 @@ export function VendorPortal() {
       <PortalPage
         branding={branding}
         footer={
-          /* A vendor has no account, so this goes to the public homepage, not the app. */
-          <a href="/" className="inline-flex min-h-11 items-center text-primary-text underline-offset-4 hover:underline">
-            About Guardentra
-          </a>
+          /* A vendor has no account, so this goes to the public homepage, not the app.
+             "noreferrer" keeps the address of this private page out of that visit. */
+          closedUnsent ? undefined : (
+            <a
+              href="/"
+              rel="noreferrer"
+              className="inline-flex min-h-11 items-center text-center text-slate-400 underline decoration-slate-600 underline-offset-4 hover:text-slate-200"
+            >
+              Check your own vendors with Guardentra
+            </a>
+          )
         }
       >
         <PortalMessageCard
@@ -1345,7 +1360,7 @@ export function VendorPortal() {
             ))}
             <div className="px-4 py-3 sm:flex sm:items-baseline sm:justify-between sm:gap-4">
               <dt className="shrink-0 text-slate-400">Reference</dt>
-              <dd className="min-w-0 break-all font-mono text-xs text-slate-300 max-sm:mt-1 sm:text-right">{assessmentId}</dd>
+              <dd className="min-w-0 break-all font-mono text-xs text-slate-300 max-sm:mt-1 max-sm:text-[11px] sm:text-right">{assessmentId}</dd>
             </div>
           </dl>
 
@@ -1623,6 +1638,7 @@ export function VendorPortal() {
 
       <div className="relative mx-auto grid max-w-6xl gap-4 p-4 sm:gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:py-8">
         <aside
+          ref={topicStripRef}
           // "relative" keeps the screen-reader-only status text inside this scrolling
           // row; without it that text widened the whole page on a phone.
           className="h-fit min-w-0 space-y-1 rounded-2xl border border-white/10 bg-card/80 p-3 lg:sticky lg:top-24 max-lg:relative max-lg:flex max-lg:gap-2 max-lg:space-y-0 max-lg:overflow-x-auto"
