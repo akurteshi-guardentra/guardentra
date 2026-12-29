@@ -9,6 +9,8 @@ param(
   [Parameter(Mandatory = $true)][string]$TargetsFile,
   # The file 01-readonly-INVENTORY.ps1 wrote when the list was made. Needed for production.
   [string]$InventoryFile = '',
+  # Preview every group, approved or not. Cannot be combined with -Execute.
+  [switch]$PreviewAll,
   [switch]$Execute,
   [string]$ConfirmPhrase = ''
 )
@@ -31,6 +33,8 @@ $mustStay = @($targets.mustStay | Where-Object { $_ })
 $protected = @($targets.protected | Where-Object { $_ })
 $groups = @($targets.groups | Where-Object { $_.approved -is [bool] -and $_.approved })
 $skipped = @($targets.groups | Where-Object { -not ($_.approved -is [bool] -and $_.approved) })
+if ($PreviewAll -and $Execute) { throw '-PreviewAll is for looking only and cannot be combined with -Execute. Stop.' }
+if ($PreviewAll) { $groups = @($targets.groups); $skipped = @(); Write-Host 'PREVIEW OF ALL GROUPS, approved or not.' }
 if ($Execute -and $Target -ne 'emulator' -and ([string]$targets.approvedBy -like 'NOT YET*' -or -not $targets.approvedBy)) { throw 'The targets file does not record the owner approval (approvedBy). Stop.' }
 Write-Host ("Groups approved for deletion : {0}" -f (($groups | ForEach-Object { $_.key }) -join ', '))
 Write-Host ("Groups NOT approved (left alone): {0}" -f (($skipped | ForEach-Object { $_.key }) -join ', '))
@@ -242,6 +246,7 @@ if ($targets.expectedToStay) {
 
 $phrase = "DELETE $($delDocs.Count) documents, $($delAccounts.Count) accounts, $($delFiles.Count) files in $P"
 if (-not $Execute) {
+  if ($PreviewAll) { Write-Host ''; Write-Host 'PREVIEW ONLY (all groups). Nothing was changed.'; exit 0 }
   Write-Host ''
   Write-Host 'PREVIEW ONLY. Nothing was changed.'
   Write-Host "To delete exactly this, the phrase is: $phrase"
