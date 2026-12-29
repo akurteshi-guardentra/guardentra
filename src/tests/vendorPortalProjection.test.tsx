@@ -122,8 +122,6 @@ describe('#124 portal consumes safe projected data', () => {
     page();
     expect(await screen.findByRole('button', { name: 'Download receipt' })).toBeInTheDocument();
     expect(getDoc).not.toHaveBeenCalled();
-    // A vendor has no account: the link under the receipt goes to the public homepage.
-    expect(screen.getByRole('link', { name: 'About Guardentra' })).toHaveAttribute('href', '/');
     expect(screen.queryByText('Return to Guardentra')).toBeNull();
     expect(onSnapshot).not.toHaveBeenCalled();
     expect(boundary.refresh).not.toHaveBeenCalled();
@@ -280,11 +278,17 @@ describe('#124 portal consumes safe projected data', () => {
     expect(sent).toHaveTextContent('Nov 26, 2026');
     expect(screen.getByText('Answered').parentElement).toHaveTextContent(/\d+ of \d+ questions/);
     expect(screen.getByText('Vendor').parentElement).toHaveTextContent(String(boundary.assessment.vendorName));
+    // A vendor has no account: the link under the receipt goes to the public homepage.
+    const homeLink = screen.getByRole('link', { name: 'Check your own vendors with Guardentra' });
+    expect(homeLink).toHaveAttribute('href', '/');
+    // The address of this private page is not passed on to the homepage visit.
+    expect(homeLink.getAttribute('rel')).toContain('noreferrer');
     view.unmount();
     boundary.assessment = { ...editable(), status: 'Completed', portalOpen: false };
     delete boundary.assessment.completedAt;
     page();
     expect(await screen.findByText('This questionnaire is closed')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Check your own vendors/ })).toBeNull();
     expect(screen.queryByText('Sent')).toBeNull();
   });
   it('fails closed if the server does not provide the safe projection', async () => {

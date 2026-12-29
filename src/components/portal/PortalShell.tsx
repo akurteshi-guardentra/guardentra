@@ -78,6 +78,7 @@ export function PortalPage({
   /** Left out when the link did not open, because the sender is not known then. */
   branding?: PortalBranding;
   children: React.ReactNode;
+  /** Shown in place of "Powered by Guardentra". */
   footer?: React.ReactNode;
 }) {
   return (
@@ -99,8 +100,7 @@ export function PortalPage({
       </header>
       <main className="relative flex flex-1 flex-col justify-center px-4 py-6 sm:px-6 sm:py-10">{children}</main>
       <footer className="relative flex flex-wrap items-center justify-center gap-x-4 px-4 py-5 text-sm text-slate-400">
-        {branding && <span>Powered by Guardentra</span>}
-        {footer}
+        {footer ?? (branding && <span>Powered by Guardentra</span>)}
       </footer>
     </div>
   );
