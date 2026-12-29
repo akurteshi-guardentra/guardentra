@@ -103,6 +103,29 @@ describe.skipIf(!host)('#436 B4: inviting a teammate, real Firestore transaction
     expect(await audits(other.org)).toHaveLength(0);
   });
 
+  it('an open invitation holds a seat: no more invitations than free seats, also when sent at the same moment', async () => {
+    const mine = await workspace(1, 3);
+    const admin = await mine.person('admin');
+    expect((await invite(admin, 'one@example.test')).outcome).toBe('created');
+    expect((await invite(admin, 'two@example.test')).outcome).toBe('created');
+    expect((await invite(admin, 'three@example.test')).outcome).toBe('no_seat');
+    expect(await invitesOf(mine.org)).toHaveLength(2);
+
+    // A withdrawn invitation gives its seat back.
+    const [first] = await invitesOf(mine.org);
+    await store().revoke({ actorUid: admin, inviteId: first.id, at: AT });
+    expect((await invite(admin, 'three@example.test')).outcome).toBe('created');
+
+    const burst = await workspace(2, 3);
+    const burstAdmin = await burst.person('admin');
+    const results = await Promise.all(
+      ['a', 'b', 'c', 'd', 'e'].map((name) => invite(burstAdmin, `${name}@example.test`)),
+    );
+    expect(results.filter((r) => r.outcome === 'created')).toHaveLength(1);
+    expect(results.filter((r) => r.outcome === 'no_seat')).toHaveLength(4);
+    expect((await invitesOf(burst.org)).filter((i) => (i as { status?: string }).status === 'pending')).toHaveLength(1);
+  });
+
   it('writes nothing when every seat is in use, with the default cap of 3 too', async () => {
     const full = await workspace(3, 3);
     expect((await invite(await full.person('admin'))).outcome).toBe('no_seat');
