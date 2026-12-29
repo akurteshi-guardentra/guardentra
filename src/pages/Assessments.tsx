@@ -17,6 +17,7 @@ import {
   type ConfirmedDueDate,
 } from '../lib/vendor/changeDueDate';
 import { assessmentDueDay, formatDueDay } from '../lib/vendor/dueDate';
+import { createdAssessmentNotice } from '../lib/vendor/createdAssessmentNotice';
 
 const AssessmentReviewPanel = lazy(() =>
   import('../components/assessments/AssessmentReviewPanel').then((m) => ({
@@ -277,7 +278,8 @@ export function Assessments() {
     // reach, so errors there clear after 10s instead of covering the decision buttons.
     if (!toast) return;
     if (toast.tone === 'err' && !isReviewing) return;
-    const t = window.setTimeout(() => setToast(null), toast.tone === 'err' ? 10000 : 4000);
+    // A warning carries what to do next, so it stays long enough to read.
+    const t = window.setTimeout(() => setToast(null), toast.tone === 'ok' ? 4000 : 10000);
     return () => window.clearTimeout(t);
   }, [toast, isReviewing]);
 
@@ -498,13 +500,11 @@ export function Assessments() {
 
   useEffect(() => {
     if (!createdId || createdId.startsWith('local_')) return;
-    setToast({
-      tone: 'ok',
-      text: 'Assessment created. The vendor receives a private link by email. Use Send reminder to email it again.',
-    });
+    setToast(createdAssessmentNotice(params.get('invite')));
     // Drop ?created= so refresh doesn't re-toast
     const next = new URLSearchParams(params);
     next.delete('created');
+    next.delete('invite');
     setParams(next, { replace: true });
   }, [createdId]);
 

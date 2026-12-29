@@ -40,6 +40,10 @@ export type AssessmentCreateDeps = {
   partnerWorkspacesEnabled?: () => boolean;
 };
 
+const DAY_MS = 86_400_000;
+/** One year and a day, so "in 365 days" passes in every time zone. */
+const MAX_DUE_DAYS_AHEAD = 366;
+
 class AssessmentCreateError extends Error {
   constructor(
     public readonly status: number,
@@ -150,7 +154,6 @@ export async function handleAssessmentCreate(
     if (!dueAt || Number.isNaN(dueMs)) {
       throw new AssessmentCreateError(400, 'A valid dueAt is required.');
     }
-
     const reminderSchedule =
       req.body?.reminderSchedule &&
       typeof req.body.reminderSchedule === 'object' &&
@@ -247,6 +250,18 @@ export async function handleAssessmentCreate(
       }
       if (!orgSnap.exists) {
         throw new AssessmentCreateError(409, 'Organization not found.');
+      }
+      // Checked after the caller's access and the vendor's owner, so a stranger
+      // learns nothing from it, and after the replay answer above, so a repeat of
+      // an earlier request is never refused. The same window as "Change due date":
+      // not already past, at most 12 months ahead. Anything else is a typing slip
+      // (the form once sent 147 days for 7).
+      const requestedAtMs = now().getTime();
+      if (dueMs < requestedAtMs - DAY_MS) {
+        throw new AssessmentCreateError(400, 'The due date cannot be in the past.');
+      }
+      if (dueMs > requestedAtMs + MAX_DUE_DAYS_AHEAD * DAY_MS) {
+        throw new AssessmentCreateError(400, 'Choose a due date within the next 12 months.');
       }
       const org = orgSnap.data() || {};
       const at = now().toISOString();

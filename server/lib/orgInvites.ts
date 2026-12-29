@@ -44,12 +44,22 @@ export function inviteAdminOrganization(actor: Record<string, unknown> | null | 
   return organizationId;
 }
 
-/** Same numbers and defaults as the seat check in firestore.rules. */
-export function seatAvailable(organization: Record<string, unknown> | null | undefined): boolean {
+/**
+ * Same numbers and defaults as the seat check in firestore.rules. An open
+ * invitation holds a seat too: with more invitations than free seats the last
+ * person to accept could sign up but never get in.
+ */
+export function seatAvailable(
+  organization: Record<string, unknown> | null | undefined,
+  openInvitations = 0,
+): boolean {
   const seatCount = typeof organization?.seatCount === 'number' ? organization.seatCount : 1;
   const seatCap = typeof organization?.seatCap === 'number' ? organization.seatCap : 3;
-  return seatCount < seatCap;
+  return seatCount + Math.max(0, openInvitations) < seatCap;
 }
+
+/** More open invitations than this are never needed to know that no seat is free. */
+const OPEN_INVITATION_SCAN = 200;
 
 export type InviteCreateResult =
   | { outcome: 'created'; inviteId: string; organizationId: string }
@@ -114,7 +124,14 @@ export function liveOrgInviteStore(
         }
 
         const orgSnap = await tx.get(db.collection('organizations').doc(organizationId));
-        if (!seatAvailable(orgSnap.exists ? orgSnap.data() : null)) return { outcome: 'no_seat' };
+        const open = await tx.get(
+          db
+            .collection(INVITE_COLLECTION)
+            .where('organizationId', '==', organizationId)
+            .where('status', '==', 'pending')
+            .limit(OPEN_INVITATION_SCAN),
+        );
+        if (!seatAvailable(orgSnap.exists ? orgSnap.data() : null, open.size)) return { outcome: 'no_seat' };
 
         const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
           eventId: materialAuditEventId([organizationId, 'member.invited', inviteRef.id]),
@@ -232,7 +249,7 @@ export async function handleOrgMemberInvite(
     }
     if (result.outcome === 'no_seat') {
       res.status(409).json({
-        error: 'Every seat of your plan is in use. Remove a member or change the plan.',
+        error: 'Every seat of your plan is in use or held by an open invitation. Withdraw an invitation, remove a member or change the plan.',
         code: 'no_seat',
       });
       return;
