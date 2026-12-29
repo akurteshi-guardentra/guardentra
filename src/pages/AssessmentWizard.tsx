@@ -62,6 +62,7 @@ import {
 } from '../lib/vendor/fastTrackTriage';
 import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
 import { emitAuditBestEffort } from '../lib/auditClient';
+import { DEFAULT_DUE_IN_DAYS, MAX_DUE_IN_DAYS, clampDueInDays } from '../lib/vendor/dueDate';
 import {
   DEFAULT_REMINDER_SCHEDULE_ID,
   REMINDER_SCHEDULES,
@@ -89,7 +90,10 @@ export function AssessmentWizard() {
     isTriageTier(presetTier) ? presetTier : null
   );
   const [reviewCadence, setReviewCadence] = useState<string | null>(null);
-  const [dueInDays, setDueInDays] = useState(14);
+  // What is typed, kept as text so the field can be emptied and retyped; the
+  // number used everywhere is always within the allowed range.
+  const [dueInDaysText, setDueInDaysText] = useState(String(DEFAULT_DUE_IN_DAYS));
+  const dueInDays = clampDueInDays(dueInDaysText);
   const [reminderId, setReminderId] = useState<ReminderScheduleId>(DEFAULT_REMINDER_SCHEDULE_ID);
   // Answer reuse: off unless the sender ticks it, and the box only shows when the feature is on.
   const answerReuseOn = isFeatureEnabled('vendorAnswerReuse');
@@ -437,17 +441,21 @@ export function AssessmentWizard() {
       if (!assessmentId) throw new Error('Cloud assessment create returned no assessment id');
 
       const to = (selected.primaryContactEmail || '').trim();
+      // What the list says after the jump: this page's own banner is gone by then.
+      let inviteResult: 'sent' | 'failed' | 'none' = 'none';
       if (to) {
         try {
           await sendNotificationIntent({
             intentType: 'assessment_invite',
             objectId: assessmentId,
           });
+          inviteResult = 'sent';
           setSendBanner({
             tone: 'ok',
             text: `Assessment created. The invitation to ${to} is queued. Guardentra cannot see whether an email arrives.`,
           });
         } catch (mailEx: unknown) {
+          inviteResult = 'failed';
           setSendBanner({
             tone: 'warn',
             text: `Assessment created but not marked Sent: the invitation could not be sent${mailEx instanceof Error ? ` (${mailEx.message})` : ''}.`,
@@ -461,7 +469,7 @@ export function AssessmentWizard() {
       }
 
       navigate(
-        `/assessments?vendorId=${encodeURIComponent(vendorId)}&created=${encodeURIComponent(assessmentId)}`
+        `/assessments?vendorId=${encodeURIComponent(vendorId)}&created=${encodeURIComponent(assessmentId)}&invite=${inviteResult}`
       );
     } catch (ex: unknown) {
       if (mayFallbackAssessmentCreateToLocal(ex)) {
@@ -915,9 +923,12 @@ export function AssessmentWizard() {
               <Input
                 type="number"
                 min={1}
-                max={180}
-                value={dueInDays}
-                onChange={(e) => setDueInDays(Math.max(1, Number(e.target.value) || 14))}
+                max={MAX_DUE_IN_DAYS}
+                step={1}
+                inputMode="numeric"
+                value={dueInDaysText}
+                onChange={(e) => setDueInDaysText(e.target.value)}
+                onBlur={() => setDueInDaysText(String(clampDueInDays(dueInDaysText)))}
                 className="mt-2 border-white/10 bg-black/20 text-white"
               />
             </label>
