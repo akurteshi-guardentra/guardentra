@@ -145,6 +145,11 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                   .
                 </p>
               </div>
+              {/* A soft fade at the lower edge shows there is more to scroll to. */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none sticky bottom-0 -mb-6 h-10 bg-gradient-to-t from-slate-950 to-transparent md:-mb-10"
+              />
             </div>
           </motion.div>
         </div>

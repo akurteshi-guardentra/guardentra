@@ -1,0 +1,62 @@
+name: Look check
+
+# Walks every live page as each kind of user on local emulators with made-up data,
+# at phone, tablet and laptop sizes, and fails when the page scrolls sideways, a list
+# hides columns under its pinned column, or a button or text sticks out of its box.
+# The pictures themselves are for a person: run it locally to get them
+# (scripts/run-look-check.mjs). See e2e/lib/lookCheck.mjs.
+#
+# GitHub-hosted runners only (public repo: no billing). No cloud project, no secrets,
+# no deploys, no artifact uploads.
+
+on:
+  pull_request:
+    branches: [main, 'release/**']
+    paths:
+      - 'src/**'
+      - 'index.html'
+      - 'server.ts'
+      - 'server/**'
+      - 'e2e/lib/**'
+      - 'e2e/tests/look/**'
+      - 'e2e/playwright.config.mjs'
+      - 'scripts/run-look-check.mjs'
+      - 'package-lock.json'
+      - '.github/workflows/look-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  look-check:
+    # Pinned with post-release-qa.yml: Playwright 1.56.1 cannot install browsers on 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Poppler for the PDF report pictures
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+      - name: Walk every page and check the layout
+        run: npm run test:look
