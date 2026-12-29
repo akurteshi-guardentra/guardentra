@@ -354,6 +354,62 @@ export function VendorTable({
     <>
       {/* Phones: one card per vendor so risk, assessment state and actions stay
           visible without sideways scrolling. Same data and links as the table. */}
+      {/* Tablets and small laptops had the table before, with "select all" and sorting
+          in its header. The cards have no header, so both live in this bar. */}
+      {(selectable || onSort) && (
+        <div
+          className="hidden flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/5 px-4 py-3 text-xs text-slate-300 md:flex min-[1180px]:hidden"
+          data-testid="vendor-cards-bar"
+        >
+          {selectable && (
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                className="h-4 w-4 cursor-pointer rounded border-white/30 bg-transparent accent-blue-500"
+                aria-label="Select all vendor cards on this page"
+                checked={pageState === 'all'}
+                ref={(el) => {
+                  if (el) el.indeterminate = pageState === 'some';
+                }}
+                disabled={pageIds.length === 0}
+                onChange={(e) => onTogglePage?.(pageIds, e.target.checked)}
+              />
+              Select all on this page
+            </label>
+          )}
+          {onSort && (
+            <label className="flex items-center gap-2">
+              Sort by
+              <select
+                className="h-8 rounded-md border border-white/15 bg-slate-900 px-2 text-xs text-slate-100"
+                aria-label="Sort vendor cards by"
+                value={sort ?? ''}
+                onChange={(e) => {
+                  if (e.target.value) onSort(e.target.value as VendorSortKey);
+                }}
+              >
+                {!sort && <option value="">Default order</option>}
+                <option value="name">Vendor</option>
+                <option value="risk">Risk</option>
+                <option value="assessment">Assessment</option>
+                <option value="owner">Owner</option>
+                <option value="nextReview">Next review</option>
+              </select>
+              {sort && (
+                <button
+                  type="button"
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-white/15 px-2 text-xs text-slate-200 hover:bg-white/5"
+                  onClick={() => onSort(sort)}
+                  aria-label={`Order: ${sortDir === 'asc' ? 'ascending' : 'descending'}. Change the order`}
+                >
+                  {sortDir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {sortDir === 'asc' ? 'Ascending' : 'Descending'}
+                </button>
+              )}
+            </label>
+          )}
+        </div>
+      )}
       <ul className="divide-y divide-white/5 min-[1180px]:hidden" aria-label="Vendors" data-testid="vendor-cards">
         {loading && <li className="px-4 py-10 text-center text-slate-400">Loading vendors…</li>}
         {!loading && pageRows.length === 0 && (
@@ -548,7 +604,10 @@ export function VendorTable({
                         >
                           {v.name}
                         </button>
-                        <p className="truncate text-xs text-slate-400" title={v.category || undefined}>
+                        <p
+                          className="truncate text-xs text-slate-400"
+                          title={[v.category, v.ownerName ? `Owner: ${v.ownerName}` : null].filter(Boolean).join(' · ') || undefined}
+                        >
                           {v.category || 'No category'}
                           {v.ownerName && <span className="min-[1400px]:hidden"> · Owner: {v.ownerName}</span>}
                         </p>

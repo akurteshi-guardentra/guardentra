@@ -177,9 +177,10 @@ export function AssessmentTrackerTable({
   onCreateNew,
 }: AssessmentTrackerTableProps) {
   // One layout at a time: a card list on phones, the table from the md breakpoint up.
-  // Cards below 1180px: the table needs about 900px for its own columns, and the app
-  // menu takes 256px, so on a small laptop the due date would be pushed out of view.
-  const isPhone = useMediaQuery('(max-width: 1179px)');
+  // Cards below 1280px: the table's own columns need about 780px and the app menu
+  // takes 256px, so on a smaller screen either the due date slides out of view or the
+  // vendor name is squeezed to a few letters.
+  const isPhone = useMediaQuery('(max-width: 1279px)');
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-white/5 p-4">

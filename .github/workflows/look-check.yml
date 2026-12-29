@@ -57,6 +57,6 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Poppler for the PDF report pictures
-        run: sudo apt-get install -y --no-install-recommends poppler-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Walk every page and check the layout
         run: npm run test:look

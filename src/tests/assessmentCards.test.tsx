@@ -5,10 +5,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssessmentTrackerTable, type AssessmentTrackerTableProps } from '../components/assessments/AssessmentTrackerTable';
 
-// The cards are used below 1180px: phones, tablets and small laptops.
+// The cards are used below 1280px: phones, tablets and small laptops.
 function stubViewport(phone: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: phone && query.includes('max-width: 1179px'),
+    matches: phone && query.includes('max-width: 1279px'),
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},

@@ -19,19 +19,27 @@ const out = process.env.LOOK_OUT || path.resolve('look-out');
 const adminEmail = `look2-admin-${run}@example.test`;
 const memberEmail = `look2-member-${run}@example.test`;
 const partnerEmail = `look2-partner-${run}@example.test`;
-const V = ['Deutsche Telekom Business Solutions GmbH', 'Northwind Cloud Hosting', 'Acme Payroll Services', 'Brightline HR'];
+const V = ['Alpenland Telekom Business Solutions GmbH', 'Northwind Cloud Hosting', 'Acme Payroll Services', 'Brightline HR'];
 const PAGES = [
   ['/dashboard', 'dashboard'], ['/vendors', 'vendors'], ['/assessments', 'assessments'], ['/assessments/new', 'new-assessment'],
   ['/assessments/triage', 'risk-triage'], ['/audit-readiness', 'audit-lab'], ['/settings', 'settings'], ['/pricing', 'pricing'], ['/docs', 'product-guide'],
 ];
 
+// A step that cannot be reached must not stop the pictures of the later steps, but it
+// must not pass unseen either: the names are collected and fail the run at the end.
+const notReached = [];
 async function step(name, fn) {
   try {
     await fn();
   } catch (e) {
+    const line = `${name}: ${String(e.message).split('\n')[0].slice(0, 300)}`;
+    notReached.push(line);
     mkdirSync(out, { recursive: true });
-    appendFileSync(path.join(out, 'not-reached.txt'), `${name}: ${String(e.message).split('\n')[0].slice(0, 300)}\n`);
+    appendFileSync(path.join(out, 'not-reached.txt'), `${line}\n`);
   }
+}
+function failOnStepsNotReached() {
+  if (notReached.length) throw new Error(`The look check could not reach ${notReached.length} step(s):\n${notReached.join('\n')}`);
 }
 async function signUp(browser, name, company, email) {
   const ctx = await browser.newContext();
@@ -70,6 +78,8 @@ const dialogShot = async (page, name, who = 'admin') => {
 };
 
 const OFFICE_LAPTOPS = [
+  // 1180 and 1279 sit right at the widths where the lists change from cards to a table.
+  { name: 'laptop-1180', width: 1180, height: 720 },
   { name: 'laptop-1366', width: 1366, height: 768 },
   { name: 'laptop-1280', width: 1280, height: 720 },
   { name: 'laptop-1536', width: 1536, height: 864 },
@@ -188,7 +198,10 @@ test('roles and states', async ({ browser }) => {
       await lookAt(page, `realistic/${n}`, { who: 'admin', sizes: OFFICE_LAPTOPS });
     }
   });
-  if (process.env.LOOK_ONLY_LISTS) return failOnHardFindings();
+  if (process.env.LOOK_ONLY_LISTS) {
+    failOnStepsNotReached();
+    return failOnHardFindings();
+  }
 
   // Vendors page dialogs.
   const vendorsPage = async () => {
@@ -394,5 +407,6 @@ test('roles and states', async ({ browser }) => {
     appendFileSync(path.join(out, 'not-reached.txt'), `emails found in the queue: ${docs.length}, kinds: ${[...seen].join(', ')}\n`);
     await ctx.close();
   });
+  failOnStepsNotReached();
   failOnHardFindings();
 });

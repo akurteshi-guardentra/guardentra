@@ -1,11 +1,12 @@
 /**
- * Runs the local browser suite (e2e/tests/local) against the app on the Firebase
- * Auth + Firestore emulators. No cloud project, no real accounts, no network egress
- * from the app server (same isolation as run-local-demo.mjs).
+ * Runs the look check (e2e/tests/look) against the app on the Firebase Auth +
+ * Firestore emulators, with the same switches on as production. No cloud project, no
+ * real accounts, no network egress from the app server (same isolation as
+ * run-local-demo.mjs). Pictures and findings go to $LOOK_OUT (default e2e/look-out).
  *
- * Usage (wraps itself in the emulators):
+ * Usage (wraps itself in the emulators; `npm run test:look` does the same):
  *   npx firebase emulators:exec --only auth,firestore --project demo-guardentra-local \
- *     "node scripts/run-local-browser-tests.mjs"
+ *     "node scripts/run-look-check.mjs [01-walk|02-roles]"
  */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
