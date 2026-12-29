@@ -184,3 +184,53 @@ env:
     value: "2026-12-26T18:00:00Z"
     availability:
       - RUNTIME
+
+  # Vendors may reuse their earlier answers (#370) and partner workspaces (#354).
+  # The server switch and the browser switch of a feature go on and off together. Partner reads in
+  # the browser also need the Firestore setting system/partner_access, written last
+  # (docs/adr/partner-workspaces.md). Rollback: delete that setting first, then remove these.
+  - variable: VENDOR_ANSWER_REUSE_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: VITE_FEATURE_VENDOR_ANSWER_REUSE
+    value: "true"
+    availability:
+      - BUILD
+
+  - variable: PARTNER_WORKSPACES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  - variable: VITE_FEATURE_PARTNER_WORKSPACES
+    value: "true"
+    availability:
+      - BUILD
+
+  # Two-step sign-in card in Settings (#360), optional for each person. The Identity Platform
+  # upgrade and the authenticator step must be on in guardentra-prod BEFORE this rollout.
+  # Rollback: remove this variable. It only hides the card; people who added the step keep it.
+  - variable: VITE_TWO_STEP_SIGN_IN
+    value: "1"
+    availability:
+      - BUILD
+
+  # Weekly summary email (#436 B9): on Mondays from 13:00 UTC one email to each workspace's
+  # verified admins (up to 5). Nothing is sent to a workspace with nothing to report. An
+  # administrator can turn it off in Settings. If this goes live between Monday 13:00 UTC
+  # and Wednesday 01:00 UTC, that week's email goes out at once (36-hour catch-up).
+  # Rollback: set this to "false" (queued documents stay, nothing new is queued).
+  - variable: WEEKLY_SUMMARY_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
+  # The customer's own vendor standard (#436 B11). Its AI draft stays off:
+  # VENDOR_STANDARD_AI_ENABLED is not set, so this feature makes no model call.
+  # Rollback: set this to "false" (stored standards and verdicts stay, nothing reads them).
+  - variable: VENDOR_STANDARD_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME

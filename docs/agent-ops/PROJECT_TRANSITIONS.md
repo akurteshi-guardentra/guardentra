@@ -1259,3 +1259,36 @@ audit database option, acceptance of the ADR.
 - Next: Release 8. Remaining owner decisions: that release with its rules
   publish, the Identity Platform upgrade of `guardentra-prod`, and switching the
   three features on in production.
+
+## 2026-12-28 — Staging: Release 8 security rules, sign-in service of production upgraded
+
+- 13:24Z to 14:11Z: #506, #510 and #511 merged; final Release 8 commit `c35197f`.
+- 17:22:03Z: Firestore rules of `c35197f` published on staging (owner approval
+  typed 17:15Z); ruleset `d163b09d-d8e6-45be-a51a-3b6b679cdc4c` to
+  `fc5b8a08-3a44-405c-a91d-db4542ad4fa9`, read-back equal. Smoke and regression
+  run 52346845285 and journey run 52346863899 passed afterwards.
+- 23:28Z: read-only check on `guardentra-prod`: the sign-in service is on
+  Identity Platform (upgrade done by the owner in the console).
+- Impact: none for customers. Production stayed on `109fae5`.
+
+## 2026-12-29 — Release 8 deployed to production (c35197f)
+
+- 09:23Z: owner approval typed, naming `c35197f`, partner workspaces, answer reuse,
+  the weekly email, the vendor standard, the optional authenticator app, the
+  security rules, partner access and the 12-character minimum.
+- 09:25Z: authenticator app allowed in the production sign-in service. 09:26:18Z:
+  12-character minimum for new passwords. 09:27Z: rollback image added to the
+  existing policy `keep-rollback-84ef497`, the other nine unchanged. 09:28Z: `main`
+  fast-forwarded `109fae5` to `c35197f` (no force; the direct push used the owner's
+  bypass of the pull-request rule, as in earlier releases).
+- 09:32:41Z: production seen on the commit, revision
+  `guardentra-prod-build-2026-12-29-001`. 09:33:12Z: security rules published and
+  read back. Production smoke run 52492134834 passed.
+- 09:38:37Z: `system/partner_access` switched on; it did not exist before.
+  Production smoke run 52492983853 passed. #124 comment 8181298996.
+- Impact: five features are available to customers for the first time, listed in
+  Project State. Limitation: no signed-in check on production. Rollback: partner
+  access off, the previous rulesets, then kept build `build-2026-12-26-003` at
+  `109fae5`. Remaining owner decisions: removing old keep policies, outside checks
+  in production, the vendor review reminder email, legal page wording, scanner VM
+  size and engine update, removal of the synthetic test files, and the production audit database once a customer needs it.

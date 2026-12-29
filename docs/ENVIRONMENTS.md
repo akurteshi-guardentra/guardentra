@@ -128,8 +128,8 @@ sign-in address only): answers waiting for a decision, questionnaires overdue
 or due in the next 7 days, vendor reviews due, and counts for the last 7 days.
 It is **off unless** `WEEKLY_SUMMARY_ENABLED=true` (optional
 `WEEKLY_SUMMARY_POLL_MS`, default 15 minutes). It also needs `PUBLIC_APP_URL`.
-It is switched on for **staging only** (`apphosting.staging.yaml`); production is not set
-and needs the owner's approval, because it is a new recurring customer email.
+It is switched on for **staging** (`apphosting.staging.yaml`) and, from Release 8, for
+**production** (`apphosting.prod.yaml`, `apphosting.production.yaml`).
 
 - `WEEKLY_SUMMARY_ONLY_DOMAIN` limits it to sign-in addresses at exactly that domain
   (staging: `guardentra.com`). Unset means no limit; an invalid value means nobody.

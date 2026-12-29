@@ -50,6 +50,7 @@ function world() {
       .map(([id, data]) => ({ id, data }));
   const tx: PartnerTx = {
     audit: async () => {},
+    getUser: async (uid) => users.get(uid) || null,
     getLink: async (id) => links.get(id) || null,
     getMembership: async (id) => memberships.get(id) || null,
     listActiveMembershipsByPair: async (p, c, limit) => byPair(p, c, limit),

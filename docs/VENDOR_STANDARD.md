@@ -2,7 +2,7 @@
 
 Issue #436, item B11. A workspace writes its own requirements for vendors in plain words, and a reviewer judges each vendor against them on the assessment review screen.
 
-**On for staging and the local demo, off in production.** Nothing is stored or shown unless `VENDOR_STANDARD_ENABLED=true`. While it is off the two screens still ask the server (Settings: one request that reads the caller's own user record; the review screen: one request that reads nothing) and are told there is nothing to show. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Staging sets the first one only (`apphosting.staging.yaml`); production sets neither.
+**On for staging and the local demo, and in production from Release 8.** Nothing is stored or shown unless `VENDOR_STANDARD_ENABLED=true`. While it is off the two screens still ask the server (Settings: one request that reads the caller's own user record; the review screen: one request that reads nothing) and are told there is nothing to show. The AI draft needs `VENDOR_STANDARD_AI_ENABLED=true` as well. Staging and production set the first one only.
 
 ## What it does
 
@@ -77,6 +77,6 @@ One model call per press, only when the answers, the standard or the prompt chan
 ## Switching on and rollback
 
 - Staging: the standard is on, the AI draft is off. Proof: Post-release QA, suite `vendor-standard`, on `deploy/staging` (made-up data; the run causes no model call).
-- Production: add the variables to the hosting files (release lane, the owner's decision). Switch the standard on first, then the AI draft.
+- Production: the standard is on from Release 8 (`apphosting.prod.yaml`, `apphosting.production.yaml`), the AI draft is off. Switching the AI draft on is a separate decision of the owner.
 - Rollback: remove the variables. Stored standards and checks stay and nothing reads them; the cards disappear. Reverting the PR has the same effect.
 - Local: the local demo (`scripts/run-local-demo.mjs`) has the standard on and the AI draft off. `e2e/tests/local/vendor-standard.spec.mjs` walks Settings, the review screen and a rewording in a browser.

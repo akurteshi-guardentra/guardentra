@@ -414,7 +414,6 @@ async function main() {
     assertSucceeds(
       updateDoc(doc(db, 'vendors/archive-rules-v1'), {
         category: 'Infrastructure',
-        trustScore: 55,
       }),
     ),
   );
@@ -2094,6 +2093,14 @@ async function main() {
   await check('org member CANNOT write decidedByName on an assessment via the browser', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { decidedByName: 'Forged Reviewer' })),
   );
+  await check('org member CANNOT change the remediation due date of a decision', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { remediationDueAt: '2027-06-01T00:00:00.000Z' })));
+  await check('org member CANNOT hide a remediation due date behind an allowed change', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { status: 'In Progress', remediationDueAt: '2027-06-01T00:00:00.000Z' })));
+  for (const patch of [{ archivedAt: '2027-01-01' }, { archivedBy: 'x' }, { archiveReason: 'x' }, { createdAt: '2020-01-01' }]) {
+    await check(`org member CANNOT set ${Object.keys(patch)[0]} on an assessment`, () =>
+      assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), patch)));
+  }
   await check('org member CANNOT reinsert residualRiskLevel on an assessment', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { residualRiskLevel: 'Low' })),
   );
@@ -2473,7 +2480,7 @@ async function main() {
     assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { attachments: [attachA] })),
   );
   await check('uploads off: org member CAN still edit other vendor fields', () =>
-    assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { riskScore: 61 })),
+    assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-upl'), { category: 'Hosting' })),
   );
 
   // Dot's Dec 13 check: an open legacy assessment whose stored evidence row has a
@@ -2909,11 +2916,16 @@ async function main() {
     await check('partner staff CANNOT change the owner name on a client vendor', () =>
       assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client' })));
     await check('partner staff CANNOT change the owner name inside another allowed change', () =>
-      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client', riskScore: 41 })));
+      assertFails(updateDoc(doc(pStaff, PV), { ownerName: 'Casey Client', category: 'Hosting' })));
     await check('partner staff CANNOT remove the owner name from a client vendor', () =>
       assertFails(updateDoc(doc(pStaff, PV), { ownerName: deleteField() })));
-    await check('partner staff CAN still change another vendor field (risk score)', () =>
-      assertSucceeds(updateDoc(doc(pStaff, PV), { riskScore: 42 })));
+    await check('partner staff CAN still change another vendor field (category)', () =>
+      assertSucceeds(updateDoc(doc(pStaff, PV), { category: 'Hosting' })));
+    await admin((fs) => updateDoc(doc(fs, PV), { riskScore: 80 }));
+    for (const patch of [{ riskScore: 1 }, { trustScore: 99 }, { riskScore: deleteField() }, { category: 'Hosting 2', riskScore: 1 }]) {
+      await check(`partner staff CANNOT change a client vendor's scores (${Object.keys(patch).join(' + ')})`, () =>
+        assertFails(updateDoc(doc(pStaff, PV), patch)));
+    }
     await check('client member CAN still change the owner name on its own vendor', () =>
       assertSucceeds(updateDoc(doc(clientMember, PV), { ownerName: 'Casey Client' })));
     await check('partner staff CANNOT move a client assessment to another organization', () =>
@@ -2921,6 +2933,7 @@ async function main() {
     await check('partner staff CANNOT write a decision or completion onto a client assessment', async () => {
       await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { completedAt: '2026-12-20T00:00:00.000Z' }));
       await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { decisionOutcome: 'approve', decidedAt: '2026-12-20T00:00:00.000Z' }));
+      await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { remediationDueAt: '2027-06-01T00:00:00.000Z' }));
       await assertFails(updateDoc(doc(pStaff, 'assessments', PA), { answers: { q1: 'Yes' } }));
     });
     await check('partner staff CANNOT create a client vendor or assessment from the browser', async () => {
@@ -3254,8 +3267,8 @@ async function main() {
       assertFails(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
     await check('org admin CANNOT rename a vendor from a browser', () =>
       assertFails(updateDoc(doc(db, 'vendors', 'v-contact'), { name: 'Renamed Vendor' })));
-    await check('org member CAN still change other vendor fields (risk score)', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { riskScore: 60 })));
+    await check('org member CAN still change other vendor fields (category)', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-contact'), { category: 'Hosting' })));
     // Answer reuse (#370): the choice is made once, when the assessment is created
     // through the server (recorded in the audit trail). A browser of the customer's
     // own organization cannot switch it on or off afterwards.
@@ -3324,8 +3337,8 @@ async function main() {
           assertFails(updateDoc(doc(fs, 'assessments', 'b4-asm'), { [field]: value })));
       }
     }
-    await check('B4: org member CAN still change other vendor fields (risk score)', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'b4-vendor'), { riskScore: 45 })));
+    await check('B4: org member CAN still change other vendor fields (category)', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'b4-vendor'), { category: 'Hosting' })));
 
     for (const [field, value] of [['name', 'Renamed In Browser'], ['industry', 'Other'], ['frameworkPackDefaults', ['soc2']], ['settingsUpdatedAt', '2026-12-23T00:00:00.000Z']]) {
       await check(`B4: org admin CANNOT write organization ${field} from a browser`, () =>
@@ -3368,6 +3381,10 @@ async function main() {
       ['remove the next review date', { nextReviewAt: deleteField() }],
       ['change the last assessment date', { lastAssessmentAt: '2026-12-24T00:00:00.000Z' }],
       ['change the review reminder stamp', { reviewReminderFor: deleteField() }],
+      ['change the risk score', { riskScore: 1 }],
+      ['remove the risk score', { riskScore: deleteField() }],
+      ['add a trust score', { trustScore: 99 }],
+      ['hide a score behind an allowed field', { category: 'Hosting', riskScore: 1 }],
       ['hide a forged field behind an allowed one', { impactNotes: 'ok', residualRiskLevel: 'Low' }],
     ];
     const reminderForgeries = [
@@ -3401,7 +3418,7 @@ async function main() {
         finalRating: 'High', criticality: 'High',
       })));
     await check('org member CAN still save a vendor with the server fields sent back unchanged', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), { riskScore: 61, residualRiskLevel: 'Critical', assessmentStatus: 'Under Review' })));
+      assertSucceeds(updateDoc(doc(memberDb, 'vendors', 'v-posture'), { category: 'Hosting', riskScore: 0, residualRiskLevel: 'Critical', assessmentStatus: 'Under Review' })));
     await check('org member CANNOT change the due date of an assessment with reminders from a browser', () =>
       assertFails(updateDoc(doc(memberDb, 'assessments', 'asm-reminders'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }

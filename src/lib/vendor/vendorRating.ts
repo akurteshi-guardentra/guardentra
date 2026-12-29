@@ -1,4 +1,3 @@
-import { riskLevelFromScore } from './risk';
 import type { RiskLevel } from './types';
 
 const LEVEL_RANK: Record<RiskLevel, number> = {
@@ -20,17 +19,11 @@ export function combineImpactAndSecurity(
   return RANK_LEVEL[rank - 1];
 }
 
-/** Map residual security score (0–100, higher = riskier) to a band. */
-export function securityLevelFromScore(score: number | undefined): RiskLevel | undefined {
-  if (score == null || score <= 0) return undefined;
-  return riskLevelFromScore(score);
-}
-
 export function vendorRatingLabel(
   impact?: RiskLevel,
-  securityScore?: number
+  /** The residual risk the reviewer recorded with the last decision. */
+  security?: RiskLevel
 ): { ready: boolean; rating: RiskLevel | null; message: string } {
-  const security = securityLevelFromScore(securityScore);
   const rating = combineImpactAndSecurity(impact, security);
   if (!impact && !security) {
     return {

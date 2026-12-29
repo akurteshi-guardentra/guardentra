@@ -10,7 +10,7 @@ import { cn } from '../lib/utils';
 import { RISK_LEVELS } from '../lib/vendor/constants';
 import type { RiskLevel, Vendor } from '../lib/vendor/types';
 import { riskBandClasses } from '../lib/vendor/risk';
-import { securityLevelFromScore, vendorRatingLabel } from '../lib/vendor/vendorRating';
+import { vendorRatingLabel } from '../lib/vendor/vendorRating';
 import { uploadVendorAttachment, fetchOrgAttachmentDownloadUrl, type UploadedEvidence } from '../lib/vendor/evidenceUpload';
 import { openVendorReportForPrint } from '../lib/vendor/reportExport';
 import { useUploadsEnabled, UPLOADS_OFF_STAFF_NOTICE } from '../lib/uploadsSwitch';
@@ -21,20 +21,19 @@ function buildLocalRiskNarrative(input: {
   name: string;
   category?: string;
   criticality?: string;
-  riskScore?: number;
+  residualRiskLevel?: RiskLevel;
   impactLevel: RiskLevel;
   rating?: string | null;
   assessmentStatus?: string;
 }): string {
-  const score =
-    typeof input.riskScore === 'number' && input.riskScore > 0
-      ? `security residual score ${input.riskScore}`
-      : 'no security residual score yet';
+  const security = input.residualRiskLevel
+    ? `a ${input.residualRiskLevel} residual risk from the last security review`
+    : 'no security review result yet';
   const rating = input.rating || 'pending until impact and security are both complete';
   const status = input.assessmentStatus || 'Not Started';
   return (
     `${input.name} (${input.category || 'uncategorized'}) is treated as ${input.impactLevel} business impact ` +
-    `with ${score}. ` +
+    `with ${security}. ` +
     `The combined vendor rating is currently ${rating}; questionnaire status is ${status}. ` +
     `Next step: complete risk triage and the security assessment, then re-check this rating before onboarding or renewal.`
   );
@@ -127,10 +126,11 @@ export function ImpactAssessment() {
     };
   }, [vendorId, profile?.organizationId]);
 
-  const preview = useMemo(() => {
-    const security = securityLevelFromScore(vendor?.riskScore);
-    return vendorRatingLabel(impactLevel, vendor?.riskScore);
-  }, [impactLevel, vendor?.riskScore]);
+  // The same sources as the server: the impact chosen here and the reviewer's recorded residual risk.
+  const preview = useMemo(
+    () => vendorRatingLabel(impactLevel, vendor?.residualRiskLevel),
+    [impactLevel, vendor?.residualRiskLevel],
+  );
 
   const handleGenerateNarrative = async () => {
     if (!vendor) return;
@@ -144,7 +144,7 @@ security team can understand their posture at a glance without opening the full 
 Vendor: ${vendor.name}
 Category: ${vendor.category || 'Unknown'}
 Criticality: ${vendor.criticality}
-Security risk score: ${vendor.riskScore > 0 ? vendor.riskScore : 'not yet assessed'}
+Residual risk from the last security review: ${vendor.residualRiskLevel || 'not yet assessed'}
 Business impact level: ${impactLevel}
 Combined rating: ${preview.rating || 'pending — impact and security assessments not both complete'}
 Assessment status: ${vendor.assessmentStatus || 'Not Started'}
@@ -170,7 +170,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
           name: vendor.name,
           category: vendor.category,
           criticality: vendor.criticality,
-          riskScore: vendor.riskScore,
+          residualRiskLevel: vendor.residualRiskLevel,
           impactLevel,
           rating: preview.rating,
           assessmentStatus: vendor.assessmentStatus,
@@ -209,7 +209,7 @@ security gap or high business impact). Return JSON: { "summary": "..." }`;
             name: vendor.name,
             category: vendor.category,
             criticality: vendor.criticality,
-            riskScore: vendor.riskScore,
+            residualRiskLevel: vendor.residualRiskLevel,
             impactLevel,
             rating: preview.rating,
             assessmentStatus: vendor.assessmentStatus,

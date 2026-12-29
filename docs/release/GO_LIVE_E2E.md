@@ -4,6 +4,17 @@ Issue: #124
 
 This runbook is the final runtime release gate. It does not grant deployment or cloud mutation authority by itself.
 
+## Current state: uploads are on in production (since 24 Dec 2026)
+
+The owner switched uploads on in production on 24 Dec 2026 at 21:25Z, after the production scanner was connected (#73 comment 8046997621). For a production release today:
+
+- the pre-check and step 5a below read back that `system/uploads` has `enabled: true` and that the deployed rules contain the `uploadsEnabled()` guard;
+- a test-file upload in production still needs the owner's separate approval;
+- staging keeps uploads off outside an approved rehearsal, so step 9 of the staging journey stays required there. Steps 10 and 11 are proven only by a rehearsal with uploads on, never by the normal journey;
+- the audit database is still off in production, so step 15 stays DEFERRED there.
+
+The next section records the launch decision of 13 Dec. Where it or the preconditions say that uploads are off in production, or that the production scanner is missing or deferred, this section applies instead.
+
 ## Launch mode: no uploads (Dec 13 launch checklist)
 
 Atdhe chose a no-upload launch. There is no production scanner and no dedicated audit database at launch, and no spend on either before the first paying client signs. See `docs/release/NO_UPLOAD_LAUNCH.md`.
@@ -21,7 +32,7 @@ Atdhe chose a no-upload launch. There is no production scanner and no dedicated 
 - #72 invitation email delivery is live accepted in staging;
 - #73 production scanner parity/proof: **DEFERRED** (no-upload launch; first-paying-client gate);
 - #74 staging audit spine: **DEFERRED** (no-upload launch; first-paying-client gate);
-- uploads are off in the target environment: `system/uploads` is missing or `enabled` is not `true`, and the deployed Storage/Firestore rules contain the `uploadsEnabled()` guard;
+- uploads are in the state expected for the target environment: off on staging (`system/uploads` is missing or `enabled` is not `true`), on in production since 24 Dec 2026 (`enabled` is `true`); in both, the deployed Storage/Firestore rules contain the `uploadsEnabled()` guard;
 - current staging build/revision/source SHA is recorded;
 - current production rollback baseline is recorded;
 - controlled test identities/data are used;
@@ -60,7 +71,7 @@ Production may be promoted only after all required staging steps PASS on the exa
 3. Record exact production rollback baseline.
 4. Deploy only through the existing approved production path.
 5. Verify health/readback.
-5a. Read back that uploads are off: `system/uploads` is missing or `enabled` is not `true`, and the deployed Storage and Firestore rules contain `uploadsEnabled()`. Read-only; no test-file upload in production unless Atdhe authorizes it separately. (`uploads_blocked_readback`)
+5a. Read back the uploads switch: `system/uploads` has `enabled: true` (on in production since 24 Dec 2026; before that, this step required it to be off), and the deployed Storage and Firestore rules contain `uploadsEnabled()`. Read-only; no test-file upload in production unless Atdhe authorizes it separately. (`uploads_blocked_readback`)
 6. Run a bounded production smoke/E2E using controlled test data.
 7. Verify tenant/environment isolation and no staging/prod leakage.
 8. Record production build/revision/source SHA.

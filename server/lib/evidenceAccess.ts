@@ -130,7 +130,11 @@ export type EvidenceDeps = {
   uploadsEnabled: () => Promise<boolean>;
   runAssessmentTransaction: (
     assessmentId: string,
-    updater: (current: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>,
+    updater: (
+      current: Record<string, unknown>,
+      /** The reviewer-only record of this assessment, read in the same transaction. */
+      readReview?: () => Promise<Record<string, unknown> | null>,
+    ) => Record<string, unknown> | Promise<Record<string, unknown>>,
     auditIntentFactory?: (
       current: Record<string, unknown>,
       patch: Record<string, unknown>,
@@ -147,6 +151,13 @@ export type EvidenceDeps = {
     ) => Promise<(() => void) | void>,
   ) => Promise<Record<string, unknown>>;
 };
+
+/** The standing decision was sent again unchanged: the transaction ends without a write. */
+class SameDecisionAgain extends Error {
+  constructor(readonly patch: Record<string, unknown>) {
+    super('same decision again');
+  }
+}
 
 export class HttpError extends Error {
   status: number;
@@ -528,7 +539,10 @@ export async function executeAssessmentTransaction(
     if (!snap.exists) throw new HttpError(404, 'Assessment not found');
     if (hooks?.afterAssessmentRead) await hooks.afterAssessmentRead(attempt);
     const current = (snap.data() || {}) as Record<string, unknown>;
-    const patch = await updater(current);
+    const patch = await updater(current, async () => {
+      const review = await tx.get(db.collection('assessment_reviews').doc(assessmentId));
+      return review.exists ? ((review.data() || {}) as Record<string, unknown>) : null;
+    });
 
     const auditIntent = auditIntentFactory?.(current, patch) || null;
     const preparedAudit = auditIntent
@@ -1247,13 +1261,15 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
     // sees them. They go into the decision's audit entry, so the record of
     // what the reviewer decided over does not depend on the browser.
     let flagged: import('../../src/lib/vendor/assessmentExceptions.ts').DecisionFlagSummary = { flaggedQuestionCount: 0, noFileQuestionCount: 0, flagCounts: {} };
-    const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision } =
+    // The residual risk of the decision this one replaces in the same review round.
+    let previousResidualRiskLevel: string | null = null;
+    const { buildOrgDecisionPatch, buildVendorDecisionProjection, hasTerminalOrgDecision, recordedDecisionOutcome } =
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
     let acting: CallerWorkspace | null = null;
     const patch = await deps.runAssessmentTransaction(
       assessmentId,
-      async (current) => {
+      async (current, readReview) => {
       // Checked inside the transaction callback, so access (own member or
       // assigned partner staff) is read again on every attempt.
       acting = await requireWorkspaceAssessmentAccess(req, decoded, current, deps);
@@ -1369,6 +1385,21 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         residualRiskLevel,
         approvalBasis,
       }) as unknown as Record<string, unknown>;
+      // "Remediate" may be decided again while it stands, to change the plan.
+      previousResidualRiskLevel = null;
+      if (recordedDecisionOutcome(current) === outcome) {
+        const standing = (await readReview?.()) ?? null;
+        previousResidualRiskLevel = typeof standing?.residualRiskLevel === 'string' ? standing.residualRiskLevel : null;
+        const unchanged =
+          standing !== null &&
+          standing.decidedBy === decisionPatch.decidedBy &&
+          standing.residualRiskLevel === decisionPatch.residualRiskLevel &&
+          (standing.remediationOwner ?? null) === (decisionPatch.remediationOwner ?? null) &&
+          (standing.decisionNotes ?? null) === (decisionPatch.decisionNotes ?? null) &&
+          (current.remediationDueAt ?? null) === (decisionPatch.remediationDueAt ?? null);
+        // A retry of the same request: already saved and recorded.
+        if (unchanged) throw new SameDecisionAgain({ ...decisionPatch, decidedAt: current.decidedAt, status: current.status });
+      }
       // Sending it back again while the vendor is working must not stop their draft
       // from saving: firestore.rules saves drafts only while it is "In Progress".
       return outcome === 'remediate' && current.portalOpen === true && current.status === 'In Progress'
@@ -1397,6 +1428,8 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           assessmentId,
           cycleToken,
           outcome,
+          // Every change of a standing decision is its own entry, also a change back.
+          ...(recordedDecisionOutcome(current) === outcome ? [String(current.decidedAt), String(decisionPatch.decidedAt)] : []),
         ]);
 
         return {
@@ -1411,6 +1444,7 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             outcome,
             closesPortal: decisionPatch.portalOpen === false,
             residualRiskLevel,
+            ...(previousResidualRiskLevel ? { previousResidualRiskLevel } : {}),
             remediationRequired: decisionRequiresRemediationPlan(outcome),
             remediationOwnerPresent: Boolean(remediationOwner),
             remediationDueAt: remediationDueAt || null,
@@ -1457,6 +1491,10 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
 
     res.json({ ok: true, patch });
   } catch (err) {
+    if (err instanceof SameDecisionAgain) {
+      res.json({ ok: true, patch: err.patch });
+      return;
+    }
     sendError(res, err, 'Could not record decision.');
   }
 }
