@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildMailQueueDocument, validateMailInput } from '../../server/lib/mailQueue';
 import { createSendGridProvider, type MailProvider, type ProviderResult } from '../../server/lib/mailWorker/provider';
-import { createMailWorker, LEASE_MS, LIMIT_WAIT_REPORT_AFTER, MAX_ATTEMPTS, MAX_LIMIT_PAUSE_MS, MAX_LIMIT_WAIT_MS, WORKER_OWNER, type Delivery, type MailRecord, type MailStore } from '../../server/lib/mailWorker/worker';
+import { createMailWorker, LEASE_MS, LIMIT_WAIT_REPORT_MS, MAX_ATTEMPTS, MAX_LIMIT_PAUSE_MS, MAX_LIMIT_WAIT_MS, WORKER_OWNER, type Delivery, type MailRecord, type MailStore } from '../../server/lib/mailWorker/worker';
 
 const invitation = { to: 'vendor@example.test', subject: 'Security assessment', text: 'Tenant A invitation: https://example.test/portal/assessment-a' };
 const queued = () => buildMailQueueDocument(invitation);
@@ -104,14 +104,18 @@ describe('mail delivery state machine', () => {
     await f.worker.sweep();
     expect(f.delivery()).toMatchObject({ state: 'SUCCESS', code: 'ACCEPTED', attempts: 1 });
   });
-  it('reports a lasting limit under its own code, a short burst not', async () => {
+  it('reports a lasting limit by the age of the mail, even when it was refused only once', async () => {
     const f = fixture({ outcome: 'temporary', limited: true });
-    for (let i = 0; i < LIMIT_WAIT_REPORT_AFTER; i++) {
-      await f.worker.process('mail-a');
-      f.advance(MAX_LIMIT_PAUSE_MS);
-    }
-    const codes = f.observe.mock.calls.map(([e]) => e).filter(e => e.state === 'RETRY').map(e => e.code);
-    expect(codes).toEqual([...Array(LIMIT_WAIT_REPORT_AFTER - 1).fill('RATE_LIMITED'), 'LIMIT_WAIT']);
+    await f.worker.process('mail-a');
+    expect(f.delivery()).toMatchObject({ state: 'RETRY', code: 'RATE_LIMITED' });
+    f.advance(LIMIT_WAIT_REPORT_MS);
+    await f.worker.sweep();
+    expect(f.delivery()).toMatchObject({ state: 'RETRY', code: 'LIMIT_WAIT' });
+
+    const late = fixture({ outcome: 'temporary', limited: true });
+    late.advance(LIMIT_WAIT_REPORT_MS);
+    await late.worker.process('mail-a');
+    expect(late.delivery()).toMatchObject({ code: 'LIMIT_WAIT', limitWaits: 1 });
   });
   it('limit refusals do not use up the attempts another failure has', async () => {
     const f = fixture({ outcome: 'temporary', limited: true });

@@ -42,6 +42,6 @@ export function createPersonRateLimiter(options: {
   const byPerson = createRateLimiter({ windowMs, max, keyFn: (req) => callers.get(req) || '' });
   return (req, res, next) =>
     byAddress(req, res, () => {
-      identifyCaller(req).then(() => byPerson(req, res, next), next);
+      identifyCaller(req).then(() => byPerson(req, res, next)).catch(next);
     });
 }

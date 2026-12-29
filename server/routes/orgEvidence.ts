@@ -38,8 +38,9 @@ const vendorContactDeps = liveVendorContactDeps();
 /** 30 a minute for each signed-in person; 600 a minute for one network address in total. */
 const limiter = createPersonRateLimiter({ windowMs: 60_000, max: 30, addressMax: 600 });
 /**
- * What the Settings page reads each time it opens. Counted apart from the changes above:
- * on one shared count, opening Settings a few times used up the requests needed for saving, and a refused read made its card disappear.
+ * What the Settings page reads each time it opens. Counted apart from the changes
+ * above: on one shared count, opening Settings a few times used up the requests needed
+ * for saving, and a refused read made its card disappear.
  */
 const settingsReadLimiter = createPersonRateLimiter({ windowMs: 60_000, max: 120, addressMax: 600 });
 

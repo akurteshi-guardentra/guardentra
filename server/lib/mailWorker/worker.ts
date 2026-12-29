@@ -9,8 +9,12 @@ export const MAX_ATTEMPTS = 5;
 export const MAX_LIMIT_PAUSE_MS = 60 * 60_000;
 /** A mail refused only by a sending limit keeps waiting this long, counted from when it was queued. */
 export const MAX_LIMIT_WAIT_MS = 7 * 24 * 60 * 60_000;
-/** From this many limit refusals the mail is reported as LIMIT_WAIT: it is no short burst any more. */
-export const LIMIT_WAIT_REPORT_AFTER = 5;
+/**
+ * A mail refused by a limit this long after it was queued is reported as LIMIT_WAIT:
+ * no short burst any more. By age, not by refusals: a sweep tries only one mail
+ * while the limit lasts, so in a long queue each single mail is refused rarely.
+ */
+export const LIMIT_WAIT_REPORT_MS = 15 * 60_000;
 export type DeliveryCode = 'ACCEPTED' | 'RATE_LIMITED' | 'LIMIT_WAIT' | 'PROVIDER_REJECTED' |
   'OUTCOME_UNKNOWN' | 'INVALID_QUEUE' | 'RETRY_EXHAUSTED';
 export type Delivery = {
@@ -106,7 +110,7 @@ export function createMailWorker(deps: {
         const asked = Number.isFinite(result.retryAfterMs) ? Math.max(0, result.retryAfterMs!) : 0;
         const waiting: Delivery = {
           ...delivery, state: 'RETRY', attempts: Math.max(0, delivery.attempts - 1), limitWaits,
-          code: limitWaits >= LIMIT_WAIT_REPORT_AFTER ? 'LIMIT_WAIT' : 'RATE_LIMITED', updatedAt: at,
+          code: at - record!.createdAtMs >= LIMIT_WAIT_REPORT_MS ? 'LIMIT_WAIT' : 'RATE_LIMITED', updatedAt: at,
           dueAt: at + Math.max(Math.min(60_000 * 2 ** (limitWaits - 1), MAX_LIMIT_PAUSE_MS), asked),
         };
         return { delivery: waiting, value: waiting };

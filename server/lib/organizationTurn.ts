@@ -3,7 +3,9 @@
  * this process. Every new or archived vendor updates one counter on that record;
  * run at the same moment they collide, and Firestore makes all but one start over
  * until some give up. The transaction stays the guard for the count: turns only
- * keep colleagues from colliding, and other server processes still can.
+ * keep colleagues from colliding, and other server processes still can. In a burst
+ * that lasts longer than the wait below, the writes left over go ahead together and
+ * rely on Firestore's own retries, as they did before turns existed.
  */
 export const MAX_TURN_WAIT_MS = 10_000;
 

@@ -55,12 +55,16 @@ Firestore create time (not the queue's string timestamp) enforces cutover owners
 | Result | State / code | Recovery |
 |---|---|---|
 | HTTP 202 | SUCCESS / ACCEPTED | No resend; acceptance is not inbox receipt |
-| Sending limit (HTTP 429, Gmail 403 limit reasons) | RETRY / RATE_LIMITED, from the fifth refusal RETRY / LIMIT_WAIT | Not counted as an attempt. Waits 1, 2, 4 ... up to 60 minutes (or a longer Retry-After) and keeps trying for 7 days from queueing. The sweep stops at the first refusal; the other mails stay due |
+| Sending limit (HTTP 429, Gmail 403 limit reasons) | RETRY / RATE_LIMITED, from 15 minutes after queueing RETRY / LIMIT_WAIT | Not counted as an attempt. Waits 1, 2, 4 ... up to 60 minutes (or a longer Retry-After) and keeps trying for 7 days from queueing. The sweep stops at the first refusal; the other mails stay due |
 | Fifth other temporary rejection, or a sending limit for longer than 7 days | ERROR / RETRY_EXHAUSTED | Operator review |
 | Definite 4xx except 408/429 | ERROR / PROVIDER_REJECTED | Correct config/input, reconcile, then authorized new submission |
 | Timeout, transport failure, 408, 5xx, unexpected response | ERROR / OUTCOME_UNKNOWN | Reconcile provider activity; no automatic resend |
 | Expired 120s PROCESSING lease | ERROR / OUTCOME_UNKNOWN | Same; includes crash before/after acceptance |
 | Invalid queue source/recipient/message | ERROR / INVALID_QUEUE | No provider call |
+
+A mail held back by the sending limit is sent with the text it was queued with. After a
+long wait a reminder can name an outdated number of days, or reach a vendor who has
+answered in the meantime.
 
 The scheduled function processes at most 20 due documents per minute using a
 worker-owner equality and `delivery.dueAt` range query. The composite index is
