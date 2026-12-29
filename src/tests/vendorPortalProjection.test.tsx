@@ -360,6 +360,21 @@ describe('questionnaire: section overview, "why we ask" and explanations for No 
     expect(overview).not.toHaveTextContent('Incident Response');
   });
 
+  it('says that corrections were asked for, and by when, only on a returned questionnaire', async () => {
+    boundary.assessment = draft({ decisionOutcome: 'remediate', portalOpen: true, remediationDueAt: '2027-01-20' });
+    const view = page();
+    expect(await screen.findByTestId('portal-corrections-asked')).toHaveTextContent('submit again by Jan 20, 2027.');
+    view.unmount();
+    boundary.assessment = draft({ decisionOutcome: 'remediate', portalOpen: true, remediationDueAt: 'soon' });
+    const undated = page();
+    expect(await screen.findByTestId('portal-corrections-asked')).toHaveTextContent('then submit again.');
+    undated.unmount();
+    boundary.assessment = draft();
+    page();
+    await screen.findByTestId('portal-questions-left');
+    expect(screen.queryByTestId('portal-corrections-asked')).toBeNull();
+  });
+
   it('shows how many questions are left and a "Why we ask" line only where one exists', async () => {
     boundary.assessment = draft();
     page();
