@@ -535,9 +535,9 @@ export function AssessmentWizard() {
 
       {step < 3 && (
         <div className="space-y-4">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
             {/* Left: vendors */}
-            <aside className="flex flex-col rounded-xl border border-white/5 bg-slate-900/50">
+            <aside className="flex min-w-0 flex-col rounded-xl border border-white/5 bg-slate-900/50">
               <div className="border-b border-white/5 p-4">
                 <h2 className="text-sm font-semibold text-white">Vendor</h2>
                 <div className="relative mt-3">
@@ -585,13 +585,13 @@ export function AssessmentWizard() {
             </aside>
 
             {/* Right: frameworks + selected card */}
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               {selected ? (
                 <div className="rounded-xl border border-primary/30 bg-primary/10 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-bold uppercase tracking-widest text-primary-text">Selected vendor</p>
-                      <h2 className="mt-1 text-lg font-semibold text-white">{selected.name}</h2>
+                      <h2 className="mt-1 break-words text-lg font-semibold text-white">{selected.name}</h2>
                       <p className="text-sm text-slate-400">{selected.category || 'Uncategorized'}</p>
                       {activeTier && (
                         <p className="mt-2 text-xs text-emerald-300/90">
@@ -604,7 +604,7 @@ export function AssessmentWizard() {
                           </Link>
                         </p>
                       )}
-                      <p className="mt-2 text-sm text-slate-300">
+                      <p className="mt-2 break-words text-sm text-slate-300 [overflow-wrap:anywhere]">
                         {selected.primaryContactName || 'No contact name'}
                         {selected.primaryContactEmail ? (
                           <span className="text-slate-400"> · {selected.primaryContactEmail}</span>
@@ -629,7 +629,7 @@ export function AssessmentWizard() {
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-white/15 bg-slate-900/40 p-4 text-sm text-slate-400">
-                  Select a vendor on the left to build their assessment.
+                  Select a vendor from the list to build their assessment.
                   {presetVendorId && !selected && (
                     <span className="mt-1 block text-amber-300">
                       Preset vendor not in this org list — pick another vendor.

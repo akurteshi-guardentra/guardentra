@@ -161,6 +161,7 @@ export function PartnerWorkspacesCard() {
                       {p.status !== 'active' ? (
                         <Button
                           size="sm"
+                          className="h-auto min-h-9 max-w-full whitespace-normal break-words py-1.5 text-left"
                           variant="outline"
                           disabled={busy !== ''}
                           onClick={() => void change(`remove:${p.partnerOrgId}`, () => removePartner(p.partnerOrgId))}
@@ -185,6 +186,7 @@ export function PartnerWorkspacesCard() {
                       ) : (
                         <Button
                           size="sm"
+                          className="h-auto min-h-9 max-w-full whitespace-normal break-words py-1.5 text-left"
                           variant="outline"
                           disabled={busy !== ''}
                           onClick={() => setConfirmRemove(p.partnerOrgId)}

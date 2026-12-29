@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
 import { emulatorSignIn, markEmailVerified, waitForProfile } from '../../lib/emulatorAdmin.mjs';
-import { lookAt, watchProblems } from '../../lib/lookCheck.mjs';
+import { failOnHardFindings, lookAt, watchProblems } from '../../lib/lookCheck.mjs';
 import { answer, approveOpenReview, saveDraft, vendorLinkPath } from '../../lib/remediationRound.mjs';
 
 // Look check, part 2: realistic names, every dialog, filled settings cards, Audit Lab
@@ -188,7 +188,7 @@ test('roles and states', async ({ browser }) => {
       await lookAt(page, `realistic/${n}`, { who: 'admin', sizes: OFFICE_LAPTOPS });
     }
   });
-  if (process.env.LOOK_ONLY_LISTS) return;
+  if (process.env.LOOK_ONLY_LISTS) return failOnHardFindings();
 
   // Vendors page dialogs.
   const vendorsPage = async () => {
@@ -203,13 +203,10 @@ test('roles and states', async ({ browser }) => {
     ['row-more-actions', (p) => p.getByRole('button', { name: `More actions for ${V[0]}` }).click()],
     ['change-contact', async (p) => {
       await p.getByRole('button', { name: `More actions for ${V[0]}` }).click();
-      await p.getByRole('menuitem', { name: /contact/i }).or(p.getByRole('button', { name: `Change contact for ${V[0]}` })).first().click();
+      await p.getByRole('button', { name: 'Change contact', exact: true }).click();
     }],
     ['outside-checks', (p) => p.getByRole('button', { name: new RegExp(`for ${V[0]}\\. Open the outside checks`) }).click()],
-    ['archive-confirm', async (p) => {
-      await p.getByRole('button', { name: `More actions for ${V[3]}` }).click();
-      await p.getByRole('menuitem', { name: /archive/i }).or(p.getByRole('button', { name: `Archive ${V[3]}` })).first().click();
-    }],
+    // "Archive vendor" asks with the browser's own confirm box, which has no page to photograph.
     ['selected-vendors-bar', async (p) => {
       await p.getByRole('checkbox', { name: 'Select all vendors on this page' }).check();
     }],
@@ -273,6 +270,7 @@ test('roles and states', async ({ browser }) => {
     await page.getByTestId('run-readiness-scan').click();
     await page.waitForTimeout(8000);
     await lookAt(page, 'audit-lab/01-report', { who: 'admin' });
+    await lookAt(page, 'audit-lab/01-report', { who: 'admin', sizes: OFFICE_LAPTOPS });
     const tab = page.getByRole('tab', { name: /remediation/i }).or(page.getByRole('button', { name: /^remediation$/i }));
     if (await tab.count()) {
       await tab.first().click();
@@ -318,6 +316,16 @@ test('roles and states', async ({ browser }) => {
 
   // Partner company.
   let partner;
+  // Partner staff read a client's lists only when this server-written switch is on, as in production.
+  await step('partner: switch on partner access in the emulator', async () => {
+    const host = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
+    const r = await fetch(`http://${host}/v1/projects/demo-guardentra-local/databases/(default)/documents/system/partner_access`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { enabled: { booleanValue: true } } }),
+    });
+    expect(r.ok).toBe(true);
+  });
   await step('partner: request, confirm, work in the client', async () => {
     await signUp(browser, 'Sam Rivera', 'Rivera Managed Security Services LLC', partnerEmail);
     partner = await signedIn(browser, partnerEmail);
@@ -386,4 +394,5 @@ test('roles and states', async ({ browser }) => {
     appendFileSync(path.join(out, 'not-reached.txt'), `emails found in the queue: ${docs.length}, kinds: ${[...seen].join(', ')}\n`);
     await ctx.close();
   });
+  failOnHardFindings();
 });

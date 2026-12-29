@@ -174,7 +174,10 @@ function SortableHeader({
   sort,
   dir,
   onSort,
+  className,
 }: {
+  /** Extra classes for the header cell, for a column that only shows on wide screens. */
+  className?: string;
   label: string;
   sortKey: VendorSortKey;
   sort: VendorSortKey | null;
@@ -186,7 +189,7 @@ function SortableHeader({
   return (
     <th
       scope="col"
-      className="px-4 py-3 font-medium"
+      className={cn('px-4 py-3 font-medium', className)}
       aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
     >
       {onSort ? (
@@ -351,7 +354,7 @@ export function VendorTable({
     <>
       {/* Phones: one card per vendor so risk, assessment state and actions stay
           visible without sideways scrolling. Same data and links as the table. */}
-      <ul className="divide-y divide-white/5 md:hidden" aria-label="Vendors" data-testid="vendor-cards">
+      <ul className="divide-y divide-white/5 min-[1180px]:hidden" aria-label="Vendors" data-testid="vendor-cards">
         {loading && <li className="px-4 py-10 text-center text-slate-400">Loading vendors…</li>}
         {!loading && pageRows.length === 0 && (
           <li className="px-4 py-10 text-center text-slate-400">
@@ -366,8 +369,26 @@ export function VendorTable({
             const aStatus = deriveAssessmentStatus(v, linked);
             const review = assessmentsKnown ? reviewDueState(v, linked, Date.now()) : null;
             return (
-              <li key={v.id} className="space-y-3 px-4 py-4" data-review-state={review ?? 'none'}>
+              <li
+                key={v.id}
+                className={cn('space-y-3 px-4 py-4', selectable && selectedIds?.has(v.id) && 'bg-primary/10')}
+                data-review-state={review ?? 'none'}
+              >
                 <div className="min-w-0">
+                  {/* Tablets and small laptops use these cards too, and had the tick
+                      boxes of the table before, so bulk send must stay possible here. */}
+                  {selectable && (
+                    <label className="mb-2 hidden cursor-pointer items-center gap-2 text-xs text-slate-400 md:flex">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 cursor-pointer rounded border-white/30 bg-transparent accent-blue-500"
+                        aria-label={`Select ${v.name} for bulk actions`}
+                        checked={selectedIds?.has(v.id) ?? false}
+                        onChange={() => onToggleSelect?.(v.id)}
+                      />
+                      Select
+                    </label>
+                  )}
                   <Link
                     to={`/vendors/${v.id}/impact`}
                     className="block break-words font-medium text-slate-100 hover:text-primary-text"
@@ -435,8 +456,11 @@ export function VendorTable({
           })}
       </ul>
 
-      <div className="relative hidden max-h-[min(70vh,40rem)] overflow-auto md:block">
-        <table className="w-full min-w-[820px] text-left text-sm text-slate-200">
+      {/* The table is for 1180px and wider. Below that the app menu leaves too little
+          room and "Next review" would slide under the actions, so the cards are used.
+          Owner joins from 1400px and the contact from 1700px, so it always fits. */}
+      <div className="relative hidden max-h-[min(70vh,40rem)] overflow-auto min-[1180px]:block">
+        <table className="w-full text-left text-sm text-slate-200">
           <caption className="sr-only">Vendor register</caption>
           <thead className="sticky top-0 z-10 border-b border-white/5 whitespace-nowrap bg-background text-xs uppercase tracking-wide text-slate-400">
             <tr>
@@ -456,10 +480,10 @@ export function VendorTable({
                 </th>
               )}
               <SortableHeader label="Vendor" sortKey="name" sort={sort} dir={sortDir} onSort={onSort} />
-              <th scope="col" className="hidden px-4 py-3 font-medium xl:table-cell">Primary Contact</th>
+              <th scope="col" className="hidden px-4 py-3 font-medium min-[1700px]:table-cell">Primary Contact</th>
               <SortableHeader label="Risk" sortKey="risk" sort={sort} dir={sortDir} onSort={onSort} />
               <SortableHeader label="Assessment" sortKey="assessment" sort={sort} dir={sortDir} onSort={onSort} />
-              <SortableHeader label="Owner" sortKey="owner" sort={sort} dir={sortDir} onSort={onSort} />
+              <SortableHeader label="Owner" sortKey="owner" sort={sort} dir={sortDir} onSort={onSort} className="hidden min-[1400px]:table-cell" />
               <SortableHeader label="Next Review" sortKey="nextReview" sort={sort} dir={sortDir} onSort={onSort} />
               <th scope="col" className="sticky right-0 border-l border-white/5 bg-background px-4 py-3 font-medium">
                 <span className="sr-only">Actions</span>
@@ -507,7 +531,7 @@ export function VendorTable({
                       />
                     </td>
                   )}
-                  <td className="max-w-[18rem] px-4 py-3">
+                  <td className="w-full max-w-0 px-4 py-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <div
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-semibold text-slate-300"
@@ -518,7 +542,7 @@ export function VendorTable({
                       <div className="min-w-0">
                         <button
                           type="button"
-                          className="block max-w-full truncate text-left font-medium text-slate-100 hover:text-primary-text"
+                          className="line-clamp-2 max-w-full break-words text-left font-medium text-slate-100 hover:text-primary-text"
                           title={v.name}
                           onClick={() => onNavigate(`/vendors/${v.id}/impact`)}
                         >
@@ -526,6 +550,7 @@ export function VendorTable({
                         </button>
                         <p className="truncate text-xs text-slate-400" title={v.category || undefined}>
                           {v.category || 'No category'}
+                          {v.ownerName && <span className="min-[1400px]:hidden"> · Owner: {v.ownerName}</span>}
                         </p>
                         {onOpenOutsideChecks && (
                           <OutsideChecksChip
@@ -538,7 +563,7 @@ export function VendorTable({
                     </div>
                   </td>
                   <td
-                    className="hidden max-w-[12rem] truncate px-4 py-3 text-slate-400 xl:table-cell"
+                    className="hidden max-w-[12rem] truncate px-4 py-3 text-slate-400 min-[1700px]:table-cell"
                     title={v.primaryContactName || v.primaryContactEmail || undefined}
                   >
                     {v.primaryContactName || v.primaryContactEmail || '—'}
@@ -552,7 +577,7 @@ export function VendorTable({
                       <ReviewDueChip state={review} />
                     </span>
                   </td>
-                  <td className="max-w-[9rem] truncate px-4 py-3 text-slate-400" title={v.ownerName || undefined}>
+                  <td className="hidden max-w-[9rem] truncate px-4 py-3 text-slate-400 min-[1400px]:table-cell" title={v.ownerName || undefined}>
                     {v.ownerName || '—'}
                   </td>
                   <td

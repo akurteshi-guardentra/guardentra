@@ -1017,10 +1017,12 @@ function MetricsStrip({ metrics }: { metrics: ReadinessMetrics }) {
     t === 'bad' ? 'text-rose-300' : t === 'warn' ? 'text-amber-300' : 'text-emerald-300';
   return (
     <div className="space-y-3 lg:col-span-2" data-testid="readiness-metrics">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {/* Four in a row only from 1536px: beside the app menu and the report list the
+          panel is too narrow on a small laptop and the labels ran into each other. */}
+      <div className="grid grid-cols-2 gap-3 2xl:grid-cols-4">
         {tiles.map((t) => (
-          <div key={t.label} className="rounded-xl border border-white/5 bg-white/5 p-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">{t.label}</p>
+          <div key={t.label} className="min-w-0 rounded-xl border border-white/5 bg-white/5 p-3">
+            <p className="break-words text-xs font-bold uppercase tracking-wide text-slate-400">{t.label}</p>
             <p className={cn('mt-1 font-mono text-lg font-bold', toneClass(t.tone))}>{t.value}</p>
           </div>
         ))}

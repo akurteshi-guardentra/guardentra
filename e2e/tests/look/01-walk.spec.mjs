@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
 import { emulatorSignIn, markEmailVerified } from '../../lib/emulatorAdmin.mjs';
-import { lookAt, watchProblems } from '../../lib/lookCheck.mjs';
+import { failOnHardFindings, lookAt, watchProblems } from '../../lib/lookCheck.mjs';
 import { answer, openReview, saveDraft, sendBackOpenReview, vendorLinkPath } from '../../lib/remediationRound.mjs';
 
 // Look check, part 1: public pages, sign-in, a new workspace (empty), the same
@@ -10,6 +10,8 @@ import { answer, openReview, saveDraft, sendBackOpenReview, vendorLinkPath } fro
 const target = resolveTarget();
 test.skip(target.name !== 'emulator', 'look-check runs only against E2E_TARGET=emulator');
 test.describe.configure({ mode: 'serial' });
+// The pictures are for a person. The faults a program can judge fail the run here.
+test.afterAll(() => failOnHardFindings());
 
 const PASSWORD = 'Synthetic-Pass-123!';
 const run = Date.now().toString(36);

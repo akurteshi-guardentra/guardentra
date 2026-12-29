@@ -177,7 +177,9 @@ export function AssessmentTrackerTable({
   onCreateNew,
 }: AssessmentTrackerTableProps) {
   // One layout at a time: a card list on phones, the table from the md breakpoint up.
-  const isPhone = useMediaQuery('(max-width: 767px)');
+  // Cards below 1180px: the table needs about 900px for its own columns, and the app
+  // menu takes 256px, so on a small laptop the due date would be pushed out of view.
+  const isPhone = useMediaQuery('(max-width: 1179px)');
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-white/5 p-4">
@@ -382,15 +384,17 @@ export function AssessmentTrackerTable({
                     void onReview(a);
                   }}
                 >
-                  <td className="px-4 py-3">
+                  {/* w-full + max-w-0: this column takes what the others leave and its
+                      text wraps inside it, so the table never grows wider than its box. */}
+                  <td className="w-full max-w-0 px-4 py-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-2">
+                      <div className="hidden shrink-0 rounded-lg border border-white/10 bg-white/5 p-2 min-[1400px]:block">
                         <FileText className="h-4 w-4 text-slate-400" />
                       </div>
                       <div className="min-w-0">
                         <Link
                           to={`/vendors/${a.vendorId}/impact`}
-                          className="block truncate text-sm font-medium text-slate-100 hover:text-primary-text hover:underline"
+                          className="line-clamp-2 break-words text-sm font-medium text-slate-100 hover:text-primary-text hover:underline"
                           title={a.vendorName || 'Vendor'}
                         >
                           {a.vendorName || 'Vendor'}
@@ -405,10 +409,10 @@ export function AssessmentTrackerTable({
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="min-w-[10.5rem] px-4 py-3">
                     <Badge
                       variant="outline"
-                      className="border-blue-500/25 text-xs font-medium text-blue-300"
+                      className="max-w-[11rem] border-blue-500/25 text-xs font-medium text-blue-300"
                     >
                       {frameworkLabel(a)}
                     </Badge>
@@ -437,7 +441,7 @@ export function AssessmentTrackerTable({
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <div className="h-1.5 max-w-[60px] flex-1 overflow-hidden rounded-full bg-white/5">
+                      <div className="hidden h-1.5 w-[60px] shrink-0 overflow-hidden rounded-full bg-white/5 min-[1400px]:block">
                         <div className="h-full bg-primary" style={{ width: `${progressOf(a)}%` }} />
                       </div>
                       <span className="text-xs tabular-nums text-slate-400">
@@ -447,7 +451,7 @@ export function AssessmentTrackerTable({
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-400">
                     <div className="whitespace-nowrap">Due {dueLabel(a)}</div>
-                    <div className="mt-0.5 text-xs text-slate-400">
+                    <div className="mt-0.5 min-w-[7.5rem] text-xs text-slate-400">
                       {lifecycleDatesLabel(a)}
                     </div>
                   </td>

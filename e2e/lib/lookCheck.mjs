@@ -80,6 +80,21 @@ export function auditLayout() {
   const sideways = document.documentElement.scrollWidth - vw;
   if (sideways > 1) out.push({ rule: 'page-scrolls-sideways', text: '', where: 'page', by: sideways, extra: '' });
 
+  // 1b. A list (table) is wider than its box, so columns are only reachable by scrolling
+  // sideways. With a column pinned to the right edge they slide under it unseen.
+  for (const table of document.querySelectorAll('table')) {
+    if (!visible(table)) continue;
+    for (let e = table.parentElement; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (/(auto|scroll)/.test(cs.overflowX)) {
+        const by = e.scrollWidth - e.clientWidth;
+        const pinned = Boolean(table.querySelector('[class*="sticky"][class*="right-0"]'));
+        if (by > 8) add('list-scrolls-sideways', table, by, pinned ? 'columns slide under the pinned column' : 'columns reachable by scrolling');
+        break;
+      }
+    }
+  }
+
   const interactive = [...document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=link], [role=checkbox], [role=switch], summary')].filter(visible);
   const withText = [...document.querySelectorAll('body *')].filter(
     (el) =>
@@ -195,6 +210,24 @@ export function auditLayout() {
 const outDir = () => process.env.LOOK_OUT || path.resolve('look-out');
 
 /**
+ * The findings that fail the run. Only the ones a program can judge without a person:
+ * the page scrolls sideways, a list hides columns under its pinned column, or a button
+ * or text sticks out of its box sideways by more than a few pixels. Everything else is recorded for a person to read.
+ */
+const isHard = (f) =>
+  f.rule === 'page-scrolls-sideways' ||
+  (f.rule === 'list-scrolls-sideways' && /pinned/.test(f.extra)) ||
+  (f.rule === 'sticks-out-of-its-box' && /^sideways/.test(f.extra) && f.by > 8);
+const hard = [];
+
+/** Call at the end of a spec: fails when a picture had a hard finding. LOOK_GATE=0 only records. */
+export function failOnHardFindings() {
+  const found = hard.splice(0);
+  if (process.env.LOOK_GATE === '0' || found.length === 0) return;
+  throw new Error(`The look check found ${found.length} layout fault(s):\n${found.join('\n')}`);
+}
+
+/**
  * Photographs the page at every size and records the findings.
  * `name` is "<area>/<nn-page-state>"; `who` is the kind of user.
  */
@@ -209,6 +242,7 @@ export async function lookAt(page, name, { who = '', sizes = SIZES, settle = 700
     const file = path.join(dir, 'pictures', `${name}__${size.name}.png`);
     mkdirSync(path.dirname(file), { recursive: true });
     const findings = await page.evaluate(auditLayout);
+    for (const f of findings) if (isHard(f)) hard.push(`${name} @ ${size.name} (${size.width}px): ${f.rule}: "${f.text}" by ${f.by}px ${f.extra}`);
     // One picture of the whole page. A bar fixed to the screen edge would land in the
     // middle of a stitched picture, so the window is made as tall as the page instead.
     // With a dialog open the picture is the screen as the person sees it.
