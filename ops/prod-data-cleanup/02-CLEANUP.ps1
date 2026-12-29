@@ -153,7 +153,9 @@ foreach ($g in $groups) {
       $liveMs = $accByUid[$prop.Name].lastLoginAtMs
       if ($prop.Value -is [datetime]) { $recorded = $prop.Value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") } else { $recorded = [string]$prop.Value }
       # The list records either the exact milliseconds or the UTC second (yyyy-MM-ddTHH:mm:ssZ).
-      if ($recorded -match '^\d*$') { $same = ($liveMs -eq $recorded) }
+      # An empty value in the list means "never signed in" (for example an account put back by 03-RESTORE).
+      if ($recorded -eq '') { $same = (-not $liveMs) }
+      elseif ($recorded -match '^\d+$') { $same = ($liveMs -eq $recorded) }
       else { $same = ($liveMs -and ([DateTimeOffset]::FromUnixTimeMilliseconds([long]$liveMs).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") -eq $recorded)) }
       if (-not $same) {
         [void]$problems.Add("[$($g.key)] account $($prop.Name) has signed in since the list was made. Somebody uses it.")
@@ -307,7 +309,9 @@ foreach ($n in $delFiles) { if (@($afterFiles | Where-Object { $_.name -eq $n })
 foreach ($dp in $mustStay) { if (-not ($afterPaths -contains $dp)) { [void]$fail.Add("$dp must stay but is gone") } }
 foreach ($d in $remainingDocs) { if (-not ($afterPaths -contains $d.path)) { [void]$fail.Add("$($d.path) was not on the list but is gone") } }
 foreach ($d in $after) { foreach ($ref in (Get-OrgRefs $d)) { if ($approvedOrgIds -contains $ref) { [void]$fail.Add("$($d.path) still names deleted workspace $ref") } } }
-foreach ($d in $after) { if ($d.missing) { [void]$fail.Add("$($d.path) is an empty shell with documents below it") } }
+# A shell that was already there before this run (and is not on the list) is not this run's doing.
+$shellsBefore = @($docs | Where-Object { $_.missing } | ForEach-Object { $_.path })
+foreach ($d in $after) { if ($d.missing -and -not ($shellsBefore -contains $d.path)) { [void]$fail.Add("$($d.path) is an empty shell with documents below it") } }
 Write-Host ("NOW THERE: {0} document(s), {1} sign-in account(s), {2} file(s)" -f $afterPaths.Count, $afterAcc.Count, $afterFiles.Count)
 foreach ($dp in ($afterPaths | Sort-Object)) { Write-Host "  $dp" }
 Save-Text (Join-Path $backupDir 'deleted.txt') ($done -join "`n")
