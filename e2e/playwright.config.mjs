@@ -96,5 +96,15 @@ export default defineConfig({
       timeout: 15 * 60 * 1000,
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 20_000, navigationTimeout: 60_000 },
     },
+    {
+      // The same walk with Safari's engine (WebKit), for what iPhone, iPad and Mac
+      // Safari users get. Playwright's WebKit build on Linux, not a real Apple device.
+      // Keeps Safari's own user agent, so the app sees a Safari browser.
+      name: 'look-check-safari',
+      testDir: './tests/look',
+      retries: 0,
+      timeout: 25 * 60 * 1000,
+      use: { ...devices['Desktop Safari'], launchOptions: {}, actionTimeout: 20_000, navigationTimeout: 60_000 },
+    },
   ],
 });

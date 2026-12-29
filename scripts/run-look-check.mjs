@@ -7,6 +7,8 @@
  * Usage (wraps itself in the emulators; `npm run test:look` does the same):
  *   npx firebase emulators:exec --only auth,firestore --project demo-guardentra-local \
  *     "node scripts/run-look-check.mjs [01-walk|02-roles]"
+ *
+ * LOOK_BROWSER=safari uses Safari's engine (needs `npx playwright install webkit` in e2e/).
  */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -35,6 +37,8 @@ Object.assign(env, {
   VENDOR_STANDARD_ENABLED: 'true',
 });
 const baseURL = `http://127.0.0.1:${env.PORT}`;
+// LOOK_BROWSER=safari runs the same walk with Safari's engine (WebKit).
+const lookProject = process.env.LOOK_BROWSER === 'safari' ? 'look-check-safari' : 'look-check';
 // One node process (tsx as an import hook) so stopping it leaves no child behind.
 const server = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], {
   cwd: root,
@@ -65,7 +69,7 @@ try {
   code = await new Promise((resolve) => {
     const pw = spawn(
       path.join(root, 'e2e/node_modules/.bin/playwright'),
-      ['test', '--config', 'playwright.config.mjs', '--project=look-check', ...process.argv.slice(2)],
+      ['test', '--config', 'playwright.config.mjs', `--project=${lookProject}`, ...process.argv.slice(2)],
       {
         cwd: path.join(root, 'e2e'),
         env: {

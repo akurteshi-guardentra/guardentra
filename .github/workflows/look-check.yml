@@ -33,6 +33,18 @@ concurrency:
 
 jobs:
   look-check:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: look-check
+            engine: chromium
+            look_browser: ''
+          # Safari's engine (WebKit), for iPhone, iPad and Mac Safari users.
+          - name: look-check-safari
+            engine: webkit
+            look_browser: safari
     # Pinned with post-release-qa.yml: Playwright 1.56.1 cannot install browsers on 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -50,7 +62,7 @@ jobs:
       - run: npm ci
       - run: npm ci
         working-directory: e2e
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
         working-directory: e2e
       - uses: actions/setup-java@v4
         with:
@@ -59,4 +71,6 @@ jobs:
       - name: Poppler for the PDF report pictures
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Walk every page and check the layout
+        env:
+          LOOK_BROWSER: ${{ matrix.look_browser }}
         run: npm run test:look
