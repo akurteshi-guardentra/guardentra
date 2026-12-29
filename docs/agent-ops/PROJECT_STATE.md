@@ -1,9 +1,65 @@
 # GuardEntra Project State
 
+## 2026-12-29 — Release 8 deployed to production (c35197f)
+
+**Production and `main` are at `c35197fee165c8e14b700b9cbc37f8a30d98479f`.**
+Revision `guardentra-prod-build-2026-12-29-001`, seen live at 09:32:41Z on 29 Dec
+2026. Owner approval typed in the release thread at 09:23Z, naming the commit, the
+features, the security rules, the sign-in changes and partner access. Evidence:
+#124 comment 8181298996.
+
+- Contents since Release 7.1 (`109fae5`): everything in the 27 Dec section below,
+  and
+  - #474 (weekly summary email; #436 B9) and #479 (the customer's own vendor
+    standard; #436 B11), both switched on in production by #506;
+  - #480 (outside checks on vendors; #472, #436 B3), switched off in production;
+  - #506 (production switches; removing a team member also ends that person's
+    assignments to client workspaces; #409);
+  - #510 (rules and app: a vendor's rating follows the recorded review result,
+    score and due date fields are kept by the server; #436) and #511 (each change
+    of a sent-back decision gets its own history entry; #436);
+  - staging settings and tests #500 to #505.
+- First use in production: partner workspaces, answer reuse, the weekly summary
+  email, the vendor standard without its AI part (`PARTNER_WORKSPACES_ENABLED`,
+  `VENDOR_ANSWER_REUSE_ENABLED`, `WEEKLY_SUMMARY_ENABLED`,
+  `VENDOR_STANDARD_ENABLED` and their build flags) and an authenticator app as
+  an optional second sign-in step. Still off: outside checks, the AI part of the
+  vendor standard, the vendor review reminder, the legal pages, the shared
+  request limiter and the audit database.
+- Sign-in service of `guardentra-prod`: upgraded to Identity Platform by the owner
+  (read back 28 Dec), authenticator codes allowed 09:25Z, 12-character minimum
+  for new passwords 09:26:18Z. Existing shorter passwords still sign in.
+- Security rules published 09:33:12Z: Firestore ruleset
+  `74e96c02-da25-4859-bf82-3daf0af82f7d`, Storage ruleset
+  `0c17fca0-fc64-4fbf-9804-5a86065e49b5` (content unchanged); both read back equal
+  to the files at the commit. `system/partner_access` on since 09:38:37Z.
+- Not published: the index `audit_material_intents (state, createdAt)` (#475),
+  needed only before the production audit database is switched on.
+- Checks on the commit: staging smoke and regression run 52346845285, journey
+  52346863899, two-step sign-in 52351969788, answer reuse 52353648742, correction
+  round 52353851845, partner check 52407670647, all with the released rules live on
+  staging; read-only production pre-checks PASS (known stale pins excepted);
+  production smoke 52492134834 (before partner access) and 52492983853 (after it);
+  production log 09:32:41Z to 09:39:22Z with 0 ERROR entries and 0 responses with a
+  5xx status; exactly the four expected new variable names. AI file reader proof at
+  start: `address`, before the server accepted requests.
+- Limitations: no signed-in check was made on production. Not tested: a real
+  phone scan of the QR code, a Google account with a second step. The 12-character
+  rule was read back in production and tried only on staging. Activity history is
+  off in production, so a client cannot look up there what partner staff did
+  (`docs/adr/partner-workspaces.md`, "Settled for Release 8").
+- Rollback (not used): delete `system/partner_access`; then the previous rulesets
+  (Firestore `96ddcfc6-da7b-4c26-9e8e-4681df006ae1`, Storage
+  `e85f6746-520b-4455-a396-1a18a011e053`); then the kept build
+  `build-2026-12-26-003` at `109fae5`, whose image is kept by the policy
+  `keep-rollback-84ef497`. The server part of partner workspaces closes only with
+  the build. The authenticator setting stays on, so nobody loses a second step they
+  added.
+
 ## 2026-12-27 — After Release 7.1: release candidate ahead of production
 
-**Source and staging only, not in production (production stays on `109fae5`, see
-the next section).** Release candidate at
+**In production since Release 8 on 29 Dec 2026, see the section above. The text
+below describes 27 Dec, when this was on staging only.** Release candidate at
 `59d3ab541d8ae43acaddb7296f4afde1f445dc12`, verified on staging on 27 Dec 2026.
 Merged since Release 7.1:
 
@@ -69,7 +125,8 @@ applied; `infra-ci` checks its format, validity and mocked guardrail tests only.
 
 ## 2026-12-26 — Release 7.1 deployed to production (109fae5)
 
-**Production and `main` are at `109fae505610f6b36bc30d069d0ff514ca6c8adc`.**
+**Production and `main` were at `109fae505610f6b36bc30d069d0ff514ca6c8adc` until
+Release 8 on 29 Dec 2026.**
 Revision `guardentra-prod-build-2026-12-26-003`, seen live at 19:05:50Z on 26 Dec
 2026. Owner approval typed in the release thread at 18:52Z, naming the commit.
 Evidence: #124 comment 8101191992.
