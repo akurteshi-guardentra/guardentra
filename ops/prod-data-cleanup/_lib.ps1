@@ -94,6 +94,8 @@ function Add-Docs([string]$ParentUri, [string]$CollectionId, [int]$Depth, $Sink)
       if ($n -gt $script:MaxDocsPerCollection) { throw "Collection $CollectionId holds more than $($script:MaxDocsPerCollection) documents. This script is only for a small database. Stop." }
       $path = ($d.name -split '/documents/', 2)[1]
       [void]$Sink.Add(@{ path = $path; missing = ($null -eq $d.createTime); updateTime = $d.updateTime; fields = $d.fields })
+      # These hold many small records and never have documents below them.
+      if ($Depth -eq 0 -and (@('mail', 'audit_material_intents', 'rate_limits', 'mail_quota', 'stripeWebhookEvents') -contains $CollectionId)) { continue }
       if ($Depth -lt 4) {
         $docUri = "$($script:Base)/$path"
         foreach ($sub in (Get-CollectionIds $docUri)) { Add-Docs $docUri $sub ($Depth + 1) $Sink }
@@ -154,10 +156,14 @@ function Get-OrgRefs($doc) {
     $p = $doc.fields.PSObject.Properties[$name]
     if ($p -and $p.Value.stringValue) { $refs += [string]$p.Value.stringValue }
   }
-  $env = $doc.fields.PSObject.Properties['envelope']
-  if ($env -and $env.Value.mapValue -and $env.Value.mapValue.fields) {
-    $t = $env.Value.mapValue.fields.PSObject.Properties['tenantId']
-    if ($t -and $t.Value.stringValue) { $refs += [string]$t.Value.stringValue }
+  # One level down as well: email records keep it in notification.organizationId, journal entries in envelope.tenantId.
+  foreach ($top in $doc.fields.PSObject.Properties) {
+    if ($top.Value.mapValue -and $top.Value.mapValue.fields) {
+      foreach ($name in @('organizationId', 'orgId', 'tenantId')) {
+        $inner = $top.Value.mapValue.fields.PSObject.Properties[$name]
+        if ($inner -and $inner.Value.stringValue) { $refs += [string]$inner.Value.stringValue }
+      }
+    }
   }
   return ,@($refs | Select-Object -Unique)
 }

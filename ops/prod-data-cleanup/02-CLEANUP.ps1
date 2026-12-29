@@ -87,6 +87,14 @@ foreach ($g in $groups) {
       if ($seg[0] -eq 'system') { continue }
       if ($rootIds -contains $seg[1] -and -not ($found -contains $d.path)) { [void]$found.Add($d.path) }
     }
+    # Records named after one of its vendors or assessments, such as mail/notify_assessment_invite_<assessment id>
+    # or vendor_invites/vendor_welcome_<vendor id>.
+    $longIds = @($rootIds | Where-Object { $_.Length -ge 20 -and ($_ -like 'asm_*' -or $_ -like 'vendor_*') })
+    foreach ($d in $docs) {
+      $seg = $d.path -split '/'
+      if ($seg[0] -eq 'system' -or ($found -contains $d.path)) { continue }
+      foreach ($id in $longIds) { if ($seg[1].Contains("_$id")) { [void]$found.Add($d.path); break } }
+    }
     $memberUids = @($docs | Where-Object { ($_.path -split '/').Count -eq 2 -and $_.path -like 'users/*' -and (Get-OrgRefs $_) -contains $org } | ForEach-Object { ($_.path -split '/')[1] })
     foreach ($uid in $memberUids) {
       foreach ($d in $docs) {
