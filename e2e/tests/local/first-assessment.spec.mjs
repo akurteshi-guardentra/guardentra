@@ -49,7 +49,9 @@ test('F1 a new workspace is on the Free plan and is pointed at its first vendor'
   const free = page.getByTestId('pricing-free-plan');
   await expect(free).toContainText('$0');
   await expect(free).toContainText('Up to 5 vendors');
-  await expect(free).toContainText('Every new workspace starts here');
+  // A workspace on the Free plan sees that card marked as its own (the note reads
+  // "Every new workspace starts here" only until the plan is known).
+  await expect(free).toContainText('Your current plan');
 });
 
 test('F2 the first assessment goes out with a US buyer pack', async ({ page }) => {
