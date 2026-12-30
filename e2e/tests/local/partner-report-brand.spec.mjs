@@ -19,23 +19,23 @@ const second = { name: 'Sam Second', company: `Brand Second ${run}`, email: `bra
 const str = (stringValue) => ({ stringValue });
 
 // /api/partner answers 30 requests a minute per address. With partner workspaces on, the other
-// specs of this suite use that budget too, so this one calls from an address of its own (the local
-// server takes the caller's address from one forwarding hop) and paces itself below.
-const ADDRESS = '10.99.0.37';
-const calls = [];
+// specs of this suite use that budget too, and waiting a minute each time it runs out made this
+// spec slow. So it calls from addresses of its own (the local server takes the caller's address
+// from one forwarding hop) and moves to the next one before a budget is spent.
+let addressNo = 1;
+const address = () => `10.99.0.${addressNo}`;
+let spent = 0;
 async function room(needed) {
-  for (;;) {
-    const now = Date.now();
-    while (calls.length && now - calls[0] > 61_000) calls.shift();
-    if (calls.length + needed <= 27) return;
-    await new Promise((r) => setTimeout(r, 1_000));
-  }
+  if (spent + needed <= 24) return;
+  addressNo += 1;
+  spent = 0;
 }
+const calls = { push: () => { spent += 1; } };
 const watch = async (context) => {
   // The report style route has a limit of its own and is not counted here.
   context.on('request', (r) => r.url().includes('/api/partner/') && !r.url().includes('/report-branding') && calls.push(Date.now()));
   await context.route('**/api/partner/**', (route) =>
-    route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': ADDRESS } }));
+    route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': address() } }));
 };
 
 const ids = {};
@@ -46,7 +46,7 @@ async function api(who, method, path, body) {
     await room(1);
     calls.push(Date.now());
   }
-  const headers = { 'Content-Type': 'application/json', 'X-Forwarded-For': ADDRESS };
+  const headers = { 'Content-Type': 'application/json', 'X-Forwarded-For': address() };
   if (who) headers.Authorization = `Bearer ${tokens[who]}`;
   const r = await fetch(`${target.baseURL}/api/partner${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, body: await r.json().catch(() => ({})) };
@@ -181,6 +181,8 @@ test('P3 Scale: "your company only" leaves no Guardentra in the file, its name o
   await choice(partnerPage, 'Your company only').check();
   await expect(partnerPage.getByTestId('report-branding-section').getByRole('status')).toBeVisible();
   expect(await clientBrand()).toMatchObject({ mode: 'whitelabel' });
+  // The partner has put none of its people on the client: the client's style is not its to read.
+  expect((await api('partner', 'GET', `/report-branding?organizationId=${ids.client}`)).status).toBe(403);
 });
 
 test('P3b the per-vendor report: the client and the person of the partner both get the partner style', async () => {
