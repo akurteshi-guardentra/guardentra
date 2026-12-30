@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocsFromServer, limit, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
   Building2,
@@ -42,6 +42,15 @@ import { cn } from '../lib/utils';
 
 /** Above the largest plan (1,000 vendors) with room for several assessments each. */
 export const REPORT_READ_LIMIT = 5000;
+/** How long the page waits for the server before it says the data could not be loaded. */
+export const REPORT_LOAD_TIMEOUT_MS = 25_000;
+/** Right after a connection comes back the first read can still be refused, so a refused read is repeated. */
+export const REPORT_READ_RETRIES = 2;
+export const REPORT_RETRY_WAIT_MS = 1500;
+
+function isOfflineError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'unavailable';
+}
 const LIST_LIMIT = 8;
 
 type Row = Record<string, unknown> & { id: string };
@@ -76,20 +85,41 @@ export function ExecutiveReports() {
     let cancelled = false;
     setBusy(true);
     setError(null);
+    // A report is handed to other people, so its numbers come from the server every time.
+    // The plain reads would answer from what this browser tab happens to remember when the
+    // connection is gone, and a part of the records would be counted as if it were all of them.
+    // A read that does not answer in time ends as the same error, never as an endless wait.
+    let timedOut = false;
+    const watchdog = window.setTimeout(() => {
+      timedOut = true;
+      if (cancelled) return;
+      setError('The report data could not be loaded. Check your connection and try again.');
+      setBusy(false);
+    }, REPORT_LOAD_TIMEOUT_MS);
+    const fromServer = async <T,>(read: () => Promise<T>): Promise<T> => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await read();
+        } catch (err) {
+          if (attempt >= REPORT_READ_RETRIES || cancelled || timedOut || !isOfflineError(err)) throw err;
+          await new Promise((resolve) => window.setTimeout(resolve, REPORT_RETRY_WAIT_MS));
+        }
+      }
+    };
     (async () => {
       try {
-        const orgSnap = await getDoc(doc(db, 'organizations', orgId));
+        const orgSnap = await fromServer(() => getDocFromServer(doc(db, 'organizations', orgId)));
         const org = orgSnap.exists() ? (orgSnap.data() as Record<string, unknown>) : null;
         // A plan without reports sees the notice only: its rows are not read for nothing.
         if (!planIncludesReports(org)) {
-          if (!cancelled) setData({ vendors: [], assessments: [], org, truncated: false });
+          if (!cancelled && !timedOut) setData({ vendors: [], assessments: [], org, truncated: false });
           return;
         }
         const [vendorsSnap, assessSnap] = await Promise.all([
-          getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT))),
-          getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT))),
+          fromServer(() => getDocsFromServer(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT)))),
+          fromServer(() => getDocsFromServer(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT)))),
         ]);
-        if (cancelled) return;
+        if (cancelled || timedOut) return;
         setData({
           vendors: rowsOf(vendorsSnap.docs),
           assessments: rowsOf(assessSnap.docs),
@@ -99,13 +129,15 @@ export function ExecutiveReports() {
       } catch (err) {
         console.error('Reports: failed to load', err);
         // No numbers are shown when the read failed: zeros would read as facts.
-        if (!cancelled) setError('The report data could not be loaded. Check your connection and try again.');
+        if (!cancelled && !timedOut) setError('The report data could not be loaded. Check your connection and try again.');
       } finally {
-        if (!cancelled) setBusy(false);
+        window.clearTimeout(watchdog);
+        if (!cancelled && !timedOut) setBusy(false);
       }
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(watchdog);
     };
   }, [loading, orgId, retry]);
 

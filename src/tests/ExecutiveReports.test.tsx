@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import * as firestore from 'firebase/firestore';
-import { ExecutiveReports, REPORT_READ_LIMIT } from '../pages/ExecutiveReports';
+import { ExecutiveReports, REPORT_LOAD_TIMEOUT_MS, REPORT_READ_LIMIT, REPORT_READ_RETRIES, REPORT_RETRY_WAIT_MS } from '../pages/ExecutiveReports';
 import { downloadExecutiveReportPdf } from '../lib/reports/executiveReportPdf';
 
 const flags = vi.hoisted(() => ({ allPlans: false }));
@@ -48,9 +48,9 @@ function snap(rows: Record<string, unknown>[]) {
 function mockData(org: Record<string, unknown>, vendors = vendorRows, assessments = assessmentRows) {
   vi.mocked(firestore.collection).mockImplementation(((_db: unknown, name: string) => ({ name })) as never);
   vi.mocked(firestore.query).mockImplementation(((ref: unknown) => ref) as never);
-  vi.mocked(firestore.getDocs).mockImplementation((async (ref: { name: string }) =>
+  vi.mocked(firestore.getDocsFromServer).mockImplementation((async (ref: { name: string }) =>
     snap(ref.name === 'vendors' ? vendors : assessments)) as never);
-  vi.mocked(firestore.getDoc).mockResolvedValue({ exists: () => true, data: () => org } as never);
+  vi.mocked(firestore.getDocFromServer).mockResolvedValue({ exists: () => true, data: () => org } as never);
 }
 
 function open() {
@@ -124,7 +124,7 @@ describe('Reports page', () => {
 
   it('warns when the read was cut off and passes that on to the report', async () => {
     mockData({ planId: 'business', subscriptionStatus: 'active' });
-    vi.mocked(firestore.getDocs).mockImplementation((async (ref: { name: string }) => ({
+    vi.mocked(firestore.getDocsFromServer).mockImplementation((async (ref: { name: string }) => ({
       ...snap(ref.name === 'vendors' ? vendorRows : assessmentRows),
       size: ref.name === 'vendors' ? vendorRows.length : REPORT_READ_LIMIT,
     })) as never);
@@ -141,7 +141,7 @@ describe('Reports page', () => {
     mockData({ planId: 'starter', subscriptionStatus: 'active' });
     open();
     await screen.findByTestId('reports-plan-notice');
-    expect(firestore.getDocs).not.toHaveBeenCalled();
+    expect(firestore.getDocsFromServer).not.toHaveBeenCalled();
   });
 
   it('says so when there is nothing to report', async () => {
@@ -152,11 +152,88 @@ describe('Reports page', () => {
 
   it('shows an error and no numbers when the read fails', async () => {
     mockData({ planId: 'business', subscriptionStatus: 'active' });
-    vi.mocked(firestore.getDocs).mockRejectedValue(new Error('offline'));
+    vi.mocked(firestore.getDocsFromServer).mockRejectedValue(new Error('offline'));
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     open();
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded');
     expect(screen.queryByTestId('reports-coverage')).not.toBeInTheDocument();
     spy.mockRestore();
+  });
+
+  it('reads from the server only, never from what the browser remembers', async () => {
+    mockData({ planId: 'business', subscriptionStatus: 'active' });
+    open();
+    await screen.findByTestId('reports-coverage');
+    expect(firestore.getDocFromServer).toHaveBeenCalledTimes(1);
+    expect(firestore.getDocsFromServer).toHaveBeenCalledTimes(2);
+    expect(firestore.getDoc).not.toHaveBeenCalled();
+    expect(firestore.getDocs).not.toHaveBeenCalled();
+  });
+
+  it('stops waiting and says so when the server does not answer, and a late answer shows no numbers', async () => {
+    vi.useFakeTimers();
+    try {
+      mockData({ planId: 'business', subscriptionStatus: 'active' });
+      let answer: (value: unknown) => void = () => {};
+      vi.mocked(firestore.getDocFromServer).mockReturnValue(new Promise((resolve) => { answer = resolve; }) as never);
+      open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_LOAD_TIMEOUT_MS - 1000); });
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      await act(async () => {
+        answer({ exists: () => true, data: () => ({ planId: 'business', subscriptionStatus: 'active' }) });
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(screen.queryByTestId('reports-coverage')).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('repeats a read the server refused as "not reachable", so one click is enough when the connection is back', async () => {
+    vi.useFakeTimers();
+    try {
+      mockData({ planId: 'business', subscriptionStatus: 'active' });
+      const unreachable = Object.assign(new Error('offline'), { code: 'unavailable' });
+      vi.mocked(firestore.getDocFromServer)
+        .mockRejectedValueOnce(unreachable)
+        .mockResolvedValue({ exists: () => true, data: () => ({ planId: 'business', subscriptionStatus: 'active' }) } as never);
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_RETRY_WAIT_MS + 100); });
+      expect(screen.getByTestId('reports-coverage')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(firestore.getDocFromServer).toHaveBeenCalledTimes(2);
+      spy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up with the error after the repeats, and does not repeat other failures', async () => {
+    vi.useFakeTimers();
+    try {
+      mockData({ planId: 'business', subscriptionStatus: 'active' });
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(firestore.getDocFromServer).mockRejectedValue(Object.assign(new Error('offline'), { code: 'unavailable' }));
+      const first = open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_READ_RETRIES * REPORT_RETRY_WAIT_MS + 100); });
+      expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
+      expect(firestore.getDocFromServer).toHaveBeenCalledTimes(REPORT_READ_RETRIES + 1);
+      first.unmount();
+
+      vi.mocked(firestore.getDocFromServer).mockClear();
+      vi.mocked(firestore.getDocFromServer).mockRejectedValue(Object.assign(new Error('no'), { code: 'permission-denied' }));
+      open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
+      expect(firestore.getDocFromServer).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
