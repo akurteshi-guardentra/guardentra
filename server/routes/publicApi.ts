@@ -34,7 +34,10 @@ import {
   type ApiDataStore,
 } from '../lib/publicApi/resources.ts';
 
-type Principal = { uid?: unknown; portalAssessmentId?: unknown; email_verified?: unknown };
+type Principal = { uid?: unknown; portalAssessmentId?: unknown; email_verified?: unknown; auth_time?: unknown };
+
+/** A key may be created only this soon after the person signed in with their password or provider. */
+export const API_KEY_CREATE_SIGN_IN_MAX_AGE_S = 15 * 60;
 
 const liveDb = (): Firestore => {
   ensureAdmin();
@@ -131,13 +134,24 @@ export function createApiKeyAdminRouter(options: ApiKeyAdminRouterOptions = {}):
   router.get('/', handle(async (uid, _principal, _req, res) => {
     const result = await store().list({ actorUid: uid, at: now().toISOString() });
     if (refused(res, result.outcome)) return;
-    if (result.outcome === 'ok') res.json({ keys: result.keys, maxActive: result.maxActive });
+    if (result.outcome === 'ok') res.json({ keys: result.keys, maxActive: result.maxActive, canCreate: result.canCreate });
   }));
 
   router.post('/', handle(async (uid, principal, req, res) => {
     // A new way into the workspace's data is opened only by a person whose email address is confirmed.
     if (principal.email_verified !== true) {
       res.status(403).json({ error: 'Confirm your email address before creating an API key.', code: 'email_unverified' });
+      return;
+    }
+    // A key outlives the session that made it by a year, so a session that has been open
+    // for a while (or was copied from one) is not enough: the person signs in again first.
+    const signedInAt = typeof principal.auth_time === 'number' ? principal.auth_time : 0;
+    const ageS = now().getTime() / 1000 - signedInAt;
+    if (!signedInAt || ageS > API_KEY_CREATE_SIGN_IN_MAX_AGE_S || ageS < -300) {
+      res.status(403).json({
+        error: 'For your security, sign out, sign in again and then create the key.',
+        code: 'recent_sign_in_required',
+      });
       return;
     }
     const name = cleanApiKeyName((req.body as Record<string, unknown> | undefined)?.name);
@@ -190,6 +204,8 @@ export interface PublicApiRouterOptions {
   data?: () => ApiDataStore;
   recordUse?: ApiUseRecorder;
   now?: () => Date;
+  /** Where the one line per answered request goes; the server log unless a test passes its own. */
+  log?: (entry: Record<string, unknown>) => void;
   /** Requests a minute for one key. */
   perKeyPerMinute?: number;
   /** Requests a minute for one network address, counted before any key is looked at. */
@@ -273,31 +289,74 @@ export function createPublicApiRouter(options: PublicApiRouterOptions = {}): Rou
     }),
   );
 
-  type Handler = (caller: ApiCaller, req: Request, res: Response) => Promise<void>;
-  const handle = (run: Handler) => async (req: Request, res: Response) => {
+  // One line per answered request of a working key: which key read which workspace, from where.
+  // Never the key, a header or a query value.
+  const log = options.log || ((entry: Record<string, unknown>) => console.info('[api] request', entry));
+
+  type Refusal = { status: number; error: string; code: string };
+  const bad = (error: string, code: string): Refusal => ({ status: 400, error, code });
+  const isRefusal = (value: unknown): value is Refusal =>
+    Boolean(value) && typeof (value as Refusal).status === 'number' && typeof (value as Refusal).code === 'string';
+  /**
+   * `check` looks at the request only (no database); a refusal ends it with nothing
+   * journalled. Then the journal entry, then `run`: no entry, no data.
+   */
+  const handle = <P>(
+    route: string,
+    check: (req: Request) => P | Refusal,
+    run: (caller: ApiCaller, params: P, res: Response) => Promise<void>,
+  ) => async (req: Request, res: Response) => {
     const caller = callers.get(req);
     if (!caller) {
       res.status(401).json({ error: 'Invalid API key.', code: 'invalid_api_key' });
       return;
     }
+    res.on('finish', () => {
+      log({
+        keyId: caller.keyId,
+        workspace: caller.workspace.organizationId,
+        via: caller.workspace.via,
+        route,
+        status: res.statusCode,
+        address: req.ip || 'unknown',
+      });
+    });
     try {
-      // The journal entry comes first: no entry, no data.
+      const params = check(req);
+      if (isRefusal(params)) {
+        res.status(params.status).json({ error: params.error, code: params.code });
+        return;
+      }
       await recordUse(caller, now());
-      await run(caller, req, res);
+      await run(caller, params, res);
     } catch (err) {
       console.error('[api] request failed', err instanceof Error ? err.name : 'error');
       if (!res.headersSent) res.status(503).json({ error: 'The API is temporarily unavailable.', code: 'unavailable' });
     }
   };
 
-  const notFound = (res: Response) => res.status(404).json({ error: 'Not found.', code: 'not_found' });
+  const NOT_FOUND: Refusal = { status: 404, error: 'Not found.', code: 'not_found' };
+  const notFound = (res: Response) => res.status(404).json({ error: NOT_FOUND.error, code: NOT_FOUND.code });
   /** A cursor or filter that is present must be a plain id; '' when absent, null when malformed. */
   const idParam = (raw: unknown): string | null => {
     if (raw === undefined || raw === '') return '';
     return isApiRecordId(raw) ? raw : null;
   };
+  const none = () => ({});
+  const listParams = (withVendor: boolean) => (req: Request) => {
+    const after = idParam(req.query.cursor);
+    if (after === null) return bad('The cursor is not valid.', 'bad_cursor');
+    const vendorId = withVendor ? idParam(req.query.vendorId) : '';
+    if (vendorId === null) return bad('The vendor filter is not valid.', 'bad_query');
+    return { after, vendorId, limit: clampApiLimit(req.query.limit) };
+  };
+  /** An id that cannot name a record is answered like a record that does not exist. */
+  const recordParams = (req: Request) => {
+    const id = req.params.id;
+    return isApiRecordId(id) ? { id } : NOT_FOUND;
+  };
 
-  router.get('/workspace', handle(async (caller, _req, res) => {
+  router.get('/workspace', handle('/workspace', none, async (caller, _params, res) => {
     const { workspace } = caller;
     res.json({
       id: workspace.organizationId,
@@ -306,35 +365,21 @@ export function createPublicApiRouter(options: PublicApiRouterOptions = {}): Rou
     });
   }));
 
-  router.get('/vendors', handle(async (caller, req, res) => {
-    const after = idParam(req.query.cursor);
-    if (after === null) {
-      res.status(400).json({ error: 'The cursor is not valid.', code: 'bad_cursor' });
-      return;
-    }
-    const limit = clampApiLimit(req.query.limit);
+  router.get('/vendors', handle('/vendors', listParams(false), async (caller, { after, limit }, res) => {
     const rows = await data().listVendors({ organizationId: caller.workspace.organizationId, limit: limit + 1, after });
     res.json(toApiPage(rows, limit, apiVendor));
   }));
 
-  router.get('/vendors/:id', handle(async (caller, req, res) => {
-    const id = req.params.id;
-    const row = isApiRecordId(id) ? await data().getVendor(id) : null;
+  router.get('/vendors/:id', handle('/vendors/:id', recordParams, async (caller, { id }, res) => {
+    const row = await data().getVendor(id);
     if (!row || row.organizationId !== caller.workspace.organizationId) {
       notFound(res);
       return;
     }
-    res.json(apiVendor(id as string, row));
+    res.json(apiVendor(id, row));
   }));
 
-  router.get('/assessments', handle(async (caller, req, res) => {
-    const after = idParam(req.query.cursor);
-    const vendorId = idParam(req.query.vendorId);
-    if (after === null || vendorId === null) {
-      res.status(400).json({ error: 'The cursor or the vendor filter is not valid.', code: 'bad_query' });
-      return;
-    }
-    const limit = clampApiLimit(req.query.limit);
+  router.get('/assessments', handle('/assessments', listParams(true), async (caller, { after, vendorId, limit }, res) => {
     const rows = await data().listAssessments({
       organizationId: caller.workspace.organizationId,
       limit: limit + 1,
@@ -344,14 +389,13 @@ export function createPublicApiRouter(options: PublicApiRouterOptions = {}): Rou
     res.json(toApiPage(rows, limit, apiAssessment));
   }));
 
-  router.get('/assessments/:id', handle(async (caller, req, res) => {
-    const id = req.params.id;
-    const row = isApiRecordId(id) ? await data().getAssessment(id) : null;
+  router.get('/assessments/:id', handle('/assessments/:id', recordParams, async (caller, { id }, res) => {
+    const row = await data().getAssessment(id);
     if (!row || row.organizationId !== caller.workspace.organizationId) {
       notFound(res);
       return;
     }
-    res.json(apiAssessment(id as string, row));
+    res.json(apiAssessment(id, row));
   }));
 
   router.use((_req, res) => notFound(res));

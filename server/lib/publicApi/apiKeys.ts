@@ -129,6 +129,14 @@ export function orgHasApiAccess(settings: Data | null | undefined): boolean {
   return settings?.enabled === true;
 }
 
+/**
+ * Written in every transaction that creates a key, after being read in it, so
+ * two administrators creating at the same moment cannot both pass the count.
+ */
+export function apiKeyLedgerRef(db: Firestore, organizationId: string) {
+  return db.collection('organizations').doc(organizationId).collection('serverSettings').doc('apiKeys');
+}
+
 /* ------------------------------------------------------------------ */
 /* Administration                                                      */
 /* ------------------------------------------------------------------ */
@@ -143,10 +151,16 @@ export type ApiKeyView = {
   lastUsedOn: string | null;
   /** Created by the person asking. */
   mine: boolean;
+  /** Not revoked and not past its end date. */
   active: boolean;
+  /**
+   * False when the person who created the key is no longer an administrator of
+   * the workspace: the key is refused, although it is neither revoked nor expired.
+   */
+  creatorActive: boolean;
 };
 
-export function apiKeyView(id: string, record: Data, callerUid: string, nowMs: number): ApiKeyView {
+export function apiKeyView(id: string, record: Data, callerUid: string, nowMs: number, creatorActive = true): ApiKeyView {
   return {
     id,
     name: text(record.name),
@@ -157,14 +171,16 @@ export function apiKeyView(id: string, record: Data, callerUid: string, nowMs: n
     lastUsedOn: text(record.lastUsedOn) || null,
     mine: record.createdBy === callerUid,
     active: apiKeyRecordActive(record, nowMs),
+    creatorActive,
   };
 }
 
 export type ApiKeyAdminRefusal = 'not_admin' | 'no_api_access';
 
 export type ApiKeyListResult =
-  | { outcome: 'ok'; keys: ApiKeyView[]; maxActive: number }
-  | { outcome: ApiKeyAdminRefusal };
+  /** `canCreate` is false while the workspace has no API access: its keys are listed so they can be revoked. */
+  | { outcome: 'ok'; keys: ApiKeyView[]; maxActive: number; canCreate: boolean }
+  | { outcome: 'not_admin' };
 
 export type ApiKeyCreateResult =
   | { outcome: 'created'; key: string; view: ApiKeyView }
@@ -181,7 +197,7 @@ export type ApiKeyAdminStore = {
 };
 
 /** The caller's workspace when they are a settled administrator of it, else ''. */
-function adminOrganization(actor: Data | null | undefined): string {
+export function adminOrganization(actor: Data | null | undefined): string {
   const organizationId = text(actor?.organizationId).trim();
   const role = text(actor?.role);
   if (!actor || !organizationId || (role !== 'admin' && role !== 'owner') || inviteSeatUnclaimed(actor)) return '';
@@ -205,12 +221,23 @@ export function liveApiKeyAdminStore(
       const organizationId = adminOrganization(actorSnap.exists ? actorSnap.data() : null);
       if (!organizationId) return { outcome: 'not_admin' };
       const accessSnap = await apiAccessRef(db, organizationId).get();
-      if (!orgHasApiAccess(accessSnap.exists ? accessSnap.data() : null)) return { outcome: 'no_api_access' };
+      const canCreate = orgHasApiAccess(accessSnap.exists ? accessSnap.data() : null);
       const nowMs = Date.parse(at);
-      const keys = (await keysOf(db, organizationId).get()).docs
-        .map((doc) => apiKeyView(doc.id, (doc.data() as Data) || {}, actorUid, nowMs))
+      const docs = (await keysOf(db, organizationId).get()).docs;
+      // Whether each creator is still an administrator here, one read per person.
+      const creators = new Map<string, boolean>();
+      for (const uid of new Set(docs.map((doc) => text((doc.data() as Data)?.createdBy)))) {
+        if (!uid) continue;
+        const snap = uid === actorUid ? actorSnap : await db.collection('users').doc(uid).get();
+        creators.set(uid, adminOrganization(snap.exists ? snap.data() : null) === organizationId);
+      }
+      const keys = docs
+        .map((doc) => {
+          const record = (doc.data() as Data) || {};
+          return apiKeyView(doc.id, record, actorUid, nowMs, creators.get(text(record.createdBy)) === true);
+        })
         .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
-      return { outcome: 'ok', keys, maxActive: API_KEY_MAX_ACTIVE };
+      return { outcome: 'ok', keys, maxActive: API_KEY_MAX_ACTIVE, canCreate };
     },
 
     async create({ actorUid, name, at }) {
@@ -226,6 +253,8 @@ export function liveApiKeyAdminStore(
         const accessSnap = await tx.get(apiAccessRef(db, organizationId));
         if (!orgHasApiAccess(accessSnap.exists ? accessSnap.data() : null)) return { outcome: 'no_api_access' };
 
+        const ledgerRef = apiKeyLedgerRef(db, organizationId);
+        await tx.get(ledgerRef);
         const existing = await tx.get(keysOf(db, organizationId));
         const active = existing.docs.filter((doc) => apiKeyRecordActive(doc.data() as Data, nowMs)).length;
         // A full list is refused too: beyond it the count of working keys would not be known.
@@ -260,6 +289,7 @@ export function liveApiKeyAdminStore(
         });
         if (audit.exists) return { outcome: 'collision' };
         tx.create(keyRef, record);
+        tx.set(ledgerRef, { lastCreatedAt: at, lastCreatedKeyId: fresh.keyId });
         commitPreparedMaterialAuditIntent(tx, audit);
         return { outcome: 'created', key: fresh.key, view: apiKeyView(fresh.keyId, record, actorUid, nowMs) };
       });

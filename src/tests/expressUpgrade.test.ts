@@ -118,6 +118,16 @@ describe('Express upgrade: real createApp() over HTTP', () => {
     expect(get('scanner without secret').status).toBe(401);
   });
 
+  it('#529: the API and its key routes answer a plain 404 while the switch is off, as mounted in server.ts', () => {
+    for (const name of ['public api off', 'public api off, write', 'api keys off', 'api keys off, create', 'api keys off, revoke']) {
+      expect(get(name).status, name).toBe(404);
+      expect(JSON.parse(get(name).body), name).toEqual({ error: 'Not found' });
+      expect(get(name).headers['cache-control'], name).toBe('no-store');
+    }
+    // The other organization routes are still reached behind the key routes.
+    expect(get('org evidence without token').status).toBe(401);
+  });
+
   it('rejects malformed and oversized JSON without leaking a stack trace', () => {
     expect(get('malformed json body').status).toBe(400);
     expect(get('oversized json body').status).toBe(413);

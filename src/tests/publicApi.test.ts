@@ -248,10 +248,13 @@ describe('#529 what is returned', () => {
     const out = apiAssessment('a1', { vendorId: 'v1', vendorName: 'Alpha', status: 'Completed', frameworks: ['iso27001', 'Bad Value', 7], dueAt: '2027-02-01T00:00:00.000Z', progressPct: 140, decisionOutcome: 'conditional', residualRiskLevel: 'Medium', approvalBasis: 'answers_only', decidedAt: '2027-01-05T09:00:00.000Z', remediationDueAt: '2027-03-01', decisionNotes: 'private', decidedBy: 'u1', decidedByName: 'Ada', remediationOwner: 'Bo', inviteEmail: 'v@example.test', answers: { q: 'a' }, evidenceByQuestion: { q: [] } });
     expect(out).toEqual({
       id: 'a1', vendorId: 'v1', vendorName: 'Alpha', frameworks: ['iso27001'], status: 'Completed', dueDate: '2027-02-01T00:00:00.000Z', progressPct: 100, createdAt: null, sentAt: null, completedAt: null,
-      decision: { outcome: 'conditional', residualRiskLevel: 'Medium', basis: 'answers_only', decidedAt: '2027-01-05T09:00:00.000Z', remediationDueAt: '2027-03-01' },
+      decision: { outcome: 'conditional', basis: 'answers_only', decidedAt: '2027-01-05T09:00:00.000Z', remediationDueAt: '2027-03-01' },
     });
     expect(JSON.stringify(out)).not.toMatch(/private|Ada|Bo|example\.test|"q"/);
     expect(apiAssessment('a2', { status: 'Sent', decisionOutcome: 'maybe', residualRiskLevel: 'High' }).decision).toBeNull();
+    // The residual risk level of a decision is kept apart from the assessment record and is not asked for.
+    expect(API_ASSESSMENT_FIELDS).not.toContain('residualRiskLevel');
+    expect(JSON.stringify(out)).not.toContain('residualRiskLevel');
   });
 
   it('the database is asked for the listed fields only: no contact, note, answer or file field', () => {
@@ -358,7 +361,7 @@ describe('#529 /api/v1', () => {
     const call = await api(w);
     const all = await call('/assessments', { key: w.keys.customer.key });
     expect(all.body.data.map((a: Data) => a.id)).toEqual(['a1', 'a2']);
-    expect(all.body.data[0].decision).toEqual({ outcome: 'approved', residualRiskLevel: 'Low', basis: null, decidedAt: '2027-01-05T09:00:00.000Z', remediationDueAt: null });
+    expect(all.body.data[0].decision).toEqual({ outcome: 'approved', basis: null, decidedAt: '2027-01-05T09:00:00.000Z', remediationDueAt: null });
     expect(all.body.data[1].decision).toBeNull();
     expect(JSON.stringify(all.body)).not.toMatch(/private note|Ada|secret answer|example\.test/);
     expect((await call('/assessments?vendorId=v2', { key: w.keys.customer.key })).body.data.map((a: Data) => a.id)).toEqual(['a2']);
@@ -389,6 +392,37 @@ describe('#529 /api/v1', () => {
     expect(w.used.some((u) => u.tenant === 'cust1')).toBe(false);
     // A header that is not a plain id is refused, never guessed at.
     expect((await call('/vendors', { key: w.keys.partner.key, workspace: 'a/b' })).status).toBe(400);
+  });
+
+  it('a request that is refused for its own shape is not journalled as a read', async () => {
+    const w = world();
+    const call = await api(w);
+    for (const path of ['/vendors?cursor=a.b', '/assessments?vendorId=a/b', '/vendors/__name__', '/assessments/__x__', '/vendors/a.b', '/nothing-here']) {
+      expect([400, 404]).toContain((await call(path, { key: w.keys.customer.key })).status);
+    }
+    expect(w.used).toEqual([]);
+    expect(w.lists).toEqual([]);
+    expect((await call('/vendors?cursor=__name__', { key: w.keys.customer.key })).status).toBe(400);
+  });
+
+  it('every answered request of a working key leaves one log line, without the key', async () => {
+    const w = world();
+    const lines: Data[] = [];
+    const call = await api(w, { log: (entry) => lines.push(entry) });
+    await call('/vendors/v1?x=secret-looking', { key: w.keys.customer.key });
+    await call('/vendors/w1', { key: w.keys.customer.key });
+    await call('/assessments', { key: w.keys.partner.key, workspace: 'client1' });
+    await call('/vendors', { key: generateApiKey().key });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(lines.map((l) => [l.keyId, l.workspace, l.via, l.route, l.status])).toEqual([
+      [w.keys.customer.keyId, 'cust1', 'home', '/vendors/:id', 200],
+      [w.keys.customer.keyId, 'cust1', 'home', '/vendors/:id', 404],
+      [w.keys.partner.keyId, 'client1', 'partner', '/assessments', 200],
+    ]);
+    expect(lines.every((l) => typeof l.address === 'string')).toBe(true);
+    const all = JSON.stringify(lines);
+    for (const k of Object.values(w.keys)) expect(all).not.toContain(parseApiKey(k.key)!.secret);
+    expect(all).not.toMatch(/secret-looking|v1|w1/);
   });
 
   it('no journal entry, no data', async () => {
@@ -437,15 +471,17 @@ describe('#529 /api/v1', () => {
 /* ------------------------------------------------------------------ */
 
 describe('#529 /api/org/api-keys', () => {
+  /** Signed in two minutes before NOW. */
+  const FRESH = NOW.getTime() / 1000 - 120;
   function admin(extra: Partial<ApiKeyAdminStore> = {}, options: { enabled?: boolean; principal?: Data | null } = {}) {
     const calls: Array<[string, Data]> = [];
     const store: ApiKeyAdminStore = {
-      list: async (input) => { calls.push(['list', input]); return { outcome: 'ok', keys: [], maxActive: 5 }; },
-      create: async (input) => { calls.push(['create', input]); return { outcome: 'created', key: 'gek_shown_once', view: { id: 'k1', name: input.name, hint: 'abcd', createdAt: input.at, expiresAt: input.at, revokedAt: null, lastUsedOn: null, mine: true, active: true } }; },
+      list: async (input) => { calls.push(['list', input]); return { outcome: 'ok', keys: [], maxActive: 5, canCreate: true }; },
+      create: async (input) => { calls.push(['create', input]); return { outcome: 'created', key: 'gek_shown_once', view: { id: 'k1', name: input.name, hint: 'abcd', createdAt: input.at, expiresAt: input.at, revokedAt: null, lastUsedOn: null, mine: true, active: true, creatorActive: true } }; },
       revoke: async (input) => { calls.push(['revoke', input]); return { outcome: 'revoked' }; },
       ...extra,
     };
-    const principal = options.principal === undefined ? { uid: 'u1', email_verified: true } : options.principal;
+    const principal = options.principal === undefined ? { uid: 'u1', email_verified: true, auth_time: FRESH } : options.principal;
     const router = createApiKeyAdminRouter({
       enabled: () => options.enabled !== false,
       verifyIdToken: async (token) => {
@@ -488,7 +524,7 @@ describe('#529 /api/org/api-keys', () => {
   });
 
   it('refuses a person whose email address is not confirmed, a bad name, and too many keys', async () => {
-    const unverified = admin({}, { principal: { uid: 'u1', email_verified: false } });
+    const unverified = admin({}, { principal: { uid: 'u1', email_verified: false, auth_time: FRESH } });
     const r1 = await (await unverified.call)('/', { key: 'good', method: 'POST', body: { name: 'x' } });
     expect([r1.status, r1.body.code]).toEqual([403, 'email_unverified']);
     expect(unverified.calls).toEqual([]);
@@ -504,14 +540,34 @@ describe('#529 /api/org/api-keys', () => {
     expect([r3.status, r3.body.code]).toEqual([409, 'too_many']);
   });
 
+  it('a key is created only shortly after signing in: an old, missing or odd sign-in time is refused', async () => {
+    const at = (auth_time: unknown) => admin({}, { principal: { uid: 'u1', email_verified: true, auth_time } });
+    for (const old of [NOW.getTime() / 1000 - 16 * 60, 0, undefined, '1799575080', NOW.getTime() / 1000 + 3600]) {
+      const a = at(old);
+      const r = await (await a.call)('/', { key: 'good', method: 'POST', body: { name: 'x' } });
+      expect([r.status, r.body.code]).toEqual([403, 'recent_sign_in_required']);
+      expect(a.calls).toEqual([]);
+    }
+    const ok = at(NOW.getTime() / 1000 - 14 * 60);
+    expect((await (await ok.call)('/', { key: 'good', method: 'POST', body: { name: 'x' } })).status).toBe(201);
+    // Listing and revoking need no fresh sign-in: closing a key must never be made harder.
+    const old = at(NOW.getTime() / 1000 - 86_400);
+    const oc = await old.call;
+    expect((await oc('/', { key: 'good' })).status).toBe(200);
+    expect((await oc('/revoke', { key: 'good', method: 'POST', body: { keyId: KEY_ID } })).status).toBe(200);
+  });
+
   it('passes on the store\'s refusals', async () => {
     const notAdmin = admin({ list: async () => ({ outcome: 'not_admin' }), create: async () => ({ outcome: 'not_admin' }), revoke: async () => ({ outcome: 'not_admin' }) });
     const c = await notAdmin.call;
     expect((await c('/', { key: 'good' })).body.code).toBe('not_admin');
     expect((await c('/', { key: 'good', method: 'POST', body: { name: 'x' } })).status).toBe(403);
     expect((await c('/revoke', { key: 'good', method: 'POST', body: { keyId: KEY_ID } })).status).toBe(403);
-    const noPlan = admin({ list: async () => ({ outcome: 'no_api_access' }) });
-    const r = await (await noPlan.call)('/', { key: 'good' });
+    const noPlan = admin({ list: async () => ({ outcome: 'ok', keys: [], maxActive: 5, canCreate: false }), create: async () => ({ outcome: 'no_api_access' }) });
+    const nc = await noPlan.call;
+    // Without API access the list still answers, so existing keys can be revoked; creating is refused.
+    expect((await nc('/', { key: 'good' })).body).toEqual({ keys: [], maxActive: 5, canCreate: false });
+    const r = await nc('/', { key: 'good', method: 'POST', body: { name: 'x' } });
     expect([r.status, r.body.code]).toEqual([403, 'no_api_access']);
   });
 

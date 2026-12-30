@@ -4,7 +4,8 @@
  * Read only. Every answer is built from a fixed list of fields; nothing else
  * of a record is read from the database (field mask) or returned. Left out on
  * purpose in this version: vendor answers, evidence files and their names,
- * free-text notes, scores, and every name or email address of a person.
+ * free-text notes, scores, and the names and email addresses of contacts,
+ * reviewers and team members. A vendor's own name is returned.
  *
  * Every read is bound to one workspace: lists filter on `organizationId`, and
  * a single record whose `organizationId` is not the caller's workspace is
@@ -20,7 +21,8 @@ export const API_PAGE_MAX = 100;
 /** Record ids this API accepts in a path, a filter or a cursor. */
 const RECORD_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export function isApiRecordId(value: unknown): value is string {
-  return typeof value === 'string' && RECORD_ID.test(value);
+  // Ids of the form __x__ are reserved by the database and can never name a record.
+  return typeof value === 'string' && RECORD_ID.test(value) && !/^__.*__$/.test(value);
 }
 
 export function clampApiLimit(raw: unknown): number {
@@ -74,7 +76,6 @@ export const API_ASSESSMENT_FIELDS = [
   'sentAt',
   'completedAt',
   'decisionOutcome',
-  'residualRiskLevel',
   'approvalBasis',
   'decidedAt',
   'remediationDueAt',
@@ -116,11 +117,11 @@ export function apiAssessment(id: string, row: Data) {
     createdAt: when(row.createdAt),
     sentAt: when(row.sentAt),
     completedAt: when(row.completedAt),
-    // Present only once a reviewer has recorded a decision.
+    // Present only once a reviewer has recorded a decision. The residual risk level of a
+    // decision is kept apart from the assessment record; the vendor carries the latest one.
     decision: outcome
       ? {
           outcome,
-          residualRiskLevel: oneOf(row.residualRiskLevel, LEVELS),
           basis: row.approvalBasis === 'answers_only' ? 'answers_only' : null,
           decidedAt: when(row.decidedAt),
           remediationDueAt: when(row.remediationDueAt),

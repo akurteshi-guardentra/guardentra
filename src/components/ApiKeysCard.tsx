@@ -93,6 +93,7 @@ export function ApiKeysCard() {
   // The deployment has no API: nothing to show. Members who are not administrators see nothing either.
   if (!isAdmin || result?.state === 'off' || result?.state === 'not_admin') return null;
 
+  // Counted as the server counts them: not revoked and not expired.
   const working = result?.state === 'ok' ? result.keys.filter((k) => k.active).length : 0;
   const full = result?.state === 'ok' && working >= result.maxActive;
 
@@ -115,12 +116,6 @@ export function ApiKeysCard() {
           </p>
         )}
         {!result && !loadError && <p className="text-sm text-slate-400">Loading…</p>}
-
-        {result?.state === 'not_in_plan' && (
-          <p className="text-sm text-slate-400" data-testid="api-keys-not-in-plan">
-            API access is not part of this workspace&apos;s plan. Write to us if you would like to add it.
-          </p>
-        )}
 
         {result?.state === 'ok' && (
           <>
@@ -164,6 +159,8 @@ export function ApiKeysCard() {
                             ? `Revoked ${apiKeyDay(k.revokedAt)}`
                             : !k.active
                               ? `Expired ${apiKeyDay(k.expiresAt)}`
+                              : !k.creatorActive
+                                ? 'Not working: the person who created it is no longer an administrator. Revoke it.'
                               : `Created ${apiKeyDay(k.createdAt)} · works until ${apiKeyDay(k.expiresAt)} · ${
                                   k.lastUsedOn ? `last used ${apiKeyDay(k.lastUsedOn)}` : 'not used yet'
                                 }`}
@@ -206,7 +203,11 @@ export function ApiKeysCard() {
               <h3 id="api-keys-new" className="text-sm font-semibold text-white">
                 Create a key
               </h3>
-              {full ? (
+              {!result.canCreate ? (
+                <p className="text-sm text-slate-400" data-testid="api-keys-not-in-plan">
+                  API access is not part of this workspace&apos;s plan. Write to us if you would like to add it.
+                </p>
+              ) : full ? (
                 <p className="text-sm text-slate-400">
                   This workspace has {result.maxActive} working keys, the most it can have. Revoke one to create another.
                 </p>

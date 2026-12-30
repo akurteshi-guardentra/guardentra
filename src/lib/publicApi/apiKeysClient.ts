@@ -18,14 +18,15 @@ export interface ApiKeyRow {
   lastUsedOn: string | null;
   mine: boolean;
   active: boolean;
+  /** False when the person who created it is no longer an administrator: the key is refused. */
+  creatorActive: boolean;
 }
 
 export type ApiKeyListResult =
-  | { state: 'ok'; keys: ApiKeyRow[]; maxActive: number }
+  /** `canCreate` is false when the workspace's plan has no API access; existing keys can still be revoked. */
+  | { state: 'ok'; keys: ApiKeyRow[]; maxActive: number; canCreate: boolean }
   /** The deployment has no API. */
   | { state: 'off' }
-  /** The workspace's plan has no API access. */
-  | { state: 'not_in_plan' }
   | { state: 'not_admin' };
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -46,6 +47,8 @@ export function parseApiKeyRows(raw: unknown): ApiKeyRow[] {
       mine: k.mine === true,
       // Only an exact true counts: an odd answer never shows a closed key as working.
       active: k.active === true,
+      // Anything but an exact false is shown as usual; the server decides on every request.
+      creatorActive: k.creatorActive !== false,
     }));
 }
 
@@ -65,16 +68,16 @@ export async function fetchApiKeys(fetcher: typeof fetch = fetch): Promise<ApiKe
   if (res.status === 404) return { state: 'off' };
   if (res.status === 403) {
     const { code, message } = await failure(res, 'API keys could not be loaded.');
-    if (code === 'no_api_access') return { state: 'not_in_plan' };
     if (code === 'not_admin') return { state: 'not_admin' };
     throw new Error(message);
   }
   if (!res.ok) throw new Error((await failure(res, 'API keys could not be loaded.')).message);
-  const body = (await res.json()) as { keys?: unknown; maxActive?: unknown };
+  const body = (await res.json()) as { keys?: unknown; maxActive?: unknown; canCreate?: unknown };
   return {
     state: 'ok',
     keys: parseApiKeyRows(body.keys),
     maxActive: typeof body.maxActive === 'number' && body.maxActive > 0 ? body.maxActive : 5,
+    canCreate: body.canCreate === true,
   };
 }
 

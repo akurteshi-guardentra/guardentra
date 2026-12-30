@@ -14,6 +14,13 @@ The API lets another system read a workspace's vendors, its assessments and the 
 
 Turning any of them on in staging or production is an owner decision.
 
+### Before any switch-on
+
+1. **Network address behind the proxy.** The limit per network address is only right when `TRUST_PROXY_HOPS` matches the hosting. On the environment, check which address the server sees for a request (`docs/ERROR_REPORTING.md` describes the check) and record the result. One hop too few puts all callers into one count; one too many lets a caller choose their own address.
+2. **Limit per key.** It is counted per server process unless `RATE_LIMIT_SHARED_STORE=firestore`; with the shared store every API request costs one database write. Record which mode applies.
+3. **Partner reach.** A partner key reads a client when the partner's workspace has API access; the client's own plan is not asked. The client sees the use in its activity history and ends it by removing the partner or the person's assignment. Confirm this with the owner.
+4. Run the calls in this guide against the environment with a made-up workspace and record the result.
+
 ## Keys
 
 A workspace administrator creates a key in Settings, under "API keys", and gives it a name.
@@ -21,9 +28,11 @@ A workspace administrator creates a key in Settings, under "API keys", and gives
 - The key is shown once. Guardentra stores a hash of it, never the key.
 - A workspace can have five working keys.
 - A key works for one year.
+- A key can be created only within 15 minutes of signing in. Later, the person signs out and in again first.
 - A key acts as the administrator who created it. It stops working when that person is removed from the workspace or is no longer an administrator.
-- An administrator can revoke a key at any time. It stops working at once.
-- Creating a key, revoking a key, and the first use of a key on a day are written to the workspace's activity history.
+- A key that stopped for that reason works again if the same person becomes an administrator of the workspace again. The list marks such a key as not working; revoke it to close it for good.
+- An administrator can revoke a key at any time. It stops working at once. Keys can be listed and revoked even when the workspace no longer has API access.
+- Creating a key, revoking a key, and the first use of a key on a day are written to the workspace's activity history. Every answered request of a working key also leaves one line in the server log (key id, workspace, path pattern, status, network address; never the key).
 
 ## Calling the API
 
@@ -54,11 +63,11 @@ Vendor: `id`, `name`, `category`, `criticality`, `status`, `residualRiskLevel`, 
 
 Assessment: `id`, `vendorId`, `vendorName`, `frameworks`, `status`, `dueDate`, `progressPct`, `createdAt`, `sentAt`, `completedAt`, `decision`.
 
-`decision` is `null` until a reviewer has recorded one. Then it holds `outcome` (`approved`, `conditional`, `remediate` or `rejected`), `residualRiskLevel`, `basis`, `decidedAt` and `remediationDueAt`.
+`decision` is `null` until a reviewer has recorded one. Then it holds `outcome` (`approved`, `conditional`, `remediate` or `rejected`), `basis`, `decidedAt` and `remediationDueAt`. The residual risk level recorded with the latest decision is on the vendor (`residualRiskLevel`).
 
 A field with no value is `null`.
 
-Not returned in this version: a vendor's answers, evidence files, free-text notes, scores, and any name or email address of a person.
+Not returned in this version: a vendor's answers, evidence files, free-text notes, scores, and the names and email addresses of contacts, reviewers and team members. The vendor's own name is returned, and archived vendors are included with `status` `Archived`.
 
 ### Partners
 
@@ -80,6 +89,7 @@ This works only for clients the key's creator is assigned to, and only while the
 | 401 | `invalid_api_key` | no key, or a key that does not work |
 | 403 | `api_access_off` | the workspace has no API access |
 | 403 | `key_owner_inactive` | the key's creator is no longer an administrator |
+| 403 | `recent_sign_in_required` | (creating a key) sign in again first |
 | 403 | `workspace_access_denied` | the key has no access to the named workspace |
 | 404 | `not_found` | no such record in this workspace |
 | 405 | `read_only` | a method other than `GET` |

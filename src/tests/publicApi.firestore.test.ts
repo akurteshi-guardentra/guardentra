@@ -86,7 +86,7 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
       const w = await workspace(access);
       const admin = await w.person('admin');
       expect(await store().create({ actorUid: admin, name: 'x', at: AT })).toEqual({ outcome: 'no_api_access' });
-      expect(await store().list({ actorUid: admin, at: AT })).toEqual({ outcome: 'no_api_access' });
+      expect(await store().list({ actorUid: admin, at: AT })).toEqual({ outcome: 'ok', keys: [], maxActive: API_KEY_MAX_ACTIVE, canCreate: false });
       expect(await journal(w.org)).toEqual([]);
     }
     expect((await db.collection(API_KEYS_COLLECTION).where('organizationId', '==', org).get()).size).toBe(0);
@@ -105,6 +105,40 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
     expect(await store().create({ actorUid: admin, name: 'one more', at: AT })).toEqual({ outcome: 'too_many' });
     expect(await store().revoke({ actorUid: admin, keyId: made[0], at: AT })).toEqual({ outcome: 'revoked' });
     expect((await store().create({ actorUid: admin, name: 'one more', at: AT })).outcome).toBe('created');
+  });
+
+  it('five working keys also when several administrators create at the same moment', async () => {
+    const { org, person } = await workspace();
+    const admins = await Promise.all(Array.from({ length: 4 }, () => person('admin')));
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => store().create({ actorUid: admins[i % admins.length], name: `k${i}`, at: AT })),
+    );
+    expect(results.filter((r) => r.outcome === 'created')).toHaveLength(API_KEY_MAX_ACTIVE);
+    expect(results.filter((r) => r.outcome === 'too_many')).toHaveLength(12 - API_KEY_MAX_ACTIVE);
+    expect((await db.collection(API_KEYS_COLLECTION).where('organizationId', '==', org).get()).size).toBe(API_KEY_MAX_ACTIVE);
+    expect((await journal(org)).filter((e) => e.envelope.eventType === 'api_key.created')).toHaveLength(API_KEY_MAX_ACTIVE);
+  });
+
+  it('without API access the keys are still listed and can be revoked; a key whose creator was demoted is marked', async () => {
+    const { org, person } = await workspace();
+    const first = await person('admin');
+    const second = await person('admin');
+    const a = await store().create({ actorUid: first, name: 'By first', at: AT });
+    const b = await store().create({ actorUid: second, name: 'By second', at: '2027-01-10T11:00:00.000Z' });
+    if (a.outcome !== 'created' || b.outcome !== 'created') throw new Error('setup');
+    await db.doc(`users/${first}`).update({ role: 'member' });
+    await apiAccessRef(db, org).set({ enabled: false });
+
+    const listed = await store().list({ actorUid: second, at: AT });
+    expect(listed).toMatchObject({
+      outcome: 'ok', canCreate: false,
+      keys: [
+        { id: b.view.id, mine: true, active: true, creatorActive: true },
+        { id: a.view.id, mine: false, active: true, creatorActive: false },
+      ],
+    });
+    expect(await store().revoke({ actorUid: second, keyId: a.view.id, at: AT })).toEqual({ outcome: 'revoked' });
+    expect(await store().create({ actorUid: second, name: 'no', at: AT })).toEqual({ outcome: 'no_api_access' });
   });
 
   it('revoking: one entry, at once, only inside the own workspace; a second revoke changes nothing', async () => {
@@ -179,7 +213,7 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
     expect(clientEntries.map((e) => e.envelope.payload.day).sort()).toEqual(['2027-01-10', '2027-01-11']);
     expect(clientEntries[0].envelope).toMatchObject({
       actorId: partnerAdmin, objectId: created.view.id,
-      payload: { keyName: 'Partner key', homeOrganizationId: partner.org, actingOrganizationId: client.org, partnerOrgId: partner.org },
+      payload: { keyName: 'Partner key', via: 'api_key', homeOrganizationId: partner.org, actingOrganizationId: client.org, partnerOrgId: partner.org },
     });
     const ownEntries = (await journal(partner.org)).filter((e) => e.envelope.eventType === 'api_key.used');
     expect(ownEntries).toHaveLength(1);

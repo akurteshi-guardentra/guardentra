@@ -177,6 +177,8 @@ export function liveApiUseRecorder(getDb: () => Firestore): ApiUseRecorder {
           keyHint: text(record?.hint),
           day,
           change: 'api_key_used',
+          // The actor is the key's creator; the call itself was made by a system holding the key.
+          via: 'api_key',
           ...actingAuditFields(caller.workspace),
         },
       });
