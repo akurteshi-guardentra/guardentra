@@ -41,13 +41,13 @@ describe('homepage questions and answers', () => {
   it('takes every number from the plan constants', () => {
     const price = (id: string) => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
     expect(answerOf('card')).toContain(`up to ${FREE_PLAN.vendorCap} vendors`);
-    expect(answerOf('team')).toContain(`Free and Starter include ${PLANS.starter.seatCap} seats each and Growth ${PLANS.growth.seatCap}`);
+    expect(answerOf('team')).toContain(`Free and Starter include ${PLANS.starter.seatCap} seats each and Professional ${PLANS.professional.seatCap}`);
     // Free keeps the Starter seat cap (plans.ts); if that changes, this answer must change.
     expect(FREE_PRICING_PLAN.features.join(' ')).toContain(`${PLANS.starter.seatCap} seats`);
-    expect(answerOf('paid')).toContain(`Starter is $${price('starter')} a month and Growth is $${price('growth')} a month`);
+    expect(answerOf('paid')).toContain(`Starter is $${price('starter')} a month and Professional is $${price('professional')} a month`);
     expect(answerOf('paid')).toContain(SUPPORT_EMAIL);
     // No other digits may be written by hand into an answer.
-    const allowed = [FREE_PLAN.vendorCap, PLANS.starter.seatCap, PLANS.growth.seatCap, price('starter'), price('growth')].map(String);
+    const allowed = [FREE_PLAN.vendorCap, PLANS.starter.seatCap, PLANS.professional.seatCap, price('starter'), price('professional')].map(String);
     for (const item of LANDING_FAQ) {
       for (const n of item.answer.match(/\d[\d,.]*\d|\d/g) || []) {
         expect(allowed, `${item.id}: ${n}`).toContain(n.replace(/[,.]$/, ''));
