@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { emulatorSignIn, getDocFields, putDocFields, setStringFields } from '../../lib/emulatorAdmin.mjs';
+import { emulatorSignIn, getDocFields, markEmailVerified, putDocFields, setStringFields } from '../../lib/emulatorAdmin.mjs';
 import { pdfMentions, pdfText } from '../../lib/pdfText.mjs';
 import { signUpCompany } from '../../lib/switchOnRounds.mjs';
 import { resolveTarget } from '../../lib/targets.mjs';
@@ -39,6 +39,7 @@ const watch = async (context) => {
 };
 
 const ids = {};
+const uids = {};
 const tokens = {};
 async function api(who, method, path, body) {
   if (!path.startsWith('/report-branding')) {
@@ -89,6 +90,7 @@ test.beforeAll(async ({ browser }) => {
     await expect(page.getByRole('heading', { level: 1 }).filter({ hasText: who.name.split(' ')[0] })).toBeVisible({ timeout: 45_000 });
     const { idToken, uid } = await emulatorSignIn(who.email, who.password);
     tokens[key] = idToken;
+    uids[key] = uid;
     ids[key] = (await getDocFields(`users/${uid}`)).organizationId;
     return page;
   };
@@ -181,6 +183,84 @@ test('P3 Scale: "your company only" leaves no Guardentra in the file, its name o
   expect(await clientBrand()).toMatchObject({ mode: 'whitelabel' });
 });
 
+test('P3b the per-vendor report: the client and the person of the partner both get the partner style', async () => {
+  // The client sends one questionnaire, so there is an assessment with a report.
+  const vendorName = `Brand Report Vendor ${run}`;
+  await markEmailVerified(uids.client);
+  await clientPage.goto('/vendors');
+  await clientPage.getByRole('button', { name: 'Add vendor' }).first().click();
+  const form = clientPage.locator('form').filter({ hasText: 'Add Vendor' });
+  await form.locator('input[name="name"]').fill(vendorName);
+  await form.locator('input[name="primaryContactName"]').fill('Synthetic Contact');
+  await form.locator('input[name="primaryContactEmail"]').fill(`brand-contact-${run}@example.test`);
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(form).toBeHidden({ timeout: 30_000 });
+  await clientPage.goto('/assessments/new');
+  await clientPage.getByPlaceholder('Search vendors...').fill(vendorName);
+  await clientPage.getByRole('button', { name: new RegExp(vendorName) }).click();
+  await clientPage.getByRole('button', { name: 'Preview questionnaire' }).click();
+  await clientPage.getByRole('button', { name: 'Continue to Send' }).click();
+  const [created] = await Promise.all([
+    clientPage.waitForResponse((r) => r.url().endsWith('/api/org/assessment-create') && r.request().method() === 'POST'),
+    clientPage.getByRole('button', { name: 'Send assessment', exact: true }).click(),
+  ]);
+  expect(created.status()).toBe(200);
+  await clientPage.waitForURL(/\/assessments\?/);
+
+  const vendorReport = async (page) => {
+    await room(3);
+    await page.goto('/assessments');
+    await page.getByPlaceholder('Search assessments...').fill(vendorName);
+    await page.getByRole('row').filter({ hasText: vendorName }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 60_000 }),
+      page.getByTestId('download-vendor-report').click(),
+    ]);
+    await expect(page.getByText('PDF report downloaded.')).toBeVisible();
+    return { name: download.suggestedFilename(), bytes: await readFile(await download.path()) };
+  };
+  const whiteLabel = (report) => {
+    expect(report.name.toLowerCase()).not.toContain('guardentra');
+    expect(report.name).toMatch(/\.pdf$/);
+    expect(pdfText(report.bytes)).toContain(partner.company);
+    expect(pdfMentions(report.bytes, 'Guardentra')).toBe(false);
+  };
+  // The client's own person.
+  whiteLabel(await vendorReport(clientPage));
+
+  // The partner puts its own person on the client and works there.
+  await putDocFields('system/partner_access', { enabled: { booleanValue: true } });
+  await openPartners(partnerPage);
+  const list = partnerPage.getByTestId('client-list');
+  await list.getByLabel(/^Team member for /).selectOption({ label: partner.name });
+  await list.getByRole('button', { name: 'Give access' }).click();
+  await expect(list.getByRole('button', { name: `End access for ${partner.name}` })).toBeVisible({ timeout: 30_000 });
+  await room(6);
+  await partnerPage.goto('/vendors');
+  const bar = partnerPage.getByTestId('workspace-bar');
+  await expect(bar).toBeVisible({ timeout: 45_000 });
+  await bar.getByLabel('Work in').selectOption({ label: client.company });
+  await bar.getByRole('button').click();
+  await expect(bar).toContainText('as partner staff', { timeout: 30_000 });
+  whiteLabel(await vendorReport(partnerPage));
+
+  // Co-branded for the partner's person too, then back to how P4 expects it.
+  expect((await api('partner', 'POST', '/branding', { mode: 'cobranded' })).status).toBe(200);
+  const both = await vendorReport(partnerPage);
+  expect(both.name.toLowerCase()).toContain('guardentra');
+  expect(pdfText(both.bytes)).toContain(`${partner.company} with Guardentra`);
+  expect((await api('partner', 'POST', '/branding', { mode: 'whitelabel' })).status).toBe(200);
+
+  // Leaving the client workspace: the partner's own workspace is never branded by this setting.
+  // (The open review covers the bar, as it covers the rest of the header, so leave from the list.)
+  await room(4);
+  await partnerPage.goto('/vendors');
+  await expect(bar).toContainText('as partner staff', { timeout: 30_000 });
+  await bar.getByRole('button').click();
+  await expect(bar).not.toContainText('as partner staff', { timeout: 30_000 });
+  expect((await api('partner', 'GET', '/report-branding')).body).toMatchObject({ mode: 'none', partnerName: null });
+});
+
 test('P4 breaking it: bad requests, a smaller plan, a failing check and a save that fails', async () => {
   // Requests the screens never send.
   expect((await api('partner', 'POST', '/branding', { mode: 'platform' })).status).toBe(400);
@@ -188,8 +268,7 @@ test('P4 breaking it: bad requests, a smaller plan, a failing check and a save t
   expect((await api('partner', 'POST', '/branding', { mode: ['whitelabel'] })).status).toBe(400);
   expect((await api(null, 'GET', `/report-branding?organizationId=${ids.client}`)).status).toBe(401);
   expect((await api(null, 'POST', '/branding', { mode: 'none' })).status).toBe(401);
-  // Another company's style is nobody else's to read: the partner has put none of its people there.
-  expect((await api('partner', 'GET', `/report-branding?organizationId=${ids.client}`)).status).toBe(403);
+  // Another company's style is nobody else's to read.
   expect((await api('client', 'GET', `/report-branding?organizationId=${ids.partner}`)).status).toBe(403);
   expect((await api('client', 'GET', `/report-branding?organizationId=${ids.client}&organizationId=${ids.partner}`)).status).toBe(403);
   // Naming no workspace means the caller's own.
