@@ -287,6 +287,31 @@ describe.skipIf(!host)('#528: custom questionnaires against real Firestore (loca
     expect(doc.customQuestionnaires).toEqual([{ id: mixed.id, name: 'One repeat', questionCount: 1 }]);
     expect(doc.questions.filter((q: any) => String(q.controlKey).startsWith('custom:'))).toHaveLength(1);
     expect(doc.customQuestionnairesVersion).toBe(saved.stored.version);
+
+    // A questionnaire whose questions are all in another chosen one adds nothing and is refused.
+    const twice = await save(
+      OTHER_ADMIN,
+      [
+        { id: mixed.id, name: 'One repeat', questions: [{ text: 'Do you screen new staff before they start?' }] },
+        { name: 'Same again', questions: [{ text: 'Do you screen new staff before they start?' }] },
+      ],
+      saved.stored.version,
+    );
+    expect(twice.outcome).toBe('changed');
+    if (twice.outcome !== 'changed') return;
+    const both = await send({ customQuestionnaireIds: twice.stored.questionnaires.map((q) => q.id) });
+    expect(both.statusCode).toBe(409);
+    expect(both.body.error).toContain('Every question of "Same again" is already asked');
+
+    // The same request sent again after the list changed gets the assessment it already made.
+    const requestId = `cq-replay-${Date.now()}`;
+    const body = { requestId, customQuestionnaireIds: [mixed.id], customQuestionnairesVersion: twice.stored.version };
+    const first = await send(body);
+    expect(first.statusCode).toBe(200);
+    expect((await save(OTHER_ADMIN, [{ name: 'Something else', questions: [{ text: 'Do you have cyber insurance?' }] }], twice.stored.version)).outcome).toBe('changed');
+    const again = await send(body);
+    expect(again.statusCode).toBe(200);
+    expect(again.body.assessmentId).toBe(first.body.assessmentId);
   });
 
   it('plan: Free, Starter and an unpaid Professional workspace can neither save nor send; a paid one can again', async () => {
