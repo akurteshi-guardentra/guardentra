@@ -121,6 +121,9 @@ export function firestorePartnerStore(database?: () => ReturnType<typeof getAdmi
               id: d.id,
               data: (d.data() as Data) || {},
             })),
+          listLinksByPartner: async (partnerOrgId, limit) =>
+            (await tx.get(links.where('partnerOrgId', '==', partnerOrgId).where('status', '==', 'active').limit(limit)))
+              .docs.map((d) => (d.data() as Data) || {}),
           setLink: (id, data) => {
             tx.set(links.doc(id), data);
           },
