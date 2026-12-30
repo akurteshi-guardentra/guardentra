@@ -23,6 +23,7 @@ import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts
 import { handleOrgMemberInvite, handleOrgMemberInviteRevoke } from '../lib/orgInvites.ts';
 import { handleAiFileReadingRead, handleOrgSettings, handleWeeklySummaryRead } from '../lib/orgSettings.ts';
 import { handleVendorStandardRead, handleVendorStandardSave } from '../lib/vendorStandard.ts';
+import { handleCustomQuestionnairesRead, handleCustomQuestionnairesSave } from '../lib/customQuestionnaires.ts';
 import {
   handleVendorSignalsCheck,
   handleVendorSignalsDetail,
@@ -81,6 +82,9 @@ router.get('/settings/weekly-summary', settingsReadLimiter, (req, res) => handle
 // The workspace's own vendor standard (#436 B11). Off unless VENDOR_STANDARD_ENABLED is set.
 router.get('/standard', settingsReadLimiter, (req, res) => handleVendorStandardRead(req, res, deps));
 router.post('/standard', limiter, (req, res) => handleVendorStandardSave(req, res, deps));
+// The workspace's own questionnaires (#528). Off unless CUSTOM_QUESTIONNAIRES_ENABLED is set.
+router.get('/questionnaires', settingsReadLimiter, (req, res) => handleCustomQuestionnairesRead(req, res, deps));
+router.post('/questionnaires', limiter, (req, res) => handleCustomQuestionnairesSave(req, res, deps));
 
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)

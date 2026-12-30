@@ -38,8 +38,12 @@ export function validateVendorForm(input: VendorFormInput): string | null {
 export function validateAssessmentWizard(input: {
   vendorId?: string;
   frameworks?: FrameworkId[];
+  /** How many of the workspace's own questionnaires the sender added (#528). */
+  customQuestionnaires?: number;
 }): string | null {
   if (!input.vendorId) return 'Select a vendor to continue.';
+  // The workspace's own questionnaire is enough on its own.
+  if ((input.customQuestionnaires || 0) > 0) return null;
   if (!input.frameworks?.length) return 'Select at least one framework.';
   // Custom is a stub with no pack — solo-custom would create a zero-question assessment.
   if (input.frameworks.every((id) => id === 'custom')) {
