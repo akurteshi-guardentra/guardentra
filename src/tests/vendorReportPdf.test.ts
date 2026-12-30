@@ -12,6 +12,8 @@ import {
   UNANSWERED_LABEL,
   buildVendorReportModel,
   buildVendorReportPdf,
+  brandedText,
+  reportBrandLine,
   toPdfSafeText,
   vendorReportFileName,
   wrapText,
@@ -354,5 +356,95 @@ describe('#359 company logo on the report', () => {
     const text = new TextDecoder('latin1').decode(bytes);
     expect(text.startsWith('%PDF-')).toBe(true);
     expect(text).not.toContain('/Subtype /Image');
+  });
+});
+
+describe('partner brand on the report (co-branded and white-label)', () => {
+  const LOGO_PNG = Uint8Array.from(
+    atob(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWP4z8Dwn4Hh/38AD/kD/dtv74kAAAAASUVORK5CYII=',
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const co = { mode: 'cobranded', partnerName: 'Northwind MSP' } as const;
+  const white = { mode: 'whitelabel', partnerName: 'Northwind MSP' } as const;
+  /** Everything a reader or a file inspector could see: drawn text and the file's own properties. */
+  const everything = async (bytes: Uint8Array) => {
+    const doc = await PDFDocument.load(bytes);
+    return [pdfText(bytes), doc.getTitle(), doc.getCreator(), doc.getProducer(), doc.getAuthor(), doc.getSubject()].join('\n');
+  };
+
+  it('names the brand line for each style and falls back without a partner name', () => {
+    expect(reportBrandLine()).toBe('Guardentra');
+    expect(reportBrandLine(null)).toBe('Guardentra');
+    expect(reportBrandLine(co)).toBe('Northwind MSP with Guardentra');
+    expect(reportBrandLine(white)).toBe('Northwind MSP');
+    expect(reportBrandLine({ mode: 'whitelabel', partnerName: '  ' })).toBe('Guardentra');
+    expect(brandedText('recorded in Guardentra.', { mode: 'whitelabel', partnerName: '' })).toBe('recorded in Guardentra.');
+    expect(brandedText('recorded in Guardentra.', co)).toBe('recorded in Guardentra.');
+    expect(brandedText('recorded in Guardentra.', white)).toBe('recorded in the assessment workspace.');
+  });
+
+  it('without a brand the report is unchanged', async () => {
+    const at = { ...base, generatedAt: '2026-12-30T10:00:00.000Z' };
+    const plain = await everything(await buildVendorReportPdf(at));
+    expect(await everything(await buildVendorReportPdf({ ...at, brand: null }))).toBe(plain);
+    expect(plain).toContain('Guardentra vendor assessment report (DRAFT)');
+    expect(plain).not.toContain('Northwind');
+  });
+
+  it('co-branded: the partner stands beside Guardentra, head and foot', async () => {
+    const text = await everything(await buildVendorReportPdf({ ...base, brand: co }));
+    expect(text).toContain('Northwind MSP with Guardentra\n');
+    expect(text).toContain('Northwind MSP with Guardentra vendor assessment report (DRAFT)');
+    expect(text).toContain('records it in Guardentra.');
+    expect(vendorReportFileName('Acme Cloud', '2026-12-21T00:00:00.000Z', co)).toBe(
+      'guardentra-vendor-report-acme-cloud-2026-12-21.pdf',
+    );
+  });
+
+  it('white-label: Guardentra is named nowhere, in a draft, a decided, a shortened or a "?" report', async () => {
+    const inputs: VendorReportPdfInput[] = [
+      { ...base, brand: white },
+      { ...decided, brand: white },
+      { ...base, brand: white, answers: [{ category: 'A', question: 'Q', answer: 'x'.repeat(REPORT_TEXT_LIMIT + 10) }] },
+      { ...base, brand: white, answers: [{ category: 'A', question: '北京?', answer: 'Yes' }] },
+      { ...decided, brand: { ...white, partnerLogoPng: LOGO_PNG }, requesterLogoPng: LOGO_PNG },
+    ];
+    for (const input of inputs) {
+      const text = await everything(await buildVendorReportPdf(input));
+      expect(text).toContain('Northwind MSP');
+      expect(text.toLowerCase()).not.toContain('guardentra');
+    }
+    expect(allText(buildVendorReportModel({ ...base, brand: white })).toLowerCase()).not.toContain('guardentra');
+    expect(allText(buildVendorReportModel({ ...base, brand: white }))).toContain('records it in the assessment workspace.');
+    expect(vendorReportFileName('Acme Cloud', '2026-12-21T00:00:00.000Z', white)).toBe(
+      'vendor-report-acme-cloud-2026-12-21.pdf',
+    );
+  });
+
+  it('white-label keeps the content rules: draft notice, scope note, no decision fields', () => {
+    const text = allText(buildVendorReportModel({ ...base, brand: white }));
+    expect(text).toContain('DRAFT. No decision has been recorded');
+    expect(text).toContain(REPORT_SCOPE_NOTE);
+    expect(text).not.toContain('Decided by');
+  });
+
+  it('draws the partner logo, with and without the client logo, and survives an unreadable one', async () => {
+    const images = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes).split('/Subtype /Image').length - 1;
+    expect(images(await buildVendorReportPdf({ ...decided, brand: { ...co, partnerLogoPng: LOGO_PNG } }))).toBe(1);
+    expect(
+      images(await buildVendorReportPdf({ ...decided, brand: { ...white, partnerLogoPng: LOGO_PNG }, requesterLogoPng: LOGO_PNG })),
+    ).toBe(2);
+    const bad = await buildVendorReportPdf({ ...decided, brand: { ...white, partnerLogoPng: new Uint8Array([9, 9, 9]) } });
+    expect(images(bad)).toBe(0);
+    expect(pdfText(bad)).toContain('Northwind MSP');
+  });
+
+  it('a hostile partner name is printed as text and cannot break the file', async () => {
+    const brand = { mode: 'whitelabel', partnerName: `<script>alert(1)</script> \u5317\u4eac ${'W'.repeat(400)}` } as const;
+    const bytes = await buildVendorReportPdf({ ...decided, brand });
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThanOrEqual(1);
+    expect(pdfText(bytes)).toContain('<script>alert');
   });
 });

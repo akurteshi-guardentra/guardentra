@@ -3,6 +3,7 @@ import { Handshake } from 'lucide-react';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Input } from './ui/input';
+import { ReportBrandingSection } from './ReportBrandingSection';
 import { SELECT_CLASS } from './ui/select';
 import { useAuth } from '../lib/AuthContext';
 import { listenOrgMembers, type OrgMemberRow } from '../lib/orgInvites';
@@ -352,6 +353,8 @@ export function PartnerWorkspacesCard() {
                 </ul>
               )}
             </section>
+
+            <ReportBrandingSection />
           </>
         )}
 

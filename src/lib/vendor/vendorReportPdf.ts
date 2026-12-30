@@ -28,7 +28,42 @@ export type VendorReportAnswer = {
   evidenceCount?: number;
 };
 
+/**
+ * A partner's (managed service provider's) brand on the report. `cobranded`
+ * prints the partner beside Guardentra; `whitelabel` prints the partner only
+ * and Guardentra is not named anywhere in the file.
+ */
+export type ReportBrand = {
+  mode: 'cobranded' | 'whitelabel';
+  partnerName: string;
+  /** The partner's logo as PNG bytes; the name alone is printed without it. */
+  partnerLogoPng?: Uint8Array;
+};
+
+export const PRODUCT_NAME = 'Guardentra';
+/** What a white-label report says where the product would be named. */
+export const WHITE_LABEL_PLACE = 'the assessment workspace';
+
+/** The name printed at the head and foot of the report. */
+export function reportBrandLine(brand?: ReportBrand | null): string {
+  const partner = brand ? clean(brand.partnerName) : '';
+  if (!brand || !partner) return PRODUCT_NAME;
+  return brand.mode === 'whitelabel' ? partner : `${partner} with ${PRODUCT_NAME}`;
+}
+
+/** A white-label report with no partner name would be an unnamed report: it falls back to Guardentra's. */
+function whiteLabel(brand?: ReportBrand | null): boolean {
+  return Boolean(brand && brand.mode === 'whitelabel' && clean(brand.partnerName));
+}
+
+/** Product wording for the reader: in a white-label report the product is not named. */
+export function brandedText(text: string, brand?: ReportBrand | null): string {
+  return whiteLabel(brand) ? text.split(`in ${PRODUCT_NAME}`).join(`in ${WHITE_LABEL_PLACE}`) : text;
+}
+
 export type VendorReportPdfInput = DecisionPacketInput & {
+  /** The partner brand this report carries, if any. */
+  brand?: ReportBrand | null;
   /** The customer organization that requested the assessment. */
   requesterOrgName?: string;
   /**
@@ -109,7 +144,7 @@ export function buildVendorReportModel(input: VendorReportPdfInput): ReportBlock
       .join('  |  '),
   });
 
-  if (!recorded) blocks.push({ kind: 'notice', tone: 'draft', text: REPORT_DRAFT_NOTICE });
+  if (!recorded) blocks.push({ kind: 'notice', tone: 'draft', text: brandedText(REPORT_DRAFT_NOTICE, input.brand) });
 
   blocks.push({ kind: 'heading', text: 'Summary' });
   const summary: [string, string][] = [
@@ -217,7 +252,7 @@ export function buildVendorReportModel(input: VendorReportPdfInput): ReportBlock
 }
 
 /** A safe download name: letters, digits and dashes only. */
-export function vendorReportFileName(vendorName: string, generatedAt?: string): string {
+export function vendorReportFileName(vendorName: string, generatedAt?: string, brand?: ReportBrand | null): string {
   const slug =
     (vendorName || 'vendor')
       .normalize('NFKD')
@@ -227,7 +262,7 @@ export function vendorReportFileName(vendorName: string, generatedAt?: string): 
       .replace(/^-+|-+$/g, '')
       .slice(0, 60) || 'vendor';
   const day = (generatedAt || new Date().toISOString()).slice(0, 10);
-  return `guardentra-vendor-report-${slug}-${day}.pdf`;
+  return `${whiteLabel(brand) ? '' : 'guardentra-'}vendor-report-${slug}-${day}.pdf`;
 }
 
 // ---------------------------------------------------------------------------
@@ -282,9 +317,9 @@ export const REPORT_TRUNCATED_MARK = ' [shortened: see the assessment in Guarden
 export const REPORT_REPLACED_NOTICE =
   'Some characters could not be printed in this PDF and appear as "?". See the assessment in Guardentra for the original text.';
 
-export function limitReportText(value: string): string {
+export function limitReportText(value: string, brand?: ReportBrand | null): string {
   return value.length > REPORT_TEXT_LIMIT
-    ? `${value.slice(0, REPORT_TEXT_LIMIT)}${REPORT_TRUNCATED_MARK}`
+    ? `${value.slice(0, REPORT_TEXT_LIMIT)}${brandedText(REPORT_TRUNCATED_MARK, brand)}`
     : value;
 }
 
@@ -331,20 +366,23 @@ const LOGO_MAX_HEIGHT = 40;
 
 export async function renderVendorReportPdf(
   blocks: ReportBlock[],
-  meta: { title: string; footer: string; logoPng?: Uint8Array },
+  meta: { title: string; footer: string; logoPng?: Uint8Array; brand?: ReportBrand | null },
   lib?: PdfLib,
 ): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = lib || (await import('pdf-lib'));
   const pdf = await PDFDocument.create();
   pdf.setTitle(meta.title);
-  pdf.setCreator('Guardentra');
-  pdf.setProducer('Guardentra');
+  const brand = meta.brand;
+  const brandLine = reportBrandLine(brand);
+  // The file's own properties name the product too; a white-label file names the partner.
+  pdf.setCreator(brandLine);
+  pdf.setProducer(brandLine);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const charset = new Set(regular.getCharacterSet());
   let replaced = false;
   const safe = (s: string) => {
-    const out = toPdfSafeText(limitReportText(s), (cp) => {
+    const out = toPdfSafeText(limitReportText(s, brand), (cp) => {
       const ok = charset.has(cp);
       if (!ok) replaced = true;
       return ok;
@@ -360,7 +398,7 @@ export async function renderVendorReportPdf(
   }
   if (replaced) {
     const last = blocks[blocks.length - 1];
-    const notice: ReportBlock = { kind: 'notice', tone: 'info', text: REPORT_REPLACED_NOTICE };
+    const notice: ReportBlock = { kind: 'notice', tone: 'info', text: brandedText(REPORT_REPLACED_NOTICE, brand) };
     blocks =
       last && last.kind === 'notice'
         ? [...blocks.slice(0, -1), notice, last]
@@ -416,7 +454,20 @@ export async function renderVendorReportPdf(
           /* an unreadable logo is left out */
         }
       }
-      drawLines(wrap('Guardentra', titleWidth, bold, 10), MARGIN, bold, 10, muted);
+      // A partner's logo stands above its name, on the left; without one the name is enough.
+      if (brand?.partnerLogoPng?.length && brandLine !== PRODUCT_NAME) {
+        try {
+          const image = await pdf.embedPng(brand.partnerLogoPng);
+          const scale = Math.min(LOGO_MAX_WIDTH / image.width, LOGO_MAX_HEIGHT / image.height, 1);
+          const width = image.width * scale;
+          const height = image.height * scale;
+          page.drawImage(image, { x: MARGIN, y: y - height, width, height });
+          y -= height + 8;
+        } catch {
+          /* an unreadable logo is left out */
+        }
+      }
+      drawLines(wrap(brandLine, titleWidth, bold, 10), MARGIN, bold, 10, muted);
       y -= 4;
       drawLines(wrap(block.text, titleWidth, bold, 20), MARGIN, bold, 20, navy);
       y -= 2;
@@ -578,7 +629,8 @@ export async function buildVendorReportPdf(input: VendorReportPdfInput): Promise
     title: `${recorded ? 'Vendor assessment report' : 'Vendor assessment report (DRAFT)'} - ${
       clean(input.vendorName) || 'Vendor'
     }`,
-    footer: `Guardentra vendor assessment report${recorded ? '' : ' (DRAFT)'}  |  ${
+    brand: input.brand,
+    footer: `${reportBrandLine(input.brand)} vendor assessment report${recorded ? '' : ' (DRAFT)'}  |  ${
       clean(input.vendorName) || 'Vendor'
     }  |  ${formatPacketTimestamp(generatedAt)}`,
     logoPng: input.requesterLogoPng,
@@ -589,7 +641,7 @@ export async function buildVendorReportPdf(input: VendorReportPdfInput): Promise
 export async function downloadVendorReportPdf(input: VendorReportPdfInput): Promise<string> {
   const generatedAt = input.generatedAt || new Date().toISOString();
   const bytes = await buildVendorReportPdf({ ...input, generatedAt });
-  const fileName = vendorReportFileName(input.vendorName, generatedAt);
+  const fileName = vendorReportFileName(input.vendorName, generatedAt, input.brand);
   const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

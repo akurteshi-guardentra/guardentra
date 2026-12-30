@@ -370,3 +370,17 @@ Accepted:
 | The partner has no trail of its own for its actions, and the request limit counts per address and server process | A partner cannot look up in its own history who assigned whom | The entry is in the client's trail, where the access is |
 
 After a rollback to a build before Release 8, removing a member no longer ends that person's assignments. Look for leftover active assignments before switching on again.
+
+## A partner's brand on client reports (30 Dec 2026)
+
+Price sheet items "co-branded reports" and "white-label reports". Code: `server/lib/partner/reportBranding.ts`, `src/lib/vendor/vendorReportPdf.ts` (`ReportBrand`), `src/components/ReportBrandingSection.tsx`.
+
+- **What it is.** An admin of a partner organization chooses one style for the PDF vendor reports made in its clients' workspaces: Guardentra only (as before), the partner's name and logo beside Guardentra ("Northwind MSP with Guardentra"), or the partner's name and logo only. In the last style Guardentra is named nowhere in the file: header, footer, notices, the file's own properties and the download name. The client's own logo stays top right in every style.
+- **Where the choice lives.** `partner_branding/{partnerOrgId}`, written only by the server (`POST /api/partner/branding`, partner admin). `firestore.rules` has no match for the collection, so every client read and write is denied; no rules change.
+- **Whose brand a report carries.** `GET /api/partner/report-branding?organizationId=` answers only a person who may act in that organization (the same access decision as every partner route). Partner staff acting for a client get their own partner's brand. The client's own people get the brand of their one active partner that has a style on; with two or more such partners the report stays Guardentra's, because the server cannot tell which partner the report is for. The partner's own workspace is never branded by this setting.
+- **Fail closed for the brand, not for access.** If the browser cannot check the style (anything but "switched off"), no report is made and the person is told to try again. A white-label report is never handed out under Guardentra's name because a request failed. A missing or unreadable partner logo leaves the name alone.
+- **What it does not do.** It changes how a report looks, not who sees what. The content rules of the report (draft notice, decision fields, scope note) are the same in every style. The decision record that opens for printing, emails, the vendor page and the app itself still say Guardentra: that is the white-label platform, not built here. Plans are not checked: like every other feature today, the style is available to any partner while the switch is on.
+- **Switch.** `PARTNER_REPORT_BRANDING_ENABLED` (server, on top of `PARTNER_WORKSPACES_ENABLED`). Staging: on. Production: not set, so off. No browser flag: the Settings section hides itself while the server answers 404.
+- **Not journalled.** The style change is stored with who and when on the record itself (`updatedBy`, `updatedAt`), but writes no audit event: it is a display setting of the partner's own organization and opens no data. Open for later if partners want a history of it.
+- **Rollback.** Remove the variable (or set it to anything but `true`): every report is Guardentra's again at once; stored choices stay and do nothing.
+
