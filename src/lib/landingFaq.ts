@@ -10,7 +10,7 @@ import { SAFE_PACK_BASELINE } from './vendor/safePackWording';
 
 export type LandingFaqItem = { id: string; question: string; answer: string };
 
-const priceOf = (id: 'starter' | 'growth') => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
+const priceOf = (id: 'starter' | 'professional') => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
 
 export const LANDING_FAQ: LandingFaqItem[] = [
   {
@@ -44,11 +44,11 @@ export const LANDING_FAQ: LandingFaqItem[] = [
   {
     id: 'team',
     question: 'Can my team work in the same workspace?',
-    answer: `Yes. An administrator invites teammates by email from Settings; they join the workspace when they sign up with that address. Free and Starter include ${PLANS.starter.seatCap} seats each and Growth ${PLANS.growth.seatCap}.`,
+    answer: `Yes. An administrator invites teammates by email from Settings; they join the workspace when they sign up with that address. Free and Starter include ${PLANS.starter.seatCap} seats each and Professional ${PLANS.professional.seatCap}.`,
   },
   {
     id: 'paid',
     question: 'How do I start a paid plan?',
-    answer: `Starter is $${priceOf('starter')} a month and Growth is $${priceOf('growth')} a month. Online checkout is not available yet. To start a paid plan today, email ${SUPPORT_EMAIL}.`,
+    answer: `Starter is $${priceOf('starter')} a month and Professional is $${priceOf('professional')} a month. Online checkout is not available yet. To start a paid plan today, email ${SUPPORT_EMAIL}.`,
   },
 ];

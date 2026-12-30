@@ -15,11 +15,14 @@ import {
 import {
   buildServerStripePriceMap,
   catalogPlanIdForCheckoutPrice,
+  buildServerCheckoutPriceMap,
   DEFAULT_PLAN_ID,
+  isPaidSubscriptionStatus,
   planCaps,
   planIdForCompletedCheckout,
   resolvePlanIdFromPriceId,
   type PlanId,
+  UNPAID_CAPS,
 } from '../lib/plans';
 import {
   CHECKOUT_MEMBERSHIP_UNAVAILABLE,
@@ -64,9 +67,12 @@ function buildOrgPlanPatch(
     stripeSubscriptionId?: string | null;
   },
 ) {
-  const caps = planCaps(planId);
+  // Only a subscription that is being paid for gets its plan's capacity. An ended
+  // one, or one that never started (incomplete, paused), gets the sign-up caps.
+  const paid = isPaidSubscriptionStatus(extras.subscriptionStatus);
+  const caps = paid ? planCaps(planId) : UNPAID_CAPS;
   return {
-    planId: caps.planId,
+    planId: paid || extras.subscriptionStatus !== 'canceled' ? planCaps(planId).planId : UNPAID_CAPS.planId,
     vendorCap: caps.vendorCap,
     seatCap: caps.seatCap,
     subscriptionStatus: extras.subscriptionStatus,
@@ -141,7 +147,7 @@ router.post('/create-checkout-session', requireFirebaseAuth, async (req, res) =>
     if (!priceId || typeof priceId !== 'string') {
       return res.status(400).json({ error: 'priceId is required' });
     }
-    const planId = catalogPlanIdForCheckoutPrice(priceId, buildServerStripePriceMap());
+    const planId = catalogPlanIdForCheckoutPrice(priceId, buildServerCheckoutPriceMap());
     if (!planId) {
       return res.status(400).json({ error: 'This price is not available.' });
     }

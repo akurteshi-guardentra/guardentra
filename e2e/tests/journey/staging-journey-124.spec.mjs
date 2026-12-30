@@ -125,7 +125,7 @@ async function setAiFileReading(page, baseURL, want) {
 
 // Redacted step 3 diagnostics (public CI log): numbers, plan names from a fixed list and
 // fixed UI notices only. Never a vendor name, address, token or free server text.
-const PLAN_NAMES = 'Free|Starter|Growth|Gov';
+const PLAN_NAMES = 'Free|Starter|Professional|Business|Enterprise|Growth|Gov';
 async function describeStep3(page, step3, answer) {
   const parts = [`createRequests=${step3.requests}`];
   if (answer) {
