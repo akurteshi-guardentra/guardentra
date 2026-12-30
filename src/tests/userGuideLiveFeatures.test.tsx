@@ -87,8 +87,10 @@ describe('pricing page copy', () => {
   it('lists custom questionnaires without "planned" because they are on in production (#528)', () => {
     for (const file of ['../../apphosting.prod.yaml', '../../apphosting.production.yaml']) {
       const yaml = readFileSync(path.resolve(__dirname, file), 'utf8');
-      expect(yaml, file).toMatch(/variable: CUSTOM_QUESTIONNAIRES_ENABLED\n\s+value: "true"/);
+      expect(yaml, file).toMatch(/variable: CUSTOM_QUESTIONNAIRES_ENABLED\r?\n\s+value: "true"\r?\n\s+availability:\r?\n\s+- RUNTIME/);
     }
+    // The shared base file stays without it: staging and production each say so themselves.
+    expect(readFileSync(path.resolve(__dirname, '../../apphosting.yaml'), 'utf8')).not.toContain('CUSTOM_QUESTIONNAIRES_ENABLED');
     expect(source).toContain("'Custom questionnaires'");
     expect(source).not.toContain("'Custom questionnaires (planned)'");
   });
