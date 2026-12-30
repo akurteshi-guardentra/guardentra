@@ -133,6 +133,105 @@ export function effectiveVendorEntitlement(org: {
   return { tier: plan.id, name: plan.name, vendorCap: storedCap, free: false };
 }
 
+/**
+ * Which plan a feature belongs to (price sheet, December 2026). One place, same
+ * on server and browser: keep this block identical in server/lib/plans.ts and
+ * src/lib/plans.ts (src/tests/planFeatures.test.ts compares them).
+ *
+ * `enforced: false` means every workspace has the feature today and keeps it:
+ * the sheet puts it in a paid plan, but taking it away from Free or an existing
+ * workspace needs the owner's yes first. A new paid feature starts with
+ * `enforced: true`. How to use it: docs/PLAN_FEATURES.md.
+ */
+export type PlanTier = 'free' | PlanId;
+export type SoldPlanId = 'starter' | 'professional' | 'business' | 'enterprise';
+
+/** Growth and Gov are no longer sold; they rank with the plan that replaced them. */
+export const PLAN_TIER_RANK: Record<PlanTier, number> = {
+  free: 0,
+  starter: 1,
+  professional: 2,
+  growth: 2,
+  business: 3,
+  enterprise: 4,
+  gov: 4,
+};
+
+export const PLAN_FEATURES = {
+  // Built, in every workspace today. Not held back by plan (see above).
+  remediationTracking: { minPlan: 'professional', enforced: false, label: 'Remediation tracking' },
+  automatedReminders: { minPlan: 'professional', enforced: false, label: 'Automated reminders' },
+  roleBasedAccess: { minPlan: 'business', enforced: false, label: 'Role-based access' },
+  // Planned on the price page. Each is held to its plan from its first release.
+  customQuestionnaires: { minPlan: 'professional', enforced: true, label: 'Custom questionnaires' },
+  advancedAnalytics: { minPlan: 'business', enforced: true, label: 'Advanced analytics' },
+  executiveReporting: { minPlan: 'business', enforced: true, label: 'Executive reporting' },
+  singleSignOn: { minPlan: 'enterprise', enforced: true, label: 'Single sign-on' },
+  apiIntegrations: { minPlan: 'enterprise', enforced: true, label: 'API integrations' },
+  customWorkflows: { minPlan: 'enterprise', enforced: true, label: 'Custom workflows' },
+} as const satisfies Record<string, { minPlan: SoldPlanId; enforced: boolean; label: string }>;
+
+export type PlanFeature = keyof typeof PLAN_FEATURES;
+
+export function isPlanFeature(value: unknown): value is PlanFeature {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PLAN_FEATURES, value);
+}
+
+export type PlanFeatureDecision = {
+  allowed: boolean;
+  feature: PlanFeature;
+  label: string;
+  /** The workspace's tier right now: 'free' or its plan id. */
+  tier: PlanTier;
+  /** The cheapest plan that includes the feature, by id and by name. */
+  requiredPlanId: SoldPlanId;
+  requiredPlanName: string;
+};
+
+/**
+ * May this workspace use the feature? Takes the same org fields as
+ * effectiveVendorEntitlement, so Free is decided the same way as for vendors.
+ */
+export function planAllowsFeature(
+  org: Parameters<typeof effectiveVendorEntitlement>[0],
+  feature: PlanFeature,
+): PlanFeatureDecision {
+  const rule = PLAN_FEATURES[feature];
+  const tier = effectiveVendorEntitlement(org).tier;
+  return {
+    allowed: !rule.enforced || PLAN_TIER_RANK[tier] >= PLAN_TIER_RANK[rule.minPlan],
+    feature,
+    label: rule.label,
+    tier,
+    requiredPlanId: rule.minPlan,
+    requiredPlanName: PLANS[rule.minPlan].name,
+  };
+}
+
+/**
+ * Partner (MSP) program plans: one pool of vendors shared by the partner's client
+ * organizations, and how many clients the partner may connect. `null` = no limit.
+ * A partner's plan is a server-only record (server/lib/partner/partnerPlan.ts).
+ */
+export type PartnerPlanId = 'launch' | 'growth' | 'scale' | 'elite';
+export type PartnerPlanDefinition = {
+  id: PartnerPlanId;
+  name: string;
+  pooledVendors: number;
+  clientOrganizations: number | null;
+};
+
+export const PARTNER_PLANS: Record<PartnerPlanId, PartnerPlanDefinition> = {
+  launch: { id: 'launch', name: 'Launch', pooledVendors: 100, clientOrganizations: 5 },
+  growth: { id: 'growth', name: 'Growth', pooledVendors: 300, clientOrganizations: 15 },
+  scale: { id: 'scale', name: 'Scale', pooledVendors: 750, clientOrganizations: 40 },
+  elite: { id: 'elite', name: 'Elite', pooledVendors: 1_500, clientOrganizations: null },
+};
+
+export function isPartnerPlanId(value: unknown): value is PartnerPlanId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PARTNER_PLANS, value);
+}
+
 /** Env-backed Stripe price → plan map (server secrets / App Hosting env). */
 export function buildServerStripePriceMap(
   env: NodeJS.ProcessEnv = process.env

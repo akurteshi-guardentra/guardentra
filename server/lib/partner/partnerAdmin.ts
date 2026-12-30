@@ -33,6 +33,7 @@ import {
   type OrgMembershipRecord,
   type PartnerLinkRecord,
 } from './workspaceAccess.ts';
+import { activePartnerPlan, POOL_CLIENT_SCAN, vendorCountOf } from './partnerPlan.ts';
 
 type Data = Record<string, unknown>;
 
@@ -84,6 +85,8 @@ export interface PartnerTx {
 export interface PartnerStore {
   getUser(uid: string): Promise<Data | null>;
   getOrganization(orgId: string): Promise<Data | null>;
+  /** The partner's program plan record (server-only collection), or null. Optional so a store without it counts nothing. */
+  getPartnerPlan?(partnerOrgId: string): Promise<Data | null>;
   getLink(id: string): Promise<Data | null>;
   getMembership(id: string): Promise<Data | null>;
   /** Links of one status only (`active` unless said otherwise), so other records never use up the limit. */
@@ -250,6 +253,22 @@ export async function confirmPartnerLink(principal: Principal, body: { clientOrg
   if (typeof clientOrgId !== 'string') return clientOrgId;
   const at = (deps.now || (() => new Date()))().toISOString();
   const id = partnerLinkDocId(caller.organizationId, clientOrgId);
+  // A partner with a program plan may connect only as many clients as it includes.
+  // Checked before the write, not inside it: two confirmations in the same instant
+  // could pass together, which the next one then refuses.
+  const plan = activePartnerPlan(deps.store.getPartnerPlan ? await deps.store.getPartnerPlan(caller.organizationId) : null);
+  if (plan && plan.clientOrganizations !== null) {
+    const connected = (await deps.store.listLinksByPartner(caller.organizationId, POOL_CLIENT_SCAN))
+      .filter((link) => link.partnerOrgId === caller.organizationId && link.status === 'active');
+    const already = connected.some((link) => link.clientOrgId === clientOrgId);
+    if (!already && connected.length >= plan.clientOrganizations) {
+      return fail(
+        409,
+        `Your partner plan (${plan.name}) includes ${plan.clientOrganizations} client organizations. Move to a larger plan to connect more.`,
+        'partner_client_limit',
+      );
+    }
+  }
   const found = await deps.store.transaction(async (tx) => {
     const link = await tx.getLink(id);
     if (!link || link.partnerOrgId !== caller.organizationId || link.clientOrgId !== clientOrgId) return false;
@@ -514,6 +533,7 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
   const partners: Data[] = [];
   const clients: Data[] = [];
   const requests: Data[] = [];
+  let pooledVendorsUsed = 0;
   if (caller.isAdmin) {
     const asClient = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT))
       .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'active');
@@ -558,6 +578,7 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
         store.listActiveMembershipsByPair(home, clientOrgId, PAIR_SCAN_LIMIT),
         store.getOrganization(clientOrgId),
       ]);
+      pooledVendorsUsed += vendorCountOf(org);
       return {
         clientOrgId,
         clientName: orgName(org),
@@ -599,5 +620,16 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
     workspaces.push({ organizationId, name: orgName(await store.getOrganization(organizationId)), role: 'member' });
   }
 
-  return { status: 200, body: { homeOrganizationId: home, partnerCode: caller.isAdmin ? home : null, partners, clients, requests, workspaces } };
+  // The partner's own admins see their program plan and how much of it is used.
+  const plan = caller.isAdmin && store.getPartnerPlan ? activePartnerPlan(await store.getPartnerPlan(home)) : null;
+  const partnerPlan = plan
+    ? {
+        id: plan.id,
+        name: plan.name,
+        clientOrganizations: { used: clients.length, limit: plan.clientOrganizations },
+        pooledVendors: { used: pooledVendorsUsed, limit: plan.pooledVendors },
+      }
+    : null;
+
+  return { status: 200, body: { homeOrganizationId: home, partnerCode: caller.isAdmin ? home : null, partners, clients, requests, workspaces, partnerPlan } };
 }

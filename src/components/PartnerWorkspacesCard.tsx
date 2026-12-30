@@ -278,6 +278,16 @@ export function PartnerWorkspacesCard() {
                   ))}
                 </ul>
               )}
+              {overview.partnerPlan && (
+                <p className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-slate-300" data-testid="partner-plan-use">
+                  Partner plan {overview.partnerPlan.name}: {overview.partnerPlan.clientOrganizations.used}
+                  {overview.partnerPlan.clientOrganizations.limit === null
+                    ? ' client organizations'
+                    : ` of ${overview.partnerPlan.clientOrganizations.limit} client organizations`}
+                  , {overview.partnerPlan.pooledVendors.used.toLocaleString('en-US')} of{' '}
+                  {overview.partnerPlan.pooledVendors.limit.toLocaleString('en-US')} pooled vendors used.
+                </p>
+              )}
               {overview.clients.length === 0 ? (
                 <p className="text-sm text-slate-400">No client is connected to your company yet.</p>
               ) : (
