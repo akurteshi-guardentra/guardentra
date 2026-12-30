@@ -9,7 +9,14 @@ import { MATRIX_COLUMNS } from '../dashboardOverview';
 import { getCurrentPack } from '../vendor/frameworkPacks';
 import type { FrameworkId } from '../vendor/types';
 import { formatPacketDay, formatPacketTimestamp } from '../vendor/reportExport';
-import { renderVendorReportPdf, type ReportBlock } from '../vendor/vendorReportPdf';
+import {
+  brandedText,
+  isWhiteLabel,
+  renderVendorReportPdf,
+  reportBrandLine,
+  type ReportBlock,
+  type ReportBrand,
+} from '../vendor/vendorReportPdf';
 import { OUTCOME_LABELS, OUTCOME_ORDER, formatDays, isArchivedAssessment, reportHighlights, reportPeriod, type ReportAnalytics } from './analytics';
 
 export const EXECUTIVE_REPORT_TITLE = 'Vendor risk report';
@@ -30,6 +37,8 @@ export type ExecutiveReportInput = {
   /** True when a read hit its row limit. */
   incomplete?: boolean;
   logoPng?: Uint8Array;
+  /** A partner's brand on the report (co-branded or white-label), if any. */
+  brand?: ReportBrand | null;
 };
 
 export function frameworkDisplayName(id: string): string {
@@ -40,9 +49,9 @@ function pct(value: number | null): string {
   return value === null ? 'No data yet' : `${value}%`;
 }
 
-function more(total: number, shown: number, what: string): ReportBlock[] {
+function more(total: number, shown: number, what: string, brand?: ReportBrand | null): ReportBlock[] {
   return total > shown
-    ? [{ kind: 'paragraph', text: `${total - shown} more ${what} not listed here. See Guardentra for the full list.` }]
+    ? [{ kind: 'paragraph', text: brandedText(`${total - shown} more ${what} not listed here. See Guardentra for the full list.`, brand) }]
     : [];
 }
 
@@ -169,7 +178,7 @@ export function buildExecutiveReportModel(input: ExecutiveReportInput): ReportBl
         rows: shown.map((l) => [l.vendorName, l.status, formatPacketDay(l.dueDay), String(l.daysLate)]),
         empty: '',
       },
-      ...more(a.open.lateList.length, shown.length, 'late questionnaires are'),
+      ...more(a.open.lateList.length, shown.length, 'late questionnaires are', input.brand),
     );
   }
 
@@ -188,7 +197,7 @@ export function buildExecutiveReportModel(input: ExecutiveReportInput): ReportBl
       rows: high.map((v) => [v.name, v.category, v.criticality, v.residual, v.nextReview ? formatPacketDay(v.nextReview) : '-']),
       empty: 'No reviewed vendor is rated Critical or High.',
     },
-    ...more(a.highRiskVendors.length, high.length, 'vendors are'),
+    ...more(a.highRiskVendors.length, high.length, 'vendors are', input.brand),
   );
 
   const categories = a.categories.slice(0, EXECUTIVE_REPORT_LIST_LIMIT);
@@ -203,7 +212,7 @@ export function buildExecutiveReportModel(input: ExecutiveReportInput): ReportBl
       rows: categories.map((c) => [c.category, ...c.counts.map(String)]),
       empty: 'No vendors yet.',
     },
-    ...more(a.categories.length, categories.length, 'categories are'),
+    ...more(a.categories.length, categories.length, 'categories are', input.brand),
   );
 
   if (a.frameworks.length) {
@@ -221,13 +230,13 @@ export function buildExecutiveReportModel(input: ExecutiveReportInput): ReportBl
     );
   }
 
-  blocks.push({ kind: 'notice', tone: 'info', text: EXECUTIVE_REPORT_SCOPE_NOTE });
+  blocks.push({ kind: 'notice', tone: 'info', text: brandedText(EXECUTIVE_REPORT_SCOPE_NOTE, input.brand) });
   return blocks;
 }
 
-export function executiveReportFileName(periodId: string, generatedAt?: string): string {
+export function executiveReportFileName(periodId: string, generatedAt?: string, brand?: ReportBrand | null): string {
   const day = (generatedAt || new Date().toISOString()).slice(0, 10);
-  return `guardentra-vendor-risk-report-${periodId}-${day}.pdf`;
+  return `${isWhiteLabel(brand) ? '' : 'guardentra-'}vendor-risk-report-${periodId}-${day}.pdf`;
 }
 
 export async function buildExecutiveReportPdf(input: ExecutiveReportInput): Promise<Uint8Array> {
@@ -235,8 +244,9 @@ export async function buildExecutiveReportPdf(input: ExecutiveReportInput): Prom
   const org = (input.organizationName || '').trim();
   return renderVendorReportPdf(buildExecutiveReportModel({ ...input, generatedAt }), {
     title: `${EXECUTIVE_REPORT_TITLE}${org ? ` - ${org}` : ''}`,
-    footer: `Guardentra vendor risk report${org ? `  |  ${org}` : ''}  |  ${formatPacketTimestamp(generatedAt)}`,
+    footer: `${reportBrandLine(input.brand)} vendor risk report${org ? `  |  ${org}` : ''}  |  ${formatPacketTimestamp(generatedAt)}`,
     logoPng: input.logoPng,
+    brand: input.brand,
   });
 }
 
@@ -257,7 +267,7 @@ function saveFile(bytes: BlobPart, type: string, fileName: string): void {
 export async function downloadExecutiveReportPdf(input: ExecutiveReportInput): Promise<string> {
   const generatedAt = input.generatedAt || new Date().toISOString();
   const bytes = await buildExecutiveReportPdf({ ...input, generatedAt });
-  const fileName = executiveReportFileName(input.analytics.period.id, generatedAt);
+  const fileName = executiveReportFileName(input.analytics.period.id, generatedAt, input.brand);
   saveFile(bytes as BlobPart, 'application/pdf', fileName);
   return fileName;
 }
