@@ -262,7 +262,7 @@ export async function confirmPartnerLink(principal: Principal, body: { clientOrg
   const plan = !isPendingRequest ? null : activePartnerPlan(deps.store.getPartnerPlan ? await deps.store.getPartnerPlan(caller.organizationId) : null);
   if (plan && plan.clientOrganizations !== null) {
     const connected = (await deps.store.listLinksByPartner(caller.organizationId, POOL_CLIENT_SCAN))
-      .filter((link) => link.partnerOrgId === caller.organizationId && link.status === 'active');
+      .filter((link) => link.partnerOrgId === caller.organizationId && link.status === 'active' && isSafeWorkspaceId(text(link.clientOrgId)));
     if (connected.length >= plan.clientOrganizations) {
       return fail(
         409,
@@ -536,6 +536,7 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
   const clients: Data[] = [];
   const requests: Data[] = [];
   let pooledVendorsUsed = 0;
+  let partnerListFull = false;
   if (caller.isAdmin) {
     const asClient = (await store.listLinksByClient(home, PARTNER_LIST_LIMIT))
       .filter((link) => link.clientOrgId === home && isSafeWorkspaceId(text(link.partnerOrgId)) && link.status === 'active');
@@ -572,7 +573,9 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
         staffCount: staff.filter((m) => m.data.status === 'active').length,
       };
     })));
-    const asPartner = (await store.listLinksByPartner(home, PARTNER_LIST_LIMIT))
+    const listedAsPartner = await store.listLinksByPartner(home, PARTNER_LIST_LIMIT);
+    partnerListFull = listedAsPartner.length >= PARTNER_LIST_LIMIT;
+    const asPartner = listedAsPartner
       .filter((link) => link.partnerOrgId === home && isSafeWorkspaceId(text(link.clientOrgId)) && link.status === 'active');
     clients.push(...await Promise.all(asPartner.map(async (link) => {
       const clientOrgId = text(link.clientOrgId);
@@ -628,12 +631,12 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
   if (plan) {
     // Counted over the same clients the limits are checked against, not the shorter list shown above.
     let connected = clients.length;
-    if (clients.length >= PARTNER_LIST_LIMIT) {
+    if (partnerListFull) {
       const all = (await store.listLinksByPartner(home, POOL_CLIENT_SCAN))
         .filter((link) => link.partnerOrgId === home && link.status === 'active' && isSafeWorkspaceId(text(link.clientOrgId)));
       connected = all.length;
-      pooledVendorsUsed = 0;
-      for (const link of all) pooledVendorsUsed += vendorCountOf(await store.getOrganization(text(link.clientOrgId)));
+      const orgs = await Promise.all(all.map((link) => store.getOrganization(text(link.clientOrgId))));
+      pooledVendorsUsed = orgs.reduce((sum, org) => sum + vendorCountOf(org), 0);
     }
     partnerPlan = {
       name: plan.name,

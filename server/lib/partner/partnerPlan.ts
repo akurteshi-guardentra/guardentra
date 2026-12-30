@@ -45,6 +45,7 @@ export type PartnerPool = { partnerOrgId: string; plan: PartnerPlanDefinition; u
  * different clients of one partner cannot both take the last place.
  */
 export async function partnerPoolsForClient(tx: Transaction, db: Firestore, clientOrgId: string): Promise<PartnerPool[]> {
+  if (!isSafeWorkspaceId(clientOrgId)) return [];
   const links = db.collection('partner_links');
   const mine = await tx.get(
     links.where('clientOrgId', '==', clientOrgId).where('status', '==', 'active').limit(PARTNERS_PER_CLIENT_SCAN),
@@ -53,7 +54,7 @@ export async function partnerPoolsForClient(tx: Transaction, db: Firestore, clie
   for (const link of mine.docs) {
     const partnerOrgId = String(link.data()?.partnerOrgId || '');
     // Only a link whose fields and id name the same pair, as every server writer makes them.
-    if (!isSafeWorkspaceId(partnerOrgId) || link.data()?.clientOrgId !== clientOrgId) continue;
+    if (!isSafeWorkspaceId(partnerOrgId) || partnerOrgId === clientOrgId || link.data()?.clientOrgId !== clientOrgId) continue;
     if (link.id !== partnerLinkDocId(partnerOrgId, clientOrgId)) continue;
     const planSnap = await tx.get(db.collection(PARTNER_PLAN_COLLECTION).doc(partnerOrgId));
     const plan = activePartnerPlan(planSnap.exists ? (planSnap.data() as Data) : null);

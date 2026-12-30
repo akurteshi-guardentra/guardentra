@@ -65,6 +65,7 @@ describe('per-plan feature table', () => {
       }
     }
     expect(allowed({ ...paid('enterprise'), subscriptionStatus: 'past_due' }, 'singleSignOn')).toBe(true);
+    expect(allowed({ ...paid('enterprise'), subscriptionStatus: 'trialing' }, 'singleSignOn')).toBe(true);
     // An unknown plan id is Starter, never more.
     expect(allowed(paid('platinum'), 'customQuestionnaires')).toBe(false);
     expect(serverPlans.isPlanFeature('constructor')).toBe(false);
@@ -108,7 +109,14 @@ describe('partner program plans', () => {
 
   it('partner extras follow the partner plan, and no plan means not included', async () => {
     expect(serverPlans.PARTNER_PLAN_FEATURES).toEqual(clientPlans.PARTNER_PLAN_FEATURES);
-    const allowed = (planId: unknown, f: serverPlans.PartnerPlanFeature) => serverPlans.partnerPlanAllowsFeature(planId, f).allowed;
+    expect(serverPlans.PARTNER_PLAN_RANK).toEqual(clientPlans.PARTNER_PLAN_RANK);
+    const allowed = (planId: unknown, f: serverPlans.PartnerPlanFeature) => {
+      const answer = serverPlans.partnerPlanAllowsFeature(planId, f).allowed;
+      expect(clientPlans.partnerPlanAllowsFeature(planId, f).allowed).toBe(answer);
+      return answer;
+    };
+    expect(['scale', 'elite'].map((p) => allowed(p, 'partnerApi'))).toEqual([false, true]);
+    expect([serverPlans.isPartnerPlanFeature('partnerApi'), clientPlans.isPartnerPlanFeature('constructor')]).toEqual([true, false]);
     expect([null, 'launch', 'growth', 'scale', 'elite'].map((p) => allowed(p, 'cobrandedReports'))).toEqual([false, false, true, true, true]);
     expect([null, 'launch', 'growth', 'scale', 'elite'].map((p) => allowed(p, 'whiteLabelReports'))).toEqual([false, false, false, true, true]);
     expect([null, 'growth', 'scale', 'elite', 'toString'].map((p) => allowed(p, 'whiteLabelPlatform'))).toEqual([false, false, false, true, false]);
@@ -162,7 +170,11 @@ describe('partner program plans', () => {
 
   it('sums the vendors of every connected client into the partner pool', async () => {
     const { db, tx } = fakeDb({
-      links: [link('p1', 'c1'), link('p1', 'c2'), link('p1', 'gone', 'declined'), link('p2', 'c1'), { ...link('p3', 'c1'), id: 'forged' }],
+      links: [
+        link('p1', 'c1'), link('p1', 'c2'), link('p1', 'gone', 'declined'), link('p2', 'c1'), { ...link('p3', 'c1'), id: 'forged' },
+        // Malformed rows a script could leave: an unsafe partner id, a company as its own partner, an unsafe client id.
+        { ...link('bad id!', 'c1'), id: 'x1' }, { ...link('c1', 'c1'), id: 'c1_c1' }, { ...link('p1', 'bad id!'), id: 'x2' },
+      ],
       plans: { p1: { planId: 'launch', status: 'active' }, p3: { planId: 'elite', status: 'active' } }, // p2 has no plan; p3's link id does not name the pair
       orgs: { c1: { vendorCount: 5 }, c2: { vendorCount: 60 }, gone: { vendorCount: 900 } },
     });
@@ -170,6 +182,7 @@ describe('partner program plans', () => {
       { partnerOrgId: 'p1', plan: serverPlans.PARTNER_PLANS.launch, used: 65 },
     ]);
     expect(await partnerPoolsForClient(tx, db, 'nobody')).toEqual([]);
+    expect(await partnerPoolsForClient(tx, db, 'bad id!')).toEqual([]);
   });
 
   it('a full workspace may add vendors only while its partner pool has room', async () => {
@@ -235,6 +248,11 @@ describe('partner program plans', () => {
     // and a client that never asked gets the usual answer, not the limit.
     expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'c0' }, full.deps)).status).toBe(200);
     expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'stranger' }, full.deps)).body).toMatchObject({ code: 'no_partner_request' });
+    full.links.set('p1_said-no', link('p1', 'said-no', 'declined'));
+    full.links.set('p1_mixed', link('p9', 'mixed', 'pending')); // fields name another partner
+    for (const clientOrgId of ['said-no', 'mixed']) {
+      expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId }, full.deps)).body).toMatchObject({ code: 'no_partner_request' });
+    }
 
     const room = partnerStore('launch', 4);
     expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'next' }, room.deps)).status).toBe(200);
@@ -256,6 +274,10 @@ describe('partner program plans', () => {
       name: 'Launch', clientOrganizations: { used: 3, limit: 5 }, pooledVendors: { used: 30, limit: 100 },
     });
     expect((await partnerOverview({ uid: 'admin' }, partnerStore(null, 3).deps)).body.partnerPlan).toBeNull();
+    // More clients than the list shows: use is counted over all of them, like the limits.
+    expect((await partnerOverview({ uid: 'admin' }, partnerStore('elite', 120).deps)).body.partnerPlan).toEqual({
+      name: 'Elite', clientOrganizations: { used: 120, limit: null }, pooledVendors: { used: 1200, limit: 1500 },
+    });
     expect(parsePartnerOverview({}).partnerPlan).toBeNull();
   });
 });

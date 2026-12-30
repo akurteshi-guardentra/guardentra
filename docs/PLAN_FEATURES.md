@@ -1,7 +1,7 @@
 # Plans in the app: features per plan and partner pools
 
 Price list: `src/lib/pricingPlans.ts`. Caps and the tables below: `src/lib/plans.ts`
-and `server/lib/plans.ts` (the feature and partner block is kept identical; `src/tests/planFeatures.test.ts` compares them).
+and `server/lib/plans.ts` (the feature and partner block is kept identical; `src/tests/planFeatures.test.ts` compares the tables and the decisions).
 
 ## Putting a feature behind a plan
 
@@ -35,9 +35,6 @@ and `server/lib/plans.ts` (the feature and partner block is kept identical; `src
 
    The hook reads the signed-in person's own company. Partner staff working in a
    client's workspace are decided by the server check for that client.
-
-   ```tsx
-   ```
 4. On the price page, "(planned)" comes off the feature in `src/lib/pricingPlans.ts`
    only in the pull request that switches the feature on for production. Staging and
    production run the same price page, so a feature that is on for staging only stays
@@ -95,6 +92,7 @@ const { allowed } = await partnerPlanFeature(db, partnerOrgId, 'whiteLabelReport
 
 One shared set of made-up staging workspaces for every feature: an Enterprise
 workspace, a partner on Launch, and the regression account left on Free for the
-refusal. The owner's-PC scripts and run sheet are in the project files under
-`ops/staging-paid-test-workspaces/` (staging only; needs the owner's typed line).
+refusal. The owner's-PC scripts and run sheet are not in this repository: they are in
+the Claude project's shared files under `ops/staging-paid-test-workspaces/` (staging
+only; needs the owner's typed line).
 A feature that needs a higher partner plan asks for that record to be changed there.
