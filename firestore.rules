@@ -853,11 +853,15 @@ service cloud.firestore {
     // an org browser cannot rewrite them, whether or not it was sent yet and
     // whatever the lock flag says. Empty snapshots may still be recovered.
     function orgPreservesSentSnapshot() {
-      return resource.data.get('questions', null) == null
+      // A stored value that is not a list, map or string (null included) makes
+      // size() fail, which refuses the write: such a record stays as it is.
+      return !('questions' in resource.data)
         || resource.data.questions.size() == 0
         || (
           !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['questions', 'frameworkPackIds', 'frameworks', 'questionBankVersion', 'versionLocked'])
+            .hasAny(['questions', 'frameworkPackIds', 'frameworks', 'questionBankVersion', 'versionLocked',
+                     // The vendor is shown these counts.
+                     'questionCount', 'sourceQuestionCount'])
         );
     }
 

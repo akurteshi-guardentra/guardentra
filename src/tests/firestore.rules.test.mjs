@@ -3135,6 +3135,9 @@ async function main() {
       ['change the question bank version', { questionBankVersion: 'v2' }],
       ['record own questionnaires', { customQuestionnaires: [{ id: 'cq_1', name: 'Own', questionCount: 1 }] }],
       ['record a questionnaire version', { customQuestionnairesVersion: 3 }],
+      ['change the question count shown to the vendor', { questionCount: 99 }],
+      ['change the source question count', { sourceQuestionCount: 99 }],
+      ['change the lock flag', { versionLocked: false }],
     ];
     for (const [who, fs] of [['org member', memberDb], ['org admin', db]]) {
       for (const [shape, fields] of shapes) {
@@ -3147,6 +3150,11 @@ async function main() {
       await seedSnap({ versionLocked: true, customQuestionnaires: [{ id: 'cq_1', name: 'Own', questionCount: 1 }], customQuestionnairesVersion: 2 });
       await check(`snapshot: ${who} CANNOT remove the record of own questionnaires`, () =>
         assertFails(updateDoc(doc(fs, 'assessments', SNAP), { customQuestionnaires: deleteField() })));
+      for (const [shape, fields] of shapes) {
+        await seedSnap({ ...fields, questions: null });
+        await check(`snapshot (${shape}): ${who} CANNOT write questions over a stored null`, () =>
+          assertFails(updateDoc(doc(fs, 'assessments', SNAP), { questions: asked })));
+      }
       await seedSnap({ questions: [], portalOpen: false });
       await check(`snapshot: ${who} CANNOT record own questionnaires while rebuilding an empty questionnaire`, () =>
         assertFails(updateDoc(doc(fs, 'assessments', SNAP), {

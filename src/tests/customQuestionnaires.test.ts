@@ -323,6 +323,26 @@ describe('#528 custom questionnaires: text of other scripts and the total size',
     expect(asked).toHaveLength(0);
   });
 
+  it('the longest length counts joiners too, and cleaning twice changes nothing', () => {
+    const question = (text: string) => [{ name: 'Cloud providers', questions: [{ text }] }];
+    const long = `Do you have cyber insurance?${'\u200d'.repeat(300)}`;
+    expect(() => parseQuestionnairesInput(question(long), [], id)).toThrow(/longer than 300 characters/);
+    expect(() =>
+      parseQuestionnairesInput([{ name: `Cloud${'\ufe0f'.repeat(80)}`, questions: [{ text: 'Do you have cyber insurance?' }] }], [], id),
+    ).toThrow(/longer than 80 characters/);
+    expect(() =>
+      parseQuestionnairesInput(
+        [{ name: 'Cloud providers', questions: [{ text: 'Where is our data stored?', type: 'single_choice', options: ['EU', `US${'\u200d'.repeat(80)}`] }] }],
+        [],
+        id,
+      ),
+    ).toThrow(/longer than 80 characters/);
+    for (const raw of ['\u200d \u200dCloud', ' \ufe0f\u200c Cloud\u200d ', 'می\u200cخواهم']) {
+      expect(cleanText(cleanText(raw))).toBe(cleanText(raw));
+    }
+    expect(cleanText('\u200d \u200dCloud')).toBe('Cloud');
+  });
+
   it('ten questionnaires of fifty full-length questions can be saved, and fit the save route', () => {
     const list = full('x'.repeat(300));
     const parsed = parseQuestionnairesInput(list, [], id);
