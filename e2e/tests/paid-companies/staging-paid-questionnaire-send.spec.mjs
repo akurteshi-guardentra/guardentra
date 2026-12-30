@@ -68,9 +68,9 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
   const sent = [];
   try {
     const page = await newPage();
-    admin = page;
     const login = paidCompanyLogin('enterprise', { adminEmail, adminPassword });
     if (!(await signInPaidCompany(page, login, target))) throw new Error('not there');
+    admin = page;
 
     // 1. The questionnaire, written in Settings.
     failed = 'company: the Settings card';
@@ -171,6 +171,8 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
     const issued = await page.request.post('/api/org/portal-link', { data: { assessmentId }, headers: { Authorization: authorization } });
     expect(issued.status()).toBe(200);
     const link = new URL(String((await issued.json()).url || ''));
+    // The clean-up needs the link to start an untouched questionnaire before it can decide it.
+    sent[0].link = link.pathname + link.hash;
     const vendor = await newPage();
     await vendor.goto(link.pathname + link.hash);
     const intro = vendor.getByRole('button', { name: 'Start Questionnaire', exact: true });
@@ -237,7 +239,7 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
     // The raw error can carry a typed value, so only its kind is printed.
     failed += /timeout/i.test(`${err?.name} ${err?.message}`) ? ' (a wait timed out)' : ' (a check failed)';
     // Best effort after a failure: close what was sent, archive the vendor, remove the questionnaire.
-    if (admin) {
+    if (admin && sent.length) {
       const open = await closeQuestionnaires(admin.request, sent, newPage).catch(() => -1);
       if (open === 0) await tidyJourneyVendors(admin, target.baseURL, 'after a failed run', { exactName: vendorName, max: 1 });
       else console.log('QUESTIONNAIRE-SEND note: the test assessment could not be closed');

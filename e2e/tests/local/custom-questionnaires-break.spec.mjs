@@ -213,6 +213,8 @@ test('B2 Settings: limits, a double click, and two administrators saving at once
   expect((await getDocFields(`organizations/${orgId}/serverSettings/customQuestionnaires`)).version).toBe(before + 1);
 });
 
+// Budget: B1 to B3 share one person and make 27 to 28 of the 30 changes a minute that person may
+// make. A new case in these parts needs its own signUp, as B4 and B5 have.
 test('B3 the server refuses malformed, oversized and unauthorised requests', async ({ page }) => {
   await signIn(page);
   const version = (await getDocFields(`organizations/${orgId}/serverSettings/customQuestionnaires`)).version;
@@ -371,7 +373,7 @@ test('B4 hostile text stays text: Settings, New assessment, the vendor pages, th
   expect(bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   expect(bytes.length).toBeGreaterThan(2_000);
   const decided = await api(page, 'POST', '/api/org/assessment-decision', {
-    assessmentId, outcome: 'rejected', residualRiskLevel: 'Medium', decisionNotes: 'Synthetic decision: <b>closes</b> the break test.',
+    assessmentId, outcome: 'rejected', residualRiskLevel: 'Medium', decisionNotes: 'Synthetic decision: closes the break test.',
   });
   expect(decided.status(), await decided.text()).toBe(200);
   expect((await getDocFields(`assessments/${assessmentId}`)).decisionOutcome).toBe('rejected');
