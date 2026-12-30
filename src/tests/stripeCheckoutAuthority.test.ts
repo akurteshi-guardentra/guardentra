@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_synthetic');
   vi.stubEnv('PUBLIC_APP_URL', 'https://synthetic.example');
-  vi.stubEnv('STRIPE_PRICE_GROWTH_MONTHLY', 'price_synthetic_growth');
+  vi.stubEnv('STRIPE_PRICE_PROFESSIONAL_MONTHLY', 'price_synthetic_growth');
   readsFail = false;
   records = new Map([
     ['users/admin', { role: 'admin', organizationId: 'org-1' }],
