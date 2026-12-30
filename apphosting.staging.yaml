@@ -272,6 +272,16 @@ env:
     availability:
       - RUNTIME
 
+  # The workspace's own questionnaires (#528). The plan decides who gets them (Professional and
+  # higher, docs/PLAN_FEATURES.md); a workspace on a lower plan sees the plan note and is refused
+  # by the server. No email of its own, no secret, no model call.
+  # Rollback: set this to "false" (stored questionnaires stay, sent assessments keep their questions).
+  # Production: not set. Switching it on there is the owner's decision (docs/CUSTOM_QUESTIONNAIRES.md).
+  - variable: CUSTOM_QUESTIONNAIRES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
   # AI evidence review reads uploaded files (#437), staging only. It still needs system/uploads
   # to be on and reads only files the scan marked clean, so with staging uploads off nothing
   # changes. Rollback: set this to "false" or remove it (stored reviews stay; reviews that read

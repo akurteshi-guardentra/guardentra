@@ -45,7 +45,7 @@ An assessment keeps the copy it was created with. Editing or removing a question
 
 ## Switch
 
-`CUSTOM_QUESTIONNAIRES_ENABLED` (`true` or `1`). Absent means off: the Settings card is not shown, the "Custom" tab says the feature is not available, the save route and an assessment with `customQuestionnaireIds` are refused, and nothing is read. The local demo and the look check turn it on. No hosting file sets it yet.
+`CUSTOM_QUESTIONNAIRES_ENABLED` (`true` or `1`). Absent means off: the Settings card is not shown, the "Custom" tab says the feature is not available, the save route and an assessment with `customQuestionnaireIds` are refused, and nothing is read. The local demo and the look check turn it on. **Staging sets it** (`apphosting.staging.yaml`), so there the plan alone decides who gets the feature; the proof is `e2e/tests/paid-companies/staging-paid-questionnaires.spec.mjs` in the `paid-companies` suite of Post-release QA (the made-up Enterprise company writes and removes a questionnaire, the Free regression account gets the plan note). Production does not set it: switching it on there is the owner's decision, and comes only after the rules change that follows this feature is published there.
 
 Rollback: set the switch to `false`. Stored questionnaires stay, and assessments already sent keep their questions and stay answerable and reviewable.
 
