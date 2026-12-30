@@ -1,8 +1,69 @@
 # GuardEntra Project State
 
+## 2026-12-30 — After Release 8: release candidate ahead of production
+
+Release candidate at `3d67fb861c06a61fa6d372a3202d66f9cde2f8da`. Production and
+`main` stay on `c35197f` (Release 8). A release is planned for Monday 4 Jan 2027;
+it still needs the final full test and the owner's typed approval naming the commit.
+
+Merged since Release 8, on staging only:
+
+- Plans and prices: #527 (price page and plans from the December price sheet;
+  #526), #541 (features follow the plan, partner pools and client numbers are
+  counted; #540), #555 (the partner client limit also holds when two clients
+  confirm at the same moment; #554).
+- New features, each decided by the plan: #536, #551 (Reports page, vendor risk
+  report as PDF; #535), #542, #553, #557, #558 (a company's own questionnaires;
+  #528, #552, #556), #538, #559 (a partner's brand on client reports; #537).
+- Screens and emails: #514, #516 (vendor questionnaire pages; #513, #515), #518
+  (lists on office laptops, look check; #517), #520 (email layout; #519), #524
+  (faults from the careless-user test; #523), #534 (slogan; #533), #550 (footer
+  year; #549).
+- Robustness: #508 (mail limit, reminder scan, limits per person, vendor writes;
+  #507).
+- Checks only: #522 (look check in Safari's engine; #521), #546 (sign-in to two
+  made-up paid companies on staging).
+
+Production settings that take effect with the next rollout:
+`VITE_FEATURE_EXECUTIVE_REPORTS` (build flag), `CUSTOM_QUESTIONNAIRES_ENABLED` and
+`PARTNER_REPORT_BRANDING_ENABLED`, in both production files.
+
+**Order for the next production release: the security rules first, then the app.**
+`CUSTOM_QUESTIONNAIRES_ENABLED` works as soon as the new revision serves, and #553
+needs its rules live before that (`docs/CUSTOM_QUESTIONNAIRES.md`). Release 8 did it
+the other way round. The local browser suite of `c35197f` passed with the new rules
+(51 of 51), so the app in production can run on them until the rollout. Way back:
+the app first, the new rules stay.
+
+Rules: only `firestore.rules` changed (#553), live on staging since 30 Dec 14:42:59Z
+as ruleset `e863e69d-62ce-4f73-a47a-27178da7b6f1` (before:
+`fc5b8a08-3a44-405c-a91d-db4542ad4fa9`). `storage.rules` and
+`firestore.indexes.json` are the same as in Release 8.
+
+Email sender program: `0b22221` (#508) on staging since 29 Dec 15:44Z and in
+production since 15:53Z, settings unchanged, one test email delivered in each (#507
+comment 8191369510).
+
+Hosted checks on staging, all passed. The runs for `3d67fb8` itself are recorded on
+#559:
+
+| Check | Run | Commit |
+|---|---|---|
+| Smoke, regression, page speed | 52800965076 | `3640354` |
+| Reports in the paid and the free company | 52795803691 | `2cf1dd3` |
+| Journey | 52797240382 | `2cf1dd3` |
+| Partner brand on a client's report | 52784766019 | `5d8cf1f` |
+| Paid companies with the whole questionnaire round, new rules live | 52775117101 | `11d9c33` |
+| Journey, new rules live | 52772786248 | `11d9c33` |
+
+Limitations: no signed-in check on production. The two paid companies on staging
+are made up and their plans were set by hand; no payment provider is connected.
+Not yet done: the final full test on the release commit.
+
 ## 2026-12-29 — Release 8 deployed to production (c35197f)
 
-**Production and `main` are at `c35197fee165c8e14b700b9cbc37f8a30d98479f`.**
+**Production and `main` are at `c35197fee165c8e14b700b9cbc37f8a30d98479f`.** What
+is on staging since then is in the section above.
 Revision `guardentra-prod-build-2026-12-29-001`, seen live at 09:32:41Z on 29 Dec
 2026. Owner approval typed in the release thread at 09:23Z, naming the commit, the
 features, the security rules, the sign-in changes and partner access. Evidence:
