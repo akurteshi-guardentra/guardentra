@@ -1439,10 +1439,13 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
           assessment: current,
           outcome,
           residualRiskLevel,
+          remediationOwner,
+          remediationDueAt: remediationDueAt || '',
           callerUid: decoded.uid,
           actingAsPartner: acting !== null,
         });
         if (gated.gate.kind === 'refused') throw new HttpError(403, gated.gate.message);
+        if (gated.gate.kind === 'not_yet') throw new HttpError(409, gated.gate.message);
         if (gated.gate.kind === 'request') {
           throw new workflowLib.NeedsSecondApproval({
             assessmentId,
@@ -1520,6 +1523,8 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
                   firstApprovedBy: workflowGate.standing.requestedBy,
                   firstApprovedAt: workflowGate.standing.requestedAt,
                   workflowVersion: workflowGate.workflowVersion,
+                  // The second person may word the notes differently; the journal says when they did.
+                  notesDifferFromFirstApproval: workflowGate.standing.decisionNotes !== decisionNotes.trim(),
                 }
               : {}),
           },

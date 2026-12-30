@@ -30,9 +30,9 @@ import { reviewWorkflowEnabled } from '../../server/lib/reviewWorkflowSwitch';
 import { activityAction } from '../lib/activityHistory';
 
 const wf = (patch: Partial<ReviewWorkflow> = {}): ReviewWorkflow => ({ ...DEFAULT_REVIEW_WORKFLOW, ...patch });
-const base = { outcome: 'approved', residualRiskLevel: 'Low', callerUid: 'bea', callerIsAdmin: false, cycleToken: 'c1' };
+const base = { outcome: 'approved', residualRiskLevel: 'Low', callerUid: 'bea', callerIsAdmin: false, cycleToken: 'c1', workflowVersion: 1, answersLocked: true, firstApproverMayDecide: true };
 const standing = (patch: Partial<StandingApproval> = {}): StandingApproval => ({
-  status: 'pending', cycleToken: 'c1', outcome: 'approved', residualRiskLevel: 'High', requestedBy: 'ann', ...patch,
+  status: 'pending', cycleToken: 'c1', outcome: 'approved', residualRiskLevel: 'High', requestedBy: 'ann', workflowVersion: 1, remediationOwner: '', remediationDueAt: '', ...patch,
 });
 
 describe('#530 review workflow: the switch', () => {
@@ -127,6 +127,30 @@ describe('#530 review workflow: second approval', () => {
     expect(ask(standing({ requestedBy: '' }))).toBe('request');
     expect(ask(standing())).toBe('record');
   });
+  it('a first approval under an earlier version of the rules, or by someone who may no longer decide, does not count', () => {
+    const ask = (patch = {}) => gateDecision({ ...base, workflow: wf({ secondApproval: 'always' }), residualRiskLevel: 'High', standing: standing(), ...patch }).kind;
+    expect(ask()).toBe('record');
+    expect(ask({ workflowVersion: 2 })).toBe('request');
+    expect(ask({ firstApproverMayDecide: false })).toBe('request');
+    expect(ask({ firstApproverMayDecide: undefined })).toBe('request');
+  });
+  it('approving with conditions is confirmed only with the same remediation owner and date', () => {
+    const plan = { remediationOwner: 'Vendor CTO', remediationDueAt: '2027-03-01T12:00:00.000Z' };
+    const ask = (patch = {}) => gateDecision({ ...base, workflow: wf({ secondApproval: 'always' }), outcome: 'conditional', residualRiskLevel: 'High', ...plan, standing: standing({ outcome: 'conditional', ...plan }), ...patch }).kind;
+    expect(ask()).toBe('record');
+    expect(ask({ remediationOwner: 'Someone else' })).toBe('request');
+    expect(ask({ remediationDueAt: '2028-01-01T12:00:00.000Z' })).toBe('request');
+  });
+  it('while the vendor can still change the answers, an approval that needs two people waits', () => {
+    const open = { ...base, answersLocked: false, residualRiskLevel: 'High' };
+    expect(gateDecision({ ...open, workflow: wf({ secondApproval: 'always' }) }).kind).toBe('not_yet');
+    expect(gateDecision({ ...open, workflow: wf({ secondApproval: 'always' }), standing: standing() }).kind).toBe('not_yet');
+    // Nothing else is held back by it.
+    expect(gateDecision({ ...open, workflow: wf({ secondApproval: 'always' }), outcome: 'rejected' }).kind).toBe('record');
+    expect(gateDecision({ ...open, workflow: wf({ secondApproval: 'always' }), outcome: 'remediate' }).kind).toBe('record');
+    expect(gateDecision({ ...open, workflow: wf({ secondApproval: 'high_risk' }), residualRiskLevel: 'Low' }).kind).toBe('record');
+    expect(gateDecision({ ...open, workflow: wf() }).kind).toBe('record');
+  });
   it('a new submission starts a new round', () => {
     expect(reviewCycleToken({ createdAt: 'a' })).toBe('a');
     expect(reviewCycleToken({ createdAt: 'a', submittedSnapshot: { submittedAt: 's1' } })).toBe('s1');
@@ -170,7 +194,7 @@ describe('#530 review workflow: applying the rules to one decision request', () 
   };
   const ask = (patch: Record<string, unknown> = {}, extra = {}) =>
     gateOrgDecision({
-      readDoc: docs(extra), assessmentId: 'a1', assessment: { organizationId: 'org', vendorId: 'v1', createdAt: 'c' },
+      readDoc: docs(extra), assessmentId: 'a1', assessment: { organizationId: 'org', vendorId: 'v1', createdAt: 'c', portalOpen: false },
       outcome: 'approved', residualRiskLevel: 'Low', callerUid: 'adm', actingAsPartner: false, ...patch,
     } as never);
 
@@ -187,7 +211,7 @@ describe('#530 review workflow: applying the rules to one decision request', () 
     expect((await ask({ actingAsPartner: true })).gate.kind).toBe('refused');
   });
   it('another workspace\'s vendor record or approval is never used', async () => {
-    const lowVendor = { organizationId: 'org', vendorId: 'v-other', createdAt: 'c' };
+    const lowVendor = { organizationId: 'org', vendorId: 'v-other', createdAt: 'c', portalOpen: false };
     expect((await ask({ assessment: lowVendor })).gate).toEqual({ kind: 'record', confirms: false });
     const foreign = { 'assessment_approvals/a1': { organizationId: 'other', assessmentId: 'a1', status: 'pending', cycleToken: 'c', outcome: 'approved', residualRiskLevel: 'Low', requestedBy: 'x' } };
     const g = await ask({}, foreign);
@@ -195,8 +219,20 @@ describe('#530 review workflow: applying the rules to one decision request', () 
     expect(g.gate).toEqual({ kind: 'request' });
   });
   it('a second administrator confirms', async () => {
-    const pending = { 'assessment_approvals/a1': { organizationId: 'org', assessmentId: 'a1', status: 'pending', cycleToken: 'c', outcome: 'approved', residualRiskLevel: 'Low', requestedBy: 'adm2' } };
+    const request = { organizationId: 'org', assessmentId: 'a1', status: 'pending', cycleToken: 'c', workflowVersion: 2, outcome: 'approved', residualRiskLevel: 'Low', requestedBy: 'adm2' };
+    const pending = { 'assessment_approvals/a1': request, 'users/adm2': { organizationId: 'org', role: 'admin' } };
     expect((await ask({}, pending)).gate).toEqual({ kind: 'record', confirms: true });
+    // The first approver was made a member, left, never claimed the seat, or approved under older rules: no confirmation.
+    for (const first of [{ organizationId: 'org', role: 'member' }, null, { organizationId: 'other', role: 'admin' }, { organizationId: 'org', role: 'admin', seatCountApplied: false }]) {
+      expect((await ask({}, { ...pending, 'users/adm2': first as never })).gate, JSON.stringify(first)).toEqual({ kind: 'request' });
+    }
+    expect((await ask({}, { ...pending, 'assessment_approvals/a1': { ...request, workflowVersion: 1 } })).gate).toEqual({ kind: 'request' });
+    // A first approval by partner staff does not count where only administrators decide, or once they are no longer assigned.
+    expect((await ask({}, { ...pending, 'assessment_approvals/a1': { ...request, requestedViaPartnerOrgId: 'partner-org' } })).gate).toEqual({ kind: 'request' });
+  });
+  it('an approval that needs two people waits until the vendor has submitted', async () => {
+    const g = await ask({ assessment: { organizationId: 'org', vendorId: 'v1', createdAt: 'c', portalOpen: true } });
+    expect(g.gate.kind).toBe('not_yet');
   });
   it('a workspace that never saved a workflow has none', async () => {
     const g = await ask({ callerUid: 'mem' }, { 'organizations/org/serverSettings/reviewWorkflow': null as never });
@@ -210,9 +246,9 @@ describe('#530 review workflow: applying the rules to one decision request', () 
 
 describe('#530 review workflow: routes', () => {
   const approval: StoredApproval = {
-    organizationId: 'org', assessmentId: 'a1', status: 'pending', cycleToken: 'c', outcome: 'approved', residualRiskLevel: 'High',
+    organizationId: 'org', assessmentId: 'a1', status: 'pending', cycleToken: 'c', workflowVersion: 4, outcome: 'approved', residualRiskLevel: 'High',
     decisionNotes: 'ok', remediationOwner: '', remediationDueAt: '', requestedBy: 'ann', requestedByName: 'Ann', requestedAt: '2027-01-05T10:00:00.000Z',
-    confirmedBy: '', confirmedByName: '', confirmedAt: '',
+    requestedViaPartnerOrgId: '', confirmedBy: '', confirmedByName: '', confirmedAt: '',
   };
   function setup(opts: { enabled?: boolean; user?: Record<string, unknown> | null; token?: Record<string, unknown>; saved?: unknown[] } = {}) {
     const reads: string[] = [];
@@ -258,7 +294,9 @@ describe('#530 review workflow: routes', () => {
     expect(t.res.statusCode).toBe(200);
     expect(t.res.headers['Cache-Control']).toBe('no-store');
     expect(t.res.body).toMatchObject({ available: true, canEdit: false, version: 4, workflow: { decider: 'admins_only', secondApproval: 'always', reviewDays: 7 } });
-    expect(t.res.body.pendingApprovals).toEqual([approvalView(approval, 'bea')]);
+    // The list names the assessment and the people; the notes stay on the review screen.
+    expect(t.res.body.pendingApprovals).toEqual([{ ...approvalView(approval, 'bea'), decisionNotes: '' }]);
+    expect(t.res.body.updatedByName).toBe('Ada');
     expect(JSON.stringify(t.res.body)).not.toContain('requestedBy"');
     expect(t.res.body.pendingApprovals[0].mine).toBe(false);
     expect(t.reads.sort()).toEqual(['pending:org', 'read:org']);
@@ -268,6 +306,7 @@ describe('#530 review workflow: routes', () => {
     const t = setup({ user: { organizationId: 'org', role: 'admin' } });
     await handleReviewWorkflowRead(t.req({ headers: { authorization: 'Bearer t', 'x-guardentra-workspace': 'client' } }), t.res as never, t.deps);
     expect(t.res.body.canEdit).toBe(false);
+    expect(t.res.body.updatedByName).toBe('');
     expect(t.reads.sort()).toEqual(['pending:client', 'read:client']);
     const refused = setup();
     await handleReviewWorkflowRead(refused.req({ headers: { authorization: 'Bearer t', 'x-guardentra-workspace': 'someone-else' } }), refused.res as never, refused.deps);

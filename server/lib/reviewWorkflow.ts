@@ -15,6 +15,7 @@ import {
   actingAuditFields,
   assertWorkspaceStillAllowed,
   requestedWorkspaceId,
+  resolveCallerWorkspace,
   type CallerWorkspace,
 } from './partner/callerWorkspace.ts';
 import {
@@ -90,6 +91,8 @@ export type StoredApproval = {
   /** pending: waits. confirmed: a second person approved. closed: another decision was recorded instead. */
   status: 'pending' | 'confirmed' | 'closed';
   cycleToken: string;
+  /** The version of the rules the first approval was given under. */
+  workflowVersion: number;
   outcome: string;
   residualRiskLevel: string;
   decisionNotes: string;
@@ -98,6 +101,8 @@ export type StoredApproval = {
   requestedBy: string;
   requestedByName: string;
   requestedAt: string;
+  /** Set when the first approver is partner staff: the partner organization they belong to. */
+  requestedViaPartnerOrgId: string;
   confirmedBy: string;
   confirmedByName: string;
   confirmedAt: string;
@@ -113,6 +118,7 @@ export function storedApprovalOf(data: unknown): StoredApproval | null {
     assessmentId: text(doc.assessmentId),
     status,
     cycleToken: text(doc.cycleToken),
+    workflowVersion: Number.isInteger(doc.workflowVersion) ? (doc.workflowVersion as number) : -1,
     outcome: text(doc.outcome),
     residualRiskLevel: text(doc.residualRiskLevel),
     decisionNotes: typeof doc.decisionNotes === 'string' ? doc.decisionNotes : '',
@@ -121,6 +127,7 @@ export function storedApprovalOf(data: unknown): StoredApproval | null {
     requestedBy: text(doc.requestedBy),
     requestedByName: text(doc.requestedByName),
     requestedAt: text(doc.requestedAt),
+    requestedViaPartnerOrgId: text(doc.requestedViaPartnerOrgId),
     confirmedBy: text(doc.confirmedBy),
     confirmedByName: text(doc.confirmedByName),
     confirmedAt: text(doc.confirmedAt),
@@ -196,6 +203,8 @@ export async function gateOrgDecision(input: {
   assessment: Record<string, unknown>;
   outcome: string;
   residualRiskLevel: string;
+  remediationOwner?: string;
+  remediationDueAt?: string;
   callerUid: string;
   /** Set when the caller is partner staff acting in the client's workspace. */
   actingAsPartner: boolean;
@@ -219,6 +228,24 @@ export async function gateOrgDecision(input: {
     const vendor = await input.readDoc(`vendors/${vendorId}`);
     if (vendor && text(vendor.organizationId) === organizationId) vendorCriticality = vendor.criticality;
   }
+  // The first approver must still be someone who may record this decision: a person
+  // removed from the workspace, or no longer an administrator where only administrators
+  // decide, has not approved. Partner staff: their access to this workspace is read again.
+  let firstApproverMayDecide = false;
+  if (standing?.status === 'pending' && stored.workflow.secondApproval !== 'off') {
+    if (standing.requestedViaPartnerOrgId) {
+      firstApproverMayDecide =
+        stored.workflow.decider !== 'admins_only' &&
+        (await partnerStaffStillAssigned(input.readDoc, standing.requestedBy, standing.requestedViaPartnerOrgId, organizationId));
+    } else {
+      const first = await input.readDoc(`users/${standing.requestedBy}`);
+      firstApproverMayDecide =
+        !!first &&
+        text(first.organizationId) === organizationId &&
+        !inviteSeatUnclaimed(first) &&
+        (stored.workflow.decider === 'admins_only' ? isAdminRole(first.role) : mayDecideRole(first.role));
+    }
+  }
   const gate = gateDecision({
     workflow: stored.workflow,
     outcome: input.outcome,
@@ -227,9 +254,40 @@ export async function gateOrgDecision(input: {
     callerIsAdmin,
     vendorCriticality,
     cycleToken,
+    workflowVersion: stored.version,
+    // The portal is shut once the vendor submits and opens again only for corrections.
+    answersLocked: input.assessment.portalOpen === false,
+    remediationOwner: input.remediationOwner,
+    remediationDueAt: input.remediationDueAt,
     standing,
+    firstApproverMayDecide,
   });
   return { gate, workflowVersion: stored.version, cycleToken, standing };
+}
+
+/**
+ * Whether a partner person is still assigned to the client workspace, from the same
+ * records the partner access check uses. Any doubt is "no".
+ */
+async function partnerStaffStillAssigned(
+  readDoc: TransactionDocReader,
+  uid: string,
+  partnerOrgId: string,
+  organizationId: string,
+): Promise<boolean> {
+  try {
+    const user = await readDoc(`users/${uid}`);
+    const workspace = await resolveCallerWorkspace({
+      uid,
+      user,
+      requestedOrganizationId: organizationId,
+      loadMembership: (id) => readDoc(`org_memberships/${id}`),
+      loadPartnerLink: (id) => readDoc(`partner_links/${id}`),
+    });
+    return workspace.via === 'partner' && workspace.partnerOrgId === partnerOrgId;
+  } catch {
+    return false;
+  }
 }
 
 /** Thrown out of the decision transaction: nothing was recorded; keep this as the first approval. */
@@ -275,8 +333,13 @@ export async function storeApprovalRequest(
     const organizationId = text(assessment.organizationId);
     if (!organizationId) throw new HttpError(500, 'Assessment organization is required');
     if (hasTerminalOrgDecision(assessment)) throw new HttpError(409, 'A terminal decision already exists');
-    if (reviewCycleToken(assessment) !== input.cycleToken) {
+    if (reviewCycleToken(assessment) !== input.cycleToken || assessment.portalOpen !== false) {
       throw new HttpError(409, 'The vendor submitted new answers in the meantime. Open the review again.');
+    }
+    // The rules are read again here: a change saved in between means the request starts over.
+    const rulesNow = storedWorkflowOf((await tx.get(db.doc(reviewWorkflowPath(organizationId)))).data());
+    if (rulesNow.version !== input.workflowVersion) {
+      throw new HttpError(409, 'The review workflow was changed in the meantime. Record your decision again.');
     }
     if (input.acting) {
       try {
@@ -299,6 +362,7 @@ export async function storeApprovalRequest(
       existing.organizationId === organizationId &&
       existing.status === 'pending' &&
       existing.cycleToken === input.cycleToken &&
+      existing.workflowVersion === input.workflowVersion &&
       existing.requestedBy === input.requestedBy &&
       existing.outcome === input.outcome &&
       existing.residualRiskLevel === input.residualRiskLevel &&
@@ -313,6 +377,7 @@ export async function storeApprovalRequest(
       assessmentId: input.assessmentId,
       status: 'pending',
       cycleToken: input.cycleToken,
+      workflowVersion: input.workflowVersion,
       outcome: input.outcome,
       residualRiskLevel: input.residualRiskLevel,
       decisionNotes: input.decisionNotes,
@@ -321,6 +386,7 @@ export async function storeApprovalRequest(
       requestedBy: input.requestedBy,
       requestedByName: input.requestedByName,
       requestedAt: at,
+      requestedViaPartnerOrgId: input.acting?.via === 'partner' ? input.acting.partnerOrgId : '',
       confirmedBy: '',
       confirmedByName: '',
       confirmedAt: '',
@@ -397,7 +463,7 @@ export type ReviewWorkflowStore = {
   }): Promise<WorkflowSaveResult>;
 };
 
-/** Most waiting approvals returned in one read; a workspace with more sees the oldest first. */
+/** Most waiting approvals returned in one read. A workspace with more gets 200 of them, shown oldest first. */
 export const MAX_PENDING_APPROVALS = 200;
 
 export function liveReviewWorkflowStore(getDb: () => Firestore = liveDb): ReviewWorkflowStore {
@@ -577,7 +643,16 @@ export async function handleReviewWorkflowRead(req: Request, res: Response, deps
     }
     const store = deps.store || liveReviewWorkflowStore();
     const [stored, pending] = await Promise.all([store.read(organizationId), store.pendingApprovals(organizationId)]);
-    res.json(view(stored, { available: true, canEdit }, pending.map((a) => approvalView(a, decoded.uid))));
+    // The list only says which assessments wait and for whom; the notes and the plan are
+    // shown on the review screen, to people who may review that assessment.
+    const listed = pending.map((a) => ({
+      ...approvalView(a, decoded.uid),
+      decisionNotes: '',
+      remediationOwner: '',
+      remediationDueAt: '',
+    }));
+    // An administrator's name can be an email address: partner staff are not shown it.
+    res.json(view(organizationId === homeOrg ? stored : { ...stored, updatedByName: '' }, { available: true, canEdit }, listed));
   } catch (err) {
     sendError(res, err, 'read');
   }

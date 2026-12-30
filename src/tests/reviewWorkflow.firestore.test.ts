@@ -145,7 +145,7 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
     expect(approval).toMatchObject({ status: 'confirmed', requestedBy: s.people.mia, confirmedBy: s.people.ann });
     const journal = await entries(s);
     expect(journal.map((e) => e.eventType)).toEqual(['decision.approval_requested', 'decision.finalized']);
-    expect(journal[1]).toMatchObject({ actorId: s.people.ann, payload: { secondApproval: true, firstApprovedBy: s.people.mia, workflowVersion: 1 } });
+    expect(journal[1]).toMatchObject({ actorId: s.people.ann, payload: { secondApproval: true, firstApprovedBy: s.people.mia, workflowVersion: 1, notesDifferFromFirstApproval: false } });
     // The journal carries no notes.
     expect(JSON.stringify(journal)).not.toContain('Looks fine');
   });
@@ -205,6 +205,60 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
     expect(res.statusCode).toBe(202);
     expect(await outcomeOf(s)).toBeUndefined();
     expect(await read(approvalPath(s.assessmentId))).toMatchObject({ status: 'pending', requestedBy: s.people.ann });
+  });
+
+  it('a first approval stops counting when the rules change or its giver may no longer decide', async () => {
+    // The rules were changed after the first approval.
+    const changed = await seed({ secondApproval: 'always' });
+    await decide(changed, 'mia');
+    await db.doc(reviewWorkflowPath(changed.org)).set({ version: 2, workflow: { decider: 'admins_only', secondApproval: 'always', reviewDays: 0 } });
+    expect((await decide(changed, 'ann')).statusCode).toBe(202);
+    expect(await outcomeOf(changed)).toBeUndefined();
+    expect(await read(approvalPath(changed.assessmentId))).toMatchObject({ status: 'pending', requestedBy: changed.people.ann, workflowVersion: 2 });
+
+    // The first approver left the workspace.
+    const left = await seed({ secondApproval: 'always' });
+    await decide(left, 'mia');
+    await db.doc(`users/${left.people.mia}`).delete();
+    expect((await decide(left, 'ann')).statusCode).toBe(202);
+    expect(await outcomeOf(left)).toBeUndefined();
+
+    // Only administrators decide and the first approver was made a member.
+    const demoted = await seed({ decider: 'admins_only', secondApproval: 'always' });
+    await decide(demoted, 'ann');
+    await db.doc(`users/${demoted.people.ann}`).update({ role: 'member' });
+    expect((await decide(demoted, 'bob')).statusCode).toBe(202);
+    expect(await outcomeOf(demoted)).toBeUndefined();
+  });
+
+  it('while the vendor can still change the answers, an approval that needs two people is refused and nothing is kept', async () => {
+    const s = await seed({ secondApproval: 'always' });
+    await db.doc(`assessments/${s.assessmentId}`).update({ status: 'In Progress', portalOpen: true, progressPct: 60, progress: 60 });
+    const res = await decide(s, 'mia', { outcome: 'conditional', remediationOwner: 'Vendor', remediationDueAt: '2027-03-01' });
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error).toContain('can still change the answers');
+    expect(await read(approvalPath(s.assessmentId))).toBeUndefined();
+    expect(await entries(s)).toHaveLength(0);
+    // A first approval given earlier is not confirmed either once the questionnaire is open again.
+    const reopened = await seed({ secondApproval: 'always' });
+    await decide(reopened, 'mia');
+    await db.doc(`assessments/${reopened.assessmentId}`).update({ portalOpen: true });
+    expect((await decide(reopened, 'ann')).statusCode).toBe(409);
+    expect(await outcomeOf(reopened)).toBeUndefined();
+    // Rejecting stays possible.
+    expect((await decide(s, 'mia', { outcome: 'rejected' })).statusCode).toBe(200);
+  });
+
+  it('approving with conditions: the second person confirms the same owner and date; other notes are flagged in the journal', async () => {
+    const s = await seed({ secondApproval: 'always' });
+    const plan = { outcome: 'conditional', remediationOwner: 'Vendor CTO', remediationDueAt: '2027-03-01', decisionNotes: 'Turn MFA on' };
+    expect((await decide(s, 'mia', plan)).statusCode).toBe(202);
+    // Another owner or date is a different decision: it replaces the first approval.
+    expect((await decide(s, 'ann', { ...plan, remediationOwner: 'Someone else' })).statusCode).toBe(202);
+    expect(await outcomeOf(s)).toBeUndefined();
+    expect((await decide(s, 'bob', { ...plan, remediationOwner: 'Someone else', decisionNotes: 'Turn MFA on, also for contractors' })).statusCode).toBe(200);
+    expect(await outcomeOf(s)).toBe('conditional');
+    expect((await entries(s)).at(-1)?.payload).toMatchObject({ secondApproval: true, firstApprovedBy: s.people.ann, notesDifferFromFirstApproval: true });
   });
 
   it('a first approval is only kept for a decision that could be recorded', async () => {

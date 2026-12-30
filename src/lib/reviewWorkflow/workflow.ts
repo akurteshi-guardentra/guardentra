@@ -106,6 +106,10 @@ export type StandingApproval = {
   outcome: string;
   residualRiskLevel: string;
   requestedBy: string;
+  /** The version of the rules the first approval was given under. */
+  workflowVersion: number;
+  remediationOwner: string;
+  remediationDueAt: string;
 };
 
 export type DecisionGate =
@@ -114,7 +118,12 @@ export type DecisionGate =
   /** Record the decision now. `confirms` is set when this is the second approval. */
   | { kind: 'record'; confirms: boolean }
   /** Keep this as the first approval and wait for a second person. */
-  | { kind: 'request' };
+  | { kind: 'request' }
+  /** A second person is needed, but the vendor can still change the answers. */
+  | { kind: 'not_yet'; message: string };
+
+export const ANSWERS_STILL_OPEN_MESSAGE =
+  'This approval needs a second person, and the vendor can still change the answers. Approve once the vendor has submitted, or send the questionnaire back or reject now.';
 
 export const ADMINS_ONLY_MESSAGE =
   'In this workspace only an administrator records the final decision. You can still send the questionnaire back for corrections.';
@@ -123,8 +132,13 @@ export const ADMINS_ONLY_MESSAGE =
  * What the workflow says about one decision request.
  *
  * `standing` counts as the first approval only when it is still waiting, belongs
- * to the same round of answers, asks for the same outcome and residual risk, and
- * comes from someone else. Anything else is a new first approval.
+ * to the same round of answers, was given under the same version of the rules by
+ * someone else who may still decide, and asks for the same outcome and residual
+ * risk (and, with conditions, the same remediation owner and date). Anything else
+ * is a new first approval.
+ *
+ * Both approvals need answers the vendor can no longer change, so the two people
+ * approve the same thing.
  */
 export function gateDecision(input: {
   workflow: ReviewWorkflow;
@@ -135,7 +149,16 @@ export function gateDecision(input: {
   /** The vendor's criticality as stored on the vendor record, if any. */
   vendorCriticality?: unknown;
   cycleToken: string;
+  /** The version of the rules in force now. */
+  workflowVersion: number;
+  /** False while the vendor can still change the answers (questionnaire not submitted, or reopened). */
+  answersLocked: boolean;
+  /** The remediation plan of this request; compared for "approve with conditions". */
+  remediationOwner?: string;
+  remediationDueAt?: string;
   standing?: StandingApproval | null;
+  /** Whether the person who gave `standing` may still record this decision today. */
+  firstApproverMayDecide?: boolean;
 }): DecisionGate {
   const { workflow, outcome } = input;
   if (workflow.decider === 'admins_only' && isFinalOutcome(outcome) && !input.callerIsAdmin) {
@@ -147,15 +170,24 @@ export function gateDecision(input: {
     isHighRiskLevel(input.residualRiskLevel) ||
     isHighRiskLevel(input.vendorCriticality);
   if (!needed) return { kind: 'record', confirms: false };
+  if (!input.answersLocked) return { kind: 'not_yet', message: ANSWERS_STILL_OPEN_MESSAGE };
   const s = input.standing;
+  const samePlan =
+    outcome !== 'conditional' ||
+    (!!s &&
+      s.remediationOwner === (input.remediationOwner || '') &&
+      s.remediationDueAt === (input.remediationDueAt || ''));
   const confirms =
     !!s &&
     s.status === 'pending' &&
     s.cycleToken === input.cycleToken &&
+    s.workflowVersion === input.workflowVersion &&
     s.outcome === outcome &&
     s.residualRiskLevel === input.residualRiskLevel &&
+    samePlan &&
     !!s.requestedBy &&
-    s.requestedBy !== input.callerUid;
+    s.requestedBy !== input.callerUid &&
+    input.firstApproverMayDecide === true;
   return confirms ? { kind: 'record', confirms: true } : { kind: 'request' };
 }
 
