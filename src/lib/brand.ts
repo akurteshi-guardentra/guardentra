@@ -1,4 +1,12 @@
-/** Canonical product contact addresses for Guardentra. */
+/** Canonical product contact addresses and brand line for Guardentra. */
+
+/**
+ * The brand slogan (owner, 30 Dec 2026): "Guardentra: where trust meets intelligence".
+ * BRAND_SLOGAN stands beside the name, BRAND_LINE is the whole line. index.html carries
+ * its own copy; src/tests/brandSlogan.test.tsx keeps it equal.
+ */
+export const BRAND_SLOGAN = 'Where trust meets intelligence';
+export const BRAND_LINE = 'Guardentra: where trust meets intelligence';
 
 export const SUPPORT_EMAIL = 'support@guardentra.com';
 

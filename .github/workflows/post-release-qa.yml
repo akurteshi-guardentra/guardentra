@@ -29,9 +29,9 @@ on:
         type: string
         required: false
       suite:
-        description: 'qa = smoke + read-only regression. mail = one staging welcome email. journey = #124 walkthrough, one assessment invite, pinned SHA only. remediation = submit, send back, correct, submit again, approve (#481). two-step = turn the second sign-in step on, use it, turn it off (#360). answer-reuse (#370), partner (#354), outside-checks (#472) and vendor-standard (#436 B11) = proof of a feature switched on for staging'
+        description: 'qa = smoke + read-only regression. mail = one staging welcome email. journey = #124 walkthrough, one assessment invite, pinned SHA only. remediation = submit, send back, correct, submit again, approve (#481). two-step = turn the second sign-in step on, use it, turn it off (#360). answer-reuse (#370), partner (#354), outside-checks (#472) and vendor-standard (#436 B11) = proof of a feature switched on for staging. paid-companies = sign in to the two made-up companies kept on a paid plan'
         type: choice
-        options: [qa, mail, journey, remediation, two-step, answer-reuse, partner, outside-checks, vendor-standard]
+        options: [qa, mail, journey, remediation, two-step, answer-reuse, partner, outside-checks, vendor-standard, paid-companies]
         default: qa
       mail_to:
         description: 'mail, journey, remediation, answer-reuse, partner or vendor-standard: one @guardentra.com recipient (mail blank = the synthetic admin). Visible in the run inputs.'
@@ -53,6 +53,10 @@ on:
         description: 'partner only: is the staging setting system/partner_access on? closed = absent (default), open = on.'
         type: string
         required: false
+      create_companies:
+        description: 'paid-companies only: yes = sign up a company that does not exist yet (needs the owner''s approval). Blank = only sign in.'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -69,7 +73,7 @@ jobs:
   # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 cannot install browsers on
   # (first run 41689800988). Move both together when Playwright is upgraded.
   smoke:
-    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard' && github.event.inputs.suite != 'paid-companies'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -125,7 +129,7 @@ jobs:
   perf:
     needs: smoke
     continue-on-error: true
-    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard'
+    if: github.event.inputs.suite != 'mail' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard' && github.event.inputs.suite != 'paid-companies'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -168,7 +172,7 @@ jobs:
     # Staging only. A prod account needs a separate owner OK and a change to e2e/lib/targets.mjs.
     # Off until the owner sets repo variable E2E_REGRESSION_ENABLED=true and creates the environment,
     # so this workflow never creates the environment as a side effect.
-    if: (github.event.inputs.target || 'staging') == 'staging' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard' && vars.E2E_REGRESSION_ENABLED == 'true'
+    if: (github.event.inputs.target || 'staging') == 'staging' && github.event.inputs.suite != 'journey' && github.event.inputs.suite != 'remediation' && github.event.inputs.suite != 'two-step' && github.event.inputs.suite != 'answer-reuse' && github.event.inputs.suite != 'partner' && github.event.inputs.suite != 'outside-checks' && github.event.inputs.suite != 'vendor-standard' && github.event.inputs.suite != 'paid-companies' && vars.E2E_REGRESSION_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Holds E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD for one synthetic staging admin.
@@ -374,9 +378,9 @@ jobs:
 
   # Answer reuse (#370), partner workspaces (#354), outside checks (#472) and the vendor standard
   # (#436 B11) after their staging switches are on. Manual only, staging only, one pinned SHA.
-  # partner signs up one made-up company per run.
+  # partner signs up one made-up company per run. paid-companies signs in to two that stay.
   switch-on:
-    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.suite == 'answer-reuse' || github.event.inputs.suite == 'partner' || github.event.inputs.suite == 'outside-checks' || github.event.inputs.suite == 'vendor-standard') && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.suite == 'answer-reuse' || github.event.inputs.suite == 'partner' || github.event.inputs.suite == 'outside-checks' || github.event.inputs.suite == 'vendor-standard' || github.event.inputs.suite == 'paid-companies') && github.event.inputs.target == 'staging' && github.ref == 'refs/heads/deploy/staging'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: staging-e2e
@@ -411,7 +415,8 @@ jobs:
           E2E_MAIL_TO: ${{ inputs.mail_to || secrets.E2E_ADMIN_EMAIL }}
           E2E_SWITCH_ON: ${{ inputs.suite }}
           E2E_PARTNER_READS: ${{ inputs.partner_reads }}
-        run: npx playwright test --project=switch-on --retries=0
+          E2E_CREATE_COMPANIES: ${{ inputs.create_companies }}
+        run: npx playwright test --project=${{ inputs.suite == 'paid-companies' && 'paid-companies' || 'switch-on' }} --retries=0
 
       - name: Summary
         if: always()
