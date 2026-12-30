@@ -29,6 +29,7 @@ import {
   deriveReportAnalytics,
   formatBefore,
   formatDays,
+  highRiskTileCaption,
   reportHighlights,
   reportPeriod,
   type MonthPoint,
@@ -97,13 +98,18 @@ export function ExecutiveReports() {
     // A read that does not answer in time ends as the same error, never as an endless wait.
     let timedOut = false;
     let watchdog = 0;
-    let retryTimer = 0;
+    const retryTimers = new Set<number>();
+    const clearRetryTimers = () => {
+      retryTimers.forEach((timer) => window.clearTimeout(timer));
+      retryTimers.clear();
+    };
     const armWatchdog = () => {
       window.clearTimeout(watchdog);
       watchdog = window.setTimeout(() => {
         timedOut = true;
-        window.clearTimeout(retryTimer);
+        clearRetryTimers();
         if (cancelled) return;
+        console.warn('Reports: the server did not answer in time');
         setError('The report data could not be loaded. Check your connection and try again.');
         setBusy(false);
       }, REPORT_LOAD_TIMEOUT_MS);
@@ -115,8 +121,12 @@ export function ExecutiveReports() {
           return await read();
         } catch (err) {
           if (attempt >= REPORT_RETRY_WAITS_MS.length || stopped() || !isOfflineError(err)) throw err;
-          await new Promise((resolve) => {
-            retryTimer = window.setTimeout(resolve, REPORT_RETRY_WAITS_MS[attempt]);
+          await new Promise<void>((resolve) => {
+            const timer = window.setTimeout(() => {
+              retryTimers.delete(timer);
+              resolve();
+            }, REPORT_RETRY_WAITS_MS[attempt]);
+            retryTimers.add(timer);
           });
           // The page was left or gave up while this waited: no further read is sent.
           if (stopped()) throw err;
@@ -159,7 +169,7 @@ export function ExecutiveReports() {
     return () => {
       cancelled = true;
       window.clearTimeout(watchdog);
-      window.clearTimeout(retryTimer);
+      clearRetryTimers();
     };
   }, [loading, orgId, retry]);
 
@@ -381,11 +391,7 @@ function ReportBody({ a }: { a: ReportAnalytics }) {
         <Tile
           label="Critical or High after review"
           value={String(a.vendors.highResidual)}
-          caption={
-            a.vendors.importantNotReviewed > 0
-              ? `${a.vendors.importantNotReviewed} important ${a.vendors.importantNotReviewed === 1 ? 'vendor' : 'vendors'} not reviewed yet`
-              : 'Every important vendor is reviewed'
-          }
+          caption={highRiskTileCaption(a.vendors)}
           icon={ShieldAlert}
           iconClassName="bg-rose-500/15 text-rose-300"
           tone={a.vendors.highResidual > 0 ? 'action' : undefined}

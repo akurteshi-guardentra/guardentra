@@ -142,15 +142,16 @@ test('T4 when the connection drops, the page says so instead of showing remember
   const menu = page.getByRole('navigation', { name: 'Main navigation' });
   await menu.getByRole('link', { name: 'Dashboard' }).click();
   await expect(page.getByTestId('reports-page')).toHaveCount(0);
-  const database = /127\.0\.0\.1:8080|localhost:8080/;
-  await page.route(database, (route) => route.abort());
+  // The browser itself goes offline, as on a dropped connection: when it comes back the database
+  // client is told at once, so the recovery below does not depend on the client's own retry timing.
+  await page.context().setOffline(true);
   await menu.getByRole('link', { name: 'Reports' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'could not be loaded' })).toBeVisible({ timeout: 40_000 });
   await expect(page.getByTestId('reports-coverage')).toHaveCount(0);
   await expect(page.getByTestId('reports-download-pdf')).toHaveCount(0);
   await expect(page.getByTestId('reports-download-csv')).toHaveCount(0);
 
-  await page.unroute(database);
+  await page.context().setOffline(false);
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByTestId('reports-coverage')).toBeVisible({ timeout: 40_000 });
   await expect(page.getByRole('alert').filter({ hasText: 'could not be loaded' })).toHaveCount(0);

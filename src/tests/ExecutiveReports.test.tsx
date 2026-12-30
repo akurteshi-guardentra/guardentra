@@ -294,4 +294,21 @@ describe('Reports page', () => {
       vi.useRealTimers();
     }
   });
+
+  it('leaves no timer and sends no read once the page was left while both lists waited to be repeated', async () => {
+    vi.useFakeTimers();
+    try {
+      mockData({ planId: 'business', subscriptionStatus: 'active' });
+      vi.mocked(firestore.getDocsFromServer).mockRejectedValue(Object.assign(new Error('offline'), { code: 'unavailable' }));
+      const page = open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(firestore.getDocsFromServer).toHaveBeenCalledTimes(2);
+      page.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(firestore.getDocsFromServer).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
