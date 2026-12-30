@@ -5,6 +5,7 @@ import {
   DEFAULT_REVIEW_WORKFLOW,
   MAX_REVIEW_DAYS,
   WorkflowInputError,
+  answersAreLocked,
   decidersNeeded,
   describeWorkflow,
   gateDecision,
@@ -151,6 +152,32 @@ describe('#530 review workflow: second approval', () => {
     expect(gateDecision({ ...open, workflow: wf({ secondApproval: 'high_risk' }), residualRiskLevel: 'Low' }).kind).toBe('record');
     expect(gateDecision({ ...open, workflow: wf() }).kind).toBe('record');
   });
+  it('once someone asked for a second person, choosing a lower risk does not make it a one-person decision', () => {
+    const high = wf({ secondApproval: 'high_risk' });
+    // The same person lowers the risk: a new first approval, not a decision.
+    expect(gateDecision({ ...base, workflow: high, residualRiskLevel: 'Medium', callerUid: 'ann', standing: standing() })).toEqual({ kind: 'request' });
+    // Another person with the lower risk: also a new first approval.
+    expect(gateDecision({ ...base, workflow: high, residualRiskLevel: 'Medium', standing: standing() })).toEqual({ kind: 'request' });
+    // A request that no longer counts does not hold anything back.
+    expect(gateDecision({ ...base, workflow: high, residualRiskLevel: 'Medium', standing: standing({ cycleToken: 'c0' }) })).toEqual({ kind: 'record', confirms: false });
+    expect(gateDecision({ ...base, workflow: high, residualRiskLevel: 'Medium', standing: standing(), firstApproverMayDecide: false })).toEqual({ kind: 'record', confirms: false });
+  });
+  it('two people of a partner firm cannot give both approvals', () => {
+    const always = wf({ secondApproval: 'always' });
+    const ask = (callerIsPartner: boolean, viaPartner: boolean) =>
+      gateDecision({ ...base, workflow: always, residualRiskLevel: 'High', callerIsPartner, standing: standing({ viaPartner }) }).kind;
+    expect(ask(true, true)).toBe('request');
+    expect(ask(true, false)).toBe('record');
+    expect(ask(false, true)).toBe('record');
+  });
+  it('answers count as locked when the portal is shut, or on an older record once it was submitted', () => {
+    expect(answersAreLocked({ portalOpen: false, status: 'In Progress' })).toBe(true);
+    expect(answersAreLocked({ portalOpen: true, status: 'Under Review' })).toBe(false);
+    expect(answersAreLocked({ status: 'Under Review' })).toBe(true);
+    expect(answersAreLocked({ status: 'Completed' })).toBe(true);
+    expect(answersAreLocked({ status: 'In Progress' })).toBe(false);
+    expect(answersAreLocked({})).toBe(false);
+  });
   it('a new submission starts a new round', () => {
     expect(reviewCycleToken({ createdAt: 'a' })).toBe('a');
     expect(reviewCycleToken({ createdAt: 'a', submittedSnapshot: { submittedAt: 's1' } })).toBe('s1');
@@ -250,12 +277,13 @@ describe('#530 review workflow: routes', () => {
     decisionNotes: 'ok', remediationOwner: '', remediationDueAt: '', requestedBy: 'ann', requestedByName: 'Ann', requestedAt: '2027-01-05T10:00:00.000Z',
     requestedViaPartnerOrgId: '', confirmedBy: '', confirmedByName: '', confirmedAt: '',
   };
-  function setup(opts: { enabled?: boolean; user?: Record<string, unknown> | null; token?: Record<string, unknown>; saved?: unknown[] } = {}) {
+  function setup(opts: { enabled?: boolean; user?: Record<string, unknown> | null; token?: Record<string, unknown>; saved?: unknown[]; firstApprover?: Record<string, unknown> | null; approval?: Partial<StoredApproval> } = {}) {
     const reads: string[] = [];
     const store: ReviewWorkflowStore = {
+      async readDoc(path) { reads.push(`doc:${path}`); return path === 'users/ann' ? (opts.firstApprover === undefined ? { organizationId: 'org', role: 'admin' } : opts.firstApprover) : null; },
       async read(org) { reads.push(`read:${org}`); return storedWorkflowOf({ version: 4, workflow: { decider: 'admins_only', secondApproval: 'always', reviewDays: 7 }, updatedByName: 'Ada' }); },
-      async pendingApprovals(org) { reads.push(`pending:${org}`); return [approval]; },
-      async approval(id) { reads.push(`approval:${id}`); return approval; },
+      async pendingApprovals(org) { reads.push(`pending:${org}`); return [{ ...approval, ...opts.approval }]; },
+      async approval(id) { reads.push(`approval:${id}`); return { ...approval, ...opts.approval }; },
       async save(input) { opts.saved?.push(input); return { outcome: 'changed', stored: storedWorkflowOf({ version: input.expectedVersion + 1, workflow: input.workflow }) }; },
     };
     const deps = {
@@ -299,7 +327,7 @@ describe('#530 review workflow: routes', () => {
     expect(t.res.body.updatedByName).toBe('Ada');
     expect(JSON.stringify(t.res.body)).not.toContain('requestedBy"');
     expect(t.res.body.pendingApprovals[0].mine).toBe(false);
-    expect(t.reads.sort()).toEqual(['pending:org', 'read:org']);
+    expect(t.reads.sort()).toEqual(['doc:users/ann', 'pending:org', 'read:org']);
   });
 
   it('partner staff read the client workspace named in the header, and cannot edit it', async () => {
@@ -307,7 +335,7 @@ describe('#530 review workflow: routes', () => {
     await handleReviewWorkflowRead(t.req({ headers: { authorization: 'Bearer t', 'x-guardentra-workspace': 'client' } }), t.res as never, t.deps);
     expect(t.res.body.canEdit).toBe(false);
     expect(t.res.body.updatedByName).toBe('');
-    expect(t.reads.sort()).toEqual(['pending:client', 'read:client']);
+    expect(t.reads.sort()).toEqual(['doc:users/ann', 'pending:client', 'read:client']);
     const refused = setup();
     await handleReviewWorkflowRead(refused.req({ headers: { authorization: 'Bearer t', 'x-guardentra-workspace': 'someone-else' } }), refused.res as never, refused.deps);
     expect(refused.res.statusCode).toBe(403);
@@ -340,6 +368,31 @@ describe('#530 review workflow: routes', () => {
     const bad = setup();
     await handleApprovalRead(bad.req({ query: { assessmentId: 'a/b' } }), bad.res as never, bad.deps);
     expect(bad.res.statusCode).toBe(400);
+  });
+
+  it('a first approval that no longer counts is not shown as waiting, in the list or on the review screen', async () => {
+    for (const stale of [{ approval: { workflowVersion: 3 } }, { firstApprover: null }, { firstApprover: { organizationId: 'org', role: 'member' } }]) {
+      const list = setup(stale);
+      await handleReviewWorkflowRead(list.req(), list.res as never, list.deps);
+      expect(list.res.body.pendingApprovals, JSON.stringify(stale)).toEqual([]);
+      const one = setup(stale);
+      await handleApprovalRead(one.req({ query: { assessmentId: 'a1' } }), one.res as never, one.deps);
+      expect(one.res.body, JSON.stringify(stale)).toEqual({ approval: null });
+    }
+    // A confirmed approval stays shown whatever happened to the rules since.
+    const done = setup({ approval: { status: 'confirmed', workflowVersion: 1, confirmedByName: 'Bob' } });
+    await handleApprovalRead(done.req({ query: { assessmentId: 'a1' } }), done.res as never, done.deps);
+    expect(done.res.body.approval).toMatchObject({ status: 'confirmed', confirmedByName: 'Bob' });
+  });
+
+  it('partner staff are not shown a name that is an email address', async () => {
+    const t = setup({ user: { organizationId: 'org', role: 'admin' }, approval: { organizationId: 'client', requestedByName: 'ann@client.example' }, firstApprover: { organizationId: 'client', role: 'admin' } });
+    await handleReviewWorkflowRead(t.req({ headers: { authorization: 'Bearer t', 'x-guardentra-workspace': 'client' } }), t.res as never, t.deps);
+    expect(t.res.body.pendingApprovals).toHaveLength(1);
+    expect(t.res.body.pendingApprovals[0].requestedByName).toBe('');
+    const home = setup({ approval: { requestedByName: 'ann@client.example' } });
+    await handleReviewWorkflowRead(home.req(), home.res as never, home.deps);
+    expect(home.res.body.pendingApprovals[0].requestedByName).toBe('ann@client.example');
   });
 
   it('saving checks the request before the store is asked', async () => {

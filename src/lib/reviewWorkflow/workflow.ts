@@ -110,6 +110,8 @@ export type StandingApproval = {
   workflowVersion: number;
   remediationOwner: string;
   remediationDueAt: string;
+  /** The first approver is partner staff, not a member of the workspace. */
+  viaPartner?: boolean;
 };
 
 export type DecisionGate =
@@ -138,7 +140,7 @@ export const ADMINS_ONLY_MESSAGE =
  * is a new first approval.
  *
  * Both approvals need answers the vendor can no longer change, so the two people
- * approve the same thing.
+ * approve the same thing. Partner staff may give one of the two approvals, not both.
  */
 export function gateDecision(input: {
   workflow: ReviewWorkflow;
@@ -159,35 +161,48 @@ export function gateDecision(input: {
   standing?: StandingApproval | null;
   /** Whether the person who gave `standing` may still record this decision today. */
   firstApproverMayDecide?: boolean;
+  /** The caller is partner staff acting in the client's workspace. */
+  callerIsPartner?: boolean;
 }): DecisionGate {
   const { workflow, outcome } = input;
   if (workflow.decider === 'admins_only' && isFinalOutcome(outcome) && !input.callerIsAdmin) {
     return { kind: 'refused', message: ADMINS_ONLY_MESSAGE };
   }
   if (!isAcceptingOutcome(outcome) || workflow.secondApproval === 'off') return { kind: 'record', confirms: false };
+  const s = input.standing;
+  // A first approval that still counts: waiting, for this round of answers, under the
+  // rules in force, from someone who may still decide.
+  const current =
+    !!s &&
+    s.status === 'pending' &&
+    s.cycleToken === input.cycleToken &&
+    s.workflowVersion === input.workflowVersion &&
+    !!s.requestedBy &&
+    input.firstApproverMayDecide === true;
   const needed =
     workflow.secondApproval === 'always' ||
     isHighRiskLevel(input.residualRiskLevel) ||
-    isHighRiskLevel(input.vendorCriticality);
+    isHighRiskLevel(input.vendorCriticality) ||
+    // Someone already asked for a second person on these answers. Choosing a lower
+    // risk now does not turn the approval into a one-person decision.
+    current;
   if (!needed) return { kind: 'record', confirms: false };
   if (!input.answersLocked) return { kind: 'not_yet', message: ANSWERS_STILL_OPEN_MESSAGE };
-  const s = input.standing;
   const samePlan =
     outcome !== 'conditional' ||
     (!!s &&
       s.remediationOwner === (input.remediationOwner || '') &&
       s.remediationDueAt === (input.remediationDueAt || ''));
   const confirms =
+    current &&
     !!s &&
-    s.status === 'pending' &&
-    s.cycleToken === input.cycleToken &&
-    s.workflowVersion === input.workflowVersion &&
     s.outcome === outcome &&
     s.residualRiskLevel === input.residualRiskLevel &&
     samePlan &&
-    !!s.requestedBy &&
     s.requestedBy !== input.callerUid &&
-    input.firstApproverMayDecide === true;
+    // At least one of the two is the workspace's own person: two people of a partner
+    // firm do not approve a client's vendor between themselves.
+    !(input.callerIsPartner === true && s.viaPartner === true);
   return confirms ? { kind: 'record', confirms: true } : { kind: 'request' };
 }
 
@@ -207,6 +222,16 @@ export function reviewCycleToken(assessment: Record<string, unknown>): string {
       assessment.createdAt ||
       'initial',
   );
+}
+
+/**
+ * Whether the vendor can no longer change the answers: the portal is shut. A record
+ * from before the portal flag existed counts as shut once it was submitted.
+ */
+export function answersAreLocked(assessment: Record<string, unknown>): boolean {
+  if (assessment.portalOpen === false) return true;
+  if (assessment.portalOpen !== undefined && assessment.portalOpen !== null) return false;
+  return assessment.status === 'Under Review' || assessment.status === 'Completed';
 }
 
 const DAY_MS = 86_400_000;

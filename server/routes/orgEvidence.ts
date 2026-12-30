@@ -83,7 +83,7 @@ router.get('/settings/weekly-summary', settingsReadLimiter, (req, res) => handle
 router.get('/standard', settingsReadLimiter, (req, res) => handleVendorStandardRead(req, res, deps));
 router.post('/standard', limiter, (req, res) => handleVendorStandardSave(req, res, deps));
 // The workspace's own review workflow (#530). Off unless REVIEW_WORKFLOW_ENABLED is set.
-// The assessment list and the review screen read it on every open, so reads have their own count.
+// The assessment list and the review screen read it on every open: reads use the Settings read limit, not the limit for changes.
 router.get('/review-workflow', settingsReadLimiter, (req, res) => handleReviewWorkflowRead(req, res, deps));
 router.get('/review-workflow/approval', settingsReadLimiter, (req, res) => handleApprovalRead(req, res, deps));
 router.post('/review-workflow', limiter, (req, res) => handleReviewWorkflowSave(req, res, deps));

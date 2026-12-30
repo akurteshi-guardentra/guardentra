@@ -19,8 +19,10 @@ import {
   type CallerWorkspace,
 } from './partner/callerWorkspace.ts';
 import {
+  ADMINS_ONLY_MESSAGE,
   DEFAULT_REVIEW_WORKFLOW,
   WorkflowInputError,
+  answersAreLocked,
   decidersNeeded,
   gateDecision,
   parseWorkflowInput,
@@ -231,21 +233,10 @@ export async function gateOrgDecision(input: {
   // The first approver must still be someone who may record this decision: a person
   // removed from the workspace, or no longer an administrator where only administrators
   // decide, has not approved. Partner staff: their access to this workspace is read again.
-  let firstApproverMayDecide = false;
-  if (standing?.status === 'pending' && stored.workflow.secondApproval !== 'off') {
-    if (standing.requestedViaPartnerOrgId) {
-      firstApproverMayDecide =
-        stored.workflow.decider !== 'admins_only' &&
-        (await partnerStaffStillAssigned(input.readDoc, standing.requestedBy, standing.requestedViaPartnerOrgId, organizationId));
-    } else {
-      const first = await input.readDoc(`users/${standing.requestedBy}`);
-      firstApproverMayDecide =
-        !!first &&
-        text(first.organizationId) === organizationId &&
-        !inviteSeatUnclaimed(first) &&
-        (stored.workflow.decider === 'admins_only' ? isAdminRole(first.role) : mayDecideRole(first.role));
-    }
-  }
+  const firstApproverMayDecide =
+    standing?.status === 'pending' && stored.workflow.secondApproval !== 'off'
+      ? await firstApproverStillAllowed(input.readDoc, standing, stored.workflow, organizationId)
+      : false;
   const gate = gateDecision({
     workflow: stored.workflow,
     outcome: input.outcome,
@@ -256,13 +247,51 @@ export async function gateOrgDecision(input: {
     cycleToken,
     workflowVersion: stored.version,
     // The portal is shut once the vendor submits and opens again only for corrections.
-    answersLocked: input.assessment.portalOpen === false,
+    answersLocked: answersAreLocked(input.assessment),
     remediationOwner: input.remediationOwner,
     remediationDueAt: input.remediationDueAt,
-    standing,
+    standing: standing ? { ...standing, viaPartner: !!standing.requestedViaPartnerOrgId } : null,
     firstApproverMayDecide,
+    callerIsPartner: input.actingAsPartner,
   });
   return { gate, workflowVersion: stored.version, cycleToken, standing };
+}
+
+/** Whether the person who gave a first approval may still record that decision today. */
+async function firstApproverStillAllowed(
+  readDoc: TransactionDocReader,
+  standing: StoredApproval,
+  workflow: ReviewWorkflow,
+  organizationId: string,
+): Promise<boolean> {
+  if (standing.requestedViaPartnerOrgId) {
+    return (
+      workflow.decider !== 'admins_only' &&
+      (await partnerStaffStillAssigned(readDoc, standing.requestedBy, standing.requestedViaPartnerOrgId, organizationId))
+    );
+  }
+  const first = await readDoc(`users/${standing.requestedBy}`);
+  return (
+    !!first &&
+    text(first.organizationId) === organizationId &&
+    !inviteSeatUnclaimed(first) &&
+    (workflow.decider === 'admins_only' ? isAdminRole(first.role) : mayDecideRole(first.role))
+  );
+}
+
+/**
+ * Whether a waiting approval can still be confirmed, for the screens: same round of
+ * answers is checked by the caller; here the rules in force and the first approver.
+ * The decision route decides again in its own transaction.
+ */
+export async function approvalStillCounts(
+  readDoc: TransactionDocReader,
+  approval: StoredApproval,
+  stored: StoredReviewWorkflow,
+): Promise<boolean> {
+  if (approval.status !== 'pending') return true;
+  if (approval.workflowVersion !== stored.version || stored.workflow.secondApproval === 'off') return false;
+  return firstApproverStillAllowed(readDoc, approval, stored.workflow, approval.organizationId);
 }
 
 /**
@@ -333,15 +362,17 @@ export async function storeApprovalRequest(
     const organizationId = text(assessment.organizationId);
     if (!organizationId) throw new HttpError(500, 'Assessment organization is required');
     if (hasTerminalOrgDecision(assessment)) throw new HttpError(409, 'A terminal decision already exists');
-    if (reviewCycleToken(assessment) !== input.cycleToken || assessment.portalOpen !== false) {
+    if (reviewCycleToken(assessment) !== input.cycleToken || !answersAreLocked(assessment)) {
       throw new HttpError(409, 'The vendor submitted new answers in the meantime. Open the review again.');
     }
+
     // The rules are read again here: a change saved in between means the request starts over.
     const rulesNow = storedWorkflowOf((await tx.get(db.doc(reviewWorkflowPath(organizationId)))).data());
     if (rulesNow.version !== input.workflowVersion) {
       throw new HttpError(409, 'The review workflow was changed in the meantime. Record your decision again.');
     }
     if (input.acting) {
+      if (rulesNow.workflow.decider === 'admins_only') throw new HttpError(403, ADMINS_ONLY_MESSAGE);
       try {
         await assertWorkspaceStillAllowed(tx, db, input.requestedBy, input.acting);
       } catch (err) {
@@ -355,6 +386,7 @@ export async function storeApprovalRequest(
       if (!user || text(user.organizationId) !== organizationId || !mayDecideRole(user.role) || inviteSeatUnclaimed(user)) {
         throw new HttpError(403, 'Reviewer permission required');
       }
+      if (rulesNow.workflow.decider === 'admins_only' && !isAdminRole(user.role)) throw new HttpError(403, ADMINS_ONLY_MESSAGE);
     }
     const existing = storedApprovalOf((await tx.get(approvalRef)).data());
     const same =
@@ -451,6 +483,8 @@ export type WorkflowSaveResult =
   | { outcome: 'not_found' };
 
 export type ReviewWorkflowStore = {
+  /** One document by path, for the checks the screens share with the decision route. */
+  readDoc: TransactionDocReader;
   read(organizationId: string): Promise<StoredReviewWorkflow>;
   pendingApprovals(organizationId: string): Promise<StoredApproval[]>;
   approval(assessmentId: string): Promise<StoredApproval | null>;
@@ -468,6 +502,10 @@ export const MAX_PENDING_APPROVALS = 200;
 
 export function liveReviewWorkflowStore(getDb: () => Firestore = liveDb): ReviewWorkflowStore {
   return {
+    async readDoc(path) {
+      const snap = await getDb().doc(path).get();
+      return snap.exists ? ((snap.data() || {}) as Record<string, unknown>) : null;
+    },
     async read(organizationId) {
       const snap = await getDb().doc(reviewWorkflowPath(organizationId)).get();
       return storedWorkflowOf(snap.exists ? snap.data() : null);
@@ -575,6 +613,11 @@ function view(
   };
 }
 
+/** A name can be an email address when the person set none: partner staff are not shown a client's addresses. */
+function nameFor(name: string, viewerIsPartner: boolean): string {
+  return viewerIsPartner && name.includes('@') ? '' : name;
+}
+
 const EMPTY: StoredReviewWorkflow = {
   version: 0,
   workflow: { ...DEFAULT_REVIEW_WORKFLOW },
@@ -643,16 +686,22 @@ export async function handleReviewWorkflowRead(req: Request, res: Response, deps
     }
     const store = deps.store || liveReviewWorkflowStore();
     const [stored, pending] = await Promise.all([store.read(organizationId), store.pendingApprovals(organizationId)]);
+    // A first approval that no longer counts (the rules changed, or its giver may no longer
+    // decide) is not shown as waiting: the next approval would be a new first one.
+    const counted = await Promise.all(pending.map((a) => approvalStillCounts(store.readDoc, a, stored)));
+    const viewerIsPartner = organizationId !== homeOrg;
     // The list only says which assessments wait and for whom; the notes and the plan are
     // shown on the review screen, to people who may review that assessment.
-    const listed = pending.map((a) => ({
-      ...approvalView(a, decoded.uid),
-      decisionNotes: '',
-      remediationOwner: '',
-      remediationDueAt: '',
-    }));
-    // An administrator's name can be an email address: partner staff are not shown it.
-    res.json(view(organizationId === homeOrg ? stored : { ...stored, updatedByName: '' }, { available: true, canEdit }, listed));
+    const listed = pending
+      .filter((_, i) => counted[i])
+      .map((a) => ({
+        ...approvalView(a, decoded.uid),
+        requestedByName: nameFor(a.requestedByName, viewerIsPartner),
+        decisionNotes: '',
+        remediationOwner: '',
+        remediationDueAt: '',
+      }));
+    res.json(view(viewerIsPartner ? { ...stored, updatedByName: '' } : stored, { available: true, canEdit }, listed));
   } catch (err) {
     sendError(res, err, 'read');
   }
@@ -740,16 +789,30 @@ export async function handleApprovalRead(req: Request, res: Response, deps: Revi
     }
     const assessment = await deps.getAssessment(assessmentId);
     if (!assessment) throw new HttpError(404, 'Assessment not found');
-    await requireWorkspaceAssessmentAccess(req, decoded, assessment, deps);
-    const approval = await (deps.store || liveReviewWorkflowStore()).approval(assessmentId);
-    const current =
+    const acting = await requireWorkspaceAssessmentAccess(req, decoded, assessment, deps);
+    const store = deps.store || liveReviewWorkflowStore();
+    const approval = await store.approval(assessmentId);
+    const organizationId = text(assessment.organizationId);
+    let current =
       approval &&
-      approval.organizationId === text(assessment.organizationId) &&
+      approval.organizationId === organizationId &&
       approval.status !== 'closed' &&
       approval.cycleToken === reviewCycleToken(assessment)
         ? approval
         : null;
-    res.json({ approval: current ? approvalView(current, decoded.uid) : null });
+    if (current?.status === 'pending' && !(await approvalStillCounts(store.readDoc, current, await store.read(organizationId)))) {
+      current = null;
+    }
+    const shown = current ? approvalView(current, decoded.uid) : null;
+    res.json({
+      approval: shown
+        ? {
+            ...shown,
+            requestedByName: nameFor(shown.requestedByName, acting !== null),
+            confirmedByName: nameFor(shown.confirmedByName, acting !== null),
+          }
+        : null,
+    });
   } catch (err) {
     sendError(res, err, 'approval read');
   }

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { firestoreWorkspaceLoaders, resolveCallerWorkspace } from '../../server/lib/partner/callerWorkspace';
 import { executeAssessmentTransaction, handleOrgDecision, type EvidenceDeps } from '../../server/lib/evidenceAccess';
 import { MATERIAL_AUDIT_COLLECTION } from '../../server/lib/audit/materialIntent';
 import {
@@ -52,18 +53,19 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
 
-  async function decide(s: Seeded, who: keyof Seeded['people'], body: Record<string, unknown> = {}, opts: { on?: boolean } = {}) {
+  async function decide(s: Seeded, who: keyof Seeded['people'], body: Record<string, unknown> = {}, opts: { on?: boolean; partner?: boolean } = {}) {
     const uid = s.people[who];
     const res = { statusCode: 200, body: null as any, status(c: number) { this.statusCode = c; return this; }, json(b: unknown) { this.body = b; return this; } };
     const live = liveReviewWorkflowDecisionDeps(() => db);
     const deps = {
       verifyIdToken: async () => ({ uid, name: who }),
       getUser: async () => (await db.doc(`users/${uid}`).get()).data() ?? null,
+      resolveWorkspace: (args: any) => resolveCallerWorkspace({ ...args, ...firestoreWorkspaceLoaders(db) }),
       runAssessmentTransaction: (id: string, ...rest: any[]) => (executeAssessmentTransaction as any)(db, id, ...rest),
       reviewWorkflow: { ...live, enabled: () => opts.on !== false },
     } as unknown as EvidenceDeps;
     await handleOrgDecision(
-      { headers: { authorization: 'Bearer t' }, query: {}, body: { assessmentId: s.assessmentId, outcome: 'approved', residualRiskLevel: 'Low', decisionNotes: 'Looks fine', ...body } } as never,
+      { headers: { authorization: 'Bearer t', ...(opts.partner ? { 'x-guardentra-workspace': s.org } : {}) }, query: {}, body: { assessmentId: s.assessmentId, outcome: 'approved', residualRiskLevel: 'Low', decisionNotes: 'Looks fine', ...body } } as never,
       res as never,
       deps,
     );
@@ -194,7 +196,10 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
     expect(res.statusCode).toBe(200);
     expect(await outcomeOf(s)).toBe('rejected');
     expect((await read(approvalPath(s.assessmentId)))?.status).toBe('closed');
-    expect((await entries(s)).at(-1)?.payload.secondApproval).toBeUndefined();
+    const last = (await entries(s)).at(-1)?.payload;
+    expect(last.secondApproval).toBeUndefined();
+    // The journal keeps what had been asked for.
+    expect(last.closedWaitingApproval).toMatchObject({ requestedBy: s.people.mia, outcome: 'approved', residualRiskLevel: 'Low' });
   });
 
   it('a first approval from before the vendor submitted again does not count', async () => {
@@ -259,6 +264,75 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
     expect((await decide(s, 'bob', { ...plan, remediationOwner: 'Someone else', decisionNotes: 'Turn MFA on, also for contractors' })).statusCode).toBe(200);
     expect(await outcomeOf(s)).toBe('conditional');
     expect((await entries(s)).at(-1)?.payload).toMatchObject({ secondApproval: true, firstApprovedBy: s.people.ann, notesDifferFromFirstApproval: true });
+  });
+
+  it('high-risk only: lowering the risk after asking for a second person still needs that second person', async () => {
+    const s = await seed({ secondApproval: 'high_risk' }, 'Low');
+    expect((await decide(s, 'mia', { residualRiskLevel: 'High' })).statusCode).toBe(202);
+    expect((await decide(s, 'mia', { residualRiskLevel: 'Medium' })).statusCode).toBe(202);
+    expect(await outcomeOf(s)).toBeUndefined();
+    expect((await decide(s, 'ann', { residualRiskLevel: 'Medium' })).statusCode).toBe(200);
+    expect((await entries(s)).at(-1)?.payload).toMatchObject({ secondApproval: true, residualRiskLevel: 'Medium' });
+  });
+
+  it('an older record without the portal flag can be approved once it was submitted', async () => {
+    const s = await seed({ secondApproval: 'always' });
+    await db.doc(`assessments/${s.assessmentId}`).update({ portalOpen: FieldValue.delete() });
+    expect((await decide(s, 'mia')).statusCode).toBe(202);
+    expect((await decide(s, 'ann')).statusCode).toBe(200);
+  });
+
+  describe('partner staff acting in the client workspace', () => {
+    async function seedPartner(workflow: Partial<ReviewWorkflow>) {
+      const s = await seed(workflow);
+      const partner = `p-${s.org}`;
+      const staff = { pat: `pat-${s.org}`, pru: `pru-${s.org}` };
+      for (const uid of Object.values(staff)) {
+        await db.doc(`users/${uid}`).set({ organizationId: partner, role: 'admin' });
+        await db.doc(`org_memberships/${uid}_${s.org}`).set({ uid, organizationId: s.org, partnerOrgId: partner, role: 'member', status: 'active' });
+      }
+      await db.doc(`partner_links/${partner}_${s.org}`).set({ partnerOrgId: partner, clientOrgId: s.org, status: 'active' });
+      return { ...s, people: { ...s.people, ...staff } } as Seeded & { people: Seeded['people'] & typeof staff };
+    }
+    let before: string | undefined;
+    beforeAll(() => { before = process.env.PARTNER_WORKSPACES_ENABLED; process.env.PARTNER_WORKSPACES_ENABLED = 'true'; });
+    afterAll(() => { if (before === undefined) delete process.env.PARTNER_WORKSPACES_ENABLED; else process.env.PARTNER_WORKSPACES_ENABLED = before; });
+
+    it('partner staff give one approval and a person of the workspace the other, in either order', async () => {
+      const a = await seedPartner({ secondApproval: 'always' });
+      expect((await decide(a, 'pat' as never, {}, { partner: true })).statusCode).toBe(202);
+      expect(await read(approvalPath(a.assessmentId))).toMatchObject({ status: 'pending', requestedViaPartnerOrgId: `p-${a.org}` });
+      expect((await decide(a, 'mia')).statusCode).toBe(200);
+      expect(await outcomeOf(a)).toBe('approved');
+      const b = await seedPartner({ secondApproval: 'always' });
+      expect((await decide(b, 'mia')).statusCode).toBe(202);
+      expect((await decide(b, 'pat' as never, {}, { partner: true })).statusCode).toBe(200);
+      expect((await entries(b)).at(-1)?.payload).toMatchObject({ secondApproval: true, partnerOrgId: `p-${b.org}` });
+    });
+
+    it('two people of the partner firm cannot give both approvals', async () => {
+      const s = await seedPartner({ secondApproval: 'always' });
+      expect((await decide(s, 'pat' as never, {}, { partner: true })).statusCode).toBe(202);
+      expect((await decide(s, 'pru' as never, {}, { partner: true })).statusCode).toBe(202);
+      expect(await outcomeOf(s)).toBeUndefined();
+      expect((await decide(s, 'ann')).statusCode).toBe(200);
+    });
+
+    it('a first approval by partner staff stops counting when their assignment ends', async () => {
+      const s = await seedPartner({ secondApproval: 'always' });
+      await decide(s, 'pat' as never, {}, { partner: true });
+      await db.doc(`org_memberships/${s.people.pat}_${s.org}`).update({ status: 'removed' });
+      expect((await decide(s, 'mia')).statusCode).toBe(202);
+      expect(await outcomeOf(s)).toBeUndefined();
+    });
+
+    it('where only administrators decide, partner staff can give neither approval', async () => {
+      const s = await seedPartner({ decider: 'admins_only', secondApproval: 'always' });
+      expect((await decide(s, 'pat' as never, {}, { partner: true })).statusCode).toBe(403);
+      await decide(s, 'ann');
+      expect((await decide(s, 'pat' as never, {}, { partner: true })).statusCode).toBe(403);
+      expect(await read(approvalPath(s.assessmentId))).toMatchObject({ status: 'pending', requestedBy: s.people.ann });
+    });
   });
 
   it('a first approval is only kept for a decision that could be recorded', async () => {
@@ -331,6 +405,16 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
       await decide(a, 'ann');
       expect(await store().pendingApprovals(a.org)).toEqual([]);
       expect(await store().pendingApprovals('wf-nobody')).toEqual([]);
+    });
+
+    it('after the rules change, an earlier first approval is no longer offered for confirmation', async () => {
+      const s = await seed({ secondApproval: 'always' });
+      await decide(s, 'mia');
+      const { approvalStillCounts } = await import('../../server/lib/reviewWorkflow');
+      const [waiting] = await store().pendingApprovals(s.org);
+      expect(await approvalStillCounts(store().readDoc, waiting, await store().read(s.org))).toBe(true);
+      expect((await save(s.people.ann, { decider: 'any_reviewer', secondApproval: 'always', reviewDays: 3 }, 1)).outcome).toBe('changed');
+      expect(await approvalStillCounts(store().readDoc, waiting, await store().read(s.org))).toBe(false);
     });
   });
 });

@@ -20,13 +20,13 @@ Turning it on for staging or production is a one-line change to the hosting file
 
 1. A person who may decide records an approval. Every existing check runs first (answers, evidence, notes, remediation plan). If the workflow asks for a second person, **no decision is recorded**: the request is kept as a first approval and the route answers `202 { pending: true }`.
 2. A different person who may decide records the same outcome with the same residual risk (and, for "approve with conditions", the same remediation owner and date). That is the second approval: the decision is recorded as usual, by them, and its journal entry names the first approver and says whether their notes differ from the first approver's.
-3. A different outcome, residual risk or remediation plan from the second person replaces the first approval with theirs. Rejecting or sending back closes it.
-4. A first approval stops counting when the vendor submits again, when an administrator changes the workflow, or when the person who gave it may no longer decide (removed, or no longer an administrator where only administrators decide; partner staff no longer assigned). The next approval is then a new first approval.
+3. A different outcome, residual risk or remediation plan from the second person replaces the first approval with theirs. Rejecting or sending back closes it, and the decision's journal entry keeps who had asked, when, and for which outcome and risk (`closedWaitingApproval`).
+4. A first approval stops counting when the vendor submits again, when an administrator changes the workflow, or when the person who gave it may no longer decide (removed, or no longer an administrator where only administrators decide; partner staff no longer assigned). The next approval is then a new first approval, and the list and the review screen stop showing the old one as waiting.
 5. Both approvals need answers the vendor can no longer change. While a questionnaire is not submitted, or is open again for corrections, an approval that needs a second person is refused (409); rejecting and sending back still work.
 
-"High-risk" is the vendor's criticality on the vendor record, or the residual risk the reviewer records, High or Critical. A reviewer who records a lower residual risk for a low-criticality vendor decides alone; the journal shows the level they recorded.
+"High-risk" is the vendor's criticality on the vendor record, or the residual risk the reviewer records, High or Critical. A reviewer who records a lower residual risk for a low-criticality vendor decides alone; the journal shows the level they recorded. Once a first approval is waiting, a lower residual risk no longer makes it a one-person decision: it needs the second person at whatever level is chosen.
 
-Partner staff acting in a client's workspace count as a member, never as an administrator. They can give a first or second approval where any reviewer may decide.
+Partner staff acting in a client's workspace count as a member, never as an administrator. They can give a first or second approval where any reviewer may decide, but only one of the two: if the first approval came from partner staff, the second must come from a person of the workspace itself. An approval by a second person of a partner firm becomes the new first approval. Partner staff do not see a first approver's name when it is an email address.
 
 Saving a workflow that needs a second approval is refused while fewer than two people in the workspace may decide. This is checked when the workflow is saved, not afterwards: if people leave later and one decider remains, approvals that need two people cannot complete until an administrator changes the workflow or adds a person. The Settings card does not warn about this yet.
 
@@ -48,7 +48,7 @@ No `firestore.rules` change; `src/tests/firestore.rules.test.mjs` proves a brows
 
 ## Audit journal
 
-`organization.review_workflow_changed` (the rules before and after), `decision.approval_requested` (outcome, residual risk, workflow version, whether notes were given), and `decision.finalized` gains `secondApproval`, `firstApprovedBy`, `firstApprovedAt`, `workflowVersion`, `notesDifferFromFirstApproval` when it is a second approval. No notes text in the journal.
+`organization.review_workflow_changed` (the rules before and after), `decision.approval_requested` (outcome, residual risk, workflow version, whether notes were given), and `decision.finalized` gains `secondApproval`, `firstApprovedBy`, `firstApprovedAt`, `workflowVersion`, `notesDifferFromFirstApproval` when it is a second approval, and `closedWaitingApproval` when it ends a waiting first approval without confirming it. No notes text in the journal.
 
 ## Not in this version
 

@@ -1527,6 +1527,18 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
                   notesDifferFromFirstApproval: workflowGate.standing.decisionNotes !== decisionNotes.trim(),
                 }
               : {}),
+            // A first approval was waiting and this decision is not its confirmation: the journal
+            // keeps what had been asked, since the waiting approval itself is closed with it.
+            ...(workflowGate?.standing?.status === 'pending' && !(workflowGate.gate.kind === 'record' && workflowGate.gate.confirms)
+              ? {
+                  closedWaitingApproval: {
+                    requestedBy: workflowGate.standing.requestedBy,
+                    requestedAt: workflowGate.standing.requestedAt,
+                    outcome: workflowGate.standing.outcome,
+                    residualRiskLevel: workflowGate.standing.residualRiskLevel,
+                  },
+                }
+              : {}),
           },
         };
       },
