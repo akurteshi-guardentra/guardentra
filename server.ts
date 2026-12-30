@@ -89,8 +89,9 @@ export async function createApp() {
   app.use("/api/client-errors", createClientErrorRouter());
 
   // A workspace's own questionnaires (#528) can hold more text than the usual 100 KB
-  // request: the save gets a larger cap, the handler checks the total itself.
-  app.use("/api/org/questionnaires", express.json({ limit: "512kb" }));
+  // request: the save gets a larger cap, the handler checks the total itself
+  // (300,000 bytes of text, which stays under 1 MB even when every character is escaped).
+  app.use("/api/org/questionnaires", express.json({ limit: "1mb" }));
 
   app.use(express.json());
 

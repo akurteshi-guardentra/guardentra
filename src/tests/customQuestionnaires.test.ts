@@ -292,17 +292,48 @@ describe('#528 custom questionnaires: text of other scripts and the total size',
     expect(cleanText('a\u200bb\u202ec\u2066d\u200fe')).toBe('a b c d e');
   });
 
+  it('joiners alone are not text: not a name, not a question, and no way around "the same wording"', () => {
+    expect(cleanText('\u200c\u200d\u200c')).toBe('');
+    expect(cleanText('\u200dCloud')).toBe('Cloud');
+    const question = (text: string) => [{ name: 'Cloud providers', questions: [{ text }] }];
+    expect(() => parseQuestionnairesInput([{ name: '\u200c\u200d\u200c', questions: [] }], [], id)).toThrow(/has no name/);
+    expect(() => parseQuestionnairesInput(question('\u200d'.repeat(12)), [], id)).toThrow(/is empty/);
+    expect(() => parseQuestionnairesInput(question(`Short${'\u200d'.repeat(8)}?`), [], id)).toThrow(/too short/);
+    expect(() =>
+      parseQuestionnairesInput(
+        [{ name: 'Cloud providers', questions: [{ text: 'Do you have cyber insurance?' }, { text: 'Do you have cyber\u200c insurance?' }] }],
+        [],
+        id,
+      ),
+    ).toThrow(/repeats an earlier question/);
+    expect(() =>
+      parseQuestionnairesInput(
+        [
+          { name: 'Cloud providers', questions: [{ text: 'Do you have cyber insurance?' }] },
+          { name: 'Cloud\u200d providers', questions: [{ text: 'Do you have cyber insurance?' }] },
+        ],
+        [],
+        id,
+      ),
+    ).toThrow(/Two questionnaires are called/);
+    const asked = buildCustomPortalQuestions(
+      [{ id: 'cq_a', name: 'Cloud', questions: [{ id: 'x1', text: 'Do you have\u200d cyber insurance?', type: 'yesno', options: [], category: 'Company Profile' }] }],
+      [{ id: 'q_1', controlKey: 'k', category: 'Company Profile', question: 'Do you have cyber insurance?', type: 'yesno', options: [], required: true }] as any,
+    );
+    expect(asked).toHaveLength(0);
+  });
+
   it('ten questionnaires of fifty full-length questions can be saved, and fit the save route', () => {
     const list = full('x'.repeat(300));
     const parsed = parseQuestionnairesInput(list, [], id);
     expect(parsed).toHaveLength(MAX_QUESTIONNAIRES);
     expect(questionnairesTextBytes(parsed)).toBeLessThanOrEqual(MAX_TOTAL_TEXT_BYTES);
-    // What the Settings card sends for it stays under the route's 512 KB.
+    // What the Settings card sends for it stays under the route's 1 MB.
     const sent = JSON.stringify({
       questionnaires: parsed.map((q) => ({ ...q, questions: q.questions.map((x) => ({ ...x })) })),
       expectedVersion: 0,
     });
-    expect(new TextEncoder().encode(sent).length).toBeLessThan(512 * 1024);
+    expect(new TextEncoder().encode(sent).length).toBeLessThan(1024 * 1024);
   });
 
   it('refuses a list whose text together is larger than the limit, with a plain sentence', () => {
