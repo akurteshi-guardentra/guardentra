@@ -11,6 +11,7 @@ const ROUTE_TITLES: [path: string, title: string][] = [
   ['/assessments', 'Assessments'],
   ['/vendors', 'Vendors'],
   ['/audit-readiness', 'Audit Lab'],
+  ['/executive-reports', 'Reports'],
   ['/dashboard', 'Dashboard'],
   ['/settings', 'Settings'],
   ['/pricing', 'Pricing'],
