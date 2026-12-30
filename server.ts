@@ -19,6 +19,7 @@ import scannerRoutes from "./server/routes/scanner.ts";
 import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
 import { createSupportRouter, liveVerifyCaller, supportChatEnabled } from "./server/routes/support.ts";
 import { createFirestoreSupportStore } from "./server/lib/supportNotes.ts";
+import { createPhoneNotesRouter, supportPhoneEnabled } from "./server/routes/phoneNotes.ts";
 import { createGeminiSupportModel } from "./server/lib/supportAssistant.ts";
 import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/types.ts";
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
@@ -106,6 +107,23 @@ export async function createApp() {
     }),
   );
   console.log(`[BOOT] Support chat: ${supportChatEnabled(process.env) ? "on" : "off"}`);
+
+  // Notes of support calls from the AI phone assistant (#547). The phone
+  // service signs each push, so like the payment webhook this is mounted before
+  // the global JSON parser and checks the signature over the raw body.
+  // 404 unless SUPPORT_PHONE_ENABLED=true and RETELL_WEBHOOK_KEY is set.
+  app.use(
+    "/api/phone-notes",
+    createPhoneNotesRouter({
+      store: createFirestoreSupportStore(() => {
+        if (getApps().length === 0) ensureAdmin();
+        return getAdminDb();
+      }),
+    }),
+  );
+  console.log(
+    `[BOOT] Phone call notes: ${supportPhoneEnabled(process.env) && process.env.RETELL_WEBHOOK_KEY ? "on" : "off"}`,
+  );
 
   // A workspace's own questionnaires (#528) can hold more text than the usual 100 KB
   // request: the save gets a larger cap, the handler checks the total itself.
