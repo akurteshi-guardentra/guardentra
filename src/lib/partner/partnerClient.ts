@@ -6,6 +6,8 @@
  * so the card can stay hidden instead of showing an error.
  */
 import { authHeaders } from '../authHeaders';
+import { fetchOrgLogoPng } from '../orgLogoClient';
+import type { ReportBrand } from '../vendor/vendorReportPdf';
 
 export interface PartnerRow {
   partnerOrgId: string;
@@ -280,4 +282,97 @@ export async function fetchClientRollup(fetcher: typeof fetch = fetch): Promise<
   if (res.status === 404 || res.status === 401 || res.status === 403) return { clients: [], moreClients: 0 };
   if (!res.ok) throw new Error(await errorMessage(res, 'Client numbers could not be loaded.'));
   return parseClientRollup(await res.json());
+}
+
+/** How a partner's reports look in its clients' workspaces. */
+export type ReportBrandMode = 'none' | 'cobranded' | 'whitelabel';
+export const REPORT_BRAND_CHOICES: Array<{ mode: ReportBrandMode; label: string; hint: string }> = [
+  { mode: 'none', label: 'Guardentra only', hint: 'Reports look as they do today.' },
+  {
+    mode: 'cobranded',
+    label: 'Your company with Guardentra',
+    hint: 'Your name and logo stand at the top of the report, next to Guardentra.',
+  },
+  {
+    mode: 'whitelabel',
+    label: 'Your company only',
+    hint: 'Your name and logo only. Guardentra is not named in the report.',
+  },
+];
+
+const brandMode = (value: unknown): ReportBrandMode =>
+  value === 'cobranded' || value === 'whitelabel' ? value : 'none';
+
+export type OwnReportBranding =
+  | {
+      available: true;
+      mode: ReportBrandMode;
+      hasLogo: boolean;
+      /** Styles the company's partner plan does not include, with the name of the plan that does. */
+      needsPlan: Partial<Record<ReportBrandMode, string>>;
+    }
+  | { available: false };
+
+/** The signed-in admin's own company's choice. `available: false` while the server switch is off. */
+export async function fetchOwnReportBranding(fetcher: typeof fetch = fetch): Promise<OwnReportBranding> {
+  const headers = await authHeaders();
+  if (!headers.Authorization) throw new Error('Report branding could not be loaded.');
+  const res = await fetcher('/api/partner/branding', { headers });
+  if (res.status === 404) return { available: false };
+  if (!res.ok) throw new Error(await errorMessage(res, 'Report branding could not be loaded.'));
+  const body = (await res.json()) as { mode?: unknown; hasLogo?: unknown; needsPlan?: unknown };
+  const raw = (body.needsPlan && typeof body.needsPlan === 'object' ? body.needsPlan : {}) as Record<string, unknown>;
+  const needsPlan: Partial<Record<ReportBrandMode, string>> = {};
+  for (const mode of ['cobranded', 'whitelabel'] as const) {
+    const plan = text(raw[mode]).trim();
+    if (plan) needsPlan[mode] = plan.slice(0, 40);
+  }
+  return { available: true, mode: brandMode(body.mode), hasLogo: body.hasLogo === true, needsPlan };
+}
+
+export const saveReportBranding = (mode: ReportBrandMode, fetcher: typeof fetch = fetch) =>
+  post('branding', { mode }, fetcher);
+
+export const REPORT_BRAND_LOAD_ERROR =
+  'The report style of your partner could not be checked, so no report was made. Try again.';
+
+/**
+ * The partner brand for a report made now in `organizationId`, or null for a
+ * plain Guardentra report. A server that is switched off (404) means no brand.
+ * Any other failure throws: a report that should carry the partner's name only
+ * must not be handed out under Guardentra's because a request failed.
+ */
+export async function fetchReportBrand(
+  organizationId: string,
+  fetcher: typeof fetch = fetch,
+  loadLogo: typeof fetchOrgLogoPng = fetchOrgLogoPng,
+  retryDelayMs = 1500,
+): Promise<ReportBrand | null> {
+  const headers = await authHeaders();
+  if (!headers.Authorization) throw new Error(REPORT_BRAND_LOAD_ERROR);
+  const ask = async (): Promise<Response | null> => {
+    try {
+      return await fetcher(`/api/partner/report-branding?organizationId=${encodeURIComponent(organizationId)}`, { headers });
+    } catch {
+      return null;
+    }
+  };
+  let res = await ask();
+  // One more try after a short wait when the server was busy or unreachable.
+  if (!res || res.status === 429 || res.status >= 500) {
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    res = await ask();
+  }
+  if (!res) throw new Error(REPORT_BRAND_LOAD_ERROR);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(REPORT_BRAND_LOAD_ERROR);
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) throw new Error(REPORT_BRAND_LOAD_ERROR);
+  const mode = brandMode(body.mode);
+  const partnerName = text(body.partnerName).trim();
+  if (mode === 'none' || !partnerName) return null;
+  // The server hands out only the partner organization's own stored logo; the loader
+  // accepts only a logo address of this application. Without one the name is printed alone.
+  const partnerLogoPng = await loadLogo(body.logoPath);
+  return { mode, partnerName, partnerLogoPng };
 }

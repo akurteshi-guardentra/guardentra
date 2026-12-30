@@ -108,19 +108,19 @@ export interface PartnerResult {
   body: Data;
 }
 
-const fail = (status: number, error: string, code: string): PartnerResult => ({ status, body: { error, code } });
+export const fail = (status: number, error: string, code: string): PartnerResult => ({ status, body: { error, code } });
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const orgName = (org: Data | null): string => text(org?.name).slice(0, 200) || 'Unnamed organization';
+export const orgName = (org: Data | null): string => text(org?.name).slice(0, 200) || 'Unnamed organization';
 
-interface Caller {
+export interface Caller {
   uid: string;
   organizationId: string;
   isAdmin: boolean;
 }
 
 /** The caller's home organization and role, from the server's own read. */
-async function loadCaller(
+export async function loadCaller(
   store: PartnerStore,
   principal: { uid?: unknown; portalAssessmentId?: unknown },
 ): Promise<Caller | PartnerResult> {
@@ -167,7 +167,7 @@ const acting = (homeOrganizationId: string, actingOrganizationId: string, partne
   occurredAt,
 });
 
-const isResult = (value: Caller | PartnerResult): value is PartnerResult => 'status' in value;
+export const isResult = (value: Caller | PartnerResult): value is PartnerResult => 'status' in value;
 const ADMIN_ONLY = () => fail(403, 'Only an organization admin can do this.', 'admin_required');
 const DISABLED = () => fail(404, 'Not found.', 'partner_workspaces_disabled');
 
