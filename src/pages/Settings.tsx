@@ -32,6 +32,7 @@ import { OrgBrandingCard } from '../components/OrgBrandingCard';
 import { AiFileReadingCard } from '../components/AiFileReadingCard';
 import { VendorStandardCard } from '../components/VendorStandardCard';
 import { ReviewWorkflowCard } from '../components/ReviewWorkflowCard';
+import { CustomQuestionnairesCard } from '../components/CustomQuestionnairesCard';
 import { WeeklySummaryCard } from '../components/WeeklySummaryCard';
 import { PlanUsageCard } from '../components/PlanUsageCard';
 import { TwoStepSignInCard } from '../components/TwoStepSignInCard';
@@ -362,6 +363,8 @@ export function Settings() {
         {/* Shown only where the vendor standard is switched on (#436 B11). */}
         <VendorStandardCard />
         <ReviewWorkflowCard />
+        {/* Shown only where custom questionnaires are switched on (#528). */}
+        <CustomQuestionnairesCard />
         <WeeklySummaryCard />
         <Section id="data-region"><DataRegionCard /></Section>
         <Section id="audit-trail">

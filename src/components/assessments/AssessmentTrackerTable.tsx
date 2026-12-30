@@ -35,7 +35,7 @@ function frameworkLabel(a: StoredAssessment): string {
     const cleaned = a.frameworkName
       .split(',')
       .map((s) => s.trim())
-      .filter((s) => s && !/^custom/i.test(s))
+      .filter((s) => s && !/^custom questionnaire$/i.test(s))
       .join(', ');
     if (cleaned) return cleaned;
   }

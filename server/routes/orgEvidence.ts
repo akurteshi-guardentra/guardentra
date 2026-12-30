@@ -24,6 +24,7 @@ import { handleOrgMemberInvite, handleOrgMemberInviteRevoke } from '../lib/orgIn
 import { handleAiFileReadingRead, handleOrgSettings, handleWeeklySummaryRead } from '../lib/orgSettings.ts';
 import { handleVendorStandardRead, handleVendorStandardSave } from '../lib/vendorStandard.ts';
 import { handleApprovalRead, handleReviewWorkflowRead, handleReviewWorkflowSave } from '../lib/reviewWorkflow.ts';
+import { handleCustomQuestionnairesRead, handleCustomQuestionnairesSave } from '../lib/customQuestionnaires.ts';
 import {
   handleVendorSignalsCheck,
   handleVendorSignalsDetail,
@@ -87,6 +88,9 @@ router.post('/standard', limiter, (req, res) => handleVendorStandardSave(req, re
 router.get('/review-workflow', settingsReadLimiter, (req, res) => handleReviewWorkflowRead(req, res, deps));
 router.get('/review-workflow/approval', settingsReadLimiter, (req, res) => handleApprovalRead(req, res, deps));
 router.post('/review-workflow', limiter, (req, res) => handleReviewWorkflowSave(req, res, deps));
+// The workspace's own questionnaires (#528). Off unless CUSTOM_QUESTIONNAIRES_ENABLED is set.
+router.get('/questionnaires', settingsReadLimiter, (req, res) => handleCustomQuestionnairesRead(req, res, deps));
+router.post('/questionnaires', limiter, (req, res) => handleCustomQuestionnairesSave(req, res, deps));
 
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)
