@@ -74,13 +74,16 @@ describe('pricing page copy', () => {
       'Single sign-on',
       'API integrations',
       'Custom workflows',
-      'Co-branded reports',
-      'White-label reporting',
       'White-label platform',
       'API',
     ]) {
       expect(source).toContain(`'${feature} (planned)'`);
       expect(source).not.toContain(`'${feature}'`);
+    }
+    // Built and switched on in production (#537): no "(planned)" on these two.
+    for (const feature of ['Co-branded reports', 'White-label reporting']) {
+      expect(source).toContain(`'${feature}'`);
+      expect(source).not.toContain(`'${feature} (planned)'`);
     }
     expect(source).not.toMatch(/Priority email support|AI review assists/);
   });

@@ -113,7 +113,7 @@ env:
       - BUILD
 
   # A partner's name and logo on the PDF vendor reports of its clients (co-branded or
-  # white-label). Staging only for now; production has no such variable, so it is off there.
+  # white-label). On in production too (apphosting.prod.yaml, apphosting.production.yaml).
   - variable: PARTNER_REPORT_BRANDING_ENABLED
     value: "true"
     availability:
