@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { UserGuide } from '../components/UserGuide';
+import { PARTNER_PLANS, PRICING_PLANS } from '../lib/pricingPlans';
 
 // The quick guide (the ? button on every page) is the first thing a new customer
 // reads, so it must describe only what they can use.
@@ -65,18 +66,27 @@ describe('pricing page copy', () => {
     expect(source).not.toMatch(/Checkout unavailable/);
   });
 
-  it('marks unbuilt Gov features as planned and sells nothing else unbuilt (owner decision 19 Dec)', () => {
-    for (const feature of ['SSO / SAML', 'Dedicated staging environment', 'BAA / DPA process']) {
+  it('marks unbuilt features as planned and sells nothing else unbuilt (owner decision 19 Dec)', () => {
+    for (const feature of [
+      'Custom questionnaires',
+      'Advanced analytics',
+      'Executive reporting',
+      'Single sign-on',
+      'API integrations',
+      'Custom workflows',
+      'Co-branded reports',
+      'White-label reporting',
+      'White-label platform',
+      'API',
+    ]) {
       expect(source).toContain(`'${feature} (planned)'`);
       expect(source).not.toContain(`'${feature}'`);
     }
     expect(source).not.toMatch(/Priority email support|AI review assists/);
   });
 
-  it('does not overstate the annual saving (annual = 10 x monthly)', () => {
-    expect(source).not.toMatch(/Save 20%/);
-    const prices = [...source.matchAll(/monthly: (\d+), annual: (\d+)/g)];
-    expect(prices.length).toBe(2);
-    for (const [, monthly, annual] of prices) expect(Number(annual)).toBe(Number(monthly) * 10);
+  it('promises no annual saving (a year is 12 x the monthly price)', () => {
+    expect(source).not.toMatch(/Save 20%|months free/);
+    for (const plan of [...PRICING_PLANS, ...PARTNER_PLANS]) expect(plan.price.annual).toBe(plan.price.monthly * 12);
   });
 });
