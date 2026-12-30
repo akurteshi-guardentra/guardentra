@@ -597,7 +597,11 @@ describe('the Firestore store: the journal entry and the change are one write', 
     }
     rows['partner_links/partner1_client1'] = { partnerOrgId: 'partner1', clientOrgId: 'client1', status: 'pending' };
     const f = fakeDb(rows);
-    const deps: PartnerDeps = { store: firestorePartnerStore(() => f.db), enabled: true, now: () => new Date('2026-12-30T13:00:00.000Z') };
+    // The plain read answers "no clients yet" here, so only the read that belongs
+    // to the transaction (server/routes/partner.ts) can find the plan full.
+    const store = firestorePartnerStore(() => f.db);
+    store.listLinksByPartner = async () => [];
+    const deps: PartnerDeps = { store, enabled: true, now: () => new Date('2026-12-30T13:00:00.000Z') };
     const refused = await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, deps);
     expect(refused.status).toBe(409);
     expect(refused.body).toMatchObject({ code: 'partner_client_limit' });

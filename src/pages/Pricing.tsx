@@ -8,6 +8,7 @@ import { authHeaders } from '../lib/authHeaders';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 import { PartnerPlanGrid, PlanGrid } from '../components/pricing/PlanGrid';
 import { useCurrentPlanCard } from '../lib/usePlanFeature';
+import { isPaidSubscriptionStatus } from '../lib/plans';
 
 export function Pricing() {
   const { t } = useTranslation();
@@ -15,7 +16,8 @@ export function Pricing() {
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const hasActiveSubscription = profile?.subscriptionStatus === 'active';
+  // Trial and overdue count as subscribed too: no second checkout from this page.
+  const hasActiveSubscription = isPaidSubscriptionStatus(profile?.subscriptionStatus);
   // The workspace's own plan, so its card says so instead of offering to start it again.
   const currentCard = useCurrentPlanCard();
   const stripeConfigured = Boolean(
@@ -25,10 +27,10 @@ export function Pricing() {
       import.meta.env.VITE_STRIPE_PRICE_ENTERPRISE_MONTHLY
   );
 
-  const handleSubscribe = async (priceId: string) => {
+  const handleSubscribe = async (priceId: string, subject = 'Start a Guardentra plan') => {
     if (!priceId || !stripeConfigured) {
       // Online checkout is not switched on yet: start the plan by email instead.
-      window.location.href = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Start a Guardentra plan')}`;
+      window.location.href = `${SUPPORT_MAILTO}?subject=${encodeURIComponent(subject)}`;
       return;
     }
 
@@ -106,7 +108,7 @@ export function Pricing() {
           return (
             <Button
               className={`w-full ${plan.popular ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-white/5 hover:bg-white/10 text-white border border-white/10'} ${checkoutDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-              onClick={() => handleSubscribe(ownPlanKnown ? '' : priceId)}
+              onClick={() => (ownPlanKnown ? handleSubscribe('', 'Change my Guardentra plan') : handleSubscribe(priceId))}
               disabled={(Boolean(priceId) && loadingPlan === priceId) || checkoutDisabled}
             >
               {priceId && loadingPlan === priceId ? (
