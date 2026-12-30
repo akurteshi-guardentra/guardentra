@@ -98,6 +98,7 @@ function world() {
     cust2Admin: { organizationId: 'cust2', role: 'admin' },
     partnerAdmin: { organizationId: 'partner1', role: 'admin' },
   }));
+  const partnerApi = new Map<string, boolean>([['partner1', true]]);
   const access = new Map<string, boolean>(Object.entries({ cust1: true, cust2: true, partner1: true }));
   const memberships = new Map<string, Data>(Object.entries({
     partnerAdmin_client1: { uid: 'partnerAdmin', organizationId: 'client1', partnerOrgId: 'partner1', role: 'member', status: 'active' },
@@ -112,6 +113,7 @@ function world() {
     loadKey: async (id) => { reads.push(`key:${id}`); return keyDocs.get(id) || null; },
     loadUser: async (uid) => { reads.push(`user:${uid}`); return users.get(uid) || null; },
     loadApiAccess: async (org) => { reads.push(`access:${org}`); return access.get(org) as boolean; },
+    loadPartnerApi: async (org) => { reads.push(`partnerApi:${org}`); return partnerApi.get(org) as boolean; },
     loadMembership: async (id) => { reads.push(`membership:${id}`); return memberships.get(id) || null; },
     loadPartnerLink: async (id) => { reads.push(`link:${id}`); return links.get(id) || null; },
   };
@@ -148,7 +150,7 @@ function world() {
   const recordUse = async (caller: ApiCaller) => {
     used.push({ keyId: caller.keyId, tenant: caller.workspace.organizationId, via: caller.workspace.via });
   };
-  return { keys, keyDocs, users, access, memberships, links, reads, deps, data, lists, used, recordUse };
+  return { keys, keyDocs, users, access, partnerApi, memberships, links, reads, deps, data, lists, used, recordUse };
 }
 
 describe('#529 who a key is', () => {
@@ -207,6 +209,14 @@ describe('#529 who a key is', () => {
     expect(ok).toMatchObject({ ok: true, caller: { uid: 'partnerAdmin', workspace: { via: 'partner', organizationId: 'client1', partnerOrgId: 'partner1', role: 'member' } } });
     // No assignment for another client.
     expect(await authenticateApiKey(w.keys.partner.key, 'cust1', w.deps)).toMatchObject({ ok: false, refusal: { status: 403 } });
+
+    // A partner without the Elite partner plan reads its own workspace, not a client's.
+    for (const value of [false, undefined, 'true']) {
+      if (value === undefined) w.partnerApi.delete('partner1'); else w.partnerApi.set('partner1', value as boolean);
+      expect(await authenticateApiKey(w.keys.partner.key, 'client1', w.deps)).toMatchObject({ ok: false, refusal: { status: 403, code: 'plan_feature_required' } });
+      expect(await authenticateApiKey(w.keys.partner.key, '', w.deps)).toMatchObject({ ok: true, caller: { workspace: { via: 'home' } } });
+    }
+    w.partnerApi.set('partner1', true);
 
     // The assignment ends.
     w.memberships.set('partnerAdmin_client1', { ...w.memberships.get('partnerAdmin_client1')!, status: 'removed' });

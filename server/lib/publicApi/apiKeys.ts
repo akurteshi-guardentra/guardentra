@@ -39,6 +39,8 @@ export const API_KEYS_COLLECTION = 'api_keys';
 export const API_KEY_MAX_ACTIVE = 5;
 /** Records read per workspace for the list (revoked and expired ones included). */
 export const API_KEY_LIST_LIMIT = 50;
+/** Closed (revoked or ended) key records kept per workspace; older ones are removed when a key is created. */
+export const API_KEY_CLOSED_KEPT = 20;
 export const API_KEY_NAME_MAX = 60;
 /** A key stops working this long after it was created. */
 export const API_KEY_LIFETIME_DAYS = 365;
@@ -286,7 +288,14 @@ export function liveApiKeyAdminStore(
         const existing = await tx.get(keysOf(db, organizationId));
         const active = existing.docs.filter((doc) => apiKeyRecordActive(doc.data() as Data, nowMs)).length;
         // A full list is refused too: beyond it the count of working keys would not be known.
+        // It cannot fill up in normal use: closed records are trimmed below.
         if (active >= API_KEY_MAX_ACTIVE || existing.size >= API_KEY_LIST_LIMIT) return { outcome: 'too_many' };
+        // Only the newest closed (revoked or ended) records are kept for the list; the
+        // audit journal keeps every creation and revocation for good.
+        const closedOldestFirst = existing.docs
+          .filter((doc) => !apiKeyRecordActive(doc.data() as Data, nowMs))
+          .sort((a, b) => (text(a.data()?.createdAt) < text(b.data()?.createdAt) ? -1 : 1));
+        const trim = closedOldestFirst.slice(0, Math.max(0, closedOldestFirst.length - API_KEY_CLOSED_KEPT));
 
         const keyRef = db.collection(API_KEYS_COLLECTION).doc(fresh.keyId);
         if ((await tx.get(keyRef)).exists) return { outcome: 'collision' };
@@ -317,6 +326,7 @@ export function liveApiKeyAdminStore(
         });
         if (audit.exists) return { outcome: 'collision' };
         tx.create(keyRef, record);
+        for (const doc of trim) tx.delete(doc.ref);
         tx.set(ledgerRef, { lastCreatedAt: at, lastCreatedKeyId: fresh.keyId });
         commitPreparedMaterialAuditIntent(tx, audit);
         return { outcome: 'created', key: fresh.key, view: apiKeyView(fresh.keyId, record, actorUid, nowMs) };

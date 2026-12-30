@@ -4,6 +4,7 @@ import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import {
   API_KEYS_COLLECTION,
+  API_KEY_CLOSED_KEPT,
   API_KEY_MAX_ACTIVE,
   liveApiKeyAdminStore,
   parseApiKey,
@@ -200,6 +201,42 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
     expect(await auth(created.key)).toMatchObject({ ok: false, refusal: { code: 'key_owner_inactive' } });
     await db.doc(`users/${admin}`).delete();
     expect(await auth(created.key)).toMatchObject({ ok: false, refusal: { code: 'key_owner_inactive' } });
+  });
+
+  it('a partner on its own Enterprise plan reads its own workspace through a key, but a client only with the Elite partner plan', async () => {
+    const partner = await workspace(ENTERPRISE, { planId: 'scale', status: 'active' });
+    const partnerAdmin = await partner.person('admin');
+    const client = await workspace(NO_PLAN);
+    await db.doc(`partner_links/${partner.org}_${client.org}`).set({ partnerOrgId: partner.org, clientOrgId: client.org, status: 'active' });
+    await db.doc(`org_memberships/${partnerAdmin}_${client.org}`).set({ uid: partnerAdmin, organizationId: client.org, partnerOrgId: partner.org, role: 'member', status: 'active' });
+    const created = await store().create({ actorUid: partnerAdmin, name: 'k', at: AT });
+    if (created.outcome !== 'created') throw new Error(created.outcome);
+    expect(await auth(created.key)).toMatchObject({ ok: true, caller: { workspace: { via: 'home' } } });
+    expect(await auth(created.key, client.org)).toMatchObject({ ok: false, refusal: { status: 403, code: 'plan_feature_required' } });
+    await db.doc(`partner_plans/${partner.org}`).set({ planId: 'elite', status: 'active' });
+    expect(await auth(created.key, client.org)).toMatchObject({ ok: true, caller: { workspace: { via: 'partner', organizationId: client.org } } });
+  });
+
+  it('many keys over time: old closed records are trimmed when a key is created, so rotation never locks a workspace out', async () => {
+    const { org, person } = await workspace();
+    const admin = await person('admin');
+    let last = '';
+    for (let i = 0; i < API_KEY_CLOSED_KEPT + 8; i++) {
+      const at = new Date(Date.parse(AT) + i * 60_000).toISOString();
+      const made = await store().create({ actorUid: admin, name: `k${i}`, at });
+      if (made.outcome !== 'created') throw new Error(`${i}: ${made.outcome}`);
+      last = made.view.id;
+      expect(await store().revoke({ actorUid: admin, keyId: made.view.id, at })).toEqual({ outcome: 'revoked' });
+    }
+    const records = await db.collection(API_KEYS_COLLECTION).where('organizationId', '==', org).get();
+    // The last creation saw 27 closed records and kept the newest 20; its own record was added and then revoked.
+    expect(records.size).toBe(API_KEY_CLOSED_KEPT + 1);
+    expect(records.docs.some((d) => d.id === last)).toBe(true);
+    expect(records.docs.some((d) => d.data().name === 'k0')).toBe(false);
+    // The journal still has every creation and revocation.
+    const types = (await journal(org)).map((e) => e.envelope.eventType);
+    expect(types.filter((t) => t === 'api_key.created')).toHaveLength(API_KEY_CLOSED_KEPT + 8);
+    expect(types.filter((t) => t === 'api_key.revoked')).toHaveLength(API_KEY_CLOSED_KEPT + 8);
   });
 
   it('use is journalled once per key, workspace and day, in the workspace that is read; a revoked key records nothing', async () => {

@@ -14,11 +14,16 @@ The API lets another system read a workspace's vendors, its assessments and the 
 
 Turning any of them on in staging or production is an owner decision.
 
+### Operator note
+
+A key follows its creator's profile in the workspace, not the sign-in account. When an administrator's account is disabled after an incident, also revoke their keys (Settings, "API keys") or remove the person from the workspace.
+
 ### Before any switch-on
 
 1. **Network address behind the proxy.** The limit per network address is only right when `TRUST_PROXY_HOPS` matches the hosting. On the environment, check which address the server sees for a request (`docs/ERROR_REPORTING.md` describes the check) and record the result. One hop too few puts all callers into one count; one too many lets a caller choose their own address.
 2. **Limit per key.** It is counted per server process unless `RATE_LIMIT_SHARED_STORE=firestore`; with the shared store every API request costs one database write. Record which mode applies.
-3. **Partner reach.** A partner key reads a client when the partner holds the Elite partner plan (or its own Enterprise plan); the client's own plan is not asked. The client sees the use in its activity history and ends it by removing the partner or the person's assignment. Confirm this with the owner.
+3. **Queries.** The emulator does not enforce indexes: on staging, confirm that the vendor and assessment list requests (also with `vendorId`) are answered without a new index.
+4. **Partner reach.** A partner key reads a client only while the partner holds the Elite partner plan (a partner's own Enterprise plan covers its own workspace only); the client's own plan is not asked. The client sees the use in its activity history and ends it by removing the partner or the person's assignment. Confirm this with the owner.
 4. Run the calls in this guide against the environment with a made-up workspace and record the result.
 
 ## Keys

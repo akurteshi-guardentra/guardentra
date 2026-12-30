@@ -33,6 +33,7 @@ import {
   type CallerWorkspace,
 } from '../partner/callerWorkspace.ts';
 import type { OrgMembershipRecord, PartnerLinkRecord } from '../partner/workspaceAccess.ts';
+import { partnerPlanFeature } from '../partner/partnerPlan.ts';
 import {
   API_KEYS_COLLECTION,
   apiKeyRecordActive,
@@ -63,6 +64,8 @@ export interface ApiAuthDeps {
   loadUser: (uid: string) => Promise<Data | null | undefined>;
   /** Does the plan of the key's own workspace include the API? (workspacePlanIncludesApi) */
   loadApiAccess: (organizationId: string) => Promise<boolean>;
+  /** Does this partner hold the partner plan with the API (Elite)? Asked only when a key reads a client. */
+  loadPartnerApi: (partnerOrgId: string) => Promise<boolean>;
   loadMembership: (docId: string) => Promise<OrgMembershipRecord | null | undefined>;
   loadPartnerLink: (docId: string) => Promise<PartnerLinkRecord | null | undefined>;
 }
@@ -126,6 +129,10 @@ export async function authenticateApiKey(
       loadMembership: deps.loadMembership,
       loadPartnerLink: deps.loadPartnerLink,
     });
+    // Reading a client is the partner program's API: the partner's own direct plan is not enough.
+    if (workspace.via === 'partner' && (await deps.loadPartnerApi(organizationId)) !== true) {
+      return refuse(403, 'plan_feature_required', 'Reading a client workspace through the API is part of the Elite partner plan.');
+    }
     return { ok: true, caller: { keyId: parsed.keyId, uid, workspace } };
   } catch (err) {
     if (err instanceof WorkspaceRefusedError) {
@@ -201,6 +208,7 @@ export function firestoreApiAuthLoaders(db: Firestore) {
     loadKey: (keyId: string) => one(API_KEYS_COLLECTION, keyId),
     loadUser: (uid: string) => one('users', uid),
     loadApiAccess: (organizationId: string) => workspacePlanIncludesApi(db, organizationId),
+    loadPartnerApi: async (partnerOrgId: string) => (await partnerPlanFeature(db, partnerOrgId, 'partnerApi')).allowed,
     loadMembership: (id: string) => one('org_memberships', id),
     loadPartnerLink: (id: string) => one('partner_links', id),
   };

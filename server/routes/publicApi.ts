@@ -73,7 +73,8 @@ export function createApiKeyAdminRouter(options: ApiKeyAdminRouterOptions = {}):
     options.verifyIdToken ||
     (async (token: string) => {
       ensureAdmin();
-      return getAuth().verifyIdToken(token) as Promise<Principal>;
+      // Also refused when the person's sign-ins were revoked or the account was disabled.
+      return getAuth().verifyIdToken(token, true) as Promise<Principal>;
     });
   let liveStore: ApiKeyAdminStore | null = null;
   const store = () => options.store || (liveStore ??= liveApiKeyAdminStore());
