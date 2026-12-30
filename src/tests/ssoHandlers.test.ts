@@ -54,9 +54,9 @@ function setup(options: {
       calls.push(`store.setState:${on}`);
       return { domain: 'acme.example', domainStatus: 'verified', providerId: PROVIDER, idpEntityId: 'e', state: on ? 'on' : 'off' } as SsoSettings;
     }),
-    complete: vi.fn(async () => {
+    complete: vi.fn(async (): Promise<SsoCompleteResult> => {
       calls.push('store.complete');
-      return options.complete || { outcome: 'joined', organizationId: 'orgA' };
+      return options.complete || ({ outcome: 'joined', organizationId: 'orgA' } satisfies SsoCompleteResult);
     }),
   };
   const identity: SsoIdentityPlatform = {
