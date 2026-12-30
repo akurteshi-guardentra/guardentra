@@ -24,6 +24,8 @@ const env = prepareLocalDemoLaunchEnv({ PATH: process.env.PATH, LANG: process.en
 // The local demo never looks anything up (service.ts offlineCheckDeps): results
 // are seeded by the spec, and a check run here ends as "could not be checked".
 env.VENDOR_SIGNALS_ENABLED = 'true';
+// The Reports page is on for this suite (e2e/tests/local/reports.spec.mjs); the plan still decides who sees it.
+env.VITE_FEATURE_EXECUTIVE_REPORTS = 'true';
 const baseURL = `http://127.0.0.1:${env.PORT}`;
 // One node process (tsx as an import hook) so stopping it leaves no child behind.
 const server = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], {

@@ -79,6 +79,14 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 60_000, navigationTimeout: 90_000 },
     },
     {
+      // The two made-up companies kept on a paid plan (lib/paidCompanies.mjs). Manual only.
+      name: 'paid-companies',
+      testDir: './tests/paid-companies',
+      retries: 0,
+      timeout: 10 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 45_000, navigationTimeout: 60_000 },
+    },
+    {
       // Signup, teammate invite and plan limit on the Firebase emulators only
       // (scripts/run-local-browser-tests.mjs). Never runs against a cloud target.
       name: 'emulator-flows',
