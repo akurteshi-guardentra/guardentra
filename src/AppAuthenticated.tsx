@@ -49,6 +49,7 @@ const TrustIntelligence = lazy(() =>
   import('./pages/TrustIntelligence').then((m) => ({ default: m.TrustIntelligence }))
 );
 const GmailAudit = lazy(() => import('./pages/GmailAudit').then((m) => ({ default: m.GmailAudit })));
+const SupportInbox = lazy(() => import('./pages/SupportInbox').then((m) => ({ default: m.SupportInbox })));
 const Login = lazy(() => loadLogin().then((m) => ({ default: m.Login })));
 
 function RouteFallback() {
@@ -265,6 +266,7 @@ export default function AppAuthenticated() {
                       <Route path="/health" element={<FeatureGate flag="healthLab"><SystemHealth /></FeatureGate>} />
                       <Route path="/settings" element={<FeatureGate flag="settings"><Settings /></FeatureGate>} />
                       <Route path="/pricing" element={<FeatureGate flag="pricing"><Pricing /></FeatureGate>} />
+                      <Route path="/support-inbox" element={<FeatureGate flag="supportChat"><SupportInbox /></FeatureGate>} />
                       <Route path="/docs" element={<FeatureGate flag="docs"><Documentation /></FeatureGate>} />
                       <Route
                         path="/ai-assistant"

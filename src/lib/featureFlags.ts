@@ -52,6 +52,9 @@ export const FEATURES = {
   // colleague". Both run in the vendor's browser with the link they already
   // hold, so there is no server switch. On; set to false to hide the buttons.
   portalKeepAndShare: envOverride('PORTAL_KEEP_AND_SHARE', true),
+
+  // AI support chat and the team's support inbox (#531). Off. Server switch: SUPPORT_CHAT_ENABLED.
+  supportChat: envOverride('SUPPORT_CHAT', false),
 } as const;
 
 export type FeatureKey = keyof typeof FEATURES;
@@ -78,6 +81,7 @@ const ROUTE_FLAGS: { prefix: string; flag: FeatureKey }[] = [
   { prefix: '/calendar', flag: 'auditCalendar' },
   { prefix: '/health', flag: 'healthLab' },
   { prefix: '/ai-assistant', flag: 'voiceStudio' },
+  { prefix: '/support-inbox', flag: 'supportChat' },
   { prefix: '/dashboard', flag: 'dashboard' },
   { prefix: '/docs', flag: 'docs' },
   { prefix: '/pricing', flag: 'pricing' },

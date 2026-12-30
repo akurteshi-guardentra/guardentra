@@ -3474,6 +3474,29 @@ async function main() {
     await check('#476: an admin CANNOT create a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/new'), { count: 0 })));
   }
 
+  // #531: saved support chats, call notes and their daily counters are server-only.
+  {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'support_conversations/seeded'), { channel: 'chat', turns: [], status: 'open' });
+      await setDoc(doc(ctx.firestore(), 'support_usage/2027-01-10'), { modelCalls: 500 });
+    });
+    for (const [who, fs] of [
+      ['an admin', testEnv.authenticatedContext('admin-1', { email: 'admin@example.com', email_verified: true }).firestore()],
+      ['a vendor portal session', testEnv.authenticatedContext('portal-support', { portalAssessmentId: 'asm-1' }).firestore()],
+      ['a signed-out visitor', testEnv.unauthenticatedContext().firestore()],
+    ]) {
+      await check(`#531: ${who} CANNOT read a saved support conversation`, () => assertFails(getDoc(doc(fs, 'support_conversations/seeded'))));
+      await check(`#531: ${who} CANNOT change a saved support conversation`, () =>
+        assertFails(setDoc(doc(fs, 'support_conversations/seeded'), { status: 'handled' }, { merge: true })));
+      await check(`#531: ${who} CANNOT create a support conversation`, () =>
+        assertFails(setDoc(doc(fs, 'support_conversations/forged'), { channel: 'chat', turns: [] })));
+      await check(`#531: ${who} CANNOT read or reset the support chat's daily counter`, async () => {
+        await assertFails(getDoc(doc(fs, 'support_usage/2027-01-10')));
+        await assertFails(setDoc(doc(fs, 'support_usage/2027-01-10'), { modelCalls: 0 }));
+      });
+    }
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

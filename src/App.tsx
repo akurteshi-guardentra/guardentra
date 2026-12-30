@@ -7,6 +7,7 @@ import { loadAppAuthenticated, preload, routesToPreload } from './lib/routePrelo
 import { isKnownAppPath } from './lib/appRoutes';
 import { LEGAL_PAGES_MODE, legalPageAt } from './lib/legal/legalIndex';
 
+
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
 const AppAuthenticated = lazy(loadAppAuthenticated);
 const PublicPricing = lazy(() => import('./pages/PublicPricing').then((m) => ({ default: m.PublicPricing })));
@@ -19,6 +20,14 @@ const LEGAL_PAGES_BUILT =
   import.meta.env.VITE_FEATURE_LEGAL_PAGES === 'preview';
 const LegalPage = LEGAL_PAGES_BUILT
   ? lazy(() => import('./pages/LegalPage').then((m) => ({ default: m.LegalPage })))
+  : null;
+
+// AI support chat (#531). Read as a literal, like the legal pages, so that a build
+// without the switch contains neither the chat button nor the chat window.
+const SUPPORT_CHAT_BUILT =
+  import.meta.env.VITE_FEATURE_SUPPORT_CHAT === 'true' || import.meta.env.VITE_FEATURE_SUPPORT_CHAT === '1';
+const SupportChatHost = SUPPORT_CHAT_BUILT
+  ? lazy(() => import('./components/support/SupportChatHost').then((m) => ({ default: m.SupportChatHost })))
   : null;
 
 // Start the downloads this visit needs before React renders (see routePreload.ts).
@@ -86,6 +95,11 @@ function App() {
               <Route path="*" element={<AppOrPublicPage />} />
             </Routes>
           </Suspense>
+          {SupportChatHost && (
+            <Suspense fallback={null}>
+              <SupportChatHost />
+            </Suspense>
+          )}
         </ShellBoundary>
       </Router>
     </DemoProvider>

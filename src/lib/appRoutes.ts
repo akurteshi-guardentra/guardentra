@@ -38,6 +38,7 @@ export const APP_ROUTE_PATHS: readonly string[] = [
   '/pricing',
   '/docs',
   '/ai-assistant',
+  '/support-inbox',
 ];
 
 const MATCHERS: RegExp[] = APP_ROUTE_PATHS.map((route) => {
