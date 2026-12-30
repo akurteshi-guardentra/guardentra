@@ -6,7 +6,7 @@ import {
   recentMonths,
   reportHighlights,
 } from '../lib/reports/analytics';
-import { planIncludesReports } from '../lib/reports/access';
+import { planIncludesReports, reportsAccess } from '../lib/reports/access';
 import { FEATURES, isRouteEnabled } from '../lib/featureFlags';
 
 const NOW = Date.parse('2026-12-30T12:00:00.000Z');
@@ -222,6 +222,20 @@ describe('who gets reports', () => {
     expect(planIncludesReports({ planId: 'professional', subscriptionStatus: 'active' }, false)).toBe(false);
     expect(planIncludesReports({ planId: 'starter' }, false)).toBe(false);
     expect(planIncludesReports(null, false)).toBe(false);
+    // The older top plan ranks with Enterprise in the shared plan table.
+    expect(planIncludesReports({ planId: 'gov', subscriptionStatus: 'active' }, false)).toBe(true);
+  });
+
+  it('decides from the shared plan table, one row for the page and one for the PDF', () => {
+    const small = reportsAccess({ planId: 'professional', subscriptionStatus: 'active' }, false);
+    expect(small.analytics).toMatchObject({ allowed: false, feature: 'advancedAnalytics', requiredPlanName: 'Business' });
+    expect(small.report).toMatchObject({ allowed: false, feature: 'executiveReporting', requiredPlanName: 'Business' });
+    const business = reportsAccess({ planId: 'business', subscriptionStatus: 'past_due' }, false);
+    expect(business.analytics.allowed).toBe(true);
+    expect(business.report.allowed).toBe(true);
+    const staging = reportsAccess({ planId: 'starter' }, true);
+    expect(staging.analytics.allowed).toBe(true);
+    expect(staging.report.allowed).toBe(true);
   });
 
   it('is everyone where the all-plans switch is on', () => {

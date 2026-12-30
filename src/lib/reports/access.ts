@@ -1,30 +1,47 @@
 /**
  * Who gets the Reports page (analytics and the executive report).
  *
- * The price list (December 2026 sheet) sells "Advanced analytics" and
- * "Executive reporting" from the Business plan up. A workspace on a smaller plan
- * sees what the page holds and how to get it.
+ * The price list sells "Advanced analytics" and "Executive reporting" from the
+ * Business plan up. The decision comes from the shared plan table (PLAN_FEATURES in
+ * src/lib/plans.ts, see docs/PLAN_FEATURES.md); this file keeps no plan list of its
+ * own. The page already holds the workspace's organization document, so it decides
+ * from that with planFeatureFromOrgData instead of reading the document a second
+ * time through usePlanFeature.
  *
  * This decides what the page shows, nothing more: every number on it is counted
  * in the browser from the workspace's own vendors and assessments, which the
- * team can read on any plan. It is not a security boundary and needs no rule.
+ * team can read on any plan, and nothing is written. It is not a security
+ * boundary and has no server route to guard.
  */
 import { FEATURES } from '../featureFlags';
-import { isPaidSubscriptionStatus } from '../plans';
+import type { PlanFeatureDecision } from '../plans';
+import { planFeatureFromOrgData } from '../usePlanFeature';
 
-/** Plan ids whose price includes reports. `gov` is the legacy top plan. */
-export const REPORT_PLAN_IDS: readonly string[] = ['business', 'enterprise', 'gov'];
-export const REPORT_PLAN_NAME = 'Business';
+export type ReportsAccess = {
+  /** The page with its numbers ("Advanced analytics"). */
+  analytics: PlanFeatureDecision;
+  /** The PDF report for management ("Executive reporting"). */
+  report: PlanFeatureDecision;
+};
 
+/**
+ * `allPlans` is the staging-only switch that shows the page to every workspace so
+ * it can be checked without a paid plan. It is never set in production.
+ */
+export function reportsAccess(
+  org: Record<string, unknown> | null | undefined,
+  allPlans: boolean = FEATURES.reportsAllPlans,
+): ReportsAccess {
+  const analytics = planFeatureFromOrgData(org, 'advancedAnalytics');
+  const report = planFeatureFromOrgData(org, 'executiveReporting');
+  if (!allPlans) return { analytics, report };
+  return { analytics: { ...analytics, allowed: true }, report: { ...report, allowed: true } };
+}
+
+/** Does the workspace see the Reports page at all? */
 export function planIncludesReports(
-  org: { planId?: unknown; subscriptionStatus?: unknown } | null | undefined,
+  org: Record<string, unknown> | null | undefined,
   allPlans: boolean = FEATURES.reportsAllPlans,
 ): boolean {
-  if (allPlans) return true;
-  if (!org) return false;
-  return (
-    typeof org.planId === 'string' &&
-    REPORT_PLAN_IDS.includes(org.planId) &&
-    isPaidSubscriptionStatus(org.subscriptionStatus)
-  );
+  return reportsAccess(org, allPlans).analytics.allowed;
 }

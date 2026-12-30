@@ -22,7 +22,7 @@ import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import { MATRIX_COLUMNS } from '../lib/dashboardOverview';
 import { fetchOrgLogoPng } from '../lib/orgLogoClient';
-import { planIncludesReports, REPORT_PLAN_NAME } from '../lib/reports/access';
+import { planIncludesReports, reportsAccess } from '../lib/reports/access';
 import {
   DEFAULT_REPORT_PERIOD,
   REPORT_PERIODS,
@@ -114,12 +114,14 @@ export function ExecutiveReports() {
     [data, periodId],
   );
 
-  const included = planIncludesReports(data?.org);
+  const access = data ? reportsAccess(data.org) : null;
+  const included = access?.analytics.allowed === true;
+  const reportIncluded = access?.report.allowed === true;
   const orgName =
     (typeof data?.org?.name === 'string' && data.org.name.trim()) || profile?.organizationName || '';
 
   const downloadPdf = async () => {
-    if (!analytics || !data || download) return;
+    if (!analytics || !data || download || !reportIncluded) return;
     setDownload('pdf');
     setNotice(null);
     try {
@@ -171,14 +173,16 @@ export function ExecutiveReports() {
         </div>
         {analytics && included && !busy && !error && (
           <div className="flex flex-wrap gap-2">
-            <Button onClick={downloadPdf} disabled={download !== null} data-testid="reports-download-pdf">
-              {download === 'pdf' ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <FileText className="mr-2 h-4 w-4" aria-hidden="true" />
-              )}
-              Download executive report (PDF)
-            </Button>
+            {reportIncluded && (
+              <Button onClick={downloadPdf} disabled={download !== null} data-testid="reports-download-pdf">
+                {download === 'pdf' ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileText className="mr-2 h-4 w-4" aria-hidden="true" />
+                )}
+                Download executive report (PDF)
+              </Button>
+            )}
             <Button
               variant="outline"
               onClick={downloadCsv}
@@ -222,7 +226,7 @@ export function ExecutiveReports() {
       ) : !analytics || !data ? (
         <p className="text-sm text-slate-400">No workspace is open.</p>
       ) : !included ? (
-        <PlanNotice />
+        <PlanNotice planName={access?.analytics.requiredPlanName ?? ''} />
       ) : (
         <>
           {data.truncated && (
@@ -250,14 +254,14 @@ export function ExecutiveReports() {
   );
 }
 
-function PlanNotice() {
+function PlanNotice({ planName }: { planName: string }) {
   return (
     <Card className="border-white/10 bg-slate-900/40" data-testid="reports-plan-notice">
       <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
         <span className="flex h-12 w-12 items-center justify-center rounded-full border border-primary/30 bg-primary/10">
           <Lock className="h-5 w-5 text-primary-text" aria-hidden="true" />
         </span>
-        <p className="text-lg font-semibold text-white">Reports come with the {REPORT_PLAN_NAME} plan</p>
+        <p className="text-lg font-semibold text-white">Reports come with the {planName} plan</p>
         <p className="max-w-xl text-sm text-slate-400">
           See how many vendors are reviewed, how long reviews take, which vendors carry the most risk and how
           that changes month by month. Download it all as a PDF report for management, or as a data file.
