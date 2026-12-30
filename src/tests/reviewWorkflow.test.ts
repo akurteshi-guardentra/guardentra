@@ -449,6 +449,14 @@ describe('#530 review workflow: routes', () => {
     expect(approvalView({ ...pending, status: 'confirmed' }, 'bob').canConfirm).toBe(false);
   });
 
+  it('saving on a plan without custom workflows is refused with the plan\'s name', async () => {
+    const t = setup();
+    (t.deps as any).store.save = async () => ({ outcome: 'plan_required', decision: workflowPlanDecision({ planId: 'business', subscriptionStatus: 'active' }) });
+    await handleReviewWorkflowSave(t.req({ body: { workflow: DEFAULT_REVIEW_WORKFLOW, expectedVersion: 0 } }), t.res as never, t.deps);
+    expect(t.res.statusCode).toBe(403);
+    expect(t.res.body).toEqual({ error: 'Custom workflows is part of the Enterprise plan.', code: 'plan_feature_required', feature: 'customWorkflows', requiredPlan: 'enterprise' });
+  });
+
   it('saving checks the request before the store is asked', async () => {
     const saved: unknown[] = [];
     const bad = setup({ saved });

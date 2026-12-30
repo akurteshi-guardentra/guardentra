@@ -99,21 +99,21 @@ export function ReviewWorkflowNotice({
               {approval.decisionNotes ? (
                 <p className="mt-1 whitespace-pre-wrap break-words text-slate-300">Their notes: {approval.decisionNotes}</p>
               ) : null}
-{approval.canConfirm === false ? (
+              {approval.canConfirm === false ? (
                 <p className="mt-2 text-slate-300" data-testid="review-workflow-cannot-confirm">
                   The second approval has to come from someone else in this workspace who may decide.
                 </p>
               ) : (
-                            <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-2 min-h-10 border-white/20"
-                onClick={() => onUseApproval(approval)}
-                data-testid="review-workflow-use-approval"
-              >
-                Fill in their decision
-              </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 min-h-10 border-white/20"
+                  onClick={() => onUseApproval(approval)}
+                  data-testid="review-workflow-use-approval"
+                >
+                  Fill in their decision
+                </Button>
               )}
               <p className="mt-1 text-slate-400">
                 Check the answers yourself, then record the same decision to confirm it. A different decision

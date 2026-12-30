@@ -157,11 +157,13 @@ export function ReviewWorkflowCard() {
     } catch (err: any) {
       if (err?.status === 409 && err?.workflow) show(err.workflow);
       setError(
-        err?.status === 403
-          ? 'Only an admin of this organization can change the review workflow.'
-          : (err?.status === 400 || err?.status === 409) && err?.message
-            ? err.message
-            : 'Could not save the review workflow. Check your connection and try again.',
+        err?.code === 'plan_feature_required' && err?.message
+          ? err.message
+          : err?.status === 403
+            ? 'Only an admin of this organization can change the review workflow.'
+            : (err?.status === 400 || err?.status === 409) && err?.message
+              ? err.message
+              : 'Could not save the review workflow. Check your connection and try again.',
       );
     } finally {
       setSaving(false);

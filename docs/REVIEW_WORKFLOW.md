@@ -12,16 +12,16 @@ The default is the behaviour before this feature. "Send back for corrections" is
 
 ## Switch
 
-`REVIEW_WORKFLOW_ENABLED` (`true` or `1`). It is in no hosting file: the feature is off on staging and in production. Off means nothing is read, stored or enforced, the Settings card and the review screen notice are not shown, and `POST /api/org/assessment-decision` behaves exactly as before. The local browser suite sets it (`scripts/run-local-browser-tests.mjs`).
+`REVIEW_WORKFLOW_ENABLED` (`true` or `1`). It is in no hosting file: the feature is off on staging and in production. Off means the server reads, stores and enforces nothing (the Settings page still reads the person's own organization for the plan, as other plan features do), the Settings card and the review screen notice are not shown, and `POST /api/org/assessment-decision` behaves exactly as before. The local browser suite sets it (`scripts/run-local-browser-tests.mjs`).
 
-Turning it on for staging or production is a one-line change to the hosting file (release lane) and, for production, the owner's decision. Not tied to a plan: no feature is gated by plan today.
+Turning it on for staging or production is a one-line change to the hosting file (release lane) and, for production, the owner's decision. The plan check below applies on top of the switch.
 
 ## Plan
 
 Custom workflows are the `customWorkflows` row of `PLAN_FEATURES` (Enterprise; see `docs/PLAN_FEATURES.md`). The plan counts only while it is paid for.
 
 - A workspace on another plan sees "Custom workflows is part of the Enterprise plan" in Settings instead of the card, cannot save rules (403 `plan_feature_required`), and its decisions are recorded as they are today.
-- The plan is read inside the decision itself. If a plan ends, stored rules are kept but no longer applied or shown; a first approval that was waiting is closed by the next decision, which one person records, and the journal entry says what was closed. Back on the plan, the stored rules apply again.
+- The plan is read inside the decision itself. If a plan ends, stored rules are kept but no longer applied or shown; a first approval that was waiting is closed by the next decision, which one person records, and the journal entry says what was closed. Back on the plan, the stored rules apply again. Accepted for this version: a decision recorded while the plan was not in force carries no extra mark in the journal beyond `closedWaitingApproval`; the plan's history is on the organization and billing records.
 - Partner staff working in a client's workspace are decided by the client's plan and are not shown it.
 
 ## How a second approval works
