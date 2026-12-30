@@ -58,6 +58,7 @@ function memoryStore() {
       const r = records.get(id);
       if (!r) return;
       r.turns.push(turn);
+      r.updatedAt = turn.at;
       if (meta.model) r.model = meta.model;
     },
     async requestHuman(id, secret, patch) {
@@ -324,6 +325,16 @@ describe('support chat: limits', () => {
     }
     expect(error).not.toHaveBeenCalled();
     expect(t.records.size).toBe(0);
+    error.mockRestore();
+  });
+
+  it('an error that is not the parser\'s is logged and answered as a failure, whatever status it carries', async () => {
+    const mem = memoryStore();
+    mem.store.create = async () => { throw Object.assign(new Error('store said no'), { status: 403 }); };
+    const t = await start({ store: mem.store });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await t.call('/chat', { message: 'hi' })).status).toBe(503);
+    expect(error).toHaveBeenCalledTimes(1);
     error.mockRestore();
   });
 

@@ -13,6 +13,7 @@ import {
   ClipboardCheck,
   ShieldCheck,
   Scale,
+  BarChart3,
   Settings,
   HelpCircle,
 } from 'lucide-react';
@@ -115,6 +116,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         { name: 'Vendors', href: '/vendors', icon: ShieldCheck, flag: 'vendorSpine' as FeatureKey },
         { name: 'Assessments', href: '/assessments', icon: ClipboardCheck, flag: 'assessments' as FeatureKey },
         { name: 'Audit Lab', href: '/audit-readiness', icon: Scale, flag: 'auditReadiness' as FeatureKey },
+        { name: 'Reports', href: '/executive-reports', icon: BarChart3, flag: 'executiveReports' as FeatureKey },
       ],
     },
     {

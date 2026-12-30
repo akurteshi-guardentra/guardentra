@@ -448,7 +448,9 @@ export function createSupportRouter(deps: SupportRouterDeps) {
       ?? (err as { statusCode?: number })?.statusCode;
     // A body the parser refused (too long, unreadable, unsupported encoding or
     // charset): the caller's fault, a fixed answer, and nothing of the request logged.
-    if (typeof status === 'number' && status >= 400 && status < 500) {
+    // Recognised by the parser's own error type, so that no other error is ever answered silently.
+    const parserError = typeof (err as { type?: unknown })?.type === 'string';
+    if (parserError && typeof status === 'number' && status >= 400 && status < 500) {
       res.status(status).json({ error: status === 413 ? 'That message is too long.' : 'That request could not be read.' });
       return;
     }

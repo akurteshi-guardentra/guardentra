@@ -125,6 +125,10 @@ export async function createApp() {
     `[BOOT] Phone call notes: ${supportPhoneEnabled(process.env) && process.env.RETELL_WEBHOOK_KEY ? "on" : "off"}`,
   );
 
+  // A workspace's own questionnaires (#528) can hold more text than the usual 100 KB
+  // request: the save gets a larger cap, the handler checks the total itself.
+  app.use("/api/org/questionnaires", express.json({ limit: "512kb" }));
+
   app.use(express.json());
 
   // API routes FIRST

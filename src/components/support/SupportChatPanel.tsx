@@ -2,6 +2,7 @@ import React from 'react';
 import { Bot, Send, UserRound, X } from 'lucide-react';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
 import {
+  getSupportIdentity,
   loadChatSession,
   requestPerson,
   saveChatSession,
@@ -56,7 +57,10 @@ export function SupportChatPanel({ onClose }: { onClose: () => void }) {
     const withMine: ChatMessage[] = [...messages, { role: 'visitor', text }];
     setMessages(withMine);
     setDraft('');
+    const startedAs = getSupportIdentity();
     const result = await sendSupportMessage(text, session);
+    // Signed out or changed account while the answer was on its way: this chat is not the new person's.
+    if (getSupportIdentity() !== startedAs) return;
     setBusy(false);
     if (result.ok === true) {
       const next: ChatSession = {
@@ -85,7 +89,9 @@ export function SupportChatPanel({ onClose }: { onClose: () => void }) {
     }
     setBusy(true);
     setError('');
+    const startedAs = getSupportIdentity();
     const result = await requestPerson({ email: email.trim(), note: note.trim() }, session);
+    if (getSupportIdentity() !== startedAs) return;
     setBusy(false);
     if (result.ok === true) {
       if (!session && result.secret) {

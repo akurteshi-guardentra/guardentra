@@ -25,7 +25,6 @@ export const FEATURES = {
   trustIntelligence: envOverride('TRUST_INTELLIGENCE', false),
   govIntel: envOverride('GOV_INTEL', false),
   trustVault: envOverride('TRUST_VAULT', false),
-  executiveReports: envOverride('EXECUTIVE_REPORTS', false),
   risks: envOverride('RISKS', false),
   incidents: envOverride('INCIDENTS', false),
   identitySurface: envOverride('IDENTITY_SURFACE', false),
@@ -55,6 +54,16 @@ export const FEATURES = {
 
   // AI support chat and the team's support inbox (#531). Off. Server switch: SUPPORT_CHAT_ENABLED.
   supportChat: envOverride('SUPPORT_CHAT', false),
+
+  // Reports page: analytics and the executive report (PDF), from rows the
+  // browser already reads, so there is no server switch. Set per environment in
+  // apphosting.<env>.yaml. Off = the menu entry is hidden and the address shows "Coming later".
+  executiveReports: envOverride('EXECUTIVE_REPORTS', false),
+  // The price list sells reports with the Business plan and above
+  // (src/lib/reports/access.ts). On = every workspace gets them whatever its plan.
+  // Only the local look check sets it (scripts/run-look-check.mjs); no hosted
+  // environment may, and src/tests/reportAnalytics.test.ts holds that.
+  reportsAllPlans: envOverride('REPORTS_ALL_PLANS', false),
 } as const;
 
 export type FeatureKey = keyof typeof FEATURES;

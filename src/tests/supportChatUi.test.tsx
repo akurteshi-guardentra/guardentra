@@ -8,6 +8,7 @@ import { showsSupportLauncher, SupportChatHost } from '../components/support/Sup
 import { PublicFooter } from '../components/public/PublicChrome';
 import { FEATURES, isRouteEnabled } from '../lib/featureFlags';
 import {
+  __resetSupportIdentityForTests,
   loadChatSession,
   openSupportChat,
   saveChatSession,
@@ -26,7 +27,7 @@ const answer = (status: number, body: unknown) =>
 beforeEach(() => {
   window.sessionStorage.clear();
   setSupportHeaderProvider(null);
-  setSupportIdentity(null);
+  __resetSupportIdentityForTests();
   window.sessionStorage.clear();
   fetchMock = vi.fn(() => answer(200, { conversationId: ID, secret: SECRET, reply: 'No, vendors need no account.', full: false }));
   vi.stubGlobal('fetch', fetchMock);
@@ -179,9 +180,19 @@ describe('a saved chat belongs to who started it', () => {
     setSupportIdentity('uid-1');
     saveChatSession(session);
     expect(loadChatSession()).toMatchObject({ conversationId: ID });
-    // A reload: the page starts without knowing who is signed in, then learns it is the same account.
+    // A reload: the page starts without knowing who is signed in. The chat is not shown, and not lost.
+    __resetSupportIdentityForTests();
+    expect(loadChatSession()).toBeNull();
+    expect(window.sessionStorage.length).toBe(1);
+    // Then it learns it is the same account.
     setSupportIdentity('uid-1');
     expect(loadChatSession()).toMatchObject({ conversationId: ID });
+    // Or, after another reload, that it is someone else.
+    __resetSupportIdentityForTests();
+    setSupportIdentity('uid-2');
+    expect(window.sessionStorage.length).toBe(0);
+    setSupportIdentity('uid-1');
+    saveChatSession(session);
     setSupportIdentity(null);
     expect(window.sessionStorage.length).toBe(0);
     expect(loadChatSession()).toBeNull();
@@ -203,6 +214,26 @@ describe('a saved chat belongs to who started it', () => {
     ask('hello');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({ 'Content-Type': 'application/json' });
+  });
+
+  it('a visitor chat on a public page, which is never told who is signed in, is kept', () => {
+    saveChatSession(session);
+    expect(loadChatSession()).toMatchObject({ conversationId: ID });
+  });
+
+  it('an answer that arrives after sign-out is not saved for the next person', async () => {
+    setSupportIdentity('uid-1');
+    let release: (value: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }));
+    render(<SupportChatPanel onClose={() => {}} />);
+    ask('my private question');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    React.act(() => setSupportIdentity(null));
+    await React.act(async () => {
+      release(await answer(200, { conversationId: ID, secret: SECRET, reply: 'a private answer', full: false }));
+    });
+    expect(window.sessionStorage.length).toBe(0);
+    expect(screen.queryByText('a private answer')).toBeNull();
   });
 
   it('an open chat window closes when the account changes', async () => {
@@ -231,6 +262,12 @@ describe('support inbox page', () => {
     expect(who({ signedInEmail: null, contact: null })).toBe('Visitor');
     expect(inboxListPath(true)).toBe('?open=1');
     expect(inboxListPath(false, '5_ab')).toBe('?after=5_ab');
+  });
+
+  it('shows a failure as a failure, not as a closed page', async () => {
+    fetchMock.mockImplementation(() => answer(503, { error: 'Support chat is not available right now.' }));
+    render(<SupportInbox />);
+    expect(await screen.findByRole('heading', { name: 'The support inbox could not be loaded' })).toBeInTheDocument();
   });
 
   it('shows "page not found" to anyone the server refuses', async () => {
