@@ -540,7 +540,7 @@ export function Assessments() {
       }
     }
     for (const approval of workflowView.pendingApprovals) {
-      marks[approval.assessmentId] = approval.mine ? 'Waiting for a second approval' : 'Needs your approval';
+      marks[approval.assessmentId] = approval.mine || approval.canConfirm === false ? 'Waiting for a second approval' : 'Needs your approval';
     }
     return marks;
   }, [workflowView, liveAssessments]);

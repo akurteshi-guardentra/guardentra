@@ -363,6 +363,97 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
     expect(journal.filter((e) => e.eventType === 'decision.finalized').length).toBe(codes[0] === 200 ? 1 : 0);
   }, 60_000);
 
+  describe('attempts to get round the second approval', () => {
+    const finals = async (s: Seeded) => (await entries(s)).filter((e) => e.eventType === 'decision.finalized');
+
+    it('fields a caller adds to the request are not believed', async () => {
+      const s = await seed({ secondApproval: 'always' });
+      const forged = {
+        confirms: true, secondApproval: true, pending: false, requestedBy: s.people.ann, firstApprovedBy: s.people.ann,
+        callerUid: s.people.ann, workflowVersion: 99, cycleToken: 'x', organizationId: 'other', role: 'admin',
+        workflow: { decider: 'any_reviewer', secondApproval: 'off', reviewDays: 0 },
+      };
+      const first = await decide(s, 'mia', forged);
+      expect(first.statusCode).toBe(202);
+      expect(await outcomeOf(s)).toBeUndefined();
+      expect(await read(approvalPath(s.assessmentId))).toMatchObject({ status: 'pending', requestedBy: s.people.mia, workflowVersion: 1, organizationId: s.org });
+      expect((await decide(s, 'mia', forged)).statusCode).toBe(202);
+      expect(await finals(s)).toHaveLength(0);
+    });
+
+    it('one person sending the same approval many times at once records nothing', async () => {
+      const s = await seed({ secondApproval: 'always' });
+      const all = await Promise.all(Array.from({ length: 8 }, () => decide(s, 'mia')));
+      expect(all.map((r) => r.statusCode).filter((c) => c === 200)).toEqual([]);
+      expect(await outcomeOf(s)).toBeUndefined();
+      expect(await finals(s)).toHaveLength(0);
+    });
+
+    it('several people sending at once record one decision, and it names two different people', async () => {
+      const s = await seed({ secondApproval: 'always' });
+      const who = ['mia', 'ann', 'bob', 'mia', 'ann', 'bob'] as const;
+      await Promise.all(who.map((w) => decide(s, w)));
+      // Whatever the order was, one more approval by each settles it.
+      for (const w of ['mia', 'ann'] as const) if (!(await outcomeOf(s))) await decide(s, w);
+      expect(await outcomeOf(s)).toBe('approved');
+      const done = await finals(s);
+      expect(done).toHaveLength(1);
+      expect(done[0].payload.secondApproval).toBe(true);
+      expect(done[0].payload.firstApprovedBy).toBeTruthy();
+      expect(done[0].actorId).toBeTruthy();
+      expect(done[0].payload.firstApprovedBy).not.toBe(done[0].actorId);
+      // Nothing more is kept or recorded once the decision stands.
+      await decide(s, 'bob');
+      expect(await finals(s)).toHaveLength(1);
+      expect((await read(approvalPath(s.assessmentId)))?.status).toBe('confirmed');
+    });
+
+    it('a person of another workspace can neither give nor confirm an approval, with or without naming the workspace', async () => {
+      const s = await seed({ secondApproval: 'always' });
+      const other = await seed({ secondApproval: 'off' });
+      await decide(s, 'mia');
+      for (const partner of [false, true]) {
+        const res = await decide({ ...s, people: other.people }, 'ann', {}, { partner });
+        expect(res.statusCode, `partner header ${partner}`).toBeGreaterThanOrEqual(400);
+      }
+      expect(await outcomeOf(s)).toBeUndefined();
+      expect(await read(approvalPath(s.assessmentId))).toMatchObject({ status: 'pending', requestedBy: s.people.mia });
+      expect(await finals(s)).toHaveLength(0);
+    });
+
+    it('an outcome spelled another way is refused, not recorded by one person', async () => {
+      const s = await seed({ decider: 'admins_only', secondApproval: 'always' });
+      for (const outcome of ['Approved', 'APPROVED', ' approved', 'approved ', 'approve', 'accepted', '', null, ['approved'], { a: 1 }]) {
+        const res = await decide(s, 'mia', { outcome });
+        expect(res.statusCode, JSON.stringify(outcome)).toBeGreaterThanOrEqual(400);
+      }
+      expect(await outcomeOf(s)).toBeUndefined();
+      expect(await read(approvalPath(s.assessmentId))).toBeUndefined();
+      expect(await entries(s)).toHaveLength(0);
+    });
+
+    it('a rules change racing with the second approval never leaves a one-person decision', async () => {
+      for (let i = 0; i < 4; i++) {
+        const s = await seed({ secondApproval: 'always' });
+        await decide(s, 'mia');
+        const store = liveReviewWorkflowStore(() => db);
+        const [res] = await Promise.all([
+          decide(s, 'ann'),
+          store.save({ actorUid: s.people.bob, actorName: 'Bob', workflow: { decider: 'any_reviewer', secondApproval: 'always', reviewDays: 5 }, expectedVersion: 1, at: new Date().toISOString() }),
+        ]);
+        const done = await finals(s);
+        if (res.statusCode === 200) {
+          expect(done).toHaveLength(1);
+          expect(done[0].payload).toMatchObject({ secondApproval: true, firstApprovedBy: s.people.mia });
+        } else {
+          expect(res.statusCode).toBe(202);
+          expect(done).toHaveLength(0);
+          expect(await outcomeOf(s)).toBeUndefined();
+        }
+      }
+    });
+  });
+
   describe('saving the workflow', () => {
     const store = () => liveReviewWorkflowStore(() => db);
     const next: ReviewWorkflow = { decider: 'admins_only', secondApproval: 'always', reviewDays: 5 };

@@ -14,6 +14,8 @@ export type ApprovalView = {
   requestedAt: string;
   /** The signed-in person asked for it, so someone else has to confirm. */
   mine: boolean;
+  /** False when the signed-in person could not give the second approval. Absent on older answers. */
+  canConfirm?: boolean;
   confirmedByName: string;
   confirmedAt: string;
 };

@@ -149,11 +149,17 @@ export type ApprovalView = {
   requestedAt: string;
   /** The caller asked for this approval, so someone else has to confirm it. */
   mine: boolean;
+  /** The caller could give the second approval (the server decides again when they try). */
+  canConfirm: boolean;
   confirmedByName: string;
   confirmedAt: string;
 };
 
-export function approvalView(approval: StoredApproval, callerUid: string): ApprovalView {
+export function approvalView(
+  approval: StoredApproval,
+  callerUid: string,
+  caller: { isAdmin: boolean; isPartner: boolean; adminsOnly: boolean } = { isAdmin: true, isPartner: false, adminsOnly: false },
+): ApprovalView {
   return {
     assessmentId: approval.assessmentId,
     status: approval.status,
@@ -165,6 +171,11 @@ export function approvalView(approval: StoredApproval, callerUid: string): Appro
     requestedByName: approval.requestedByName,
     requestedAt: approval.requestedAt,
     mine: approval.requestedBy === callerUid,
+    canConfirm:
+      approval.status === 'pending' &&
+      approval.requestedBy !== callerUid &&
+      (!caller.adminsOnly || caller.isAdmin) &&
+      !(caller.isPartner && !!approval.requestedViaPartnerOrgId),
     confirmedByName: approval.confirmedByName,
     confirmedAt: approval.confirmedAt,
   };
@@ -688,14 +699,25 @@ export async function handleReviewWorkflowRead(req: Request, res: Response, deps
     const [stored, pending] = await Promise.all([store.read(organizationId), store.pendingApprovals(organizationId)]);
     // A first approval that no longer counts (the rules changed, or its giver may no longer
     // decide) is not shown as waiting: the next approval would be a new first one.
-    const counted = await Promise.all(pending.map((a) => approvalStillCounts(store.readDoc, a, stored)));
+    // One read per record for the whole list, however many approvals one person asked for.
+    const seen = new Map<string, ReturnType<typeof store.readDoc>>();
+    const readOnce: typeof store.readDoc = (path) => {
+      if (!seen.has(path)) seen.set(path, store.readDoc(path));
+      return seen.get(path)!;
+    };
+    const counted = await Promise.all(pending.map((a) => approvalStillCounts(readOnce, a, stored)));
     const viewerIsPartner = organizationId !== homeOrg;
+    const caller = {
+      isAdmin: !viewerIsPartner && isAdminRole(user.role),
+      isPartner: viewerIsPartner,
+      adminsOnly: stored.workflow.decider === 'admins_only',
+    };
     // The list only says which assessments wait and for whom; the notes and the plan are
     // shown on the review screen, to people who may review that assessment.
     const listed = pending
       .filter((_, i) => counted[i])
       .map((a) => ({
-        ...approvalView(a, decoded.uid),
+        ...approvalView(a, decoded.uid, caller),
         requestedByName: nameFor(a.requestedByName, viewerIsPartner),
         decisionNotes: '',
         remediationOwner: '',
@@ -800,10 +822,14 @@ export async function handleApprovalRead(req: Request, res: Response, deps: Revi
       approval.cycleToken === reviewCycleToken(assessment)
         ? approval
         : null;
-    if (current?.status === 'pending' && !(await approvalStillCounts(store.readDoc, current, await store.read(organizationId)))) {
-      current = null;
+    let caller: Parameters<typeof approvalView>[2];
+    if (current?.status === 'pending') {
+      const stored = await store.read(organizationId);
+      if (!(await approvalStillCounts(store.readDoc, current, stored))) current = null;
+      const user = acting === null ? await deps.getUser(decoded.uid) : null;
+      caller = { isAdmin: isAdminRole(user?.role), isPartner: acting !== null, adminsOnly: stored.workflow.decider === 'admins_only' };
     }
-    const shown = current ? approvalView(current, decoded.uid) : null;
+    const shown = current ? approvalView(current, decoded.uid, caller) : null;
     res.json({
       approval: shown
         ? {

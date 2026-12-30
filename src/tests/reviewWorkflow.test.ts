@@ -323,7 +323,7 @@ describe('#530 review workflow: routes', () => {
     expect(t.res.headers['Cache-Control']).toBe('no-store');
     expect(t.res.body).toMatchObject({ available: true, canEdit: false, version: 4, workflow: { decider: 'admins_only', secondApproval: 'always', reviewDays: 7 } });
     // The list names the assessment and the people; the notes stay on the review screen.
-    expect(t.res.body.pendingApprovals).toEqual([{ ...approvalView(approval, 'bea'), decisionNotes: '' }]);
+    expect(t.res.body.pendingApprovals).toEqual([{ ...approvalView(approval, 'bea', { isAdmin: false, isPartner: false, adminsOnly: true }), decisionNotes: '' }]);
     expect(t.res.body.updatedByName).toBe('Ada');
     expect(JSON.stringify(t.res.body)).not.toContain('requestedBy"');
     expect(t.res.body.pendingApprovals[0].mine).toBe(false);
@@ -357,7 +357,7 @@ describe('#530 review workflow: routes', () => {
   it('the approval of one assessment is shown only to people who may review it, for the current round', async () => {
     const ok = setup();
     await handleApprovalRead(ok.req({ query: { assessmentId: 'a1' } }), ok.res as never, ok.deps);
-    expect(ok.res.body).toEqual({ approval: approvalView(approval, 'bea') });
+    expect(ok.res.body).toEqual({ approval: approvalView(approval, 'bea', { isAdmin: false, isPartner: false, adminsOnly: true }) });
     const foreign = setup();
     await handleApprovalRead(foreign.req({ query: { assessmentId: 'foreign' } }), foreign.res as never, foreign.deps);
     expect(foreign.res.statusCode).toBe(403);
@@ -393,6 +393,27 @@ describe('#530 review workflow: routes', () => {
     const home = setup({ approval: { requestedByName: 'ann@client.example' } });
     await handleReviewWorkflowRead(home.req(), home.res as never, home.deps);
     expect(home.res.body.pendingApprovals[0].requestedByName).toBe('ann@client.example');
+  });
+
+  it('says whether the reader could give the second approval', async () => {
+    // The fake workspace lets only administrators decide.
+    const member = setup();
+    await handleReviewWorkflowRead(member.req(), member.res as never, member.deps);
+    expect(member.res.body.pendingApprovals[0]).toMatchObject({ mine: false, canConfirm: false });
+    for (const read of [handleReviewWorkflowRead, handleApprovalRead]) {
+      const admin = setup({ user: { organizationId: 'org', role: 'admin' } });
+      await read(admin.req({ query: { assessmentId: 'a1' } }), admin.res as never, admin.deps);
+      expect(admin.res.body.approval ?? admin.res.body.pendingApprovals[0]).toMatchObject({ mine: false, canConfirm: true });
+      const own = setup({ user: { organizationId: 'org', role: 'admin' }, token: { uid: 'ann' } });
+      await read(own.req({ query: { assessmentId: 'a1' } }), own.res as never, own.deps);
+      expect(own.res.body.approval ?? own.res.body.pendingApprovals[0]).toMatchObject({ mine: true, canConfirm: false });
+    }
+    const pending = { assessmentId: 'a', status: 'pending', requestedBy: 'ann', requestedViaPartnerOrgId: '' } as StoredApproval;
+    expect(approvalView(pending, 'bob', { isAdmin: false, isPartner: false, adminsOnly: true }).canConfirm).toBe(false);
+    expect(approvalView(pending, 'bob', { isAdmin: true, isPartner: false, adminsOnly: true }).canConfirm).toBe(true);
+    expect(approvalView({ ...pending, requestedViaPartnerOrgId: 'p' }, 'bob', { isAdmin: false, isPartner: true, adminsOnly: false }).canConfirm).toBe(false);
+    expect(approvalView({ ...pending, requestedViaPartnerOrgId: 'p' }, 'bob', { isAdmin: false, isPartner: false, adminsOnly: false }).canConfirm).toBe(true);
+    expect(approvalView({ ...pending, status: 'confirmed' }, 'bob').canConfirm).toBe(false);
   });
 
   it('saving checks the request before the store is asked', async () => {
