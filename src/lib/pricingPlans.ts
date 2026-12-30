@@ -1,4 +1,4 @@
-import { FREE_PLAN, PLANS, type PlanId } from './plans';
+import { FREE_PLAN, PARTNER_PLANS as PARTNER_PLAN_CAPS, PLANS, type PartnerPlanId, type SoldPlanId } from './plans';
 
 /**
  * Price list (owner's sheet "Direct pricing" and "MSP partner program", December 2026).
@@ -8,8 +8,6 @@ import { FREE_PLAN, PLANS, type PlanId } from './plans';
  * A feature that is not in the product yet ends with "(planned)": the grid shows
  * it with a clock instead of a tick. Never list an unbuilt feature without it.
  */
-type SoldPlanId = Extract<PlanId, 'starter' | 'professional' | 'business' | 'enterprise'>;
-
 function directPlan(id: SoldPlanId, monthly: number, features: string[], popular = false) {
   const plan = PLANS[id];
   return {
@@ -78,34 +76,28 @@ export const FREE_PRICING_PLAN = {
 
 /**
  * Partner (MSP) program: one pool of vendors shared across the partner's client
- * organizations. Sold by email; the pool is agreed in the contract and is not
- * counted by the app.
+ * organizations. Sold by email. The pool and the client number come from
+ * src/lib/plans.ts and are counted by the server once a partner has a plan on record.
  */
-function partnerPlan(
-  id: string,
-  name: string,
-  monthly: number,
-  pooledVendors: number,
-  clientOrganizations: number | 'Unlimited',
-  features: string[],
-) {
+function partnerPlan(id: PartnerPlanId, monthly: number, features: string[]) {
+  const plan = PARTNER_PLAN_CAPS[id];
   return {
     id,
-    name,
+    name: plan.name,
     price: { monthly, annual: monthly * 12 },
     features: [
-      `${pooledVendors.toLocaleString('en-US')} pooled vendors`,
-      `${clientOrganizations} client organizations`,
+      `${plan.pooledVendors.toLocaleString('en-US')} pooled vendors`,
+      `${plan.clientOrganizations ?? 'Unlimited'} client organizations`,
       ...features,
     ],
   };
 }
 
 export const PARTNER_PLANS = [
-  partnerPlan('launch', 'Launch', 299, 100, 5, ['Multi-tenant dashboard', 'Partner support']),
-  partnerPlan('growth', 'Growth', 699, 300, 15, ['Centralized risk management', 'Co-branded reports (planned)']),
-  partnerPlan('scale', 'Scale', 1499, 750, 40, ['Priority partner support', 'White-label reporting (planned)']),
-  partnerPlan('elite', 'Elite', 2499, 1500, 'Unlimited', [
+  partnerPlan('launch', 299, ['Multi-tenant dashboard', 'Partner support']),
+  partnerPlan('growth', 699, ['Centralized risk management', 'Co-branded reports (planned)']),
+  partnerPlan('scale', 1499, ['Priority partner support', 'White-label reporting (planned)']),
+  partnerPlan('elite', 2499, [
     'Dedicated support',
     'White-label platform (planned)',
     'API (planned)',
