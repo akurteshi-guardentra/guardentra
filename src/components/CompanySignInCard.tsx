@@ -152,11 +152,13 @@ export function CompanySignInCard() {
           </a>{' '}
           to change your plan.
         </p>
-        {s.state === 'on' && (
+        {(s.state === 'on' || s.state === 'ready') && (
           <>
             <p className="text-amber-300">
-              Company sign-in is still on{s.domain ? ` for ${s.domain}` : ''} from your earlier plan. You can turn it
-              off here; turning it on again needs the Enterprise plan.
+              {s.state === 'on'
+                ? `Company sign-in is still on${s.domain ? ` for ${s.domain}` : ''} from your earlier plan.`
+                : `A sign-in provider is still connected${s.domain ? ` for ${s.domain}` : ''} from your earlier plan.`}{' '}
+              You can turn it off here; turning it on again needs the Enterprise plan.
             </p>
             <Button
               size="sm"

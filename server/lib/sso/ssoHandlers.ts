@@ -126,8 +126,10 @@ export async function handleSsoSettingsRead(req: Request, res: Response, deps: S
     if (view.role === 'admin') {
       const included = planIncludesSso(view.organization);
       // A workspace without the plan sees that the feature exists, and nothing stored;
-      // unless sign-in is still on from an earlier plan: then it sees that, to switch it off.
-      const stillOn = !included && view.settings.state === 'on';
+      // unless a provider is still connected and not switched off from an earlier plan
+      // (on, or saved and never switched on): then it sees that, to switch it off.
+      const stillOn =
+        !included && isSsoProviderId(view.settings.providerId) && Boolean(view.settings.idpEntityId) && view.settings.state !== 'off';
       res.json(adminView(included || stillOn ? view.settings : {}, included, deps.env));
       return;
     }
@@ -283,7 +285,18 @@ export async function handleSsoState(req: Request, res: Response, deps: SsoDeps)
         console.error('[sso] identity service refused the switch', (err as { code?: unknown } | null)?.code || 'error');
         throw serviceFailed();
       }
-      settings = await deps.store.setState({ actorUid: decoded.uid, on: true, at });
+      try {
+        settings = await deps.store.setState({ actorUid: decoded.uid, on: true, at });
+      } catch (err) {
+        // Our record refused (the plan or the role went a moment ago). An entry that was
+        // switched off must not stay enabled at the service because of this attempt.
+        if (view.settings.state === 'off') {
+          await deps.identity.setProviderEnabled(providerId, false).catch(() => {
+            console.error('[sso] could not disable the entry again after a refused switch-on', { by: decoded.uid });
+          });
+        }
+        throw err;
+      }
     } else {
       // Our own record first: from this moment nobody new is let in, whatever the service answers.
       settings = await deps.store.setState({ actorUid: decoded.uid, on: false, at });

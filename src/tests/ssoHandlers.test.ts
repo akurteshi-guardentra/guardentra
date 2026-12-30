@@ -178,8 +178,8 @@ describe('issue 532: the settings an administrator and a member see', () => {
     });
   });
 
-  it('shows a workspace without the plan nothing that is stored', async () => {
-    const call = await serve(setup({ views: { a: adminOf(connected, { planId: 'starter', subscriptionStatus: 'active' }) } }));
+  it('shows a workspace without the plan nothing that is stored, once it is switched off', async () => {
+    const call = await serve(setup({ views: { a: adminOf({ ...connected, state: 'off' }, { planId: 'starter', subscriptionStatus: 'active' }) } }));
     const r = await call('/settings', token({ uid: 'a' }));
     expect(r.body).toMatchObject({ isAdmin: true, included: false, domain: null, providerId: null, idpEntityId: null, state: null, dnsRecord: null });
   });
@@ -330,8 +330,8 @@ describe('issue 532: connecting the provider and switching on', () => {
     const call = await serve(t);
     const seen = await call('/settings', token({ uid: 'a' }));
     expect(seen.body).toMatchObject({ included: false, state: 'on', domain: 'acme.example' });
-    // Not on: nothing stored is shown, as before.
-    expect((await call('/settings', token({ uid: 'r' }))).body).toMatchObject({ included: false, state: null, domain: null });
+    // Saved and never switched on: the entry is live at the service, so this is shown too.
+    expect((await call('/settings', token({ uid: 'r' }))).body).toMatchObject({ included: false, state: 'ready', domain: 'acme.example' });
     expect((await call('/settings/state', token({ uid: 'a' }), { on: true })).status).toBe(403);
     expect((await call('/settings/provider', token({ uid: 'a' }), providerBody)).status).toBe(403);
     expect((await call('/settings/state', token({ uid: 'm' }), { on: false })).status).toBe(403);
@@ -340,6 +340,27 @@ describe('issue 532: connecting the provider and switching on', () => {
     expect(off.status).toBe(200);
     expect(off.body).toMatchObject({ included: false, state: 'off' });
     expect(t.calls).toEqual(['store.setState:false', 'identity.enabled:false']);
+  });
+
+  it('a workspace without the plan sees nothing stored once it is off, or before a provider is connected', async () => {
+    const starter = { planId: 'starter', subscriptionStatus: 'active' };
+    const t = setup({ views: { o: adminOf({ ...connected, state: 'off' }, starter), v: adminOf(verified, starter) } });
+    const call = await serve(t);
+    for (const uid of ['o', 'v']) {
+      expect((await call('/settings', token({ uid }))).body, uid).toMatchObject({ included: false, state: null, domain: null });
+    }
+  });
+
+  it('a refused switch-on leaves an entry that was off disabled at the service', async () => {
+    const t = setup({ views: { a: adminOf({ ...connected, state: 'off' }), r: adminOf(connected) } });
+    (t.store.setState as any).mockRejectedValue(new HttpError(403, 'Company sign-in is part of the Enterprise plan.'));
+    const call = await serve(t);
+    expect((await call('/settings/state', token({ uid: 'a' }), { on: true })).status).toBe(403);
+    expect(t.calls).toEqual(['identity.enabled:true', 'identity.enabled:false']);
+    // An entry that was only saved was enabled before; it is left as it was.
+    t.calls.length = 0;
+    expect((await call('/settings/state', token({ uid: 'r' }), { on: true })).status).toBe(403);
+    expect(t.calls).toEqual(['identity.enabled:true']);
   });
 
   it('refuses bad details before anything is called', async () => {

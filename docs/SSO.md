@@ -67,7 +67,7 @@ Every change (domain confirmed, provider saved, on, off) and every new member is
 - **A workspace that stops paying** for Enterprise can no longer change the setup or switch it on. Sign-in that is already on keeps working until an administrator switches it off; the card shows that it is still on and offers only "Turn off".
 - **A removed member keeps the provider link on their sign-in account.** Removal deletes the profile and ends the sessions, as today. Unlinking the company provider from the account at removal is a follow-up (issue 532).
 - **If saving provider details fails half-way** the card says to save once more. Google's entry may then already hold the new details while our record and the journal do not; saving again brings them in line. The server log has the line `provider changed at the identity service but not recorded`.
-- **An address that is already taken.** A person (or another customer's provider) can create a sign-in account for an address before its real owner does, as with any email sign-up today. Such an account gets into no workspace. The real owner then has to use "Forgot password" once. A sign-in hook at Google's service would close this; it is a follow-up, not part of this change.
+- **An address that is already taken.** Every customer's provider lives in the same sign-in project, so a provider can create a sign-in account for an address outside its own domain before the real owner does. Such an account gets into no workspace here. But "Forgot password" does not by itself take the other provider off that account, so the owner must not simply recover and use it. Before production switch-on this must be closed at the source: a sign-in hook at Google's service (blocking function) that refuses a company sign-in whose address is outside the domain confirmed for that provider, or the same check on the server that removes such a provider from the account. This is a precondition for production, tracked on issue 532; it is not part of this change.
 
 ## Cost
 
@@ -90,12 +90,14 @@ Each line needs the owner's own yes where marked.
    - the session of a company sign-in does not arrive with the address already marked as confirmed;
    - which "one account per email address" and email-enumeration settings the project has, written down;
    - an account made with a password first and the provider attached afterwards: not let in;
+   - an account first created through another test workspace's provider and then recovered by its owner with "Forgot password": the other provider must no longer open it and the confirmed mark must not carry over (with the hook above in place, the account cannot be created at all);
    - a person with an existing password account: gets the "connect under Settings" message, then connects;
    - the email address shows as confirmed after the first sign-in and stays so on the next;
    - sign-in window on phone Safari;
    - switch off: the next sign-in is refused.
-5. **Owner: production.** The same permission and the two switches in `apphosting.prod.yaml`, with a release.
-6. The pricing pages say "planned" for single sign-on until step 5 is done.
+5. The sign-in hook from "Things to know" is built, reviewed and proven on staging.
+6. **Owner: production.** The same permission and the two switches in `apphosting.prod.yaml`, with a release.
+7. The pricing pages say "planned" for single sign-on until step 6 is done.
 
 ## Not proven yet
 
