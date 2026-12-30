@@ -5,6 +5,7 @@ import { PRICING_PLANS } from '../lib/pricingPlans';
 import { ArrowRight, Building2, CheckCircle2, ChevronDown, ClipboardList, Code2, HeartPulse, Landmark, Users } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DEMO_MAILTO, PublicFooter, PublicHeader } from '../components/public/PublicChrome';
+import { BRAND_SLOGAN } from '../lib/brand';
 import { hasPersistedFirebaseSession, resolveSignedInRedirect } from '../lib/sessionRedirect';
 import { PUBLIC_PACK_DOMAIN_LABELS, SAFE_PACK_BASELINE } from '../lib/vendor/safePackWording';
 import { LANDING_FAQ } from '../lib/landingFaq';
@@ -93,6 +94,9 @@ export function Landing() {
       <main className="relative z-10 pt-16 pb-24 md:pt-24">
         <section className="container mx-auto px-6 text-center">
           <div className="animate-landing-fade">
+            <p className="mb-6 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-300 sm:text-sm sm:tracking-[0.2em] md:text-base">
+              {BRAND_SLOGAN}
+            </p>
             <h1 className="text-[2.6rem] sm:text-6xl md:text-8xl font-bold font-display tracking-tight mb-8 leading-[0.95] text-white">
               Vendor risk.
               <br />
