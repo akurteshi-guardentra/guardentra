@@ -4,17 +4,20 @@
  * the private link, and the company sees the questions and answers in the review.
  * Runs with the paid-companies suite (manual dispatch only).
  *
- * What a run leaves in `E2E Paid Enterprise`: one made-up vendor "E2E Questionnaire <run>" with one
- * submitted assessment (a vendor with an open assessment cannot be archived), and two more versions
- * of the questionnaire list (the questionnaire itself is removed again). It asks for at most one
- * invitation email, to our own test mailbox (E2E_MAIL_TO); whether that email was queued is
- * printed as a note and does not decide the result. The vendor's link comes from the recorded
+ * The run tidies up after itself: the assessment is decided (rejected, which stops its reminders),
+ * the made-up vendor "E2E Journey <run>" is archived and the questionnaire is removed again. What
+ * stays in `E2E Paid Enterprise`: one archived vendor with one decided assessment, and two more
+ * versions of the questionnaire list. Emails, all to our own test mailbox (E2E_MAIL_TO): at most
+ * one invitation, and the status emails the app sends about a submitted and a decided assessment.
+ * Whether the invitation was queued is printed as a note and does not decide the result. The vendor's link comes from the recorded
  * administrator route, as in the #124 journey.
  *
  * Public output is limited to fixed step names. Nothing is uploaded.
  */
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
+import { archiveJourneyVendors, tidyJourneyVendors } from '../../lib/journeyVendorCleanup.mjs';
+import { closeQuestionnaires } from '../../lib/switchOnRounds.mjs';
 import { paidCompanyLogin } from '../../lib/paidCompanies.mjs';
 import { signInPaidCompany } from '../../lib/paidCompaniesRound.mjs';
 import { clearChosenPacks } from '../../lib/wizardPacks.mjs';
@@ -42,7 +45,8 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
   expect(release?.projectId).toBe('guardentra-staging');
 
   const run = `${process.env.GITHUB_RUN_ID || Date.now()}-${process.env.GITHUB_RUN_ATTEMPT || 1}`;
-  const vendorName = `E2E Questionnaire ${run}`;
+  // A name the shared clean-up may archive (journeyVendorCleanup.mjs).
+  const vendorName = `E2E Journey ${run}`;
   const post = (page, path) =>
     page.waitForResponse(
       (r) => r.url() === new URL(path, target.baseURL).href && r.request().method() === 'POST',
@@ -60,8 +64,11 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
   let card;
   let saveList;
   let written = false;
+  let admin;
+  const sent = [];
   try {
     const page = await newPage();
+    admin = page;
     const login = paidCompanyLogin('enterprise', { adminEmail, adminPassword });
     if (!(await signInPaidCompany(page, login, target))) throw new Error('not there');
 
@@ -159,10 +166,9 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
 
     // 4. The vendor, in a clean browser, through the private link.
     failed = 'vendor: opening the link';
-    const issued = await page.request.post('/api/org/portal-link', {
-      data: { assessmentId },
-      headers: { Authorization: (await created.request().allHeaders()).authorization || '' },
-    });
+    const authorization = (await created.request().allHeaders()).authorization || '';
+    sent.push({ assessmentId, authorization });
+    const issued = await page.request.post('/api/org/portal-link', { data: { assessmentId }, headers: { Authorization: authorization } });
     expect(issued.status()).toBe(200);
     const link = new URL(String((await issued.json()).url || ''));
     const vendor = await newPage();
@@ -207,7 +213,15 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
     await expect(review.getByText(new RegExp(CHOICES[2])).first()).toBeVisible();
     console.log('QUESTIONNAIRE-SEND review shows questions and answers PASS');
 
-    // 6. The questionnaire is removed again; the sent assessment keeps its own copy.
+    // 6. The assessment is decided and the vendor archived, so nothing open piles up.
+    failed = 'company: deciding the assessment and archiving the vendor';
+    await review.press('Escape').catch(() => {});
+    expect(await closeQuestionnaires(page.request, sent, newPage)).toBe(0);
+    const { archived } = await archiveJourneyVendors(page, target.baseURL, { exactName: vendorName, max: 1 });
+    expect(archived).toBe(1);
+    console.log('QUESTIONNAIRE-SEND decided and vendor archived PASS');
+
+    // 7. The questionnaire is removed again; the decided assessment keeps its own copy.
     failed = 'company: removing the questionnaire again';
     await page.goto('/settings');
     await expect(add).toBeVisible({ timeout: 60_000 });
@@ -222,7 +236,21 @@ test('Custom questionnaires: sent to a made-up vendor, answered, and seen in the
   } catch (err) {
     // The raw error can carry a typed value, so only its kind is printed.
     failed += /timeout/i.test(`${err?.name} ${err?.message}`) ? ' (a wait timed out)' : ' (a check failed)';
-    if (written) console.log('QUESTIONNAIRE-SEND note: the questionnaire was left behind; the next run clears it');
+    // Best effort after a failure: close what was sent, archive the vendor, remove the questionnaire.
+    if (admin) {
+      const open = await closeQuestionnaires(admin.request, sent, newPage).catch(() => -1);
+      if (open === 0) await tidyJourneyVendors(admin, target.baseURL, 'after a failed run', { exactName: vendorName, max: 1 });
+      else console.log('QUESTIONNAIRE-SEND note: the test assessment could not be closed');
+    }
+    if (written) {
+      const removed = await (async () => {
+        await admin.goto('/settings');
+        await admin.getByRole('button', { name: `Remove questionnaire ${NAME}`, exact: true }).click({ timeout: 30_000 });
+        await saveList();
+        return true;
+      })().catch(() => false);
+      console.log(`QUESTIONNAIRE-SEND note: the questionnaire was ${removed ? 'removed after the failure' : 'left behind; the next run clears it'}`);
+    }
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
   }

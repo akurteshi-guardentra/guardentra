@@ -13,8 +13,8 @@ test.describe.configure({ mode: 'serial' });
 
 const PASSWORD = 'Synthetic-Pass-123!';
 const run = Date.now().toString(36);
-const email = `cq-break-${run}@example.test`;
-const vendorName = `Break Co ${run}`;
+let email = '';
+let vendorName = '';
 // Text a careless or hostile administrator could type. It must show as text everywhere.
 const HOSTILE_NAME = '<img src=x onerror="window.__cqHit=1"> & "Quotes" Ünïcödé';
 const HOSTILE_Q = 'Is <script>window.__cqHit=1</script> your data kept {{safe}} & sound, 100%?';
@@ -45,16 +45,10 @@ async function signIn(page) {
 }
 const api = (page, method, path, data) =>
   page.request.fetch(path, { method, data, headers: { Authorization: `Bearer ${token}` } });
-// One person may change things 30 times a minute (server/routes/orgEvidence.ts). The parts
-// before made more changes than a person would, so the next part starts in a fresh minute.
-const freshMinute = async (page) => {
-  test.setTimeout(240_000);
-  await page.waitForTimeout(61_000);
-};
-const noScriptRan = async (page) => expect(await page.evaluate(() => window.__cqHit)).toBeUndefined();
-const fitsWidth = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-
-test('B1 Settings: every wrong input is refused with a sentence, nothing half-saved', async ({ page }) => {
+// One person may change things 30 times a minute (server/routes/orgEvidence.ts), and a part of
+// this test makes nearly that many. So the long parts each sign up their own person and company.
+async function signUp(page, tag) {
+  email = `cq-break-${tag}-${run}@example.test`;
   await page.goto('/login');
   await page.getByRole('button', { name: 'Create one' }).click();
   await page.getByPlaceholder('Full Name').fill('Synthetic Buyer');
@@ -69,6 +63,23 @@ test('B1 Settings: every wrong input is refused with a sentence, nothing half-sa
   await setStringFields(`organizations/${orgId}`, { planId: 'professional', subscriptionStatus: 'active' });
   token = (await emulatorSignIn(email, PASSWORD)).idToken;
   await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+}
+async function addVendor(page, tag) {
+  vendorName = `Break Co ${tag} ${run}`;
+  await page.goto('/vendors');
+  await page.getByRole('button', { name: 'Add vendor' }).click();
+  const form = page.locator('form').filter({ hasText: 'Add Vendor' });
+  await form.locator('input[name="name"]').fill(vendorName);
+  await form.locator('input[name="primaryContactName"]').fill('Synthetic Contact');
+  await form.locator('input[name="primaryContactEmail"]').fill(`cq-break-contact-${tag}-${run}@example.test`);
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(form).toBeHidden({ timeout: 30_000 });
+}
+const noScriptRan = async (page) => expect(await page.evaluate(() => window.__cqHit)).toBeUndefined();
+const fitsWidth = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+test('B1 Settings: every wrong input is refused with a sentence, nothing half-saved', async ({ page }) => {
+  await signUp(page, 'a');
 
   await page.goto('/settings');
   const c = card(page);
@@ -232,9 +243,7 @@ test('B3 the server refuses malformed, oversized and unauthorised requests', asy
 });
 
 test('B4 hostile text stays text: Settings, New assessment, the vendor pages, the review and the PDF', async ({ page, browser }) => {
-  await signIn(page);
-  await freshMinute(page);
-  const version = (await getDocFields(`organizations/${orgId}/serverSettings/customQuestionnaires`)).version;
+  await signUp(page, 'b');
   const r = await api(page, 'POST', '/api/org/questionnaires', {
     questionnaires: [
       {
@@ -247,7 +256,7 @@ test('B4 hostile text stays text: Settings, New assessment, the vendor pages, th
       },
       { name: 'Second one', questions: [{ text: Q_PLAIN, category: 'Incident Response' }] },
     ],
-    expectedVersion: version,
+    expectedVersion: 0,
   });
   expect(r.status(), await r.text()).toBe(200);
 
@@ -255,14 +264,7 @@ test('B4 hostile text stays text: Settings, New assessment, the vendor pages, th
   await expect(card(page).getByText(HOSTILE_NAME).first()).toBeVisible();
   await noScriptRan(page);
 
-  await page.goto('/vendors');
-  await page.getByRole('button', { name: 'Add vendor' }).click();
-  const form = page.locator('form').filter({ hasText: 'Add Vendor' });
-  await form.locator('input[name="name"]').fill(vendorName);
-  await form.locator('input[name="primaryContactName"]').fill('Synthetic Contact');
-  await form.locator('input[name="primaryContactEmail"]').fill(`cq-break-contact-${run}@example.test`);
-  await form.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(form).toBeHidden({ timeout: 30_000 });
+  await addVendor(page, 'b');
 
   await page.goto('/assessments/new');
   await page.getByPlaceholder('Search vendors...').fill(vendorName);
@@ -351,7 +353,8 @@ test('B4 hostile text stays text: Settings, New assessment, the vendor pages, th
   await noScriptRan(vendor);
   await vendorContext.close();
 
-  // The reviewer: the answers, the two "No" as gaps, the PDF, and a decision.
+  // The reviewer: the questions, the answers and the vendor's own hostile explanations as text,
+  // a report that downloads, and a decision.
   await page.goto('/assessments');
   await page.getByPlaceholder('Search assessments...').fill(vendorName);
   const row = page.getByRole('row').filter({ hasText: vendorName });
@@ -361,17 +364,24 @@ test('B4 hostile text stays text: Settings, New assessment, the vendor pages, th
   await expect(review.getByText(HOSTILE_Q).first()).toBeVisible({ timeout: 30_000 });
   await expect(review.getByText(HOSTILE_CHOICES[1]).first()).toBeVisible();
   await expect(review.getByText('日本語 🙂').first()).toBeVisible();
+  await expect(review.getByText(VENDOR_NOTE).first()).toBeVisible();
   await noScriptRan(page);
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('download-vendor-report').click()]);
   const bytes = await readFile(await download.path());
   expect(bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   expect(bytes.length).toBeGreaterThan(2_000);
+  const decided = await api(page, 'POST', '/api/org/assessment-decision', {
+    assessmentId, outcome: 'rejected', residualRiskLevel: 'Medium', decisionNotes: 'Synthetic decision: <b>closes</b> the break test.',
+  });
+  expect(decided.status(), await decided.text()).toBe(200);
+  expect((await getDocFields(`assessments/${assessmentId}`)).decisionOutcome).toBe('rejected');
 });
 
 test('B5 a list that changes under the sender, too many questions, and a plan that ends', async ({ page, browser }) => {
-  await signIn(page);
-  await freshMinute(page);
-  const stored = async () => (await getDocFields(`organizations/${orgId}/serverSettings/customQuestionnaires`)).version;
+  await signUp(page, 'c');
+  await addVendor(page, 'c');
+  // A new company has no stored list yet: version 0.
+  const stored = async () => (await getDocFields(`organizations/${orgId}/serverSettings/customQuestionnaires`))?.version ?? 0;
   const many = (name, n) => ({ name, questions: Array.from({ length: n }, (_, i) => ({ text: `${name}: ${Q_PLAIN} (${i + 1})` })) });
   let r = await api(page, 'POST', '/api/org/questionnaires', {
     questionnaires: [many('Part one', 50), many('Part two', 50), many('Part three', 1)],
