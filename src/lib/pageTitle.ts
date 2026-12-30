@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
+import { BRAND_SLOGAN } from './brand';
 
 export const APP_TITLE = 'Guardentra';
-const DEFAULT_TITLE = 'Guardentra | Third-Party Risk Assessments';
+const DEFAULT_TITLE = `${APP_TITLE} | ${BRAND_SLOGAN}`;
 
 /** Exact routes only, so an unknown address under a known one is not titled as that page. Public pages set their own title. */
 const ROUTE_TITLES: [path: string, title: string][] = [
@@ -10,6 +11,7 @@ const ROUTE_TITLES: [path: string, title: string][] = [
   ['/assessments', 'Assessments'],
   ['/vendors', 'Vendors'],
   ['/audit-readiness', 'Audit Lab'],
+  ['/executive-reports', 'Reports'],
   ['/dashboard', 'Dashboard'],
   ['/settings', 'Settings'],
   ['/pricing', 'Pricing'],

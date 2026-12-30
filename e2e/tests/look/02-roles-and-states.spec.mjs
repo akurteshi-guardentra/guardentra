@@ -22,7 +22,7 @@ const partnerEmail = `look2-partner-${run}@example.test`;
 const V = ['Alpenland Telekom Business Solutions GmbH', 'Northwind Cloud Hosting', 'Acme Payroll Services', 'Brightline HR'];
 const PAGES = [
   ['/dashboard', 'dashboard'], ['/vendors', 'vendors'], ['/assessments', 'assessments'], ['/assessments/new', 'new-assessment'],
-  ['/assessments/triage', 'risk-triage'], ['/audit-readiness', 'audit-lab'], ['/settings', 'settings'], ['/pricing', 'pricing'], ['/docs', 'product-guide'],
+  ['/assessments/triage', 'risk-triage'], ['/audit-readiness', 'audit-lab'], ['/executive-reports', 'reports'], ['/settings', 'settings'], ['/pricing', 'pricing'], ['/docs', 'product-guide'],
 ];
 
 // A step that cannot be reached must not stop the pictures of the later steps, but it
