@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
 import { emulatorSignIn, markEmailVerified, waitForProfile } from '../../lib/emulatorAdmin.mjs';
-import { failOnHardFindings, lookAt, watchProblems } from '../../lib/lookCheck.mjs';
+import { describeOpenPages, failOnHardFindings, lookAt, ownAddress, watchProblems } from '../../lib/lookCheck.mjs';
 import { answer, approveOpenReview, saveDraft, vendorLinkPath } from '../../lib/remediationRound.mjs';
 
 // Look check, part 2: realistic names, every dialog, filled settings cards, Audit Lab
@@ -36,6 +36,8 @@ async function step(name, fn) {
     notReached.push(line);
     mkdirSync(out, { recursive: true });
     appendFileSync(path.join(out, 'not-reached.txt'), `${line}\n`);
+    // No trace is saved, so say here what the pages showed at that moment.
+    console.log(`\n[look check] step not reached: ${line}\n${await describeOpenPages()}\n`);
   }
 }
 function failOnStepsNotReached() {
@@ -43,6 +45,7 @@ function failOnStepsNotReached() {
 }
 async function signUp(browser, name, company, email) {
   const ctx = await browser.newContext();
+  await ownAddress(ctx);
   const p = await ctx.newPage();
   await p.goto('/login');
   await p.getByRole('button', { name: 'Create one' }).click();
@@ -59,6 +62,7 @@ async function signUp(browser, name, company, email) {
 }
 async function signedIn(browser, email) {
   const ctx = await browser.newContext({ acceptDownloads: true });
+  await ownAddress(ctx);
   const p = await ctx.newPage();
   watchProblems(p);
   await p.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
@@ -128,6 +132,7 @@ test('roles and states', async ({ browser }) => {
   for (const name of V.slice(0, 2)) {
     await step(`vendor submits ${name}`, async () => {
       const ctx = await browser.newContext();
+      await ownAddress(ctx);
       const v = await ctx.newPage();
       await v.goto(links[name]);
       await v.getByRole('button', { name: 'Start Questionnaire', exact: true }).click();
@@ -295,6 +300,7 @@ test('roles and states', async ({ browser }) => {
   // Member.
   await step('member pages', async () => {
     const ctx = await browser.newContext();
+    await ownAddress(ctx);
     const p = await ctx.newPage();
     await p.goto('/login');
     await p.getByRole('button', { name: 'Create one' }).click();
@@ -388,6 +394,7 @@ test('roles and states', async ({ browser }) => {
     const docs = (await r.json()).documents || [];
     const seen = new Set();
     const ctx = await browser.newContext();
+    await ownAddress(ctx);
     const p = await ctx.newPage();
     const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
     for (const d of docs) {
