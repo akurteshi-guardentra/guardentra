@@ -44,7 +44,12 @@ export const SUPPORT_PER_DAY = 80;
 export const DEFAULT_SUPPORT_DAILY_MODEL_CALLS = 500;
 /** New conversations a day, all visitors together: bounds what strangers can make the store keep. */
 export const SUPPORT_DAILY_NEW_CONVERSATIONS = 2_000;
-export const SUPPORT_INBOX_LIMIT = 100;
+/** New conversations a day from one address, so that a few addresses cannot use up the ceiling for everyone. */
+export const SUPPORT_NEW_CONVERSATIONS_PER_ADDRESS = 10;
+/** Addresses remembered by the per-address counters of one process; beyond it the oldest are forgotten. */
+export const SUPPORT_ADDRESS_MEMORY = 20_000;
+export const SUPPORT_INBOX_LIMIT = 50;
+export const SUPPORT_INBOX_PER_MINUTE_PER_ADDRESS = 60;
 export const SUPPORT_BUSY_MESSAGE = 'Support chat is busy right now. Please write to us by email instead.';
 
 export function supportChatEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -96,6 +101,35 @@ export interface SupportRouterDeps {
   now?: () => number;
   perMinute?: number;
   perDay?: number;
+  newPerDay?: number;
+  inboxPerMinute?: number;
+  log?: (line: string) => void;
+}
+
+/** A small per-key counter over a fixed window, with a bounded number of keys. */
+export function createBoundedCounter(windowMs: number, max: number, maxKeys: number, now: () => number = Date.now) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return function take(key: string): boolean {
+    const t = now();
+    const entry = hits.get(key);
+    if (entry && t <= entry.resetAt) {
+      if (entry.count >= max) return false;
+      entry.count += 1;
+      return true;
+    }
+    if (max < 1) return false;
+    hits.delete(key);
+    if (hits.size >= maxKeys) {
+      for (const [k, v] of hits) if (t > v.resetAt) hits.delete(k);
+      // Still full: forget the oldest entries (a Map keeps insertion order).
+      for (const k of hits.keys()) {
+        if (hits.size < maxKeys) break;
+        hits.delete(k);
+      }
+    }
+    hits.set(key, { count: 1, resetAt: t + windowMs });
+    return true;
+  };
 }
 
 const ID_RE = /^[a-f0-9]{32}$/;
@@ -131,6 +165,16 @@ export function createSupportRouter(deps: SupportRouterDeps) {
     }
   }
 
+  /**
+   * What the team's record says about a signed-in writer. The address is kept
+   * only when the sign-in service has verified it: anyone can open an account
+   * under an address that is not theirs, and the inbox must not show it as a name.
+   */
+  const signedInOf = (caller: VerifiedCaller | null) =>
+    caller
+      ? { signedIn: { uid: caller.uid, ...(caller.email && caller.emailVerified ? { email: caller.email } : {}) } }
+      : {};
+
   /** A signed-in caller, or null. A bad or missing token is simply a visitor. */
   async function callerOf(req: Request): Promise<VerifiedCaller | null> {
     const token = bearer(req);
@@ -140,7 +184,12 @@ export function createSupportRouter(deps: SupportRouterDeps) {
   // ---- The chat: open, limited per address before the body is read. ----
   const chat = Router();
   const addressKey = (req: Request) => clientErrorRateKey(req.ip).replace('client-error:', 'support:');
+  const takeNewConversation = createBoundedCounter(
+    86_400_000, deps.newPerDay ?? SUPPORT_NEW_CONVERSATIONS_PER_ADDRESS, SUPPORT_ADDRESS_MEMORY, now,
+  );
+  const log = deps.log ?? ((line: string) => console.log(line));
   const tooMany = `Too many messages. Please wait a little, or use "Talk to a person".`;
+  const tooManyNew = 'You have started many chats today. Please continue an open one, or write to us by email.';
   chat.use(createRateLimiter({ windowMs: 60_000, max: deps.perMinute ?? SUPPORT_PER_MINUTE, keyFn: addressKey, errorMessage: tooMany }));
   chat.use(createRateLimiter({ windowMs: 86_400_000, max: deps.perDay ?? SUPPORT_PER_DAY, keyFn: addressKey, errorMessage: tooMany }));
   chat.use(express.json({ limit: SUPPORT_MAX_BODY_BYTES, type: 'application/json' }));
@@ -177,6 +226,10 @@ export function createSupportRouter(deps: SupportRouterDeps) {
         }
         turns = reserved.turns;
       } else {
+        if (!takeNewConversation(addressKey(req))) {
+          res.status(429).json({ error: tooManyNew });
+          return;
+        }
         if (!(await takeDaily(at, 'conversations', SUPPORT_DAILY_NEW_CONVERSATIONS))) {
           res.status(503).json({ error: SUPPORT_BUSY_MESSAGE });
           return;
@@ -197,7 +250,7 @@ export function createSupportRouter(deps: SupportRouterDeps) {
           needsHuman: false,
           urgency: 'normal',
           secretHash: hashSecret(secret),
-          ...(caller ? { signedIn: { uid: caller.uid, ...(caller.email ? { email: caller.email } : {}) } } : {}),
+          ...signedInOf(caller),
         };
         await deps.store.create(id, record);
       }
@@ -268,6 +321,10 @@ export function createSupportRouter(deps: SupportRouterDeps) {
         res.status(400).json({ error: 'Leave an email address or a note.' });
         return;
       }
+      if (!takeNewConversation(addressKey(req))) {
+        res.status(429).json({ error: tooManyNew });
+        return;
+      }
       if (!(await takeDaily(at, 'conversations', SUPPORT_DAILY_NEW_CONVERSATIONS))) {
         res.status(503).json({ error: SUPPORT_BUSY_MESSAGE });
         return;
@@ -288,7 +345,7 @@ export function createSupportRouter(deps: SupportRouterDeps) {
         secretHash: hashSecret(newSecret),
         ...(email ? { contact: { email } } : {}),
         ...(note ? { humanNote: note } : {}),
-        ...(caller ? { signedIn: { uid: caller.uid, ...(caller.email ? { email: caller.email } : {}) } } : {}),
+        ...signedInOf(caller),
       });
       res.json({ conversationId: newId, secret: newSecret, saved: true });
     } catch (err) {
@@ -298,6 +355,12 @@ export function createSupportRouter(deps: SupportRouterDeps) {
 
   // ---- The team's inbox: verified staff only, 404 for everyone else. ----
   const inbox = Router();
+  // Before the token is checked: a caller who is not staff is limited too.
+  inbox.use(createRateLimiter({
+    windowMs: 60_000,
+    max: deps.inboxPerMinute ?? SUPPORT_INBOX_PER_MINUTE_PER_ADDRESS,
+    keyFn: (req) => `${addressKey(req)}:inbox`,
+  }));
   inbox.use(async (req: Request, res: Response, next: NextFunction) => {
     try {
       const caller = await callerOf(req);
@@ -312,16 +375,26 @@ export function createSupportRouter(deps: SupportRouterDeps) {
       next(err);
     }
   });
-  inbox.use(createRateLimiter({
-    windowMs: 60_000,
-    max: 120,
-    keyFn: (req) => `support-staff:${(req as Request & { supportStaff?: string }).supportStaff || ''}`,
-  }));
-  inbox.get('/', async (_req, res, next) => {
+  /** One line per staff read or change: who and which record, never its content. */
+  const staffLog = (req: Request, action: string, id?: string) =>
+    log(JSON.stringify({
+      event: 'support_inbox', action, staff: (req as Request & { supportStaff?: string }).supportStaff || '', ...(id ? { id } : {}),
+    }));
+  inbox.get('/', async (req, res, next) => {
     try {
-      const rows = await deps.store.list(SUPPORT_INBOX_LIMIT);
+      // ?before=<updatedAt of the last row shown> gives the next, older page.
+      const beforeRaw = typeof req.query.before === 'string' ? Number(req.query.before) : NaN;
+      const before = Number.isSafeInteger(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined;
+      // ?open=1: only records the team has not handled yet.
+      const openOnly = req.query.open === '1';
+      const rows = await deps.store.list(SUPPORT_INBOX_LIMIT, { before, openOnly });
+      staffLog(req, 'list');
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ conversations: rows.map((row) => toInboxItem(row.id, row.record)) });
+      res.json({
+        conversations: rows.map((row) => toInboxItem(row.id, row.record)),
+        // Present when there may be older records.
+        ...(rows.length === SUPPORT_INBOX_LIMIT ? { nextBefore: rows[rows.length - 1].record.updatedAt } : {}),
+      });
     } catch (err) {
       next(err);
     }
@@ -334,6 +407,7 @@ export function createSupportRouter(deps: SupportRouterDeps) {
         notFound(res);
         return;
       }
+      staffLog(req, 'read', id);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ conversation: toInboxDetail(id, record) });
     } catch (err) {
@@ -349,6 +423,7 @@ export function createSupportRouter(deps: SupportRouterDeps) {
         notFound(res);
         return;
       }
+      staffLog(req, 'handled', id);
       res.json({ id, status: 'handled' });
     } catch (err) {
       next(err);

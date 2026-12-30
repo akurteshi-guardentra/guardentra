@@ -49,7 +49,11 @@ const TrustIntelligence = lazy(() =>
   import('./pages/TrustIntelligence').then((m) => ({ default: m.TrustIntelligence }))
 );
 const GmailAudit = lazy(() => import('./pages/GmailAudit').then((m) => ({ default: m.GmailAudit })));
-const SupportInbox = lazy(() => import('./pages/SupportInbox').then((m) => ({ default: m.SupportInbox })));
+// The team's support inbox (#531). Read as a literal so that a build without the switch does not contain the page.
+const SupportInbox =
+  import.meta.env.VITE_FEATURE_SUPPORT_CHAT === 'true' || import.meta.env.VITE_FEATURE_SUPPORT_CHAT === '1'
+    ? lazy(() => import('./pages/SupportInbox').then((m) => ({ default: m.SupportInbox })))
+    : ComingLater;
 const Login = lazy(() => loadLogin().then((m) => ({ default: m.Login })));
 
 function RouteFallback() {

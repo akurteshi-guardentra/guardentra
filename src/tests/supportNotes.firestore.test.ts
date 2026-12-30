@@ -98,4 +98,22 @@ describe.skipIf(!host)('support notes store, real Firestore (local emulator only
     expect(listed.map((row) => row.record.updatedAt)).toEqual([...listed.map((row) => row.record.updatedAt)].sort((a, b) => b - a));
     expect(await store.markHandled(newConversationId(), 'x', t0)).toBe(false);
   });
+
+  it('lists page by page, and "only open" reads past handled records to fill a page', async () => {
+    const store = createFirestoreSupportStore(() => db);
+    // Far in the future, so these are the newest records whatever else the emulator holds.
+    const base = Date.UTC(2090, 0, 1) + Math.floor(Math.random() * 1e9);
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const id = newConversationId();
+      ids.push(id);
+      await store.create(id, { ...chat(newConversationSecret()), updatedAt: base + i, status: i < 2 ? 'open' : 'handled' });
+    }
+    const first = await store.list(5);
+    expect(first.map((row) => row.id)).toEqual(ids.slice(7).reverse());
+    const second = await store.list(5, { before: first[4].record.updatedAt });
+    expect(second.map((row) => row.id)).toEqual(ids.slice(2, 7).reverse());
+    const open = await store.list(2, { openOnly: true });
+    expect(open.map((row) => row.id)).toEqual([ids[1], ids[0]]);
+  }, 30_000);
 });

@@ -23,6 +23,10 @@ export const SUPPORT_NOTE_MAX_TURNS = 200;
 export const SUPPORT_NOTE_TURN_MAX_CHARS = 2_000;
 export const SUPPORT_CONTACT_MAX_CHARS = 200;
 export const DEFAULT_SUPPORT_KEEP_DAYS = 90;
+/** A stored call transcript in bytes, well under the size one Firestore record may have. */
+export const SUPPORT_NOTE_TRANSCRIPT_MAX_BYTES = 400_000;
+/** Records one "only open" inbox page may look through. */
+export const SUPPORT_LIST_SCAN_MAX = 1_000;
 
 export type SupportChannel = 'chat' | 'phone';
 export type SupportRole = 'visitor' | 'caller' | 'assistant';
@@ -132,7 +136,8 @@ export interface SupportStore {
   /** Counts one model call or one new conversation for `day`; false when that day's ceiling is reached. */
   takeDaily(day: string, what: SupportDailyCount, max: number): Promise<boolean>;
   upsert(id: string, record: SupportRecord): Promise<void>;
-  list(limit: number): Promise<Array<{ id: string; record: SupportRecord }>>;
+  /** Newest first. `before`: only records last changed before that time (the next page). */
+  list(limit: number, options?: { before?: number; openOnly?: boolean }): Promise<Array<{ id: string; record: SupportRecord }>>;
   get(id: string): Promise<SupportRecord | null>;
   markHandled(id: string, by: string, at: number): Promise<boolean>;
 }
@@ -234,9 +239,26 @@ export function createFirestoreSupportStore(
         }, keepDays()));
       });
     },
-    async list(limit) {
-      const snap = await col().orderBy('updatedAt', 'desc').limit(limit).get();
-      return snap.docs.map((doc) => ({ id: doc.id, record: doc.data() as SupportRecord }));
+    async list(limit, options = {}) {
+      // Ordered by one field only, so no composite index is needed. "Only open"
+      // is therefore filtered here, reading on in pages until `limit` rows are
+      // found or a bounded number of records has been looked at.
+      const rows: Array<{ id: string; record: SupportRecord }> = [];
+      let cursor = options.before;
+      for (let looked = 0; looked < SUPPORT_LIST_SCAN_MAX && rows.length < limit; ) {
+        let query = col().orderBy('updatedAt', 'desc');
+        if (cursor !== undefined) query = query.startAfter(cursor);
+        const snap = await query.limit(limit).get();
+        for (const doc of snap.docs) {
+          const record = doc.data() as SupportRecord;
+          if (rows.length < limit && (!options.openOnly || record.status === 'open')) rows.push({ id: doc.id, record });
+        }
+        looked += snap.size;
+        if (snap.size < limit) break;
+        cursor = (snap.docs[snap.size - 1].data() as SupportRecord).updatedAt;
+        if (!options.openOnly) break;
+      }
+      return rows;
     },
     async get(id) {
       const snap = await col().doc(id).get();
@@ -251,6 +273,18 @@ export function createFirestoreSupportStore(
         return true;
       });
     },
+  };
+}
+
+/** Keeps turns from the start until their text together would pass `maxBytes`; drops the rest. */
+function withinBytes(maxBytes: number) {
+  let used = 0;
+  let full = false;
+  return (turn: SupportTurn) => {
+    if (full) return false;
+    used += Buffer.byteLength(turn.text, 'utf8');
+    if (used > maxBytes) full = true;
+    return !full;
   };
 }
 
@@ -295,7 +329,8 @@ export async function saveSupportNote(
       text: cleanText(turn?.text, SUPPORT_NOTE_TURN_MAX_CHARS),
       at: Number.isFinite(turn?.at) ? Number(turn.at) : startedAt,
     }))
-    .filter((turn) => turn.text);
+    .filter((turn) => turn.text)
+    .filter(withinBytes(SUPPORT_NOTE_TRANSCRIPT_MAX_BYTES));
   const urgency = input.urgency === 'urgent' ? 'urgent' : 'normal';
   const contact = cleanContact(input.contact);
   const duration = Number(input.durationSeconds);

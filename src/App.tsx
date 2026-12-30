@@ -7,7 +7,6 @@ import { loadAppAuthenticated, preload, routesToPreload } from './lib/routePrelo
 import { isKnownAppPath } from './lib/appRoutes';
 import { LEGAL_PAGES_MODE, legalPageAt } from './lib/legal/legalIndex';
 
-
 const Landing = lazy(() => import('./pages/Landing').then((m) => ({ default: m.Landing })));
 const AppAuthenticated = lazy(loadAppAuthenticated);
 const PublicPricing = lazy(() => import('./pages/PublicPricing').then((m) => ({ default: m.PublicPricing })));

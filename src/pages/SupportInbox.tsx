@@ -33,6 +33,12 @@ const when = (ms: number) =>
 const who = (item: InboxItem) =>
   item.contact?.email || item.signedInEmail || item.contact?.phone || item.contact?.name || 'Visitor';
 
+/** The address of one list page: only open records or all, from the newest or older than `before`. */
+export function inboxListPath(openOnly: boolean, before?: number): string {
+  const params = [openOnly ? 'open=1' : '', before ? `before=${before}` : ''].filter(Boolean).join('&');
+  return params ? `?${params}` : '';
+}
+
 async function api(path: string, method: 'GET' | 'POST' = 'GET') {
   const response = await fetch(`/api/support/inbox${path}`, { method, headers: await authHeaders() });
   return { ok: response.ok, data: response.ok ? await response.json() : null };
@@ -45,22 +51,29 @@ export function SupportInbox() {
   const [detail, setDetail] = React.useState<InboxDetail | null>(null);
   const [error, setError] = React.useState('');
 
-  const load = React.useCallback(async () => {
+  const [older, setOlder] = React.useState<number | null>(null);
+
+  const load = React.useCallback(async (onlyOpen: boolean, before?: number) => {
     try {
-      const { ok, data } = await api('');
+      const { ok, data } = await api(inboxListPath(onlyOpen, before));
       if (!ok) {
-        setState('none');
+        // The first page decides whether this visitor may see the inbox at all.
+        if (before) setError('Older conversations could not be loaded.');
+        else setState('none');
         return;
       }
-      setItems(data.conversations as InboxItem[]);
+      const rows = data.conversations as InboxItem[];
+      setItems((list) => (before ? [...list, ...rows.filter((row) => !list.some((item) => item.id === row.id))] : rows));
+      setOlder(typeof data.nextBefore === 'number' ? data.nextBefore : null);
       setState('ready');
     } catch {
-      setState('none');
+      if (before) setError('Older conversations could not be loaded.');
+      else setState('none');
     }
   }, []);
   React.useEffect(() => {
-    void load();
-  }, [load]);
+    void load(openOnly);
+  }, [load, openOnly]);
 
   const open = async (id: string) => {
     setError('');
@@ -89,6 +102,7 @@ export function SupportInbox() {
     );
   }
 
+  // The server already filtered; this also hides a record marked handled a moment ago.
   const shown = openOnly ? items.filter((item) => item.status === 'open') : items;
   return (
     <div className="space-y-6">
@@ -140,6 +154,17 @@ export function SupportInbox() {
               </button>
             </li>
           ))}
+          {older !== null && (
+            <li>
+              <button
+                type="button"
+                onClick={() => void load(openOnly, older)}
+                className="inline-flex h-11 w-full items-center justify-center rounded-lg border border-white/10 text-sm font-semibold text-slate-200 hover:bg-white/5"
+              >
+                Load older
+              </button>
+            </li>
+          )}
         </ul>
         <section aria-label="Conversation" className="rounded-xl border border-white/10 bg-black/20 p-4">
           {!detail && <p className="text-sm text-slate-400">Choose a conversation to read it.</p>}
@@ -151,7 +176,7 @@ export function SupportInbox() {
                   <p>Started {when(detail.startedAt)}</p>
                   {detail.contact?.company && <p>Company: {detail.contact.company}</p>}
                   {detail.contact?.phone && <p>Phone: {detail.contact.phone}</p>}
-                  {detail.signedInEmail && <p>Signed in as {detail.signedInEmail}</p>}
+                  {detail.signedInEmail && <p>Signed in as {detail.signedInEmail} (verified address)</p>}
                 </div>
                 {detail.status === 'open' ? (
                   <button

@@ -5,7 +5,9 @@ import type { Server } from 'node:http';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createBoundedCounter,
   createSupportRouter,
+  SUPPORT_INBOX_LIMIT,
   SUPPORT_MAX_BODY_BYTES,
   supportStaffEmails,
   type SupportRouterDeps,
@@ -25,6 +27,7 @@ import {
   SUPPORT_CHAT_MAX_VISITOR_TURNS,
   SUPPORT_MESSAGE_MAX_CHARS,
   SUPPORT_NOTE_MAX_TURNS,
+  SUPPORT_NOTE_TRANSCRIPT_MAX_BYTES,
   supportNoteId,
   type SupportRecord,
   type SupportStore,
@@ -75,9 +78,10 @@ function memoryStore() {
     async upsert(id, record) {
       records.set(id, structuredClone(record));
     },
-    async list(limit) {
+    async list(limit, options = {}) {
       return [...records.entries()]
         .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+        .filter(([, r]) => (options.before === undefined || r.updatedAt < options.before) && (!options.openOnly || r.status === 'open'))
         .slice(0, limit)
         .map(([id, record]) => ({ id, record }));
     },
@@ -98,6 +102,7 @@ const STAFF = 'team@guardentra.test';
 const verify: VerifyCaller = async (token) => {
   if (token === 'staff') return { uid: 'u-staff', email: STAFF, emailVerified: true };
   if (token === 'staff-unverified') return { uid: 'u-staff2', email: STAFF, emailVerified: false };
+  if (token === 'customer-unverified') return { uid: 'uid-UNVERIFIED-9', email: 'ceo@bigcustomer.test', emailVerified: false };
   if (token === 'customer') return { uid: 'uid-CUSTOMER-123', email: 'jane@customer.test', emailVerified: true };
   return null;
 };
@@ -110,6 +115,7 @@ afterEach(async () => {
 
 async function start(over: Partial<SupportRouterDeps> & { envVars?: Record<string, string> } = {}) {
   const mem = memoryStore();
+  const logLines: string[] = [];
   const model = vi.fn<SupportModel>(async () => ({ text: 'Vendors answer through a private link.', model: 'test-model' }));
   const env = { SUPPORT_CHAT_ENABLED: 'true', SUPPORT_STAFF_EMAILS: ` ${STAFF.toUpperCase()} , other@guardentra.test`, ...over.envVars };
   const app = express();
@@ -120,6 +126,9 @@ async function start(over: Partial<SupportRouterDeps> & { envVars?: Record<strin
     env: () => env as NodeJS.ProcessEnv,
     perMinute: 1000,
     perDay: 1000,
+    newPerDay: 1000,
+    inboxPerMinute: 1000,
+    log: (line: string) => logLines.push(line),
     ...over,
   }));
   // What server.ts mounts after it: nothing of the support router may depend on these.
@@ -139,7 +148,7 @@ async function start(over: Partial<SupportRouterDeps> & { envVars?: Record<strin
     });
     return { status: response.status, json: (await response.json().catch(() => null)) as any };
   };
-  return { ...mem, model, call };
+  return { ...mem, model, call, logLines };
 }
 
 describe('support chat: switched off', () => {
@@ -227,8 +236,20 @@ describe('support chat: what the model is given', () => {
     expect(request.contents).toEqual([{ role: 'user', parts: [{ text: 'How do I invite a teammate?' }] }]);
     const sent = JSON.stringify(request);
     for (const leak of ['uid-CUSTOMER-123', 'jane@customer.test', 'org-SECRET-9', 'Acme']) expect(sent).not.toContain(leak);
-    // The team's record does say who wrote, from the verified sign-in only.
+    // The team's record does say who wrote: this caller's address is verified.
     expect(t.records.get(res.json.conversationId)!.signedIn).toEqual({ uid: 'uid-CUSTOMER-123', email: 'jane@customer.test' });
+  });
+
+  it('an address the sign-in service has not verified is not stored or shown as the writer', async () => {
+    const t = await start();
+    const chat = await t.call('/chat', { message: 'hello' }, 'customer-unverified');
+    const person = await t.call('/person', { note: 'call me' }, 'customer-unverified');
+    for (const id of [chat.json.conversationId, person.json.conversationId]) {
+      expect(t.records.get(id)!.signedIn).toEqual({ uid: 'uid-UNVERIFIED-9' });
+    }
+    const list = await t.call('/inbox', undefined, 'staff');
+    expect(JSON.stringify(list.json)).not.toContain('bigcustomer');
+    expect(list.json.conversations.map((c: any) => c.signedInEmail)).toEqual([null, null]);
   });
 
   it('a bad sign-in token is simply a visitor', async () => {
@@ -297,6 +318,29 @@ describe('support chat: limits', () => {
     const codes: number[] = [];
     for (let i = 0; i < 4; i += 1) codes.push((await t.call('/chat', { message: `m${i}` })).status);
     expect(codes).toEqual([200, 200, 429, 429]);
+  });
+
+  it('limits new conversations per address a day; an open chat can go on', async () => {
+    const t = await start({ newPerDay: 2 });
+    const first = (await t.call('/chat', { message: 'one' })).json;
+    expect((await t.call('/person', { email: 'a@b.test' })).status).toBe(200);
+    expect((await t.call('/chat', { message: 'three' })).status).toBe(429);
+    expect((await t.call('/person', { email: 'a@b.test' })).status).toBe(429);
+    expect(t.records.size).toBe(2);
+    expect(t.daily.get(`${new Date().toISOString().slice(0, 10)}:conversations`)).toBe(2);
+    expect((await t.call('/chat', { message: 'more', conversationId: first.conversationId, secret: first.secret })).status).toBe(200);
+    expect((await t.call('/person', { email: 'a@b.test', conversationId: first.conversationId, secret: first.secret })).status).toBe(200);
+  });
+
+  it('the per-address counter forgets the oldest addresses instead of growing without end', () => {
+    let t = 0;
+    const take = createBoundedCounter(1000, 1, 3, () => t);
+    expect([take('a'), take('a'), take('b'), take('c')]).toEqual([true, false, true, true]);
+    expect(take('d')).toBe(true); // 'a' is forgotten to make room
+    expect(take('b')).toBe(false);
+    t = 2000;
+    expect(take('b')).toBe(true);
+    expect(createBoundedCounter(1000, 0, 3)('x')).toBe(false);
   });
 
   it('stops a chat at its length limit without another model call', async () => {
@@ -432,6 +476,64 @@ describe('support inbox: the Guardentra team only', () => {
   });
 });
 
+describe('support inbox: pages, limits and the staff log', () => {
+  it('shows older conversations page by page, so that none drops out of view', async () => {
+    const t = await start();
+    const total = SUPPORT_INBOX_LIMIT * 2 + 5;
+    for (let i = 0; i < total; i += 1) {
+      await t.store.create(i.toString(16).padStart(32, '0'), {
+        channel: 'chat', status: i % 2 ? 'handled' : 'open', createdAt: 1000 + i, updatedAt: 1000 + i, startedAt: 1000 + i,
+        turns: [{ role: 'visitor', text: `q${i}`, at: 1000 + i }], visitorTurns: 1, needsHuman: i === 0, urgency: 'normal',
+      });
+    }
+    const seen: string[] = [];
+    let path = '/inbox';
+    for (let page = 0; page < 5 && path; page += 1) {
+      const res = await t.call(path, undefined, 'staff');
+      expect(res.json.conversations.length).toBeLessThanOrEqual(SUPPORT_INBOX_LIMIT);
+      seen.push(...res.json.conversations.map((c: any) => c.id));
+      path = res.json.nextBefore ? `/inbox?before=${res.json.nextBefore}` : '';
+    }
+    expect(new Set(seen).size).toBe(total);
+    // The oldest record, which wants a person, is reached.
+    expect(seen.at(-1)).toBe('0'.padStart(32, '0'));
+
+    const open = await t.call('/inbox?open=1', undefined, 'staff');
+    expect(open.json.conversations).toHaveLength(SUPPORT_INBOX_LIMIT);
+    expect(open.json.conversations.every((c: any) => c.status === 'open')).toBe(true);
+    const openOlder = await t.call(`/inbox?open=1&before=${open.json.nextBefore}`, undefined, 'staff');
+    expect(openOlder.json.conversations.at(-1)).toMatchObject({ needsHuman: true, preview: 'q0' });
+    expect((await t.call('/inbox?before=abc', undefined, 'staff')).json.conversations).toHaveLength(SUPPORT_INBOX_LIMIT);
+  });
+
+  it('limits inbox requests per address before the sign-in is looked at', async () => {
+    const verifyCaller = vi.fn(verify);
+    const t = await start({ inboxPerMinute: 3, verifyCaller });
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i += 1) codes.push((await t.call('/inbox', undefined, 'forged')).status);
+    expect(codes).toEqual([404, 404, 404, 429, 429]);
+    expect(verifyCaller).toHaveBeenCalledTimes(3);
+    // The chat has its own count.
+    expect((await t.call('/chat', { message: 'hi' })).status).toBe(200);
+  });
+
+  it('writes one log line per staff read or change, with who and which record but no content', async () => {
+    const t = await start();
+    const chat = (await t.call('/chat', { message: 'a very private question' }, 'customer')).json;
+    await t.call('/inbox', undefined, 'customer');
+    expect(t.logLines).toEqual([]);
+    await t.call('/inbox', undefined, 'staff');
+    await t.call(`/inbox/${chat.conversationId}`, undefined, 'staff');
+    await t.call(`/inbox/${chat.conversationId}/handled`, {}, 'staff');
+    expect(t.logLines.map((line) => JSON.parse(line))).toEqual([
+      { event: 'support_inbox', action: 'list', staff: STAFF },
+      { event: 'support_inbox', action: 'read', staff: STAFF, id: chat.conversationId },
+      { event: 'support_inbox', action: 'handled', staff: STAFF, id: chat.conversationId },
+    ]);
+    expect(t.logLines.join('')).not.toMatch(/private question|jane@customer/);
+  });
+});
+
 describe('saveSupportNote: call notes from the phone assistant', () => {
   it('stores a capped note under an id made from the call id, and shows it in the inbox', async () => {
     const t = await start();
@@ -466,6 +568,19 @@ describe('saveSupportNote: call notes from the phone assistant', () => {
     expect(list.json.conversations[0]).toMatchObject({ channel: 'phone', preview: 'Updated', needsHuman: false });
     // A call note has no secret, so the chat paths cannot reach it.
     expect((await t.call('/chat', { message: 'x', conversationId: id, secret: 'a'.repeat(48) })).status).toBe(404);
+  });
+
+  it('keeps a transcript under the size one stored record may have, also with long non-Latin text', async () => {
+    const { store, records } = memoryStore();
+    const id = await saveSupportNote(store, {
+      channel: 'phone', externalId: 'call-big', startedAt: 1, summary: 's',
+      transcript: Array.from({ length: SUPPORT_NOTE_MAX_TURNS }, () => ({ role: 'caller' as const, text: '語'.repeat(2000) })),
+    });
+    const turns = records.get(id)!.turns;
+    const bytes = turns.reduce((sum, turn) => sum + Buffer.byteLength(turn.text, 'utf8'), 0);
+    expect(turns.length).toBeGreaterThan(50);
+    expect(bytes).toBeLessThanOrEqual(SUPPORT_NOTE_TRANSCRIPT_MAX_BYTES);
+    expect(Buffer.byteLength(JSON.stringify(records.get(id)), 'utf8')).toBeLessThan(900_000);
   });
 
   it('refuses a note without a call id or a summary', async () => {
