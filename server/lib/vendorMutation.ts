@@ -1,5 +1,5 @@
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { Request, Response } from 'express';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
@@ -11,6 +11,8 @@ import {
 } from './audit/materialIntent.ts';
 import { inOrganizationTurn, isWriteConflict } from './organizationTurn.ts';
 import { effectiveVendorEntitlement, type VendorEntitlement } from './plans.ts';
+import { partnerPoolsForClient } from './partner/partnerPlan.ts';
+import { partnerWorkspacesEnabled } from './partner/workspaceAccess.ts';
 import {
   actingAuditFields,
   assertWorkspaceStillAllowed,
@@ -137,6 +139,35 @@ function orgVendorEntitlement(orgSnap: {
   });
 }
 
+/**
+ * The organization's own plan is full. A client of a partner that has a program
+ * plan may still add vendors while the partner's pool has room; everyone else
+ * is refused as before. Only read when partner workspaces are switched on.
+ */
+export async function assertPartnerPoolHasRoom(
+  tx: Transaction,
+  db: Firestore,
+  organizationId: string,
+  cap: number,
+  planName: string,
+): Promise<void> {
+  const pools = partnerWorkspacesEnabled() ? await partnerPoolsForClient(tx, db, organizationId) : [];
+  if (pools.some((pool) => pool.used < pool.plan.pooledVendors)) return;
+  if (pools.length > 0) {
+    const pool = pools[0];
+    throw new VendorMutationError(
+      409,
+      'vendor_cap_reached',
+      `Vendor limit reached (${cap} on ${planName}, and your partner's pool of ${pool.plan.pooledVendors} is full). Ask your partner or upgrade your plan to add more vendors.`,
+    );
+  }
+  throw new VendorMutationError(
+    409,
+    'vendor_cap_reached',
+    `Vendor limit reached (${cap} on ${planName}). Upgrade your plan to add more vendors.`,
+  );
+}
+
 export async function createVendorWithDurableAudit(input: {
   db: Firestore;
   organizationId: string;
@@ -199,13 +230,7 @@ export async function createVendorWithDurableAudit(input: {
         }
         const entitlement = orgVendorEntitlement(orgSnap);
         const cap = entitlement.vendorCap;
-        if (rawCount >= cap) {
-          throw new VendorMutationError(
-            409,
-            'vendor_cap_reached',
-            `Vendor limit reached (${cap} on ${entitlement.name}). Upgrade your plan to add more vendors.`,
-          );
-        }
+        if (rawCount >= cap) await assertPartnerPoolHasRoom(tx, db, organizationId, cap, entitlement.name);
 
         const preparedAudit = await prepareMaterialAuditIntent(tx, db, {
           eventId: materialAuditEventId([
@@ -282,13 +307,7 @@ export async function createVendorWithDurableAudit(input: {
     const count = rawCount;
     const entitlement = orgVendorEntitlement(orgSnap);
     const cap = entitlement.vendorCap;
-    if (count >= cap) {
-      throw new VendorMutationError(
-        409,
-        'vendor_cap_reached',
-        `Vendor limit reached (${cap} on ${entitlement.name}). Upgrade your plan to add more vendors.`,
-      );
-    }
+    if (count >= cap) await assertPartnerPoolHasRoom(tx, db, organizationId, cap, entitlement.name);
 
     const eventType = vendor.source === 'import' ? 'vendor.imported' : 'vendor.created';
     const preparedAudit = await prepareMaterialAuditIntent(tx, db, {

@@ -2733,6 +2733,14 @@ async function main() {
   await check('signed-in user without a profile CANNOT read the partner link', () => assertFails(getDoc(doc(noProfile, 'partner_links', LINK))));
   await check('anonymous CANNOT read the partner link', () => assertFails(getDoc(doc(anon, 'partner_links', LINK))));
 
+  // A partner's program plan (server/lib/partner/partnerPlan.ts) is a server-only record:
+  // no browser may read it or give its own company a plan.
+  for (const [who, fs] of [['partner admin', pAdmin], ['client admin', clientAdmin], ['partner staff', pStaff], ['anonymous', anon]]) {
+    await check(`${who} CANNOT read a partner plan record`, () => assertFails(getDoc(doc(fs, 'partner_plans', 'partner-plan-probe'))));
+    await check(`${who} CANNOT write a partner plan record`, () =>
+      assertFails(setDoc(doc(fs, 'partner_plans', 'partner-plan-probe'), { planId: 'elite', status: 'active' })));
+  }
+
   await check('the named person CAN read the own membership', () => assertSucceeds(getDoc(doc(pStaff, 'org_memberships', MEMBERSHIP))));
   await check('client admin CAN read who has access', () => assertSucceeds(getDoc(doc(clientAdmin, 'org_memberships', MEMBERSHIP))));
   await check('client admin CAN list memberships of the own organization', () =>
