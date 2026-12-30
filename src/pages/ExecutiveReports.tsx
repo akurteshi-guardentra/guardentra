@@ -78,16 +78,22 @@ export function ExecutiveReports() {
     setError(null);
     (async () => {
       try {
-        const [vendorsSnap, assessSnap, orgSnap] = await Promise.all([
+        const orgSnap = await getDoc(doc(db, 'organizations', orgId));
+        const org = orgSnap.exists() ? (orgSnap.data() as Record<string, unknown>) : null;
+        // A plan without reports sees the notice only: its rows are not read for nothing.
+        if (!planIncludesReports(org)) {
+          if (!cancelled) setData({ vendors: [], assessments: [], org, truncated: false });
+          return;
+        }
+        const [vendorsSnap, assessSnap] = await Promise.all([
           getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT))),
           getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT))),
-          getDoc(doc(db, 'organizations', orgId)),
         ]);
         if (cancelled) return;
         setData({
           vendors: rowsOf(vendorsSnap.docs),
           assessments: rowsOf(assessSnap.docs),
-          org: orgSnap.exists() ? (orgSnap.data() as Record<string, unknown>) : null,
+          org,
           truncated: vendorsSnap.size >= REPORT_READ_LIMIT || assessSnap.size >= REPORT_READ_LIMIT,
         });
       } catch (err) {
@@ -163,7 +169,7 @@ export function ExecutiveReports() {
             Where your vendor reviews stand, and a report you can hand to management.
           </p>
         </div>
-        {analytics && included && (
+        {analytics && included && !busy && !error && (
           <div className="flex flex-wrap gap-2">
             <Button onClick={downloadPdf} disabled={download !== null} data-testid="reports-download-pdf">
               {download === 'pdf' ? (

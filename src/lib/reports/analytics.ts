@@ -9,14 +9,40 @@
  * (vendor submitted), decidedAt (latest recorded decision). An assessment keeps
  * only its latest decision, so an earlier "send back" that was later replaced is
  * not counted twice.
+ *
+ * Left out on purpose, so the numbers match the Dashboard and the weekly email:
+ * - An empty assessment that was archived is stored as Completed and "rejected";
+ *   nobody answered or decided it, so it is not counted at all.
+ * - Time to answer, time to decide and "on time" need the vendor's own submit time
+ *   (submittedSnapshot.submittedAt). Older rows only have completedAt, which a
+ *   closing decision moves to the decision time; they count as answered but are
+ *   not timed. A second submit after "sent back for fixes" is not timed against
+ *   the first due date either.
  */
+
+/** An empty assessment closed with a reason: stored as Completed with archivedAt. */
+export function isArchivedAssessment(row: { status?: unknown; archivedAt?: unknown }): boolean {
+  return row.status === 'Archived' || Boolean(row.archivedAt);
+}
 import { submittedTimeOf } from '../vendor/submittedTime';
 import { assessmentDueDay } from '../vendor/dueDate';
-import { isBackWithVendorForRemediation, recordedDecisionOutcome } from '../vendor/assessmentLifecycle';
+import {
+  isBackWithVendorForRemediation,
+  isResubmittedAfterRemediation,
+  recordedDecisionOutcome,
+} from '../vendor/assessmentLifecycle';
+import { reviewDueState } from '../vendor/reviewDue';
 import { MATRIX_COLUMNS, RISK_ORDER, deriveRiskMatrix, type RiskMatrix } from '../dashboardOverview';
 import type { RiskLevel } from '../vendor/types';
 
-type Row = Record<string, unknown> & { id: string; dueDate?: unknown; dueAt?: unknown };
+type Row = Record<string, unknown> & {
+  id: string;
+  status?: unknown;
+  archivedAt?: unknown;
+  nextReviewAt?: unknown;
+  dueDate?: unknown;
+  dueAt?: unknown;
+};
 
 const DAY_MS = 86_400_000;
 const RISK_LEVELS = new Set<string>(RISK_ORDER);
@@ -93,7 +119,7 @@ export type ReportAnalytics = {
     highResidual: number;
     /** Critical or High importance with no recorded review result. */
     importantNotReviewed: number;
-    /** Next review date has passed. */
+    /** Next review date has arrived and no assessment is under way (same rule as the Dashboard). */
     reviewOverdue: number;
     added: PeriodCount;
   };
@@ -209,7 +235,16 @@ export function deriveReportAnalytics(
   let waitingForReview = 0;
   const lateList: OpenLine[] = [];
 
-  for (const row of assessments) {
+  const liveAssessments = assessments.filter((row) => !isArchivedAssessment(row));
+  const byVendorId = new Map<string, Row[]>();
+  for (const row of liveAssessments) {
+    if (typeof row.vendorId !== 'string' || !row.vendorId) continue;
+    const list = byVendorId.get(row.vendorId);
+    if (list) list.push(row);
+    else byVendorId.set(row.vendorId, [row]);
+  }
+
+  for (const row of liveAssessments) {
     const sentMs = timeOf(row.sentAt);
     const submittedIso = submittedTimeOf(row);
     const submittedMs = timeOf(submittedIso);
@@ -217,6 +252,12 @@ export function deriveReportAnalytics(
     const decidedMs = outcome ? timeOf(row.decidedAt) : null;
     const dueDay = assessmentDueDay(row);
     const status = text(row.status, 'Sent');
+    // Only the vendor's own submit time can be measured against; see the note at the top.
+    const snapshot = row.submittedSnapshot as { submittedAt?: unknown } | null | undefined;
+    const timed =
+      timeOf(snapshot && typeof snapshot === 'object' ? snapshot.submittedAt : null) !== null &&
+      !isResubmittedAfterRemediation(row as never) &&
+      row.decisionOutcome !== 'remediate';
 
     addMonth(sentMs, 'sent');
     addMonth(submittedMs, 'submitted');
@@ -228,7 +269,7 @@ export function deriveReportAnalytics(
         if (typeof id === 'string' && id) frameworkCounts.set(id, (frameworkCounts.get(id) || 0) + 1);
       }
     }
-    if (bump(submitted, submittedMs)) {
+    if (bump(submitted, submittedMs) && timed) {
       if (sentMs !== null && sentMs <= (submittedMs as number)) answerDays.push(wholeDays(sentMs, submittedMs as number));
       if (dueDay && submittedIso) {
         onTimeBase += 1;
@@ -237,19 +278,23 @@ export function deriveReportAnalytics(
     }
     if (bump(decided, decidedMs)) {
       outcomeCounts.set(outcome as Outcome, (outcomeCounts.get(outcome as Outcome) || 0) + 1);
-      if (submittedMs !== null && submittedMs <= (decidedMs as number)) {
+      if (timed && submittedMs !== null && submittedMs <= (decidedMs as number)) {
         decisionDays.push(wholeDays(submittedMs, decidedMs as number));
       }
     }
 
     if (status === 'Completed') continue;
+    // "Sent back for fixes" keeps the status Under Review until the vendor edits again,
+    // but the questionnaire is with the vendor and its first due date no longer applies.
+    if (isBackWithVendorForRemediation(row as never)) {
+      withVendor += 1;
+      continue;
+    }
     if (status === 'Under Review') {
       waitingForReview += 1;
       continue;
     }
     if (status !== 'Not Started') withVendor += 1;
-    // After "send back for fixes" the first due date no longer applies.
-    if (isBackWithVendorForRemediation(row as never)) continue;
     if (dueDay && dueDay < today) {
       lateList.push({
         id: row.id,
@@ -273,8 +318,9 @@ export function deriveReportAnalytics(
     bump(added, timeOf(v.createdAt));
     const residual = RISK_LEVELS.has(v.residualRiskLevel as string) ? (v.residualRiskLevel as RiskLevel) : null;
     if (residual) reviewed += 1;
-    const nextReviewMs = timeOf(v.nextReviewAt);
-    if (nextReviewMs !== null && nextReviewMs < nowMs) reviewOverdue += 1;
+    // The same rule as the Dashboard and the reminder: not for a vendor that has
+    // ended, and not while a new assessment is already under way.
+    if (reviewDueState(v, byVendorId.get(v.id), nowMs) === 'due') reviewOverdue += 1;
     const category = text(v.category, 'No category');
     const counts = byCategory.get(category) ?? MATRIX_COLUMNS.map(() => 0);
     counts[MATRIX_COLUMNS.indexOf(residual ?? 'Not reviewed')] += 1;
@@ -391,7 +437,7 @@ export function reportHighlights(a: ReportAnalytics): string[] {
     );
   }
   if (v.reviewOverdue > 0) {
-    out.push(`${v.reviewOverdue} ${v.reviewOverdue === 1 ? 'vendor is' : 'vendors are'} past the next review date.`);
+    out.push(`${v.reviewOverdue} ${v.reviewOverdue === 1 ? 'vendor is' : 'vendors are'} due for a new review.`);
   }
   return out;
 }

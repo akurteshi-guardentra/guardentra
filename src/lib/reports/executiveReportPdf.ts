@@ -11,7 +11,7 @@ import type { FrameworkId } from '../vendor/types';
 import { formatPacketDay, formatPacketTimestamp } from '../vendor/reportExport';
 import { renderVendorReportPdf, type ReportBlock } from '../vendor/vendorReportPdf';
 import { recordedDecisionOutcome } from '../vendor/assessmentLifecycle';
-import { OUTCOME_LABELS, formatDays, reportHighlights, reportPeriod, type ReportAnalytics } from './analytics';
+import { OUTCOME_LABELS, formatDays, isArchivedAssessment, reportHighlights, reportPeriod, type ReportAnalytics } from './analytics';
 
 export const EXECUTIVE_REPORT_TITLE = 'Vendor risk report';
 export const EXECUTIVE_REPORT_SCOPE_NOTE =
@@ -81,7 +81,7 @@ export function buildExecutiveReportModel(input: ExecutiveReportInput): ReportBl
         ['Reviewed', `${a.vendors.reviewed} (${pct(a.vendors.coveragePct)})`],
         ['Rated Critical or High', String(a.vendors.highResidual)],
         ['Important, not reviewed', String(a.vendors.importantNotReviewed)],
-        ['Past next review date', String(a.vendors.reviewOverdue)],
+        ['Due for a new review', String(a.vendors.reviewOverdue)],
         ['Added in the period', `${a.vendors.added.now} (${a.vendors.added.before} in the ${days} days before)`],
       ],
     },
@@ -287,13 +287,14 @@ export const ANALYTICS_CSV_HEADERS = [
   'Latest decision date',
 ] as const;
 
-type Row = Record<string, unknown> & { id: string };
+type Row = Record<string, unknown> & { id: string; status?: unknown; archivedAt?: unknown };
 
 /** One line per vendor with the review facts the page counts. For a spreadsheet. */
 export function buildAnalyticsCsv(vendors: Row[], assessments: Row[]): string {
   const byVendor = new Map<string, Row[]>();
   for (const a of assessments) {
-    if (typeof a.vendorId !== 'string') continue;
+    // An archived empty assessment was never answered or decided.
+    if (typeof a.vendorId !== 'string' || isArchivedAssessment(a)) continue;
     byVendor.set(a.vendorId, [...(byVendor.get(a.vendorId) || []), a]);
   }
   const day = (v: unknown) => (typeof v === 'string' ? v.slice(0, 10) : '');

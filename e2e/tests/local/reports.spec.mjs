@@ -66,7 +66,8 @@ test('T1 a workspace on a smaller plan sees what reports are, not the numbers', 
   await putDocFields(`assessments/reports_done_${run}`, {
     organizationId: str(orgId), vendorId: str(riskyId), vendorName: str(riskyVendor), status: str('Completed'),
     frameworks: { arrayValue: { values: [str('soc2')] } },
-    sentAt: str(ago(20)), dueAt: str(ago(6)), completedAt: str(ago(15)),
+    sentAt: str(ago(20)), dueAt: str(ago(6)), completedAt: str(ago(12)),
+    submittedSnapshot: { mapValue: { fields: { submittedAt: str(ago(15)) } } },
     decisionOutcome: str('conditional'), decidedAt: str(ago(12)), portalOpen: { booleanValue: false },
   });
   await putDocFields(`assessments/reports_late_${run}`, {

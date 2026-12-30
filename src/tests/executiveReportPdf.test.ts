@@ -22,6 +22,7 @@ const vendors = [
 ];
 const assessments = [
   { id: 'a1', vendorId: 'v1', vendorName: 'Alpha', status: 'Completed', frameworks: ['soc2'], sentAt: '2026-12-01T10:00:00.000Z', dueAt: '2026-12-15T00:00:00.000Z', completedAt: '2026-12-05T10:00:00.000Z', decisionOutcome: 'conditional', decidedAt: '2026-12-07T10:00:00.000Z', portalOpen: false },
+  { id: 'a3', vendorId: 'v2', vendorName: 'Late Co', status: 'Completed', sentAt: '2026-11-01T10:00:00.000Z', completedAt: '2026-11-20T10:00:00.000Z', archivedAt: '2026-11-20T10:00:00.000Z', decisionOutcome: 'rejected', decidedAt: '2026-11-20T10:00:00.000Z', portalOpen: false },
   { id: 'a2', vendorId: 'v2', vendorName: 'Late Co', status: 'Sent', sentAt: '2026-12-01T10:00:00.000Z', dueAt: '2026-12-10T00:00:00.000Z', portalOpen: true },
 ];
 const analytics = deriveReportAnalytics(assessments, vendors, '90d', NOW);
@@ -41,6 +42,8 @@ describe('executive report', () => {
     expect(text).toContain('Approved with conditions');
     expect(text).toContain('Late Co');
     expect(text).toContain('SOC 2');
+    // The archived empty assessment is not reported as a rejection.
+    expect(text).toContain('["Rejected","0"]');
     expect(blocks[blocks.length - 1]).toEqual({ kind: 'notice', tone: 'info', text: EXECUTIVE_REPORT_SCOPE_NOTE });
     expect(text).not.toContain(EXECUTIVE_REPORT_INCOMPLETE_NOTE);
   });

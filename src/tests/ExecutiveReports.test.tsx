@@ -37,7 +37,7 @@ const vendorRows = [
   { id: 'v2', name: 'Beta Pay', category: 'Payroll', criticality: 'High', status: 'Active', createdAt: recent(200) },
 ];
 const assessmentRows = [
-  { id: 'a1', vendorId: 'v1', vendorName: 'Alpha Cloud', status: 'Completed', sentAt: recent(20), completedAt: recent(15), decisionOutcome: 'conditional', decidedAt: recent(12), portalOpen: false },
+  { id: 'a1', vendorId: 'v1', vendorName: 'Alpha Cloud', status: 'Completed', sentAt: recent(20), completedAt: recent(12), submittedSnapshot: { submittedAt: recent(15) }, decisionOutcome: 'conditional', decidedAt: recent(12), portalOpen: false },
   { id: 'a2', vendorId: 'v2', vendorName: 'Beta Pay', status: 'Sent', sentAt: recent(30), dueAt: recent(5), portalOpen: true },
 ];
 
