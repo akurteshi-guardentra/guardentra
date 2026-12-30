@@ -145,6 +145,8 @@ export function activityAction(item: ActivityItem): string {
     }
     case 'organization.vendor_standard_changed':
       return 'changed the vendor standard';
+    case 'organization.custom_questionnaires_changed':
+      return 'changed the workspace’s own questionnaires';
     case 'standard_check.requirement_judged': {
       const verdict = words(d.verdict);
       const said =

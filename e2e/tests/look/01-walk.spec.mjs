@@ -76,7 +76,7 @@ test('S sign-in pages', async ({ page }) => {
 
 const APP_PAGES = [
   ['/dashboard', 'dashboard'], ['/vendors', 'vendors'], ['/assessments', 'assessments'], ['/assessments/new', 'new-assessment'],
-  ['/assessments/triage', 'risk-triage'], ['/audit-readiness', 'audit-lab'], ['/settings', 'settings'], ['/pricing', 'pricing'],
+  ['/assessments/triage', 'risk-triage'], ['/audit-readiness', 'audit-lab'], ['/executive-reports', 'reports'], ['/settings', 'settings'], ['/pricing', 'pricing'],
   ['/docs', 'product-guide'], ['/no-such-page', 'not-found'], ['/risks', 'coming-later'],
 ];
 

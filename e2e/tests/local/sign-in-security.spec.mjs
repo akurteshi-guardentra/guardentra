@@ -149,7 +149,7 @@ test('P6 the addresses of switched-off modules open "Coming later", not the modu
   for (const path of [
     '/gov-intel', '/trust-intelligence', '/risks', '/compliance', '/incidents', '/devices', '/trust-vault',
     '/contract-negotiator', '/connectors', '/gmail-audit', '/policies', '/policies/draftsman', '/vendors/legacy',
-    '/calendar', '/executive-reports', '/health', '/ai-assistant',
+    '/calendar', '/health', '/ai-assistant',
   ]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: 'Coming later' }), path).toBeVisible();
