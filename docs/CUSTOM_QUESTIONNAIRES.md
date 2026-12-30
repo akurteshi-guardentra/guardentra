@@ -18,8 +18,11 @@ A workspace writes its own questions for vendors and sends them like the Guarden
 | Name | 3 to 80 characters, unique in the workspace |
 | Question | 10 to 300 characters, no repeats inside a questionnaire |
 | Own answers | 2 to 8, up to 80 characters each |
+| All text of a workspace together | 300,000 bytes (ten questionnaires of fifty full-length questions fit) |
 
-Hidden and text-direction characters are removed from names, questions and answers.
+Hidden and text-direction characters are removed from names, questions and answers; the joiners some scripts need for spelling are kept.
+
+A question already asked in the same words by a chosen pack or questionnaire is asked once. A questionnaire that would add no question at all is refused, and the count stored on the assessment is what was really asked. The sender's page sends the version of the list it showed; if an administrator saved a change since, the sender is asked to reload and choose again.
 
 ## How it is stored
 

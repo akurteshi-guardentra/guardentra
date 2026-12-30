@@ -14,6 +14,13 @@ import type { QuestionCategory, QuestionType } from '../vendor/types.ts';
 
 export const MAX_QUESTIONNAIRES = 10;
 export const MAX_QUESTIONS_PER_QUESTIONNAIRE = 50;
+/**
+ * All names, questions and answers of a workspace together, in bytes (UTF-8).
+ * Ten questionnaires of fifty questions at full length fit in plain Latin text;
+ * the limit keeps the stored document and the save request well inside what the
+ * database and the save route accept, whatever the script.
+ */
+export const MAX_TOTAL_TEXT_BYTES = 300_000;
 /** Across every questionnaire added to one assessment, so the stored assessment stays small. */
 export const MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT = 100;
 export const MIN_NAME_CHARS = 3;
@@ -56,10 +63,12 @@ export type CustomQuestionnaire = {
 
 export class QuestionnaireInputError extends Error {}
 
-// Control characters, zero-width characters and direction overrides: they can hide or
+// Control characters, invisible spaces and direction overrides: they can hide or
 // reorder words for a reader and have no place in a question a vendor is asked.
+// Kept on purpose: the joiners U+200C and U+200D (Persian and Indic spelling, emoji)
+// and the variation selectors U+FE00-FE0F (how a character is drawn).
 // eslint-disable-next-line no-control-regex
-const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufe00-\ufe0f\ufeff]/g;
+const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 export function cleanText(value: unknown): string {
   if (typeof value !== 'string') return '';
@@ -101,6 +110,18 @@ function parseOptions(raw: unknown, where: string): string[] {
  * vendor's earlier answer to it can still be matched; every other entry gets a new
  * id from the server. An empty list is allowed and means the workspace has none.
  */
+/** The bytes (UTF-8) of every name, question and answer together. */
+export function questionnairesTextBytes(list: readonly CustomQuestionnaire[]): number {
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  return list.reduce(
+    (sum, q) =>
+      sum +
+      bytes(q.name) +
+      q.questions.reduce((inner, x) => inner + bytes(x.text) + x.options.reduce((o, v) => o + bytes(v), 0), 0),
+    0,
+  );
+}
+
 export function parseQuestionnairesInput(
   raw: unknown,
   stored: readonly CustomQuestionnaire[],
@@ -177,6 +198,11 @@ export function parseQuestionnairesInput(
     });
     out.push({ id, name, questions });
   });
+  if (questionnairesTextBytes(out) > MAX_TOTAL_TEXT_BYTES) {
+    throw new QuestionnaireInputError(
+      'Your questionnaires together hold more text than can be saved. Shorten some questions or remove a questionnaire.',
+    );
+  }
   return out;
 }
 

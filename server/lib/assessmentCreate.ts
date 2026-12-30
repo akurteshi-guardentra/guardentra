@@ -179,6 +179,19 @@ export async function handleAssessmentCreate(
     ) {
       throw new AssessmentCreateError(400, 'The chosen questionnaires are not valid.');
     }
+    // The version of the list the sender was shown. When an administrator saved a
+    // change since, the sender is asked to look again instead of sending questions
+    // they did not see.
+    const rawCustomVersion = req.body?.customQuestionnairesVersion;
+    if (
+      rawCustomVersion !== undefined &&
+      rawCustomVersion !== null &&
+      (!Number.isInteger(rawCustomVersion) || rawCustomVersion < 1)
+    ) {
+      throw new AssessmentCreateError(400, 'The chosen questionnaires are not valid.');
+    }
+    const customQuestionnairesSeenVersion =
+      customQuestionnaireIds.length && Number.isInteger(rawCustomVersion) ? (rawCustomVersion as number) : null;
     if (
       customQuestionnaireIds.length &&
       !(deps.customQuestionnairesEnabled || (() => customQuestionnairesEnabled()))()
@@ -339,7 +352,24 @@ export async function handleAssessmentCreate(
           'One of the chosen questionnaires was changed or removed. Reload the page and choose again.',
         );
       }
+      if (customQuestionnairesSeenVersion !== null && customQuestionnairesSeenVersion !== storedCustom.version) {
+        throw new AssessmentCreateError(
+          409,
+          'One of the chosen questionnaires was changed or removed. Reload the page and choose again.',
+        );
+      }
       const customQuestions = buildCustomPortalQuestions(picked.chosen, packQuestions);
+      // A question already asked in the same words is not asked twice. A questionnaire
+      // left with nothing to ask would still be named to the vendor, so it is refused.
+      const askedOf = (questionnaireId: string) =>
+        customQuestions.filter((q) => String(q.controlKey).startsWith(`custom:${questionnaireId}:`)).length;
+      const emptyChoice = picked.chosen.find((q) => askedOf(q.id) === 0);
+      if (emptyChoice) {
+        throw new AssessmentCreateError(
+          409,
+          `Every question of "${emptyChoice.name}" is already asked by the rest of your selection. Take it out and send again.`,
+        );
+      }
       if (customQuestions.length > MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT) {
         throw new AssessmentCreateError(
           400,
@@ -365,11 +395,12 @@ export async function handleAssessmentCreate(
           (sum, id) =>
             sum + (FRAMEWORK_CATALOG.find((item) => item.id === id)?.questionCount || 0),
           0,
-        ) + picked.chosen.reduce((sum, q) => sum + q.questions.length, 0);
+        ) + customQuestions.length;
       const customQuestionnaires = picked.chosen.map((q) => ({
         id: q.id,
         name: q.name,
-        questionCount: q.questions.length,
+        // What this assessment really asks from it, after repeats were left out.
+        questionCount: askedOf(q.id),
       }));
 
       const fields = buildCreateAssessmentFields({

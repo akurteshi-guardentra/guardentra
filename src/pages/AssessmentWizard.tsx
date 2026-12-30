@@ -479,7 +479,12 @@ export function AssessmentWizard() {
             requestId: createRequestId,
             vendorId,
             frameworks: sentFrameworks,
-            ...(chosenCustom.length ? { customQuestionnaireIds: chosenCustom.map((q) => q.id) } : {}),
+            ...(chosenCustom.length
+              ? {
+                  customQuestionnaireIds: chosenCustom.map((q) => q.id),
+                  customQuestionnairesVersion: customView?.version,
+                }
+              : {}),
             dueAt: fields.dueAt,
             triageTier: activeTier,
             reviewCadence,

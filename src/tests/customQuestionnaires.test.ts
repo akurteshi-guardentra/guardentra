@@ -3,6 +3,9 @@ import {
   MAX_OPTIONS,
   MAX_QUESTIONNAIRES,
   MAX_QUESTIONS_PER_QUESTIONNAIRE,
+  MAX_TOTAL_TEXT_BYTES,
+  cleanText,
+  questionnairesTextBytes,
   QuestionnaireInputError,
   buildCustomPortalQuestions,
   customControlKey,
@@ -265,6 +268,48 @@ describe('#528 custom questionnaires: the questions an assessment gets', () => {
     expect(
       activitySentence({ eventType: 'organization.custom_questionnaires_changed' } as Parameters<typeof activitySentence>[0]),
     ).toContain('changed the workspace’s own questionnaires');
+  });
+});
+
+describe('#528 custom questionnaires: text of other scripts and the total size', () => {
+  const id = (() => {
+    let n = 0;
+    return () => `id_${(n += 1)}`;
+  })();
+  const full = (text: string, options: string[] = []) =>
+    Array.from({ length: MAX_QUESTIONNAIRES }, (_, q) => ({
+      name: `Questionnaire number ${q + 1}`,
+      questions: Array.from({ length: MAX_QUESTIONS_PER_QUESTIONNAIRE }, (_, i) => ({
+        text: `${String(q * 100 + i).padStart(4, '0')} ${text}`.slice(0, 300),
+        ...(options.length ? { type: 'multiple_choice', options } : {}),
+      })),
+    }));
+
+  it('keeps the joiners Persian and Indic spelling need, and still removes hidden and direction characters', () => {
+    expect(cleanText('می\u200cخواهم')).toBe('می\u200cخواهم');
+    expect(cleanText('क्\u200dष')).toBe('क्\u200dष');
+    expect(cleanText('ok\ufe0f')).toBe('ok\ufe0f');
+    expect(cleanText('a\u200bb\u202ec\u2066d\u200fe')).toBe('a b c d e');
+  });
+
+  it('ten questionnaires of fifty full-length questions can be saved, and fit the save route', () => {
+    const list = full('x'.repeat(300));
+    const parsed = parseQuestionnairesInput(list, [], id);
+    expect(parsed).toHaveLength(MAX_QUESTIONNAIRES);
+    expect(questionnairesTextBytes(parsed)).toBeLessThanOrEqual(MAX_TOTAL_TEXT_BYTES);
+    // What the Settings card sends for it stays under the route's 512 KB.
+    const sent = JSON.stringify({
+      questionnaires: parsed.map((q) => ({ ...q, questions: q.questions.map((x) => ({ ...x })) })),
+      expectedVersion: 0,
+    });
+    expect(new TextEncoder().encode(sent).length).toBeLessThan(512 * 1024);
+  });
+
+  it('refuses a list whose text together is larger than the limit, with a plain sentence', () => {
+    const options = Array.from({ length: 8 }, (_, i) => `${i} ${'あ'.repeat(78)}`);
+    expect(() => parseQuestionnairesInput(full('あ'.repeat(300), options), [], id)).toThrow(
+      /more text than can be saved/,
+    );
   });
 });
 

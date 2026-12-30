@@ -249,6 +249,46 @@ describe.skipIf(!host)('#528: custom questionnaires against real Firestore (loca
     expect(doc.questions.some((q: any) => String(q.controlKey).startsWith('custom:'))).toBe(false);
   });
 
+  it('the version the sender saw must still be the stored one; a questionnaire that adds nothing is refused', async () => {
+    await db.collection('vendors').doc('cq-other-vendor').set({ organizationId: OTHER, name: 'Other Synthetic Vendor' });
+    const before = await store().read(OTHER);
+    const packWording = buildQuestionsForPackIds(resolvePackIdsForFrameworks(['soc2'])).slice(0, 2).map((q) => q.question);
+    const saved = await save(
+      OTHER_ADMIN,
+      [
+        { name: 'Only repeats', questions: packWording.map((text) => ({ text })) },
+        { name: 'One repeat', questions: [{ text: packWording[0] }, { text: 'Do you screen new staff before they start?' }] },
+      ],
+      before.version,
+    );
+    expect(saved.outcome).toBe('changed');
+    if (saved.outcome !== 'changed') return;
+    const [repeats, mixed] = saved.stored.questionnaires;
+    const send = (body: Record<string, unknown>) =>
+      create(OTHER_ADMIN, { vendorId: 'cq-other-vendor', frameworks: ['soc2'], ...body });
+
+    for (const version of [saved.stored.version - 1, saved.stored.version + 1]) {
+      const stale = await send({ customQuestionnaireIds: [mixed.id], customQuestionnairesVersion: version });
+      expect(stale.statusCode).toBe(409);
+      expect(stale.body.error).toMatch(/changed or removed/);
+    }
+    for (const version of [0, -1, '3', 1.5]) {
+      expect((await send({ customQuestionnaireIds: [mixed.id], customQuestionnairesVersion: version })).statusCode).toBe(400);
+    }
+    const empty = await send({ customQuestionnaireIds: [repeats.id, mixed.id], customQuestionnairesVersion: saved.stored.version });
+    expect(empty.statusCode).toBe(409);
+    expect(empty.body.error).toContain('Every question of "Only repeats" is already asked');
+    expect((await db.collection('assessments').where('organizationId', '==', OTHER).get()).size).toBe(0);
+
+    const ok = await send({ customQuestionnaireIds: [mixed.id], customQuestionnairesVersion: saved.stored.version });
+    expect(ok.statusCode).toBe(200);
+    const doc = (await db.collection('assessments').doc(ok.body.assessmentId).get()).data()!;
+    // Two stored questions, one of them a repeat of a pack question: one is asked and counted.
+    expect(doc.customQuestionnaires).toEqual([{ id: mixed.id, name: 'One repeat', questionCount: 1 }]);
+    expect(doc.questions.filter((q: any) => String(q.controlKey).startsWith('custom:'))).toHaveLength(1);
+    expect(doc.customQuestionnairesVersion).toBe(saved.stored.version);
+  });
+
   it('plan: Free, Starter and an unpaid Professional workspace can neither save nor send; a paid one can again', async () => {
     const org = db.collection('organizations').doc(FREE_ORG);
     const list = [{ name: 'Cloud providers', questions: [{ text: 'Do you tell us before you move our data?' }] }];
