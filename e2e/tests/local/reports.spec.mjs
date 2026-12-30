@@ -131,3 +131,28 @@ test('T3 on a phone nothing sticks out sideways', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(1);
   await shot(page, '4-phone');
 });
+
+test('T4 when the connection drops, the page says so instead of showing remembered numbers, and one "Try again" brings them back', async ({ page }) => {
+  // The first-visit quick guide opens over the page after a moment; it is not what this test is about.
+  await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
+  await signIn(page);
+  await page.goto('/executive-reports');
+  await expect(page.getByTestId('reports-coverage')).toBeVisible();
+  // The numbers are now in the tab's memory. Leave the page, lose the database, come back.
+  const menu = page.getByRole('navigation', { name: 'Main navigation' });
+  await menu.getByRole('link', { name: 'Dashboard' }).click();
+  await expect(page.getByTestId('reports-page')).toHaveCount(0);
+  // The browser itself goes offline, as on a dropped connection: when it comes back the database
+  // client is told at once, so the recovery below does not depend on the client's own retry timing.
+  await page.context().setOffline(true);
+  await menu.getByRole('link', { name: 'Reports' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'could not be loaded' })).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByTestId('reports-coverage')).toHaveCount(0);
+  await expect(page.getByTestId('reports-download-pdf')).toHaveCount(0);
+  await expect(page.getByTestId('reports-download-csv')).toHaveCount(0);
+
+  await page.context().setOffline(false);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByTestId('reports-coverage')).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByRole('alert').filter({ hasText: 'could not be loaded' })).toHaveCount(0);
+});

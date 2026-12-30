@@ -26,7 +26,7 @@ A question already asked in the same words by a chosen pack or questionnaire is 
 
 ## How it is stored
 
-- `organizations/{orgId}/serverSettings/customQuestionnaires`: `{ version, questionnaires, updatedAt, updatedBy, updatedByName }`, plus a copy of every version under `versions/{n}`. No security rule matches the path, so no browser reads or writes it. There is **no `firestore.rules` change**.
+- `organizations/{orgId}/serverSettings/customQuestionnaires`: `{ version, questionnaires, updatedAt, updatedBy, updatedByName }`, plus a copy of every version under `versions/{n}`. No security rule matches the path, so no browser reads or writes it. Storing them needed no `firestore.rules` change; the rules that keep a sent or unsent questionnaire server-written came with #553.
 - Routes: `GET /api/org/questionnaires` (any member with a claimed seat, own workspace only) and `POST /api/org/questionnaires` (administrators; the whole list with the version looked at, so a second editor is shown the newer list instead of replacing it).
 - A questionnaire and a question keep their id across edits. New ids come from the server (`cq_…`, `cqq_…`).
 - Audit journal, in the same transaction as the save: `organization.custom_questionnaires_changed` with the version, counts and a hash of the text. The text itself is not in the journal.
@@ -45,9 +45,9 @@ An assessment keeps the copy it was created with. Editing or removing a question
 
 ## Switch
 
-`CUSTOM_QUESTIONNAIRES_ENABLED` (`true` or `1`). Absent means off: the Settings card is not shown, the "Custom" tab says the feature is not available, the save route and an assessment with `customQuestionnaireIds` are refused, and nothing is read. The local demo and the look check turn it on. **Staging sets it** (`apphosting.staging.yaml`), so there the plan alone decides who gets the feature; the proof is `e2e/tests/paid-companies/staging-paid-questionnaires.spec.mjs` in the `paid-companies` suite of Post-release QA (the made-up Enterprise company writes and removes a questionnaire, the Free regression account gets the plan note). Production does not set it: switching it on there is the owner's decision, and comes only after the rules change that follows this feature is published there.
+`CUSTOM_QUESTIONNAIRES_ENABLED` (`true` or `1`). Absent means off: the Settings card is not shown, the "Custom" tab says the feature is not available, the save route and an assessment with `customQuestionnaireIds` are refused, and nothing is read. The local demo and the look check turn it on. **Staging sets it** (`apphosting.staging.yaml`), so there the plan alone decides who gets the feature; the proof is `e2e/tests/paid-companies/staging-paid-questionnaires.spec.mjs` in the `paid-companies` suite of Post-release QA (the made-up Enterprise company writes and removes a questionnaire, the Free regression account gets the plan note). **Production sets it** (`apphosting.prod.yaml`, `apphosting.production.yaml`) from the release that carries this line; the security rules of release-candidate commit `8ae06ae` are published in production before that rollout. The whole round on staging (send to a made-up vendor, answer, review) is `staging-paid-questionnaire-send.spec.mjs` in the same suite.
 
-Rollback: set the switch to `false`. Stored questionnaires stay, and assessments already sent keep their questions and stay answerable and reviewable.
+Rollback: remove the switch (or set it to `false`) and roll out. Stored questionnaires stay, and assessments already sent keep their questions and stay answerable and reviewable.
 
 ## Plan
 
@@ -59,7 +59,7 @@ Custom questionnaires are part of the **Professional** plan and every higher one
 
 The browser shows the usual plan note ("Custom questionnaires is part of the Professional plan. See plans") in the Settings card and on the Custom tab, from the server's answer. A plan counts only while it is paid for. When a plan ends, the stored questionnaires stay where they are but cannot be changed or sent; assessments already sent keep their questions and stay answerable and reviewable.
 
-The price page keeps "(planned)" until the pull request that switches the feature on for production.
+The price page lists the feature without "(planned)" since the pull request that switched it on for production.
 
 ## Not in this version
 

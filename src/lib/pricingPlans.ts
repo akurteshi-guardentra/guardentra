@@ -35,15 +35,15 @@ export const PRICING_PLANS = [
   directPlan(
     'professional',
     999,
-    ['Everything in Starter', 'Remediation tracking', 'Automated reminders', 'Custom questionnaires (planned)'],
+    ['Everything in Starter', 'Remediation tracking', 'Automated reminders', 'Custom questionnaires'],
     true,
   ),
   directPlan('business', 1749, [
     'Everything in Professional',
     'Role-based access',
     'Priority support',
-    'Advanced analytics (planned)',
-    'Executive reporting (planned)',
+    'Advanced analytics',
+    'Executive reporting',
   ]),
   directPlan('enterprise', 2999, [
     'Everything in Business',
