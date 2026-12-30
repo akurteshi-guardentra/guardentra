@@ -33,7 +33,8 @@ Object.assign(env, {
   VITE_FEATURE_VENDOR_ANSWER_REUSE: 'true',
   PARTNER_WORKSPACES_ENABLED: 'true',
   VITE_FEATURE_PARTNER_WORKSPACES: 'true',
-  // Reports: not in production yet; pictured here for every plan so the page is looked at before it is.
+  // Reports: on in production for Business and up; pictured here for every plan, because the
+  // look check's made-up workspaces are on the Free plan.
   VITE_FEATURE_EXECUTIVE_REPORTS: 'true',
   VITE_FEATURE_REPORTS_ALL_PLANS: 'true',
   VITE_TWO_STEP_SIGN_IN: '1',
