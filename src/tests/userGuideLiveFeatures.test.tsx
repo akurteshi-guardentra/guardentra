@@ -68,7 +68,6 @@ describe('pricing page copy', () => {
 
   it('marks unbuilt features as planned and sells nothing else unbuilt (owner decision 19 Dec)', () => {
     for (const feature of [
-      'Custom questionnaires',
       'Advanced analytics',
       'Executive reporting',
       'Single sign-on',
@@ -83,6 +82,15 @@ describe('pricing page copy', () => {
       expect(source).not.toContain(`'${feature}'`);
     }
     expect(source).not.toMatch(/Priority email support|AI review assists/);
+  });
+
+  it('lists custom questionnaires without "planned" because they are on in production (#528)', () => {
+    for (const file of ['../../apphosting.prod.yaml', '../../apphosting.production.yaml']) {
+      const yaml = readFileSync(path.resolve(__dirname, file), 'utf8');
+      expect(yaml, file).toMatch(/variable: CUSTOM_QUESTIONNAIRES_ENABLED\n\s+value: "true"/);
+    }
+    expect(source).toContain("'Custom questionnaires'");
+    expect(source).not.toContain("'Custom questionnaires (planned)'");
   });
 
   it('promises no annual saving (a year is 12 x the monthly price)', () => {
