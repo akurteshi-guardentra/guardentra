@@ -207,6 +207,13 @@ env:
     availability:
       - RUNTIME
 
+  # A partner's brand on client reports (#537): co-branded from the Growth partner plan,
+  # white-label from Scale. Rollback: remove this variable; every report is Guardentra's again.
+  - variable: PARTNER_REPORT_BRANDING_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
   - variable: VITE_FEATURE_PARTNER_WORKSPACES
     value: "true"
     availability:

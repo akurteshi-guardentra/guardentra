@@ -193,9 +193,11 @@ export interface PartnerRouterOptions {
   /** Reads for the roll-up; the Firestore one unless a test passes its own. */
   rollupData?: () => RollupStore;
   perMinute?: number;
-  /** Requests a minute per address for GET /report-branding alone (default 120). */
+  /** Requests a minute per signed-in person for GET /report-branding alone (default 60). */
   reportBrandingPerMinute?: number;
 }
+
+type SignedInRequest = Request & { partnerPrincipal?: Principal; user?: { uid: string } };
 
 /**
  * /api/partner: management of partner links and memberships (slice P2a) and
@@ -214,21 +216,30 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
   const deps = options.deps || (() => ({ store: firestorePartnerStore(), enabled: partnerWorkspacesEnabled() }));
   const branding =
     options.branding || (() => ({ store: firestoreBrandingStore(), enabled: partnerReportBrandingEnabled() }));
+  /** The verified caller, or null after the 401 has been sent. */
+  const signIn = async (req: Request, res: Response): Promise<Principal | null> => {
+    const header = req.headers.authorization;
+    const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return null;
+    }
+    try {
+      return await verify(token);
+    } catch {
+      res.status(401).json({ error: 'Invalid or expired session.' });
+      return null;
+    }
+  };
+
   const handle = (run: (principal: Principal, body: Data, d: PartnerDeps, req: Request) => Promise<PartnerResult>) =>
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
       const d = deps();
       // Off: the routes do not exist, before any token or database work.
       if (!d.enabled) return res.status(404).json({ error: 'Not found.' });
-      const header = req.headers.authorization;
-      const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
-      if (!token) return res.status(401).json({ error: 'Authentication required.' });
-      let principal: Principal;
-      try {
-        principal = await verify(token);
-      } catch {
-        return res.status(401).json({ error: 'Invalid or expired session.' });
-      }
+      const principal = (req as SignedInRequest).partnerPrincipal || (await signIn(req, res));
+      if (!principal) return undefined;
       try {
         const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as Data) : {};
         const result = await run(principal, body, d, req);
@@ -245,8 +256,8 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
   };
   // Every PDF report download asks this route. While report branding is off the
   // answer is a plain 404 before any limiter, token check or read. While it is on
-  // the route has a request limit of its own, so report downloads neither use up
-  // nor depend on the budget of the partner settings routes below.
+  // the route has a request limit of its own, per signed-in person, so report
+  // downloads neither use up nor depend on the budget of the partner settings routes below.
   router.get(
     '/report-branding',
     (_req: Request, res: Response, next) => {
@@ -254,7 +265,17 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
       res.setHeader('Cache-Control', 'no-store');
       return res.status(404).json({ error: 'Not found.' });
     },
-    createRateLimiter({ windowMs: 60_000, max: options.reportBrandingPerMinute ?? 120 }),
+    // Signed in first, so the limit below counts per person and not per address: behind a shared
+    // front end or an office address, one busy caller must not stop everyone's report downloads.
+    async (req: Request, res: Response, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const principal = await signIn(req, res);
+      if (!principal) return undefined;
+      (req as SignedInRequest).partnerPrincipal = principal;
+      (req as SignedInRequest).user = { uid: String(principal.uid || '') };
+      return next();
+    },
+    createRateLimiter({ windowMs: 60_000, max: options.reportBrandingPerMinute ?? 60 }),
     handle((principal, _body, d, req) =>
       reportBrandingFor(principal, { organizationId: req.query.organizationId }, brandDeps(d))),
   );
