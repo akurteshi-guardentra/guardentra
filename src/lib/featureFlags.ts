@@ -25,7 +25,6 @@ export const FEATURES = {
   trustIntelligence: envOverride('TRUST_INTELLIGENCE', false),
   govIntel: envOverride('GOV_INTEL', false),
   trustVault: envOverride('TRUST_VAULT', false),
-  executiveReports: envOverride('EXECUTIVE_REPORTS', false),
   risks: envOverride('RISKS', false),
   incidents: envOverride('INCIDENTS', false),
   identitySurface: envOverride('IDENTITY_SURFACE', false),
@@ -52,6 +51,14 @@ export const FEATURES = {
   // colleague". Both run in the vendor's browser with the link they already
   // hold, so there is no server switch. On; set to false to hide the buttons.
   portalKeepAndShare: envOverride('PORTAL_KEEP_AND_SHARE', true),
+
+  // Reports page: analytics and the executive report (PDF), from rows the
+  // browser already reads, so there is no server switch. Set per environment in
+  // apphosting.<env>.yaml. Off = the menu entry is hidden and the address shows "Coming later".
+  executiveReports: envOverride('EXECUTIVE_REPORTS', false),
+  // The price list sells reports with the Business plan and above
+  // (src/lib/reports/access.ts). On = every workspace gets them whatever its plan.
+  reportsAllPlans: envOverride('REPORTS_ALL_PLANS', false),
 } as const;
 
 export type FeatureKey = keyof typeof FEATURES;

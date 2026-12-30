@@ -112,6 +112,20 @@ env:
     availability:
       - BUILD
 
+  # Reports page: analytics and the executive report (PDF). Counted in the browser from rows the
+  # team already reads, so there is no server switch. Staging shows it to every workspace so it can
+  # be checked without a Business plan. Production: off until it is released; then set
+  # VITE_FEATURE_EXECUTIVE_REPORTS only, so the plan decides who sees it.
+  - variable: VITE_FEATURE_EXECUTIVE_REPORTS
+    value: "true"
+    availability:
+      - BUILD
+
+  - variable: VITE_FEATURE_REPORTS_ALL_PLANS
+    value: "true"
+    availability:
+      - BUILD
+
   # Two-step sign-in card in Settings (#360). Production: on from Release 8. Needs the authenticator
   # step allowed on the guardentra-staging project first. Remove to hide the card.
   - variable: VITE_TWO_STEP_SIGN_IN
