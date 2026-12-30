@@ -9,6 +9,7 @@
  */
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { isPartnerPlanId, PARTNER_PLANS, type PartnerPlanDefinition } from '../plans.ts';
+import { isSafeWorkspaceId, partnerLinkDocId } from './workspaceAccess.ts';
 
 export const PARTNER_PLAN_COLLECTION = 'partner_plans';
 /** A client is rarely connected to more than one partner; more than this are not looked at. */
@@ -44,14 +45,16 @@ export async function partnerPoolsForClient(tx: Transaction, db: Firestore, clie
   const pools: PartnerPool[] = [];
   for (const link of mine.docs) {
     const partnerOrgId = String(link.data()?.partnerOrgId || '');
-    if (!partnerOrgId || link.data()?.clientOrgId !== clientOrgId) continue;
+    // Only a link whose fields and id name the same pair, as every server writer makes them.
+    if (!isSafeWorkspaceId(partnerOrgId) || link.data()?.clientOrgId !== clientOrgId) continue;
+    if (link.id !== partnerLinkDocId(partnerOrgId, clientOrgId)) continue;
     const planSnap = await tx.get(db.collection(PARTNER_PLAN_COLLECTION).doc(partnerOrgId));
     const plan = activePartnerPlan(planSnap.exists ? (planSnap.data() as Data) : null);
     if (!plan) continue;
     const clients = await tx.get(
       links.where('partnerOrgId', '==', partnerOrgId).where('status', '==', 'active').limit(POOL_CLIENT_SCAN),
     );
-    const ids = [...new Set(clients.docs.map((d) => String(d.data()?.clientOrgId || '')).filter(Boolean))];
+    const ids = [...new Set(clients.docs.map((d) => String(d.data()?.clientOrgId || '')).filter(isSafeWorkspaceId))];
     let used = 0;
     if (ids.length > 0) {
       const orgs = await tx.getAll(...ids.map((id) => db.collection('organizations').doc(id)));

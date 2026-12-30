@@ -1,7 +1,7 @@
 # Plans in the app: features per plan and partner pools
 
 Price list: `src/lib/pricingPlans.ts`. Caps and the tables below: `src/lib/plans.ts`
-and `server/lib/plans.ts` (kept identical; `src/tests/planFeatures.test.ts` compares them).
+and `server/lib/plans.ts` (the feature and partner block is kept identical; `src/tests/planFeatures.test.ts` compares them).
 
 ## Putting a feature behind a plan
 
@@ -29,16 +29,26 @@ and `server/lib/plans.ts` (kept identical; `src/tests/planFeatures.test.ts` comp
 
    ```tsx
    const { loading, decision } = usePlanFeature('myFeature');
-   if (loading) return null;
-   if (decision && !decision.allowed) return <PlanFeatureNotice decision={decision} />;
+   if (loading || !decision) return null; // plan unknown: show nothing
+   if (!decision.allowed) return <PlanFeatureNotice decision={decision} />;
    ```
-4. On the price page, take "(planned)" off the feature in `src/lib/pricingPlans.ts`
-   in the same pull request that makes it available.
+
+   The hook reads the signed-in person's own company. Partner staff working in a
+   client's workspace are decided by the server check for that client.
+
+   ```tsx
+   ```
+4. On the price page, "(planned)" comes off the feature in `src/lib/pricingPlans.ts`
+   only in the pull request that switches the feature on for production. Staging and
+   production run the same price page, so a feature that is on for staging only stays
+   "(planned)".
 
 Rules:
 
-- A workspace's tier is decided exactly as its vendor limit is
-  (`effectiveVendorEntitlement`): Free, or the plan on its organization document.
+- A workspace's tier is decided as its vendor limit is (`effectiveVendorEntitlement`):
+  Free, or the plan on its organization document. For a paid feature the plan counts
+  only while `subscriptionStatus` is `active`, `trialing` or `past_due`. A plan given by
+  contract, without Stripe, needs `subscriptionStatus: 'active'` set by an operator too.
   Growth ranks with Professional and Gov with Enterprise.
 - `enforced: false` marks a feature every workspace has today (remediation tracking,
   reminders, roles). It stays open to all until the owner decides otherwise. Do not

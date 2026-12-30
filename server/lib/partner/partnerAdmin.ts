@@ -254,14 +254,16 @@ export async function confirmPartnerLink(principal: Principal, body: { clientOrg
   const at = (deps.now || (() => new Date()))().toISOString();
   const id = partnerLinkDocId(caller.organizationId, clientOrgId);
   // A partner with a program plan may connect only as many clients as it includes.
+  // Applies only to a request that is waiting: anything else gets its usual answer below.
   // Checked before the write, not inside it: two confirmations in the same instant
   // could pass together, which the next one then refuses.
-  const plan = activePartnerPlan(deps.store.getPartnerPlan ? await deps.store.getPartnerPlan(caller.organizationId) : null);
+  const requested = await deps.store.getLink(id);
+  const isPendingRequest = requested?.status === 'pending' && requested.partnerOrgId === caller.organizationId && requested.clientOrgId === clientOrgId;
+  const plan = !isPendingRequest ? null : activePartnerPlan(deps.store.getPartnerPlan ? await deps.store.getPartnerPlan(caller.organizationId) : null);
   if (plan && plan.clientOrganizations !== null) {
     const connected = (await deps.store.listLinksByPartner(caller.organizationId, POOL_CLIENT_SCAN))
       .filter((link) => link.partnerOrgId === caller.organizationId && link.status === 'active');
-    const already = connected.some((link) => link.clientOrgId === clientOrgId);
-    if (!already && connected.length >= plan.clientOrganizations) {
+    if (connected.length >= plan.clientOrganizations) {
       return fail(
         409,
         `Your partner plan (${plan.name}) includes ${plan.clientOrganizations} client organizations. Move to a larger plan to connect more.`,
@@ -622,14 +624,23 @@ export async function partnerOverview(principal: Principal, deps: PartnerDeps): 
 
   // The partner's own admins see their program plan and how much of it is used.
   const plan = caller.isAdmin && store.getPartnerPlan ? activePartnerPlan(await store.getPartnerPlan(home)) : null;
-  const partnerPlan = plan
-    ? {
-        id: plan.id,
-        name: plan.name,
-        clientOrganizations: { used: clients.length, limit: plan.clientOrganizations },
-        pooledVendors: { used: pooledVendorsUsed, limit: plan.pooledVendors },
-      }
-    : null;
+  let partnerPlan: Data | null = null;
+  if (plan) {
+    // Counted over the same clients the limits are checked against, not the shorter list shown above.
+    let connected = clients.length;
+    if (clients.length >= PARTNER_LIST_LIMIT) {
+      const all = (await store.listLinksByPartner(home, POOL_CLIENT_SCAN))
+        .filter((link) => link.partnerOrgId === home && link.status === 'active' && isSafeWorkspaceId(text(link.clientOrgId)));
+      connected = all.length;
+      pooledVendorsUsed = 0;
+      for (const link of all) pooledVendorsUsed += vendorCountOf(await store.getOrganization(text(link.clientOrgId)));
+    }
+    partnerPlan = {
+      name: plan.name,
+      clientOrganizations: { used: connected, limit: plan.clientOrganizations },
+      pooledVendors: { used: pooledVendorsUsed, limit: plan.pooledVendors },
+    };
+  }
 
   return { status: 200, body: { homeOrganizationId: home, partnerCode: caller.isAdmin ? home : null, partners, clients, requests, workspaces, partnerPlan } };
 }

@@ -50,6 +50,14 @@ describe('per-plan feature table', () => {
     expect(allowed(paid('business'), 'singleSignOn')).toBe(false);
     expect(allowed(paid('enterprise'), 'singleSignOn')).toBe(true);
     expect(allowed(paid('gov'), 'apiIntegrations')).toBe(true);
+    // The plan id alone is not enough: it must be paid for.
+    for (const subscriptionStatus of ['incomplete', 'paused', 'unpaid', 'canceled', undefined]) {
+      for (const plans of [serverPlans, clientPlans]) {
+        expect(plans.planAllowsFeature({ planId: 'enterprise', vendorCap: 25, subscriptionStatus, createdAtMs: OLD }, 'singleSignOn').allowed).toBe(false);
+        expect(plans.planAllowsFeature({ planId: 'enterprise', subscriptionStatus, createdAtMs: OLD }, 'roleBasedAccess').allowed).toBe(true);
+      }
+    }
+    expect(allowed({ ...paid('enterprise'), subscriptionStatus: 'past_due' }, 'singleSignOn')).toBe(true);
     // An unknown plan id is Starter, never more.
     expect(allowed(paid('platinum'), 'customQuestionnaires')).toBe(false);
     expect(serverPlans.isPlanFeature('constructor')).toBe(false);
@@ -115,7 +123,7 @@ describe('partner program plans', () => {
     const tx = {
       get: async (ref: { kind: string; filters?: [string, unknown][]; name?: string; id?: string }) => {
         if (ref.kind === 'query') {
-          return { docs: state.links.filter((l) => ref.filters!.every(([f, v]) => l[f] === v)).map((l) => ({ data: () => l })) };
+          return { docs: state.links.filter((l) => ref.filters!.every(([f, v]) => l[f] === v)).map((l) => ({ id: (l.id as string) || `${l.partnerOrgId}_${l.clientOrgId}`, data: () => l })) };
         }
         return snap(ref.name === 'partner_plans' ? state.plans[ref.id!] : state.orgs[ref.id!]);
       },
@@ -127,8 +135,8 @@ describe('partner program plans', () => {
 
   it('sums the vendors of every connected client into the partner pool', async () => {
     const { db, tx } = fakeDb({
-      links: [link('p1', 'c1'), link('p1', 'c2'), link('p1', 'gone', 'declined'), link('p2', 'c1')],
-      plans: { p1: { planId: 'launch', status: 'active' } }, // p2 has no plan: not a pool
+      links: [link('p1', 'c1'), link('p1', 'c2'), link('p1', 'gone', 'declined'), link('p2', 'c1'), { ...link('p3', 'c1'), id: 'forged' }],
+      plans: { p1: { planId: 'launch', status: 'active' }, p3: { planId: 'elite', status: 'active' } }, // p2 has no plan; p3's link id does not name the pair
       orgs: { c1: { vendorCount: 5 }, c2: { vendorCount: 60 }, gone: { vendorCount: 900 } },
     });
     expect(await partnerPoolsForClient(tx, db, 'c1')).toEqual([
@@ -196,8 +204,10 @@ describe('partner program plans', () => {
     expect(refused.status).toBe(409);
     expect(refused.body).toMatchObject({ code: 'partner_client_limit' });
     expect(full.links.get('p1_next')?.status).toBe('pending');
-    // Confirming a client that is already connected stays fine at the limit.
+    // Confirming a client that is already connected stays fine at the limit,
+    // and a client that never asked gets the usual answer, not the limit.
     expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'c0' }, full.deps)).status).toBe(200);
+    expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'stranger' }, full.deps)).body).toMatchObject({ code: 'no_partner_request' });
 
     const room = partnerStore('launch', 4);
     expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'next' }, room.deps)).status).toBe(200);
@@ -213,7 +223,7 @@ describe('partner program plans', () => {
     const { deps } = partnerStore('launch', 3);
     const overview = (await partnerOverview({ uid: 'admin' }, deps)).body;
     expect(overview.partnerPlan).toEqual({
-      id: 'launch', name: 'Launch', clientOrganizations: { used: 3, limit: 5 }, pooledVendors: { used: 30, limit: 100 },
+      name: 'Launch', clientOrganizations: { used: 3, limit: 5 }, pooledVendors: { used: 30, limit: 100 },
     });
     expect(parsePartnerOverview(overview).partnerPlan).toEqual({
       name: 'Launch', clientOrganizations: { used: 3, limit: 5 }, pooledVendors: { used: 30, limit: 100 },

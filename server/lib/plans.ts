@@ -191,6 +191,8 @@ export type PlanFeatureDecision = {
 /**
  * May this workspace use the feature? Takes the same org fields as
  * effectiveVendorEntitlement, so Free is decided the same way as for vendors.
+ * A workspace on a plan by contract, without Stripe, needs subscriptionStatus
+ * 'active' on its organization document as well as the plan id.
  */
 export function planAllowsFeature(
   org: Parameters<typeof effectiveVendorEntitlement>[0],
@@ -198,8 +200,11 @@ export function planAllowsFeature(
 ): PlanFeatureDecision {
   const rule = PLAN_FEATURES[feature];
   const tier = effectiveVendorEntitlement(org).tier;
+  // A plan counts for a paid feature only while it is being paid for. The plan id
+  // alone is not enough: an incomplete or paused subscription keeps its plan id.
+  const rank = isPaidSubscriptionStatus(org.subscriptionStatus) ? PLAN_TIER_RANK[tier] : 0;
   return {
-    allowed: !rule.enforced || PLAN_TIER_RANK[tier] >= PLAN_TIER_RANK[rule.minPlan],
+    allowed: !rule.enforced || rank >= PLAN_TIER_RANK[rule.minPlan],
     feature,
     label: rule.label,
     tier,
