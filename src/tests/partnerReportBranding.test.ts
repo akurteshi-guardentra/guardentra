@@ -296,7 +296,7 @@ describe('/api/partner branding routes', () => {
   let server: ReturnType<express.Express['listen']> | null = null;
   afterEach(() => server?.close());
 
-  function listen(switches: { partner: boolean; branding: boolean }, perMinute = 1000) {
+  function listen(switches: { partner: boolean; branding: boolean }, perMinute = 1000, reportBrandingPerMinute = 1000) {
     const t = setup();
     const app = express();
     app.use(express.json());
@@ -310,6 +310,7 @@ describe('/api/partner branding routes', () => {
         deps: () => ({ store: t.deps.store, enabled: switches.partner }),
         branding: () => ({ store: t.deps.branding, enabled: switches.branding }),
         perMinute,
+        reportBrandingPerMinute,
       }),
     );
     server = app.listen(0);
@@ -364,11 +365,20 @@ describe('/api/partner branding routes', () => {
     expect((await t.call('/overview', 'bad')).status).toBe(429);
   });
 
-  it('report branding on: the route is limited like the others', async () => {
-    const t = listen({ partner: true, branding: true }, 2);
-    expect((await t.call('/report-branding', 'clientMember')).status).toBe(200);
-    expect((await t.call('/report-branding', 'clientMember')).status).toBe(200);
+  it('report branding on: report downloads have a request limit of their own', async () => {
+    const t = listen({ partner: true, branding: true }, 2, 3);
+    // More than the settings routes allow, and they do not count against those.
+    for (let i = 0; i < 3; i += 1) expect((await t.call('/report-branding', 'clientMember')).status).toBe(200);
     expect((await t.call('/report-branding', 'clientMember')).status).toBe(429);
+    expect((await t.call('/overview', 'bad')).status).toBe(401);
+    expect((await t.call('/overview', 'bad')).status).toBe(401);
+    expect((await t.call('/overview', 'bad')).status).toBe(429);
+    // And a spent settings budget does not stop a report.
+    server?.close();
+    const u = listen({ partner: true, branding: true }, 1, 3);
+    expect((await u.call('/overview', 'bad')).status).toBe(401);
+    expect((await u.call('/overview', 'bad')).status).toBe(429);
+    expect((await u.call('/report-branding', 'clientMember')).status).toBe(200);
   });
 
 });

@@ -52,13 +52,18 @@ export function reportBrandLine(brand?: ReportBrand | null): string {
 }
 
 /** A white-label report with no partner name would be an unnamed report: it falls back to Guardentra's. */
-function whiteLabel(brand?: ReportBrand | null): boolean {
+export function isWhiteLabel(brand?: ReportBrand | null): boolean {
   return Boolean(brand && brand.mode === 'whitelabel' && clean(brand.partnerName));
 }
 
 /** Product wording for the reader: in a white-label report the product is not named. */
 export function brandedText(text: string, brand?: ReportBrand | null): string {
-  return whiteLabel(brand) ? text.split(`in ${PRODUCT_NAME}`).join(`in ${WHITE_LABEL_PLACE}`) : text;
+  if (!isWhiteLabel(brand)) return text;
+  return text
+    .split(`in ${PRODUCT_NAME}`)
+    .join(`in ${WHITE_LABEL_PLACE}`)
+    .split(`See ${PRODUCT_NAME}`)
+    .join(`See ${WHITE_LABEL_PLACE}`);
 }
 
 export type VendorReportPdfInput = DecisionPacketInput & {
@@ -262,7 +267,7 @@ export function vendorReportFileName(vendorName: string, generatedAt?: string, b
       .replace(/^-+|-+$/g, '')
       .slice(0, 60) || 'vendor';
   const day = (generatedAt || new Date().toISOString()).slice(0, 10);
-  return `${whiteLabel(brand) ? '' : 'guardentra-'}vendor-report-${slug}-${day}.pdf`;
+  return `${isWhiteLabel(brand) ? '' : 'guardentra-'}vendor-report-${slug}-${day}.pdf`;
 }
 
 // ---------------------------------------------------------------------------

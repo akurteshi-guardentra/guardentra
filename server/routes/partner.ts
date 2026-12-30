@@ -190,6 +190,8 @@ export interface PartnerRouterOptions {
   /** Reads for the roll-up; the Firestore one unless a test passes its own. */
   rollupData?: () => RollupStore;
   perMinute?: number;
+  /** Requests a minute per address for GET /report-branding alone (default 120). */
+  reportBrandingPerMinute?: number;
 }
 
 /**
@@ -209,16 +211,6 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
   const deps = options.deps || (() => ({ store: firestorePartnerStore(), enabled: partnerWorkspacesEnabled() }));
   const branding =
     options.branding || (() => ({ store: firestoreBrandingStore(), enabled: partnerReportBrandingEnabled() }));
-  // Every PDF report download asks this route. While report branding is off the
-  // answer is a plain 404 before the shared limiter, a token check or any read, so
-  // report downloads never use up or depend on the partner routes' request budget.
-  router.get('/report-branding', (_req: Request, res: Response, next) => {
-    if (deps().enabled && branding().enabled) return next();
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(404).json({ error: 'Not found.' });
-  });
-  router.use(createRateLimiter({ windowMs: 60_000, max: options.perMinute ?? 30 }));
-
   const handle = (run: (principal: Principal, body: Data, d: PartnerDeps, req: Request) => Promise<PartnerResult>) =>
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
@@ -244,16 +236,31 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
       }
     };
 
-  const rollupData = options.rollupData || (() => firestoreRollupStore());
-  router.get('/rollup', handle((principal, _body, d) => partnerRollup(principal, { ...d, data: rollupData() })));
   const brandDeps = (d: PartnerDeps) => {
     const b = branding();
     return { store: d.store, branding: b.store, enabled: d.enabled && b.enabled, now: d.now };
   };
+  // Every PDF report download asks this route. While report branding is off the
+  // answer is a plain 404 before any limiter, token check or read. While it is on
+  // the route has a request limit of its own, so report downloads neither use up
+  // nor depend on the budget of the partner settings routes below.
+  router.get(
+    '/report-branding',
+    (_req: Request, res: Response, next) => {
+      if (deps().enabled && branding().enabled) return next();
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(404).json({ error: 'Not found.' });
+    },
+    createRateLimiter({ windowMs: 60_000, max: options.reportBrandingPerMinute ?? 120 }),
+    handle((principal, _body, d, req) =>
+      reportBrandingFor(principal, { organizationId: req.query.organizationId }, brandDeps(d))),
+  );
+  router.use(createRateLimiter({ windowMs: 60_000, max: options.perMinute ?? 30 }));
+
+  const rollupData = options.rollupData || (() => firestoreRollupStore());
+  router.get('/rollup', handle((principal, _body, d) => partnerRollup(principal, { ...d, data: rollupData() })));
   router.get('/branding', handle((principal, _body, d) => ownReportBranding(principal, brandDeps(d))));
   router.post('/branding', handle((principal, body, d) => setReportBranding(principal, body, brandDeps(d))));
-  router.get('/report-branding', handle((principal, _body, d, req) =>
-    reportBrandingFor(principal, { organizationId: req.query.organizationId }, brandDeps(d))));
   router.get('/overview', handle((principal, _body, d) => partnerOverview(principal, d)));
   router.post('/links/accept', handle((principal, body, d) => acceptPartner(principal, body, d)));
   router.post('/links/confirm', handle((principal, body, d) => confirmPartnerLink(principal, body, d)));
