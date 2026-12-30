@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe('fetchReportBrand', () => {
-  const answer = { mode: 'whitelabel', partnerOrgId: 'org-msp', partnerName: ' Northwind MSP ', logoPath: '/api/branding/logo/org-msp/0123456789abcdef.png' };
+  const answer = { mode: 'whitelabel', partnerName: ' Northwind MSP ', logoPath: '/api/branding/logo/org-msp/0123456789abcdef.png' };
 
   it('asks for the organization of the report and returns the brand with the logo of that partner', async () => {
     const fetcher = vi.fn(async () => json(200, answer));
@@ -28,7 +28,7 @@ describe('fetchReportBrand', () => {
     expect(fetcher).toHaveBeenCalledWith('/api/partner/report-branding?organizationId=org%20client%2F1', {
       headers: { Authorization: 'Bearer test' },
     });
-    expect(loadLogo).toHaveBeenCalledWith(answer.logoPath, 'org-msp');
+    expect(loadLogo).toHaveBeenCalledWith(answer.logoPath);
     expect(brand).toEqual({ mode: 'whitelabel', partnerName: 'Northwind MSP', partnerLogoPng: PNG });
   });
 
@@ -58,12 +58,38 @@ describe('fetchReportBrand', () => {
       },
     ];
     for (const f of failing) {
-      await expect(fetchReportBrand('o', f as never, loadLogo as never)).rejects.toThrow(REPORT_BRAND_LOAD_ERROR);
+      await expect(fetchReportBrand('o', f as never, loadLogo as never, 0)).rejects.toThrow(REPORT_BRAND_LOAD_ERROR);
     }
     headers.signedIn = false;
     await expect(fetchReportBrand('o', (async () => json(200, answer)) as never, loadLogo as never)).rejects.toThrow(
       REPORT_BRAND_LOAD_ERROR,
     );
+  });
+});
+
+describe('fetchReportBrand when the server is busy', () => {
+  const answer = { mode: 'cobranded', partnerName: 'Northwind MSP', logoPath: null };
+  const noLogo = (async () => undefined) as never;
+
+  it('tries once more after 429, 5xx or a network error, and not after 403', async () => {
+    for (const first of [() => json(429, {}), () => json(503, {}), () => { throw new TypeError('network'); }]) {
+      const fetcher = vi.fn().mockImplementationOnce(async () => first()).mockImplementationOnce(async () => json(200, answer));
+      expect(await fetchReportBrand('o', fetcher as never, noLogo, 0)).toEqual({
+        mode: 'cobranded', partnerName: 'Northwind MSP', partnerLogoPng: undefined,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    }
+    const refused = vi.fn(async () => json(403, {}));
+    await expect(fetchReportBrand('o', refused as never, noLogo, 0)).rejects.toThrow(REPORT_BRAND_LOAD_ERROR);
+    expect(refused).toHaveBeenCalledTimes(1);
+    const busy = vi.fn(async () => json(429, {}));
+    await expect(fetchReportBrand('o', busy as never, noLogo, 0)).rejects.toThrow(REPORT_BRAND_LOAD_ERROR);
+    expect(busy).toHaveBeenCalledTimes(2);
+  });
+
+  it('switched off after a busy answer still means a plain report', async () => {
+    const fetcher = vi.fn().mockImplementationOnce(async () => json(503, {})).mockImplementationOnce(async () => json(404, {}));
+    expect(await fetchReportBrand('o', fetcher as never, noLogo, 0)).toBeNull();
   });
 });
 

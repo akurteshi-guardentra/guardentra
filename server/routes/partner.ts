@@ -205,6 +205,16 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
       return getAuth().verifyIdToken(token) as Promise<Principal>;
     });
   const deps = options.deps || (() => ({ store: firestorePartnerStore(), enabled: partnerWorkspacesEnabled() }));
+  const branding =
+    options.branding || (() => ({ store: firestoreBrandingStore(), enabled: partnerReportBrandingEnabled() }));
+  // Every PDF report download asks this route. While report branding is off the
+  // answer is a plain 404 before the shared limiter, a token check or any read, so
+  // report downloads never use up or depend on the partner routes' request budget.
+  router.get('/report-branding', (_req: Request, res: Response, next) => {
+    if (deps().enabled && branding().enabled) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(404).json({ error: 'Not found.' });
+  });
   router.use(createRateLimiter({ windowMs: 60_000, max: options.perMinute ?? 30 }));
 
   const handle = (run: (principal: Principal, body: Data, d: PartnerDeps, req: Request) => Promise<PartnerResult>) =>
@@ -234,8 +244,6 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
 
   const rollupData = options.rollupData || (() => firestoreRollupStore());
   router.get('/rollup', handle((principal, _body, d) => partnerRollup(principal, { ...d, data: rollupData() })));
-  const branding =
-    options.branding || (() => ({ store: firestoreBrandingStore(), enabled: partnerReportBrandingEnabled() }));
   const brandDeps = (d: PartnerDeps) => {
     const b = branding();
     return { store: d.store, branding: b.store, enabled: d.enabled && b.enabled, now: d.now };

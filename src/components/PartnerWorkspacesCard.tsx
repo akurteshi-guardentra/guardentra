@@ -354,7 +354,8 @@ export function PartnerWorkspacesCard() {
               )}
             </section>
 
-            <ReportBrandingSection />
+            {/* Only a company that works for clients has client reports to brand. */}
+            {overview.clients.length > 0 && <ReportBrandingSection />}
           </>
         )}
 

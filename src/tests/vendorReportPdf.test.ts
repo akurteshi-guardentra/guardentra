@@ -370,7 +370,8 @@ describe('partner brand on the report (co-branded and white-label)', () => {
   const white = { mode: 'whitelabel', partnerName: 'Northwind MSP' } as const;
   /** Everything a reader or a file inspector could see: drawn text and the file's own properties. */
   const everything = async (bytes: Uint8Array) => {
-    const doc = await PDFDocument.load(bytes);
+    // Loading must not rewrite the file's properties, or Producer would not be the file's own.
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
     return [pdfText(bytes), doc.getTitle(), doc.getCreator(), doc.getProducer(), doc.getAuthor(), doc.getSubject()].join('\n');
   };
 

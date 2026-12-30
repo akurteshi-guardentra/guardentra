@@ -287,3 +287,18 @@ describe('PartnerWorkspacesCard', () => {
     expect(posts(calls)).toHaveLength(0);
   });
 });
+
+describe('report branding inside the partners card', () => {
+  it('is offered only to a company that has clients', async () => {
+    stubFetch();
+    const first = render(<PartnerWorkspacesCard />);
+    await screen.findByTestId('report-branding-section');
+    first.unmount();
+    vi.unstubAllGlobals();
+    const calls = stubFetch(json(200, { ...overview, clients: [] }));
+    render(<PartnerWorkspacesCard />);
+    await screen.findByText('Partners with access to this workspace');
+    expect(screen.queryByTestId('report-branding-section')).toBeNull();
+    expect(calls.some((c) => c.url === '/api/partner/branding')).toBe(false);
+  });
+});

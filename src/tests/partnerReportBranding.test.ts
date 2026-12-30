@@ -63,7 +63,7 @@ function setup(enabled = true) {
   return { deps, orgs, links, memberships, brandingDocs, link, assign };
 }
 const as = (uid: string) => ({ uid });
-const NONE = { mode: 'none', partnerOrgId: null, partnerName: null, logoPath: null };
+const NONE = { mode: 'none', partnerName: null, logoPath: null };
 
 describe('report branding switch and modes', () => {
   it('is off unless the variable says true', () => {
@@ -121,7 +121,7 @@ describe('a partner admin sets the report style', () => {
 });
 
 describe('whose brand a report carries', () => {
-  const brand = (mode: string) => ({ mode, partnerOrgId: 'partner1', partnerName: 'Northwind MSP', logoPath: LOGO('partner1') });
+  const brand = (mode: string) => ({ mode, partnerName: 'Northwind MSP', logoPath: LOGO('partner1') });
 
   it('no partner choice: no brand, for the client and for partner staff', async () => {
     const t = setup();
@@ -180,7 +180,7 @@ describe('whose brand a report carries', () => {
     expect((await reportBrandingFor(as('partnerStaff'), { organizationId: 'client1' }, t.deps)).body).toEqual(brand('whitelabel'));
     // Its stored logo address points at another company: the name is given, the logo is not.
     expect((await reportBrandingFor(as('partner2Staff'), { organizationId: 'client1' }, t.deps)).body).toEqual({
-      mode: 'cobranded', partnerOrgId: 'partner2', partnerName: 'Contoso Partners', logoPath: null,
+      mode: 'cobranded', partnerName: 'Contoso Partners', logoPath: null,
     });
   });
 
@@ -189,6 +189,11 @@ describe('whose brand a report carries', () => {
     t.brandingDocs.set('partner1', { reportMode: 'platform' });
     expect((await reportBrandingFor(as('clientAdmin'), {}, t.deps)).body).toEqual(NONE);
     t.brandingDocs.set('partner1', { reportMode: 'whitelabel' });
+    for (const name of ['   ', '', 7, undefined]) {
+      t.orgs.partner1 = { name, logoUrl: LOGO('partner1') };
+      expect((await reportBrandingFor(as('clientAdmin'), {}, t.deps)).body).toEqual(NONE);
+      expect((await reportBrandingFor(as('partnerStaff'), { organizationId: 'client1' }, t.deps)).body).toEqual(NONE);
+    }
     delete t.orgs.partner1;
     expect((await reportBrandingFor(as('clientAdmin'), {}, t.deps)).body).toEqual(NONE);
   });
@@ -198,7 +203,7 @@ describe('/api/partner branding routes', () => {
   let server: ReturnType<express.Express['listen']> | null = null;
   afterEach(() => server?.close());
 
-  function listen(switches: { partner: boolean; branding: boolean }) {
+  function listen(switches: { partner: boolean; branding: boolean }, perMinute = 1000) {
     const t = setup();
     const app = express();
     app.use(express.json());
@@ -211,7 +216,7 @@ describe('/api/partner branding routes', () => {
         },
         deps: () => ({ store: t.deps.store, enabled: switches.partner }),
         branding: () => ({ store: t.deps.branding, enabled: switches.branding }),
-        perMinute: 1000,
+        perMinute,
       }),
     );
     server = app.listen(0);
@@ -233,7 +238,7 @@ describe('/api/partner branding routes', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({
-      mode: 'whitelabel', partnerOrgId: 'partner1', partnerName: 'Northwind MSP', logoPath: LOGO('partner1'),
+      mode: 'whitelabel', partnerName: 'Northwind MSP', logoPath: LOGO('partner1'),
     });
     expect((await t.call('/branding', 'partnerAdmin')).status).toBe(200);
     expect((await t.call('/report-branding?organizationId=client1', 'stranger')).status).toBe(403);
@@ -252,4 +257,25 @@ describe('/api/partner branding routes', () => {
       server?.close();
     }
   });
+
+  it('report branding off: report downloads get their 404 without a token and outside the request limit', async () => {
+    const t = listen({ partner: true, branding: false }, 2);
+    for (let i = 0; i < 6; i += 1) {
+      const res = await t.call('/report-branding?organizationId=client1', i % 2 ? 'clientMember' : undefined);
+      expect(res.status).toBe(404);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+    }
+    // The other partner routes still have their limit.
+    expect((await t.call('/overview', 'bad')).status).toBe(401);
+    expect((await t.call('/overview', 'bad')).status).toBe(401);
+    expect((await t.call('/overview', 'bad')).status).toBe(429);
+  });
+
+  it('report branding on: the route is limited like the others', async () => {
+    const t = listen({ partner: true, branding: true }, 2);
+    expect((await t.call('/report-branding', 'clientMember')).status).toBe(200);
+    expect((await t.call('/report-branding', 'clientMember')).status).toBe(200);
+    expect((await t.call('/report-branding', 'clientMember')).status).toBe(429);
+  });
+
 });

@@ -306,15 +306,24 @@ export async function fetchReportBrand(
   organizationId: string,
   fetcher: typeof fetch = fetch,
   loadLogo: typeof fetchOrgLogoPng = fetchOrgLogoPng,
+  retryDelayMs = 1500,
 ): Promise<ReportBrand | null> {
   const headers = await authHeaders();
   if (!headers.Authorization) throw new Error(REPORT_BRAND_LOAD_ERROR);
-  let res: Response;
-  try {
-    res = await fetcher(`/api/partner/report-branding?organizationId=${encodeURIComponent(organizationId)}`, { headers });
-  } catch {
-    throw new Error(REPORT_BRAND_LOAD_ERROR);
+  const ask = async (): Promise<Response | null> => {
+    try {
+      return await fetcher(`/api/partner/report-branding?organizationId=${encodeURIComponent(organizationId)}`, { headers });
+    } catch {
+      return null;
+    }
+  };
+  let res = await ask();
+  // One more try after a short wait when the server was busy or unreachable.
+  if (!res || res.status === 429 || res.status >= 500) {
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    res = await ask();
   }
+  if (!res) throw new Error(REPORT_BRAND_LOAD_ERROR);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(REPORT_BRAND_LOAD_ERROR);
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
@@ -322,7 +331,8 @@ export async function fetchReportBrand(
   const mode = brandMode(body.mode);
   const partnerName = text(body.partnerName).trim();
   if (mode === 'none' || !partnerName) return null;
-  // The logo must be the partner organization's own stored one; without it the name is printed alone.
-  const partnerLogoPng = await loadLogo(body.logoPath, text(body.partnerOrgId) || '-');
+  // The server hands out only the partner organization's own stored logo; the loader
+  // accepts only a logo address of this application. Without one the name is printed alone.
+  const partnerLogoPng = await loadLogo(body.logoPath);
   return { mode, partnerName, partnerLogoPng };
 }

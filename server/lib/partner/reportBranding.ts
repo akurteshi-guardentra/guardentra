@@ -72,7 +72,7 @@ export interface ReportBrandingDeps {
 }
 
 const NOT_FOUND = () => fail(404, 'Not found.', 'partner_report_branding_disabled');
-const NO_BRAND = { mode: 'none', partnerOrgId: null, partnerName: null, logoPath: null } as const;
+const NO_BRAND = { mode: 'none', partnerName: null, logoPath: null } as const;
 
 /** The caller's own organization's choice. Admins only: it is a setting of the partner organization. */
 export async function ownReportBranding(principal: Principal, deps: ReportBrandingDeps): Promise<PartnerResult> {
@@ -122,11 +122,11 @@ async function brandOf(partnerOrgId: string, deps: ReportBrandingDeps): Promise<
   if (mode === 'none') return null;
   const org = await deps.store.getOrganization(partnerOrgId);
   // A partner organization that cannot be read is not named from a guess.
-  if (!org) return null;
+  // Nor is a report branded with a blank name: it would be a report from nobody.
+  if (!org || typeof org.name !== 'string' || !org.name.trim()) return null;
   return {
     mode,
-    partnerOrgId,
-    partnerName: orgName(org),
+    partnerName: orgName(org).trim(),
     // Only a logo this server stored for the partner organization itself.
     logoPath: safeOrgLogoPath(org.logoUrl, partnerOrgId),
   };
