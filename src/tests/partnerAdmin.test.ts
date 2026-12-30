@@ -590,6 +590,30 @@ describe('the Firestore store: the journal entry and the change are one write', 
     ]);
   });
 
+  it('counts the connected clients with the real store, inside the change, and writes nothing at the limit', async () => {
+    const rows: Record<string, Data> = { ...seed, 'partner_plans/partner1': { planId: 'launch', status: 'active' } };
+    for (let i = 0; i < 5; i += 1) {
+      rows[`partner_links/partner1_c${i}`] = { partnerOrgId: 'partner1', clientOrgId: `c${i}`, status: 'active' };
+    }
+    rows['partner_links/partner1_client1'] = { partnerOrgId: 'partner1', clientOrgId: 'client1', status: 'pending' };
+    const f = fakeDb(rows);
+    // The plain read answers "no clients yet" here, so only the read that belongs
+    // to the transaction (server/routes/partner.ts) can find the plan full.
+    const store = firestorePartnerStore(() => f.db);
+    store.listLinksByPartner = async () => [];
+    const deps: PartnerDeps = { store, enabled: true, now: () => new Date('2026-12-30T13:00:00.000Z') };
+    const refused = await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, deps);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: 'partner_client_limit' });
+    expect(f.rows.get('partner_links/partner1_client1')).toMatchObject({ status: 'pending' });
+    expect(journalOf(f.rows)).toHaveLength(0);
+    // One place free: the same request goes through, with its journal entry.
+    f.rows.set('partner_links/partner1_c4', { partnerOrgId: 'partner1', clientOrgId: 'c4', status: 'declined' });
+    expect((await confirmPartnerLink(as('partnerAdmin'), { clientOrgId: 'client1' }, deps)).status).toBe(200);
+    expect(f.rows.get('partner_links/partner1_client1')).toMatchObject({ status: 'active' });
+    expect(journalOf(f.rows)).toHaveLength(1);
+  });
+
   it('refuses a change whose journal entry already exists, and writes nothing', async () => {
     const f = fakeDb(seed);
     // A fixed clock: assign, take off, assign again all carry the same time.
