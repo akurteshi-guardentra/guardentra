@@ -46,11 +46,11 @@ export function inboxListPath(openOnly: boolean, after?: string): string {
 
 async function api(path: string, method: 'GET' | 'POST' = 'GET') {
   const response = await fetch(`/api/support/inbox${path}`, { method, headers: await authHeaders() });
-  return { ok: response.ok, data: response.ok ? await response.json() : null };
+  return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
 }
 
 export function SupportInbox() {
-  const [state, setState] = React.useState<'loading' | 'ready' | 'none'>('loading');
+  const [state, setState] = React.useState<'loading' | 'ready' | 'none' | 'failed'>('loading');
   const [items, setItems] = React.useState<InboxItem[]>([]);
   const [openOnly, setOpenOnly] = React.useState(true);
   const [detail, setDetail] = React.useState<InboxDetail | null>(null);
@@ -60,11 +60,13 @@ export function SupportInbox() {
 
   const load = React.useCallback(async (onlyOpen: boolean, before?: string) => {
     try {
-      const { ok, data } = await api(inboxListPath(onlyOpen, before));
+      const { ok, status, data } = await api(inboxListPath(onlyOpen, before));
       if (!ok) {
-        // The first page decides whether this visitor may see the inbox at all.
+        // The first page decides whether this visitor may see the inbox at all:
+        // "not found" is the server's answer to everyone who may not. Any other
+        // failure is shown as a failure, so a broken inbox is not mistaken for a closed one.
         if (before) setError('Older conversations could not be loaded.');
-        else setState('none');
+        else setState(status === 404 ? 'none' : 'failed');
         return;
       }
       const rows = data.conversations as InboxItem[];
@@ -73,7 +75,7 @@ export function SupportInbox() {
       setState('ready');
     } catch {
       if (before) setError('Older conversations could not be loaded.');
-      else setState('none');
+      else setState('failed');
     }
   }, []);
   React.useEffect(() => {
@@ -82,7 +84,7 @@ export function SupportInbox() {
 
   const open = async (id: string) => {
     setError('');
-    const { ok, data } = await api(`/${id}`).catch(() => ({ ok: false, data: null }));
+    const { ok, data } = await api(`/${id}`).catch(() => ({ ok: false, data: null as any }));
     if (ok) setDetail(data.conversation as InboxDetail);
     else setError('That conversation could not be opened.');
   };
@@ -98,6 +100,14 @@ export function SupportInbox() {
   };
 
   if (state === 'loading') return <p className="p-6 text-sm text-slate-400">Loading…</p>;
+  if (state === 'failed') {
+    return (
+      <div className="mx-auto max-w-lg px-4 py-24 text-center">
+        <h1 className="font-display text-2xl font-bold text-white">The support inbox could not be loaded</h1>
+        <p className="mt-2 text-sm text-slate-400">Reload the page to try again.</p>
+      </div>
+    );
+  }
   if (state === 'none') {
     return (
       <div className="mx-auto max-w-lg px-4 py-24 text-center">

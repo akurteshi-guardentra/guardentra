@@ -271,18 +271,21 @@ export function createFirestoreSupportStore(
       let cursor = options.after;
       let looked = 0;
       for (;;) {
+        // The same batch size every round, so a page costs at most
+        // SUPPORT_LIST_SCAN_MAX / limit queries however the open records lie.
         let query = col().orderBy('updatedAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
         if (cursor) query = query.startAfter(cursor.updatedAt, cursor.id);
-        const want = limit - rows.length;
-        const snap = await query.limit(want).get();
+        const snap = await query.limit(limit).get();
         for (const doc of snap.docs) {
           const record = doc.data() as SupportRecord;
           cursor = { updatedAt: record.updatedAt, id: doc.id };
           if (!options.openOnly || record.status === 'open') rows.push({ id: doc.id, record });
+          // Full: the position stays at the last record taken; the rest of this batch is read again next time.
+          if (rows.length >= limit) return { rows, next: cursor };
         }
         looked += snap.size;
-        if (snap.size < want) return { rows, next: null };
-        if (rows.length >= limit || looked >= SUPPORT_LIST_SCAN_MAX) return { rows, next: cursor ?? null };
+        if (snap.size < limit) return { rows, next: null };
+        if (looked >= SUPPORT_LIST_SCAN_MAX) return { rows, next: cursor ?? null };
       }
     },
     async get(id) {

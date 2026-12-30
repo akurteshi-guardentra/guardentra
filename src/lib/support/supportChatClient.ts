@@ -20,12 +20,17 @@ export function setSupportHeaderProvider(provider: HeaderProvider | null) {
 }
 
 /**
- * Who is using this tab: a signed-in user's uid, or null. A saved chat belongs
- * to the identity it was started under and is dropped when that changes (sign
- * out, another account), so the next person at the same tab cannot read or
- * continue it. The signed-in app reports every change (AuthContext.tsx).
+ * Who is using this tab: a signed-in user's uid, null for nobody, or undefined
+ * while this page has not been told yet (the public pages never are: they load
+ * no sign-in code). A saved chat belongs to the identity it was started under
+ * and is dropped when another one is known (sign-out, another account), so the
+ * next person at the same tab cannot read or continue it. The signed-in app
+ * reports every change (AuthContext.tsx).
  */
-let identity: string | null = null;
+let identity: string | null | undefined;
+export function getSupportIdentity(): string | null | undefined {
+  return identity;
+}
 export function setSupportIdentity(uid: string | null) {
   if (uid === identity) return;
   identity = uid;
@@ -43,8 +48,12 @@ export function loadChatSession(): ChatSession | null {
   try {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Partial<ChatSession> & { owner?: unknown }) : null;
+    const owner = typeof parsed?.owner === 'string' ? parsed.owner : null;
+    // A signed-in person's chat, read before this page knows who is signed in
+    // (right after a reload): not shown, and kept until that is known.
+    if (parsed && owner && identity === undefined) return null;
     // Started under another identity: not this visitor's chat.
-    if (parsed && (parsed.owner ?? null) !== identity) {
+    if (parsed && owner !== (identity ?? null)) {
       window.sessionStorage.removeItem(STORAGE_KEY);
       return null;
     }
@@ -63,7 +72,7 @@ export function loadChatSession(): ChatSession | null {
 
 export function saveChatSession(session: ChatSession | null) {
   try {
-    if (session) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...session, owner: identity }));
+    if (session) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...session, owner: identity ?? null }));
     else window.sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     /* private mode: the chat still works for this page */
@@ -141,4 +150,10 @@ export async function requestPerson(
   } catch {
     return { ok: false, error: 'Your request could not be saved. Check your connection and try again.' };
   }
+}
+
+/** For tests: the state of a page that has just loaded. */
+export function __resetSupportIdentityForTests() {
+  identity = undefined;
+  headerProvider = null;
 }

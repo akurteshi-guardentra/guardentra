@@ -146,6 +146,46 @@ describe.skipIf(!host)('support notes store, real Firestore (local emulator only
     expect(second.rows.map((row) => row.id)).toContain(open);
   }, 60_000);
 
+  it('an "only open" page asks the database a bounded number of times, wherever the open records lie', async () => {
+    const base = newestBase();
+    let batch = db.batch();
+    // 9 open records on top, then far more handled ones than a page looks through.
+    for (let i = 0; i < 400; i += 1) {
+      batch.set(db.collection(SUPPORT_COLLECTION).doc(newConversationId()), { ...chat('s'), status: i >= 391 ? 'open' : 'handled', updatedAt: base + i });
+    }
+    await batch.commit();
+    let queries = 0;
+    const counting = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== 'collection') return Reflect.get(target, prop, receiver);
+        return (name: string) => {
+          const col = target.collection(name);
+          return new Proxy(col, {
+            get(c, p) {
+              if (p === 'orderBy') queries += 1;
+              const value = Reflect.get(c, p);
+              return typeof value === 'function' ? value.bind(c) : value;
+            },
+          });
+        };
+      },
+    });
+    const store = createFirestoreSupportStore(() => counting as Firestore);
+    const page = await store.list(10, { openOnly: true });
+    expect(page.rows).toHaveLength(9);
+    expect(page.rows.every((row) => row.record.status === 'open')).toBe(true);
+    expect(page.next).not.toBeNull();
+    // 10 records a query, at most SUPPORT_LIST_SCAN_MAX looked at.
+    expect(queries).toBeLessThanOrEqual(SUPPORT_LIST_SCAN_MAX / 10);
+    // A full page stops at once, with the position at the last record taken.
+    queries = 0;
+    const full = await store.list(4, { openOnly: true });
+    expect(full.rows).toHaveLength(4);
+    expect(queries).toBe(1);
+    const rest = await store.list(10, { openOnly: true, after: full.next! });
+    expect(rest.rows.slice(0, 5).map((row) => row.id)).toEqual(page.rows.slice(4).map((row) => row.id));
+  }, 60_000);
+
   it('a request for a person puts a handled chat back among the open ones', async () => {
     const store = createFirestoreSupportStore(() => db);
     const id = newConversationId();
