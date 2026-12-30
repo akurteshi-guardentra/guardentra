@@ -78,6 +78,12 @@ export interface PartnerTx {
   getLink(id: string): Promise<Data | null>;
   getMembership(id: string): Promise<Data | null>;
   listActiveMembershipsByPair(partnerOrgId: string, clientOrgId: string, limit: number): Promise<Array<{ id: string; data: Data }>>;
+  /**
+   * The partner's active links, read as part of the transaction: a link another
+   * request makes active at the same moment makes this transaction run again.
+   * Optional so a store without it falls back to the plain read.
+   */
+  listLinksByPartner?(partnerOrgId: string, limit: number): Promise<Data[]>;
   setLink(id: string, data: Data): void;
   setMembership(id: string, data: Data): void;
 }
@@ -254,29 +260,25 @@ export async function confirmPartnerLink(principal: Principal, body: { clientOrg
   const at = (deps.now || (() => new Date()))().toISOString();
   const id = partnerLinkDocId(caller.organizationId, clientOrgId);
   // A partner with a program plan may connect only as many clients as it includes.
-  // Applies only to a request that is waiting: anything else gets its usual answer below.
-  // Checked before the write, not inside it: two confirmations in the same instant
-  // could pass together, which the next one then refuses.
-  const requested = await deps.store.getLink(id);
-  const isPendingRequest = requested?.status === 'pending' && requested.partnerOrgId === caller.organizationId && requested.clientOrgId === clientOrgId;
-  const plan = !isPendingRequest ? null : activePartnerPlan(deps.store.getPartnerPlan ? await deps.store.getPartnerPlan(caller.organizationId) : null);
-  if (plan && plan.clientOrganizations !== null) {
-    const connected = (await deps.store.listLinksByPartner(caller.organizationId, POOL_CLIENT_SCAN))
-      .filter((link) => link.partnerOrgId === caller.organizationId && link.status === 'active' && isSafeWorkspaceId(text(link.clientOrgId)));
-    if (connected.length >= plan.clientOrganizations) {
-      return fail(
-        409,
-        `Your partner plan (${plan.name}) includes ${plan.clientOrganizations} client organizations. Move to a larger plan to connect more.`,
-        'partner_client_limit',
-      );
-    }
-  }
-  const found = await deps.store.transaction(async (tx) => {
+  // The plan is read before the change; the connected clients are counted inside it,
+  // so two confirmations in the same instant cannot both take the last place.
+  const plan = activePartnerPlan(deps.store.getPartnerPlan ? await deps.store.getPartnerPlan(caller.organizationId) : null);
+  const found = await deps.store.transaction(async (tx): Promise<boolean | 'limit'> => {
     const link = await tx.getLink(id);
     if (!link || link.partnerOrgId !== caller.organizationId || link.clientOrgId !== clientOrgId) return false;
     if (link.status === 'active') return true;
     // Only a request the client made and has not withdrawn can be confirmed.
     if (link.status !== 'pending') return false;
+    // Applies only to a request that is waiting: anything else got its usual answer above.
+    if (plan && plan.clientOrganizations !== null) {
+      const links = tx.listLinksByPartner
+        ? await tx.listLinksByPartner(caller.organizationId, POOL_CLIENT_SCAN)
+        : await deps.store.listLinksByPartner(caller.organizationId, POOL_CLIENT_SCAN);
+      const connected = links.filter(
+        (other) => other.partnerOrgId === caller.organizationId && other.status === 'active' && isSafeWorkspaceId(text(other.clientOrgId)),
+      );
+      if (connected.length >= plan.clientOrganizations) return 'limit';
+    }
     await tx.audit({
       eventType: 'partner.confirmed',
       tenantId: clientOrgId,
@@ -289,6 +291,13 @@ export async function confirmPartnerLink(principal: Principal, body: { clientOrg
     tx.setLink(id, { ...link, status: 'active', confirmedAt: at, updatedAt: at });
     return true;
   });
+  if (found === 'limit' && plan) {
+    return fail(
+      409,
+      `Your partner plan (${plan.name}) includes ${plan.clientOrganizations} client organizations. Move to a larger plan to connect more.`,
+      'partner_client_limit',
+    );
+  }
   if (!found) return NO_REQUEST();
   return { status: 200, body: { ok: true, clientOrgId, status: 'active' } };
 }

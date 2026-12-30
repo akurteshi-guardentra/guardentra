@@ -7,6 +7,7 @@ import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
 import { PartnerPlanGrid, PlanGrid } from '../components/pricing/PlanGrid';
+import { useCurrentPlanCard } from '../lib/usePlanFeature';
 
 export function Pricing() {
   const { t } = useTranslation();
@@ -15,6 +16,8 @@ export function Pricing() {
   const [error, setError] = useState<string | null>(null);
 
   const hasActiveSubscription = profile?.subscriptionStatus === 'active';
+  // The workspace's own plan, so its card says so instead of offering to start it again.
+  const currentCard = useCurrentPlanCard();
   const stripeConfigured = Boolean(
     import.meta.env.VITE_STRIPE_PRICE_STARTER_MONTHLY &&
       import.meta.env.VITE_STRIPE_PRICE_PROFESSIONAL_MONTHLY &&
@@ -77,12 +80,26 @@ export function Pricing() {
       <PlanGrid
         freeAction={
           <p className="w-full rounded-md border border-white/10 bg-white/5 px-4 py-2 text-center text-sm text-slate-200">
-            {hasActiveSubscription ? 'Included in every plan' : 'Every new workspace starts here'}
+            {currentCard === 'free'
+              ? 'Your current plan'
+              : hasActiveSubscription || currentCard
+                ? 'Included in every plan'
+                : 'Every new workspace starts here'}
           </p>
         }
         renderAction={(plan) => {
           const priceId = plan.priceId.monthly;
           const checkoutDisabled = hasActiveSubscription;
+          if (currentCard === plan.id) {
+            return (
+              <p
+                className="w-full rounded-md border border-emerald-400/30 bg-emerald-500/10 px-4 py-2 text-center text-sm font-medium text-emerald-200"
+                data-testid="pricing-current-plan"
+              >
+                Your current plan
+              </p>
+            );
+          }
           return (
             <Button
               className={`w-full ${plan.popular ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-white/5 hover:bg-white/10 text-white border border-white/10'} ${checkoutDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}

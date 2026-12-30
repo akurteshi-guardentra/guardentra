@@ -81,8 +81,11 @@ export function PlanGrid({
               </CardHeader>
               <CardContent className="flex-1">
                 <div className="mb-6">
-                  <span className="text-4xl font-bold text-white xl:text-3xl">${formatPrice(plan.price.monthly)}</span>
-                  <span className="ml-2 text-slate-400">/month</span>
+                  {/* Wraps instead of being cut off when the card is narrow (signed-in page on a laptop). */}
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="text-4xl font-bold text-white xl:text-3xl">${formatPrice(plan.price.monthly)}</span>
+                    <span className="text-slate-400">/month</span>
+                  </div>
                   <p className="mt-2 text-xs text-slate-400">
                     ${formatPrice(plan.price.annual)} a year · {formatPerVendor(plan.perVendorMonthly)} per vendor a month
                   </p>
@@ -128,8 +131,10 @@ export function PartnerPlanGrid({ renderAction }: { renderAction: (plan: Partner
             </CardHeader>
             <CardContent className="flex-1">
               <div className="mb-6">
-                <span className="text-4xl font-bold text-white xl:text-3xl">${formatPrice(plan.price.monthly)}</span>
-                <span className="ml-2 text-slate-400">/month</span>
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-4xl font-bold text-white xl:text-3xl">${formatPrice(plan.price.monthly)}</span>
+                  <span className="text-slate-400">/month</span>
+                </div>
                 <p className="mt-2 text-xs text-slate-400">${formatPrice(plan.price.annual)} a year</p>
               </div>
               <FeatureList features={plan.features} />
