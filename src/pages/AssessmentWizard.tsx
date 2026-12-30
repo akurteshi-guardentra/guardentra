@@ -62,6 +62,7 @@ import {
 } from '../lib/vendor/fastTrackTriage';
 import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
 import { emitAuditBestEffort } from '../lib/auditClient';
+import { DEFAULT_DUE_IN_DAYS, MAX_DUE_IN_DAYS, clampDueInDays } from '../lib/vendor/dueDate';
 import {
   DEFAULT_REMINDER_SCHEDULE_ID,
   REMINDER_SCHEDULES,
@@ -89,7 +90,10 @@ export function AssessmentWizard() {
     isTriageTier(presetTier) ? presetTier : null
   );
   const [reviewCadence, setReviewCadence] = useState<string | null>(null);
-  const [dueInDays, setDueInDays] = useState(14);
+  // What is typed, kept as text so the field can be emptied and retyped; the
+  // number used everywhere is always within the allowed range.
+  const [dueInDaysText, setDueInDaysText] = useState(String(DEFAULT_DUE_IN_DAYS));
+  const dueInDays = clampDueInDays(dueInDaysText);
   const [reminderId, setReminderId] = useState<ReminderScheduleId>(DEFAULT_REMINDER_SCHEDULE_ID);
   // Answer reuse: off unless the sender ticks it, and the box only shows when the feature is on.
   const answerReuseOn = isFeatureEnabled('vendorAnswerReuse');
@@ -437,17 +441,21 @@ export function AssessmentWizard() {
       if (!assessmentId) throw new Error('Cloud assessment create returned no assessment id');
 
       const to = (selected.primaryContactEmail || '').trim();
+      // What the list says after the jump: this page's own banner is gone by then.
+      let inviteResult: 'sent' | 'failed' | 'none' = 'none';
       if (to) {
         try {
           await sendNotificationIntent({
             intentType: 'assessment_invite',
             objectId: assessmentId,
           });
+          inviteResult = 'sent';
           setSendBanner({
             tone: 'ok',
             text: `Assessment created. The invitation to ${to} is queued. Guardentra cannot see whether an email arrives.`,
           });
         } catch (mailEx: unknown) {
+          inviteResult = 'failed';
           setSendBanner({
             tone: 'warn',
             text: `Assessment created but not marked Sent: the invitation could not be sent${mailEx instanceof Error ? ` (${mailEx.message})` : ''}.`,
@@ -461,7 +469,7 @@ export function AssessmentWizard() {
       }
 
       navigate(
-        `/assessments?vendorId=${encodeURIComponent(vendorId)}&created=${encodeURIComponent(assessmentId)}`
+        `/assessments?vendorId=${encodeURIComponent(vendorId)}&created=${encodeURIComponent(assessmentId)}&invite=${inviteResult}`
       );
     } catch (ex: unknown) {
       if (mayFallbackAssessmentCreateToLocal(ex)) {
@@ -535,9 +543,9 @@ export function AssessmentWizard() {
 
       {step < 3 && (
         <div className="space-y-4">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
             {/* Left: vendors */}
-            <aside className="flex flex-col rounded-xl border border-white/5 bg-slate-900/50">
+            <aside className="flex min-w-0 flex-col rounded-xl border border-white/5 bg-slate-900/50">
               <div className="border-b border-white/5 p-4">
                 <h2 className="text-sm font-semibold text-white">Vendor</h2>
                 <div className="relative mt-3">
@@ -585,13 +593,13 @@ export function AssessmentWizard() {
             </aside>
 
             {/* Right: frameworks + selected card */}
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               {selected ? (
                 <div className="rounded-xl border border-primary/30 bg-primary/10 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-bold uppercase tracking-widest text-primary-text">Selected vendor</p>
-                      <h2 className="mt-1 text-lg font-semibold text-white">{selected.name}</h2>
+                      <h2 className="mt-1 break-words text-lg font-semibold text-white">{selected.name}</h2>
                       <p className="text-sm text-slate-400">{selected.category || 'Uncategorized'}</p>
                       {activeTier && (
                         <p className="mt-2 text-xs text-emerald-300/90">
@@ -604,7 +612,7 @@ export function AssessmentWizard() {
                           </Link>
                         </p>
                       )}
-                      <p className="mt-2 text-sm text-slate-300">
+                      <p className="mt-2 break-words text-sm text-slate-300 [overflow-wrap:anywhere]">
                         {selected.primaryContactName || 'No contact name'}
                         {selected.primaryContactEmail ? (
                           <span className="text-slate-400"> · {selected.primaryContactEmail}</span>
@@ -629,7 +637,7 @@ export function AssessmentWizard() {
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-white/15 bg-slate-900/40 p-4 text-sm text-slate-400">
-                  Select a vendor on the left to build their assessment.
+                  Select a vendor from the list to build their assessment.
                   {presetVendorId && !selected && (
                     <span className="mt-1 block text-amber-300">
                       Preset vendor not in this org list — pick another vendor.
@@ -915,9 +923,12 @@ export function AssessmentWizard() {
               <Input
                 type="number"
                 min={1}
-                max={180}
-                value={dueInDays}
-                onChange={(e) => setDueInDays(Math.max(1, Number(e.target.value) || 14))}
+                max={MAX_DUE_IN_DAYS}
+                step={1}
+                inputMode="numeric"
+                value={dueInDaysText}
+                onChange={(e) => setDueInDaysText(e.target.value)}
+                onBlur={() => setDueInDaysText(String(clampDueInDays(dueInDaysText)))}
                 className="mt-2 border-white/10 bg-black/20 text-white"
               />
             </label>

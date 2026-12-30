@@ -39,7 +39,7 @@ const LIVE = [
     name: 'Pricing',
     path: '/pricing',
     icon: CreditCard,
-    desc: 'Free, Starter, Growth, and Gov plans.',
+    desc: 'Free, Starter, Professional, Business and Enterprise plans, and the partner program.',
   },
 ];
 

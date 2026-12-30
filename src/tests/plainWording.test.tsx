@@ -71,9 +71,9 @@ describe('questionnaire size note', () => {
 
 describe('PlanGrid', () => {
   it('gives a planned item no tick', () => {
-    render(<PlanGrid isAnnual={false} freeAction={null} renderAction={() => null} />);
-    const planned = screen.getByText('SSO / SAML (planned)').closest('li')!;
-    const included = screen.getByText('Higher vendor limits').closest('li')!;
+    render(<PlanGrid freeAction={null} renderAction={() => null} />);
+    const planned = screen.getByText('Single sign-on (planned)').closest('li')!;
+    const included = screen.getByText('Dedicated account support').closest('li')!;
     expect(planned.querySelector('.lucide-clock')).not.toBeNull();
     expect(included.querySelector('.lucide-clock')).toBeNull();
   });

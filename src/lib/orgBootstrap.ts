@@ -10,7 +10,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { DEFAULT_PLAN_ID, DEFAULT_SEAT_CAP, DEFAULT_VENDOR_CAP, PLANS } from './plans';
+import { DEFAULT_PLAN_ID, DEFAULT_SEAT_CAP, DEFAULT_VENDOR_CAP } from './plans';
 
 /** @deprecated Prefer DEFAULT_SEAT_CAP from `./plans`. Re-exported for existing imports. */
 export { DEFAULT_SEAT_CAP };
@@ -143,6 +143,26 @@ export function __resetBootstrapStateForTests(): void {
   pendingSignupProfile = null;
 }
 
+/** Same numbers and defaults as the seat check in firestore.rules. */
+export function workspaceSeatsFull(organization: Record<string, unknown> | null | undefined): boolean {
+  const seatCount = typeof organization?.seatCount === 'number' ? organization.seatCount : 1;
+  const seatCap = typeof organization?.seatCap === 'number' ? organization.seatCap : 3;
+  return seatCount >= seatCap;
+}
+
+/**
+ * True when an invited person cannot get in because every seat is taken.
+ * Read after a seat claim failed, to tell that apart from a lost connection.
+ */
+export async function inviteWorkspaceIsFull(organizationId: string): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, 'organizations', organizationId));
+    return snap.exists() && workspaceSeatsFull(snap.data());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Raise organizations.seatCount by one and set users/{uid}.seatCountApplied,
  * in one transaction, only when this profile was created with the marker false.
@@ -273,7 +293,6 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
     // below. Putting it here broke joining entirely.
   } else {
     const orgRef = doc(collection(db, 'organizations'));
-    const starter = PLANS[DEFAULT_PLAN_ID];
     batch.set(orgRef, {
       // The name the vendor sees on the questionnaire, the emails and the report.
       // The placeholder is only for sign-ups that never asked (Google sign-in).
@@ -284,7 +303,7 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
       // the server's deployment region first (docs/adr/one-deployment-per-region.md).
       dataRegion: 'us',
       // SaaS Starter defaults — Stripe webhook raises planId + caps on paid upgrade.
-      planId: starter.id,
+      planId: DEFAULT_PLAN_ID,
       vendorCount: 0,
       vendorCap: DEFAULT_VENDOR_CAP,
       // The creator occupies the first seat.

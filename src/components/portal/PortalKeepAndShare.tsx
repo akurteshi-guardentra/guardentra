@@ -60,11 +60,11 @@ export function PortalKeepAndShare({
   };
 
   const tool =
-    'inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm font-medium text-slate-200 transition hover:bg-white/5 disabled:opacity-60';
+    'inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm font-medium text-slate-200 transition hover:bg-white/5 disabled:opacity-60';
 
   return (
     <section
-      className="rounded-xl border border-white/5 bg-card p-3"
+      className={open ? 'rounded-2xl border border-white/10 bg-card/90 p-3 sm:p-4' : undefined}
       aria-label="Copy of your answers and help from a colleague"
       data-testid="portal-keep-and-share"
     >
@@ -92,7 +92,7 @@ export function PortalKeepAndShare({
           ) : (
             <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
           )}
-          Download a copy of your answers
+          Download answers
         </button>
         <span className="text-xs text-rose-300" role="status">
           {copyState === 'failed' ? 'The copy could not be created. Please try again.' : ''}
@@ -101,9 +101,8 @@ export function PortalKeepAndShare({
       {open && (
         <div id="portal-colleague-panel" className="mt-3 border-t border-white/5 pt-3 text-sm text-slate-300">
           <p>
-            Someone else in your company knows the answer? Send them your private link. It opens this questionnaire
-            at {questionLabel}, without an account. Their answers are saved into this same questionnaire, and you
-            still review everything before you submit.
+            Send a colleague your private link. It opens this questionnaire at {questionLabel}. They need no account,
+            and you still review everything before you submit.
           </p>
           <p
             className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-100"

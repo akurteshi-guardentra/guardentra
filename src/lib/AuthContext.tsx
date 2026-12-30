@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { auth, db } from '../firebase';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { bootstrapUserProfile, claimInviteSeat } from './orgBootstrap';
+import { bootstrapUserProfile, claimInviteSeat, inviteWorkspaceIsFull } from './orgBootstrap';
 import {
   acknowledgeOnboardingComplete,
   clearAllOnboardingAcks,
@@ -87,6 +87,9 @@ export const HOSTED_PROFILE_RETRY_BASE_MS = 400;
 
 export const INVITE_EMAIL_UNVERIFIED_MESSAGE =
   'Your team has invited you. Verify your email address with the link we sent you, then press Retry to join.';
+
+export const INVITE_NO_SEAT_MESSAGE =
+  'Your team has no free seat for you yet. Ask the person who invited you to remove a member or change the plan, then press Retry.';
 
 export const HOSTED_PROFILE_LOAD_ERROR =
   'Unable to load your profile from the cloud. Check your connection, then retry. You can also sign out.';
@@ -369,6 +372,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 } catch (claimErr) {
                   console.error('AuthContext: seat claim failed', claimErr);
                   if (!sawCloudProfile) {
+                    // Every seat taken is not a connection fault: retrying cannot help,
+                    // and "check your connection" sent the person the wrong way.
+                    const full = await inviteWorkspaceIsFull(cloudProfile.organizationId);
+                    if (disposed || activeUser?.uid !== currentUser.uid) return;
+                    if (full) {
+                      setProfileError(INVITE_NO_SEAT_MESSAGE);
+                      setLoading(false);
+                      return;
+                    }
                     scheduleHostedRetry(currentUser, 'seat-claim-failed');
                   }
                 }

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildMailQueueDocument, validateMailInput } from '../../server/lib/mailQueue';
 import { createSendGridProvider, type MailProvider, type ProviderResult } from '../../server/lib/mailWorker/provider';
-import { createMailWorker, LEASE_MS, MAX_ATTEMPTS, WORKER_OWNER, type Delivery, type MailRecord, type MailStore } from '../../server/lib/mailWorker/worker';
+import { createMailWorker, LEASE_MS, LIMIT_WAIT_REPORT_MS, MAX_ATTEMPTS, MAX_LIMIT_PAUSE_MS, MAX_LIMIT_WAIT_MS, WORKER_OWNER, type Delivery, type MailRecord, type MailStore } from '../../server/lib/mailWorker/worker';
 
 const invitation = { to: 'vendor@example.test', subject: 'Security assessment', text: 'Tenant A invitation: https://example.test/portal/assessment-a' };
 const queued = () => buildMailQueueDocument(invitation);
@@ -88,6 +88,70 @@ describe('mail delivery state machine', () => {
     }
     expect(f.send).toHaveBeenCalledTimes(MAX_ATTEMPTS);
     expect(f.delivery()).toMatchObject({ state: 'ERROR', code: 'RETRY_EXHAUSTED', dueAt: null });
+  });
+  it('keeps a mail through a day over the sending limit and then delivers it once', async () => {
+    const f = fixture({ outcome: 'temporary', limited: true, retryAfterMs: 60_000 });
+    for (let minute = 0; minute < 24 * 60; minute++) {
+      if (minute === 0) await f.worker.process('mail-a'); else await f.worker.sweep();
+      f.advance(60_000);
+    }
+    expect(f.delivery()).toMatchObject({ state: 'RETRY', code: 'LIMIT_WAIT', attempts: 0 });
+    // 1 + 2 + 4 + 8 + 16 + 32 minutes, then once an hour: far fewer calls than minutes.
+    expect(f.send.mock.calls.length).toBeLessThan(32);
+    f.send.mockResolvedValue({ outcome: 'accepted' });
+    f.advance(MAX_LIMIT_PAUSE_MS);
+    await f.worker.sweep();
+    await f.worker.sweep();
+    expect(f.delivery()).toMatchObject({ state: 'SUCCESS', code: 'ACCEPTED', attempts: 1 });
+  });
+  it('reports a lasting limit by the age of the mail, even when it was refused only once', async () => {
+    const f = fixture({ outcome: 'temporary', limited: true });
+    await f.worker.process('mail-a');
+    expect(f.delivery()).toMatchObject({ state: 'RETRY', code: 'RATE_LIMITED' });
+    f.advance(LIMIT_WAIT_REPORT_MS);
+    await f.worker.sweep();
+    expect(f.delivery()).toMatchObject({ state: 'RETRY', code: 'LIMIT_WAIT' });
+
+    const late = fixture({ outcome: 'temporary', limited: true });
+    late.advance(LIMIT_WAIT_REPORT_MS);
+    await late.worker.process('mail-a');
+    expect(late.delivery()).toMatchObject({ code: 'LIMIT_WAIT', limitWaits: 1 });
+  });
+  it('limit refusals do not use up the attempts another failure has', async () => {
+    const f = fixture({ outcome: 'temporary', limited: true });
+    for (let i = 0; i < 8; i++) { await f.worker.process('mail-a'); f.advance(MAX_LIMIT_PAUSE_MS); }
+    f.send.mockClear();
+    f.send.mockResolvedValue({ outcome: 'temporary' });
+    for (let i = 0; i < MAX_ATTEMPTS + 2; i++) { await f.worker.process('mail-a'); f.advance(MAX_LIMIT_PAUSE_MS); }
+    expect(f.send).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+    expect(f.delivery().code).toBe('RETRY_EXHAUSTED');
+  });
+  it('gives up on a limit that lasts longer than the longest wait', async () => {
+    const f = fixture({ outcome: 'temporary', limited: true });
+    await f.worker.process('mail-a');
+    f.advance(MAX_LIMIT_WAIT_MS);
+    for (let i = 0; i < MAX_ATTEMPTS + 1; i++) { await f.worker.process('mail-a'); f.advance(MAX_LIMIT_PAUSE_MS); }
+    expect(f.delivery()).toMatchObject({ state: 'ERROR', code: 'RETRY_EXHAUSTED', dueAt: null });
+  });
+  it('a sweep stops at the first limit refusal, but not at another failure', async () => {
+    for (const [limited, calls] of [[true, 1], [undefined, 3]] as const) {
+      const rows = new Map<string, MailRecord>(['a', 'b', 'c'].map(id => [id, {
+        createdAtMs: 1_000,
+        data: { ...queued(), delivery: { owner: WORKER_OWNER, state: 'RETRY', attempts: 1, attemptId: id, startedAt: 1, updatedAt: 1, dueAt: 1, code: 'RATE_LIMITED' } },
+      }]));
+      const store: MailStore = {
+        async transact(id, fn) {
+          const change = fn(rows.get(id)!);
+          if (change.delivery) rows.get(id)!.data.delivery = change.delivery as never;
+          return change.value;
+        },
+        due: async at => [...rows].filter(([, r]) => (r.data.delivery as Delivery).dueAt! <= at).map(([id]) => id),
+      };
+      const send = vi.fn<MailProvider['send']>().mockResolvedValue({ outcome: 'temporary', ...(limited ? { limited } : {}) });
+      await createMailWorker({ store, provider: { send }, options: { enabled: true, cutoverMs: 0 }, now: () => 2_000 }).sweep();
+      expect(send).toHaveBeenCalledTimes(calls);
+      if (limited) expect(await store.due(2_000, 20)).toEqual(['b', 'c']);
+    }
   });
   it('holds permanent failure without retry', async () => {
     const f = fixture({ outcome: 'permanent' });
@@ -210,7 +274,7 @@ describe('replaceable SendGrid adapter', () => {
   it('honors Retry-After for a confirmed 429', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 429, headers: { 'retry-after': '180' } }));
     expect(await createSendGridProvider(config, fetcher).send({ to: [invitation.to], message: queued().message }))
-      .toEqual({ outcome: 'temporary', retryAfterMs: 180_000 });
+      .toEqual({ outcome: 'temporary', limited: true, retryAfterMs: 180_000 });
   });
   it('does not expose thrown transport errors', async () => {
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('Authorization: secret'));

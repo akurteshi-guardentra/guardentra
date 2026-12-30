@@ -70,7 +70,9 @@ import {
   type ParsedBulkVendor,
   findLikelyDuplicates,
   type LikelyDuplicate,
+  decodeVendorFile,
 } from '../lib/vendor/csvBulk';
+import { VendorSaveRefused, isPlanLimit, retryAfterSeconds, saveRowWithPatience } from '../lib/vendor/bulkImport';
 import { downloadVendorRegisterReport } from '../lib/vendor/reportExport';
 import { sendNotificationIntent } from '../lib/notifications';
 import {
@@ -549,9 +551,15 @@ export function VendorsDirectory() {
       const body = (await response.json().catch(() => ({}))) as {
         vendorId?: string;
         error?: string;
+        code?: string;
       };
       if (!response.ok || !body.vendorId) {
-        throw new Error(body.error || 'Could not create vendor.');
+        // Carries the status and code, so an import can wait or stop instead of failing row by row.
+        throw new VendorSaveRefused(body.error || 'Could not create vendor.', {
+          status: response.status,
+          code: body.code,
+          retryAfterSeconds: retryAfterSeconds(response.headers.get('Retry-After')),
+        });
       }
       return body.vendorId;
     } catch (ex) {
@@ -713,7 +721,7 @@ export function VendorsDirectory() {
       setBulkMessage('');
       return;
     }
-    const text = await file.text();
+    const text = decodeVendorFile(new Uint8Array(await file.arrayBuffer()));
     const parsed = parseVendorCsv(text);
     setBulkFileName(file.name);
     setBulkSuccess(false);
@@ -768,23 +776,41 @@ export function VendorsDirectory() {
           RISK_LEVELS.find((level) => level.toLowerCase() === critRaw.toLowerCase()) || 'Medium'
         ) as RiskLevel;
         try {
-          await createVendor({
-            name,
-            category: row.category!.trim(),
-            criticality,
-            primaryContactName: row.primaryContactName?.trim() || '',
-            primaryContactEmail: row.primaryContactEmail?.trim() || '',
-            source: 'import',
-          });
+          await saveRowWithPatience(
+            () =>
+              createVendor({
+                name,
+                category: row.category!.trim(),
+                criticality,
+                primaryContactName: row.primaryContactName?.trim() || '',
+                primaryContactEmail: row.primaryContactEmail?.trim() || '',
+                source: 'import',
+              }),
+            {
+              wait: (seconds) => new Promise((resolve) => window.setTimeout(resolve, seconds * 1000)),
+              onWaiting: (seconds) =>
+                setBulkMessage(
+                  `Imported ${imported} of ${pending.length} so far. Guardentra adds 30 vendors a minute; continuing in ${seconds} seconds. Keep this window open.`,
+                ),
+            },
+          );
           imported += 1;
+          if (imported % 5 === 0) setBulkMessage(`Imported ${imported} of ${pending.length} so far…`);
           // Saved after all: a further repeat of the same row is a duplicate again.
           if (repeatsFailedRow && duplicate) failedNames.delete(duplicate.matchName.toLowerCase());
         } catch (rowErr: any) {
+          if (isPlanLimit(rowErr)) {
+            // No later row can be saved either: stop instead of asking for each one.
+            const left = pending.length - rowIndex;
+            failures.push(`${left} vendor(s) not imported, starting with ${name}: ${rowErr.message}`);
+            break;
+          }
           failures.push(`${name}: ${rowErr?.message || 'failed'}`);
           failedNames.add(name.toLowerCase());
         }
       }
-      const failNote = failures.length ? ` ${failures.length} failed.` : '';
+      const notImported = pending.length - imported - skipped;
+      const failNote = notImported > 0 ? ` ${notImported} not imported.` : '';
       const summary = `Imported ${imported} vendor(s)${skipped ? `, skipped ${skipped} possible duplicate(s)` : ''}.${failNote}`;
       setBulkMessage(summary);
       setBulkErrors(failures);

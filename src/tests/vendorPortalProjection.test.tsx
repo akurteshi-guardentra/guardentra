@@ -122,8 +122,6 @@ describe('#124 portal consumes safe projected data', () => {
     page();
     expect(await screen.findByRole('button', { name: 'Download receipt' })).toBeInTheDocument();
     expect(getDoc).not.toHaveBeenCalled();
-    // A vendor has no account: the link under the receipt goes to the public homepage.
-    expect(screen.getByRole('link', { name: 'About Guardentra' })).toHaveAttribute('href', '/');
     expect(screen.queryByText('Return to Guardentra')).toBeNull();
     expect(onSnapshot).not.toHaveBeenCalled();
     expect(boundary.refresh).not.toHaveBeenCalled();
@@ -273,6 +271,26 @@ describe('#124 portal consumes safe projected data', () => {
     expect(receipt).toContain('Submitted at (UTC): Unknown');
     expect(receipt).toContain('Assessment reference: a');
   });
+  it('the receipt says who, when and how much; a closed questionnaire claims no time', async () => {
+    boundary.assessment = { ...editable(), status: 'Under Review', portalOpen: false, completedAt: '2026-11-26T12:00:00Z' };
+    const view = page();
+    const sent = (await screen.findByText('Sent')).parentElement!;
+    expect(sent).toHaveTextContent('Nov 26, 2026');
+    expect(screen.getByText('Answered').parentElement).toHaveTextContent(/\d+ of \d+ questions/);
+    expect(screen.getByText('Vendor').parentElement).toHaveTextContent(String(boundary.assessment.vendorName));
+    // A vendor has no account: the link under the receipt goes to the public homepage.
+    const homeLink = screen.getByRole('link', { name: 'Check your own vendors with Guardentra' });
+    expect(homeLink).toHaveAttribute('href', '/');
+    // The address of this private page is not passed on to the homepage visit.
+    expect(homeLink.getAttribute('rel')).toContain('noreferrer');
+    view.unmount();
+    boundary.assessment = { ...editable(), status: 'Completed', portalOpen: false };
+    delete boundary.assessment.completedAt;
+    page();
+    expect(await screen.findByText('This questionnaire is closed')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Check your own vendors/ })).toBeNull();
+    expect(screen.queryByText('Sent')).toBeNull();
+  });
   it('fails closed if the server does not provide the safe projection', async () => {
     boundary.session = false;
     page();
@@ -358,6 +376,21 @@ describe('questionnaire: section overview, "why we ask" and explanations for No 
     expect(overview).toHaveTextContent('1 question');
     expect(overview).toHaveTextContent('Data Protection');
     expect(overview).not.toHaveTextContent('Incident Response');
+  });
+
+  it('says that corrections were asked for, and by when, only on a returned questionnaire', async () => {
+    boundary.assessment = draft({ decisionOutcome: 'remediate', portalOpen: true, remediationDueAt: '2027-01-20' });
+    const view = page();
+    expect(await screen.findByTestId('portal-corrections-asked')).toHaveTextContent('submit again by Jan 20, 2027.');
+    view.unmount();
+    boundary.assessment = draft({ decisionOutcome: 'remediate', portalOpen: true, remediationDueAt: 'soon' });
+    const undated = page();
+    expect(await screen.findByTestId('portal-corrections-asked')).toHaveTextContent('then submit again.');
+    undated.unmount();
+    boundary.assessment = draft();
+    page();
+    await screen.findByTestId('portal-questions-left');
+    expect(screen.queryByTestId('portal-corrections-asked')).toBeNull();
   });
 
   it('shows how many questions are left and a "Why we ask" line only where one exists', async () => {

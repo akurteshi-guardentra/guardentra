@@ -154,8 +154,7 @@ export function buildMimeMessage(input: {
   ].join('\r\n');
 }
 
-const TEMPORARY_403 = new Set(['rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded',
-  'quotaExceeded', 'backendError']);
+const LIMIT_403 = new Set(['rateLimitExceeded', 'userRateLimitExceeded', 'quotaExceeded']);
 
 async function errorReason(response: Response): Promise<string | null> {
   // Read only the machine-readable reason. Never log or persist the body.
@@ -200,14 +199,19 @@ export function createGmailApiProvider(config: {
           await discardBody(response); config.tokens.invalidate();
           return { outcome: 'temporary', retryAfterMs: RATE_LIMIT_RETRY_MS };
         }
+        // Google answers 429 both for a short burst and for the mailbox's daily
+        // sending limit, which can last for hours. The worker waits longer each time.
         if (response.status === 429) {
           await discardBody(response);
-          return { outcome: 'temporary', retryAfterMs: RATE_LIMIT_RETRY_MS };
+          return { outcome: 'temporary', limited: true, retryAfterMs: RATE_LIMIT_RETRY_MS };
         }
         if (response.status === 403) {
           const reason = await errorReason(response);
-          if (reason === 'dailyLimitExceeded') return { outcome: 'temporary', retryAfterMs: DAILY_LIMIT_RETRY_MS };
-          if (reason && TEMPORARY_403.has(reason)) return { outcome: 'temporary', retryAfterMs: RATE_LIMIT_RETRY_MS };
+          if (reason === 'dailyLimitExceeded') return { outcome: 'temporary', limited: true, retryAfterMs: DAILY_LIMIT_RETRY_MS };
+          if (reason && LIMIT_403.has(reason)) {
+            return { outcome: 'temporary', limited: true, retryAfterMs: RATE_LIMIT_RETRY_MS };
+          }
+          if (reason === 'backendError') return { outcome: 'temporary', retryAfterMs: RATE_LIMIT_RETRY_MS };
           return { outcome: 'permanent' };
         }
         await discardBody(response);

@@ -392,7 +392,8 @@ describe('new due date email (#436 B1)', () => {
     const mail = await resolve(changed());
     expect(mail.recipient).toBe('vendor@example.com');
     expect(mail.subject).toBe('New due date for your security assessment — Vendor One');
-    expect(mail.text).toContain('New due date: 2027-01-15');
+    expect(mail.text).toContain('New due date: 15 January 2027');
+    expect(mail.html).toContain('15 January 2027');
     expect(mail.text).toContain('https://app.example.com/');
     expect(mail.text).not.toContain('attacker@example.net');
     expect(mail.queueId).toBe('notify_assessment_due_changed_asm-1_d2');

@@ -96,9 +96,3 @@ export function isRouteEnabled(pathname: string): boolean {
   return FEATURES[hit.flag];
 }
 
-export function featureLabelForPath(pathname: string): string {
-  const hit = ROUTE_FLAGS.find(
-    (r) => pathname === r.prefix || pathname.startsWith(`${r.prefix}/`)
-  );
-  return hit?.flag || 'this module';
-}

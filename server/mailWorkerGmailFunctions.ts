@@ -42,7 +42,8 @@ function worker() {
       tokens: createDelegatedTokenSource({ serviceAccount: identity.value(), sender: sender.value() }),
     }),
     options: { enabled: true, cutoverMs },
-    observe: event => console.info(JSON.stringify(event)),
+    // LIMIT_WAIT is a warning, so an alert can be set on it: mail is waiting for the sending limit.
+    observe: event => (event.code === 'LIMIT_WAIT' ? console.warn : console.info)(JSON.stringify(event)),
   });
   return cachedWorker;
 }

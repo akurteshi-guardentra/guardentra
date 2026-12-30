@@ -6,7 +6,7 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 const h = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock('../../server/lib/adminDb.ts', () => ({ getAdminDb: () => h.db }));
 
-import { assessmentReminderQueueId, processAssessmentReminders } from '../../server/lib/reminders/worker';
+import { assessmentReminderQueueId, processAssessmentReminders, resetReminderScanForTests } from '../../server/lib/reminders/worker';
 import { MATERIAL_AUDIT_COLLECTION, materialAuditEventId } from '../../server/lib/audit/materialIntent';
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
@@ -29,6 +29,7 @@ describe.skipIf(!host)('#436 B4: reminder email and audit entry, real Firestore 
   });
   afterAll(async () => { await db.terminate(); await deleteApp(app); });
   beforeEach(() => {
+    resetReminderScanForTests();
     process.env.ASSESSMENT_REMINDER_WORKER_ENABLED = 'true';
     process.env.APP_ENV = 'staging';
     process.env.PUBLIC_APP_URL = 'https://app.example.test';
@@ -109,4 +110,25 @@ describe.skipIf(!host)('#436 B4: reminder email and audit entry, real Firestore 
     expect((await mail(s.mailId)).exists).toBe(true);
     expect((await audit(s.auditId)).exists).toBe(true);
   });
+
+  it('reaches a questionnaire behind 2,200 others with earlier due dates, and sends one email', async () => {
+    const s = await seed();
+    for (let start = 0; start < 2_200; start += 400) {
+      const batch = db.batch();
+      for (let i = start; i < Math.min(start + 400, 2_200); i += 1) {
+        // Finished ones, all due before it: they fill the scan but owe nothing.
+        batch.set(db.doc(`assessments/${s.id}-done-${i}`), {
+          organizationId: s.org, status: 'Completed', portalOpen: false,
+          dueAt: new Date(nowMs - 86_400_000 + i).toISOString(),
+        });
+      }
+      await batch.commit();
+    }
+    await expect(processAssessmentReminders(nowMs)).resolves.toBe(0);
+    expect((await mail(s.mailId)).exists).toBe(false);
+    await expect(processAssessmentReminders(nowMs)).resolves.toBe(1);
+    expect((await mail(s.mailId)).exists).toBe(true);
+    await expect(processAssessmentReminders(nowMs)).resolves.toBe(0);
+    await expect(processAssessmentReminders(nowMs)).resolves.toBe(0);
+  }, 60_000);
 });

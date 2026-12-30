@@ -1,3 +1,4 @@
+import { longDate, renderMailHtml, type MailHtmlInput } from './mailHtml.ts';
 import { INVITE_SEAT_UNCLAIMED_MESSAGE, inviteSeatUnclaimed } from './inviteSeat.ts';
 import { buildPortalUrl, portalLinkMailDecision } from './portalLink.ts';
 import { safeMailLabel } from './mailText.ts';
@@ -79,6 +80,8 @@ export type ResolvedNotificationIntent = {
   recipient: string;
   subject: string;
   text: string;
+  /** The same message in a readable layout; absent when it could not be built. */
+  html?: string;
   queueId: string;
 };
 
@@ -125,6 +128,12 @@ function dateLabel(value: unknown): string {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return '';
   return parsed.toISOString().slice(0, 10);
+}
+
+/** `html` only when it could be built; the plain text is always the full message. */
+function withHtml(input: MailHtmlInput): { html?: string } {
+  const html = renderMailHtml(input);
+  return html ? { html } : {};
 }
 
 function reminderDay(now: Date): string {
@@ -275,6 +284,17 @@ export async function resolveNotificationIntent(input: {
         `Hello,\n\n${organizationName} has invited you to join its workspace on Guardentra.\n\n` +
         `Create your account with this email address (${recipient}) here: ${baseUrl}/login\n\n` +
         'If you were not expecting this invitation, you can ignore this email.',
+      ...withHtml({
+        preview: `${organizationName} has invited you to its workspace on Guardentra.`,
+        greeting: 'Hello',
+        paragraphs: [
+          `${organizationName} has invited you to join its workspace on Guardentra.`,
+          `Create your account with this email address: ${recipient}`,
+        ],
+        action: { label: 'Create your account', url: `${baseUrl}/login` },
+        closing: ['If you were not expecting this invitation, you can ignore this email.'],
+        organizationName,
+      }),
       queueId: `notify_team_invite_${intent.objectId}`,
     };
   }
@@ -299,6 +319,15 @@ export async function resolveNotificationIntent(input: {
       text:
         `${greeting},\n\n${organizationName} has added ${vendorName} to its Guardentra vendor register. ` +
         'A security assessment questionnaire may follow separately.\n\nNo action is needed from you yet.',
+      ...withHtml({
+        preview: `${organizationName} has added ${vendorName} to its vendor register.`,
+        greeting,
+        paragraphs: [
+          `${organizationName} has added ${vendorName} to its Guardentra vendor register. A security assessment questionnaire may follow separately.`,
+          'No action is needed from you yet.',
+        ],
+        organizationName,
+      }),
       queueId: `notify_vendor_welcome_${intent.objectId}`,
     };
   }
@@ -325,7 +354,8 @@ export async function resolveNotificationIntent(input: {
   const contactName = cleanLabel(vendor.primaryContactName, '', 80);
   const greeting = contactName ? `Hi ${contactName}` : 'Hello';
   const frameworkName = cleanLabel(assessment.frameworkName, 'Guardentra security assessment', 160);
-  const due = dateLabel(assessment.dueAt ?? assessment.dueDate);
+  // Written out ("12 January 2027"), so nobody has to work out which number is the month.
+  const due = longDate(dateLabel(assessment.dueAt ?? assessment.dueDate));
   const baseUrl = resolvePublicAppUrl(input.publicAppUrl, input.productionLike ?? true);
   const portalLink = await store.getPortalLink(intent.objectId);
   if (!portalLink && assessment.portalLinkProtected === true) {
@@ -381,6 +411,15 @@ export async function resolveNotificationIntent(input: {
       text:
         `${greeting},\n\nThis is a reminder from ${organizationName} that ${frameworkName} is still awaiting your response.\n\n` +
         `Complete it here: ${portalUrl}\n${dueLine}\nYour progress saves automatically.`,
+      ...withHtml({
+        preview: `${organizationName} is still waiting for your answers.`,
+        greeting,
+        paragraphs: [`This is a reminder from ${organizationName} that ${frameworkName} is still awaiting your response.`],
+        facts: due ? [{ label: 'Due', value: due }] : [],
+        action: { label: 'Open the questionnaire', url: portalUrl },
+        closing: ['Your progress saves automatically.'],
+        organizationName,
+      }),
       queueId: `notify_assessment_reminder_${intent.objectId}_${reminderDay(input.now || new Date())}${retargetSuffix}`,
     };
   }
@@ -415,6 +454,15 @@ export async function resolveNotificationIntent(input: {
       text:
         `${greeting},\n\n${organizationName} has changed the due date of ${frameworkName}.\n\n` +
         `New due date: ${due}\n\nComplete it here: ${portalUrl}\n\nYour progress saves automatically.`,
+      ...withHtml({
+        preview: `New due date: ${due}`,
+        greeting,
+        paragraphs: [`${organizationName} has changed the due date of ${frameworkName}.`],
+        facts: [{ label: 'New due date', value: due }],
+        action: { label: 'Open the questionnaire', url: portalUrl },
+        closing: ['Your progress saves automatically.'],
+        organizationName,
+      }),
       queueId: `notify_assessment_due_changed_${intent.objectId}_d${revision}${retargetSuffix}`,
     };
   }
@@ -429,6 +477,15 @@ export async function resolveNotificationIntent(input: {
     text:
       `${greeting},\n\n${organizationName} has asked ${vendorName} to complete ${frameworkName}.\n\n` +
       `Complete it here: ${portalUrl}\n${dueLine}\nYour progress saves automatically and this link remains tied to this assessment.`,
+    ...withHtml({
+      preview: `${organizationName} has asked ${vendorName} to answer a security questionnaire.`,
+      greeting,
+      paragraphs: [`${organizationName} has asked ${vendorName} to complete ${frameworkName}.`],
+      facts: due ? [{ label: 'Due', value: due }] : [],
+      action: { label: 'Open the questionnaire', url: portalUrl },
+      closing: ['Your progress saves automatically and this link remains tied to this assessment.'],
+      organizationName,
+    }),
     queueId: `notify_assessment_invite_${intent.objectId}${retargetSuffix}`,
   };
 }

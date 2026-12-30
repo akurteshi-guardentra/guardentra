@@ -1,5 +1,6 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { safeMailLabel } from '../mailText.ts';
+import { longDate, renderMailHtml } from '../mailHtml.ts';
 import { getAdminDb } from '../adminDb.ts';
 import {
   commitPreparedMaterialAuditIntent,
@@ -28,13 +29,26 @@ let timer: ReturnType<typeof setInterval> | null = null;
 
 /**
  * Assessments read per page and pages per tick: a bounded scan, oldest due date
- * first. Every tick starts from the oldest again, so the limit is a hard one:
- * with more than PAGE_SIZE x MAX_PAGES assessments due inside the scan window,
- * the later due dates are not reached until older ones leave the window. That
- * is far above today's volume; raise it, or filter the query, before it is not.
+ * first. A tick that reaches the limit leaves the rest to the next tick, which
+ * continues behind the last assessment read; after the end the scan starts from
+ * the oldest again. So every assessment in the window gets its turn, and a tick
+ * never reads more than PAGE_SIZE x MAX_PAGES. A "before" or "due today"
+ * reminder is due for 24 hours: at the default poll that leaves room for about
+ * 570,000 assessments in the window.
  */
 const PAGE_SIZE = 200;
 const MAX_PAGES = 10;
+
+/**
+ * Where the next tick continues, or null to start from the oldest. Kept in this
+ * process only: after a restart, or on a second instance, the scan starts from
+ * the oldest, and nothing is sent twice because the queue ids are deterministic.
+ */
+let resumeAfter: { snap: unknown; dueAt: string } | null = null;
+
+export function resetReminderScanForTests(): void {
+  resumeAfter = null;
+}
 
 /** The vendor can still answer in these states; anything else gets no reminder. */
 const OPEN_STATUSES = new Set(['Sent', 'In Progress', 'Due Soon', 'Overdue']);
@@ -116,41 +130,51 @@ export type ReminderMailInput = {
   portalUrl: string;
 };
 
-/** Subject and plain text for one automatic reminder. No html: same as every other notification. */
-export function buildReminderMail(input: ReminderMailInput): { subject: string; text: string } {
-  const { planned, organizationName, vendorName, frameworkName, dueDay, portalUrl } = input;
+/**
+ * Subject, plain text and HTML for one automatic reminder. The plain text is the
+ * full message; the HTML is the same content with a button (see mailHtml.ts).
+ */
+export function buildReminderMail(input: ReminderMailInput): { subject: string; text: string; html?: string } {
+  const { planned, organizationName, vendorName, frameworkName, portalUrl } = input;
   const greeting = input.contactName ? `Hi ${input.contactName}` : 'Hello';
+  // Written out ("12 January 2027"), so nobody has to work out which number is the month.
+  const dueDay = input.dueDay ? longDate(input.dueDay) : '';
   const dueOn = dueDay ? ` on ${dueDay}` : '';
   const link = `Complete it here: ${portalUrl}`;
   const saved = 'Your progress saves automatically, so you can continue where you stopped.';
+  const asked = `${organizationName} asked ${vendorName} to complete ${frameworkName}.`;
 
+  let subject: string;
+  let when: string;
+  let closing = '';
   if (planned.phase === 'before') {
-    return {
-      subject: `Due in ${days(planned.daysUntilDue)}: security assessment for ${organizationName}`,
-      text:
-        `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
-        `It is due${dueOn}, in ${days(planned.daysUntilDue)}.\n\n${link}\n\n${saved}`,
-    };
-  }
-  if (planned.phase === 'due') {
+    subject = `Due in ${days(planned.daysUntilDue)}: security assessment for ${organizationName}`;
+    when = `It is due${dueOn}, in ${days(planned.daysUntilDue)}.`;
+  } else if (planned.phase === 'due') {
     const today = planned.dueIsToday || !dueDay;
-    return {
-      subject: today
-        ? `Due today: security assessment for ${organizationName}`
-        : `Due ${dueDay}: security assessment for ${organizationName}`,
-      text:
-        `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
-        `${today ? 'It is due today.' : `It was due on ${dueDay}.`}\n\n${link}\n\n${saved}`,
-    };
+    subject = today
+      ? `Due today: security assessment for ${organizationName}`
+      : `Due ${dueDay}: security assessment for ${organizationName}`;
+    when = today ? 'It is due today.' : `It was due on ${dueDay}.`;
+  } else {
+    subject = `Overdue: security assessment for ${organizationName}`;
+    when = `It was due${dueOn} and is now ${days(planned.daysLate)} overdue.`;
+    closing = planned.isLast
+      ? `This is the last automatic reminder. If you need more time, please contact ${organizationName} directly.`
+      : `If you need more time, please contact ${organizationName} directly.`;
   }
-  const closing = planned.isLast
-    ? `This is the last automatic reminder. If you need more time, please contact ${organizationName} directly.`
-    : `If you need more time, please contact ${organizationName} directly.`;
+  const html = renderMailHtml({
+    preview: when,
+    greeting,
+    paragraphs: [`${asked} ${when}`],
+    action: { label: 'Open the questionnaire', url: portalUrl },
+    closing: closing ? [saved, closing] : [saved],
+    organizationName,
+  });
   return {
-    subject: `Overdue: security assessment for ${organizationName}`,
-    text:
-      `${greeting},\n\n${organizationName} asked ${vendorName} to complete ${frameworkName}. ` +
-      `It was due${dueOn} and is now ${days(planned.daysLate)} overdue.\n\n${link}\n\n${saved}\n\n${closing}`,
+    subject,
+    text: `${greeting},\n\n${asked} ${when}\n\n${link}\n\n${saved}${closing ? `\n\n${closing}` : ''}`,
+    ...(html ? { html } : {}),
   };
 }
 
@@ -209,7 +233,8 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
     const newest = new Date(nowMs + (MAX_DAYS_BEFORE_DUE + 1) * DAY_MS).toISOString();
 
     let queued = 0;
-    let cursor: unknown = null;
+    // A place that has left the window (or a clock that moved back) is no place to continue from.
+    if (resumeAfter && (resumeAfter.dueAt < oldest || resumeAfter.dueAt > newest)) resumeAfter = null;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       let query = db
         .collection('assessments')
@@ -217,9 +242,12 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
         .where('dueAt', '<=', newest)
         .orderBy('dueAt')
         .limit(PAGE_SIZE);
-      if (cursor) query = query.startAfter(cursor);
+      if (resumeAfter) query = query.startAfter(resumeAfter.snap);
       const snap = await query.get();
-      if (!snap.docs.length) break;
+      if (!snap.docs.length) {
+        resumeAfter = null;
+        break;
+      }
 
       for (const docSnap of snap.docs) {
         try {
@@ -230,10 +258,15 @@ export async function processAssessmentReminders(nowMs: number = Date.now()): Pr
         }
       }
 
-      if (snap.docs.length < PAGE_SIZE) break;
-      cursor = snap.docs[snap.docs.length - 1];
+      const last = snap.docs[snap.docs.length - 1];
+      const lastDueAt = (last.data() as AssessmentData | undefined)?.dueAt;
+      if (snap.docs.length < PAGE_SIZE || typeof lastDueAt !== 'string') {
+        resumeAfter = null;
+        break;
+      }
+      resumeAfter = { snap: last, dueAt: lastDueAt };
       if (page === MAX_PAGES - 1) {
-        console.warn('[reminder-worker] scan limit reached; later due dates were not checked this tick (raise PAGE_SIZE x MAX_PAGES)');
+        console.log(`[reminder-worker] ${PAGE_SIZE * MAX_PAGES} assessments read; the next tick continues with later due dates`);
       }
     }
     if (queued) console.log(`[reminder-worker] queued ${queued} reminder(s)`);
@@ -416,7 +449,7 @@ async function remindOne(db: Db, docSnap: AssessmentSnap, nowMs: number, baseUrl
     dueDay: dueDayOf(data, dueMs),
     portalUrl,
   });
-  const input = { to: recipient, subject: mail.subject, text: mail.text };
+  const input = { to: recipient, subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}) };
   if (validateMailInput(input)) return false;
 
   const queueRef = db.collection(MAIL_COLLECTION).doc(assessmentReminderQueueId(docSnap.id, planned.kind, link.version, dueRevision));

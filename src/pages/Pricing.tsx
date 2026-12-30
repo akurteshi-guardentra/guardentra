@@ -6,28 +6,23 @@ import { Button } from '@/src/components/ui/button';
 import { useAuth } from '../lib/AuthContext';
 import { authHeaders } from '../lib/authHeaders';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
-import { PlanGrid } from '../components/pricing/PlanGrid';
+import { PartnerPlanGrid, PlanGrid } from '../components/pricing/PlanGrid';
 
 export function Pricing() {
   const { t } = useTranslation();
   const { user, profile } = useAuth();
-  const [isAnnual, setIsAnnual] = useState(true);
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const hasActiveSubscription = profile?.subscriptionStatus === 'active';
   const stripeConfigured = Boolean(
     import.meta.env.VITE_STRIPE_PRICE_STARTER_MONTHLY &&
-      import.meta.env.VITE_STRIPE_PRICE_STARTER_ANNUAL &&
-      import.meta.env.VITE_STRIPE_PRICE_GROWTH_MONTHLY &&
-      import.meta.env.VITE_STRIPE_PRICE_GROWTH_ANNUAL
+      import.meta.env.VITE_STRIPE_PRICE_PROFESSIONAL_MONTHLY &&
+      import.meta.env.VITE_STRIPE_PRICE_BUSINESS_MONTHLY &&
+      import.meta.env.VITE_STRIPE_PRICE_ENTERPRISE_MONTHLY
   );
 
   const handleSubscribe = async (priceId: string) => {
-    if (priceId === 'contact_sales') {
-      window.location.href = SUPPORT_MAILTO;
-      return;
-    }
     if (!priceId || !stripeConfigured) {
       // Online checkout is not switched on yet: start the plan by email instead.
       window.location.href = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Start a Guardentra plan')}`;
@@ -77,47 +72,27 @@ export function Pricing() {
           </p>
         )}
 
-        <div className="flex items-center justify-center gap-3 mt-8">
-          <span className={`text-sm ${!isAnnual ? 'text-white' : 'text-slate-400'}`}>{t('pricing.monthly')}</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isAnnual}
-            aria-label="Bill annually"
-            onClick={() => setIsAnnual(!isAnnual)}
-            className="relative inline-flex h-6 w-11 items-center rounded-full bg-primary/20 border border-primary/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
-          >
-            <span className={`inline-block h-4 w-4 transform rounded-full bg-primary transition-transform ${isAnnual ? 'translate-x-6' : 'translate-x-1'}`} />
-          </button>
-          <span className={`text-sm ${isAnnual ? 'text-white' : 'text-slate-400'}`}>{t('pricing.annually')}</span>
-          <span className="ml-2 inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-400 ring-1 ring-inset ring-emerald-500/20">
-            2 months free
-          </span>
-        </div>
       </div>
 
       <PlanGrid
-        isAnnual={isAnnual}
         freeAction={
           <p className="w-full rounded-md border border-white/10 bg-white/5 px-4 py-2 text-center text-sm text-slate-200">
             {hasActiveSubscription ? 'Included in every plan' : 'Every new workspace starts here'}
           </p>
         }
         renderAction={(plan) => {
-          const priceId = isAnnual ? plan.priceId.annually : plan.priceId.monthly;
-          const checkoutDisabled = plan.id !== 'gov' && hasActiveSubscription;
+          const priceId = plan.priceId.monthly;
+          const checkoutDisabled = hasActiveSubscription;
           return (
             <Button
               className={`w-full ${plan.popular ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-white/5 hover:bg-white/10 text-white border border-white/10'} ${checkoutDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
               onClick={() => handleSubscribe(priceId)}
-              disabled={loadingPlan === priceId || hasActiveSubscription}
+              disabled={(Boolean(priceId) && loadingPlan === priceId) || hasActiveSubscription}
             >
-              {loadingPlan === priceId ? (
+              {priceId && loadingPlan === priceId ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : hasActiveSubscription ? (
                 t('pricing.current_plan')
-              ) : plan.id === 'gov' ? (
-                'Contact sales'
               ) : !stripeConfigured || !priceId ? (
                 'Email us to start'
               ) : (
@@ -126,6 +101,17 @@ export function Pricing() {
             </Button>
           );
         }}
+      />
+
+      <PartnerPlanGrid
+        renderAction={() => (
+          <a
+            href={`${SUPPORT_MAILTO}?subject=${encodeURIComponent('Guardentra partner program')}`}
+            className="inline-flex h-10 w-full items-center justify-center rounded-md border border-white/10 bg-white/5 px-4 text-sm font-medium text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
+          >
+            Talk to us
+          </a>
+        )}
       />
     </div>
   );

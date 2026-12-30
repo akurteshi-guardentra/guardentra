@@ -42,6 +42,7 @@ import {
   assessmentReminderQueueId,
   buildReminderMail,
   processAssessmentReminders,
+  resetReminderScanForTests,
 } from '../../server/lib/reminders/worker';
 import { buildPortalUrl } from '../../server/lib/portalLink';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -124,6 +125,7 @@ function queuedMail(call = 0) {
 }
 
 beforeEach(() => {
+  resetReminderScanForTests();
   process.env.ASSESSMENT_REMINDER_WORKER_ENABLED = 'true';
   process.env.APP_ENV = 'staging';
   process.env.PUBLIC_APP_URL = 'https://app.example.test';
@@ -238,7 +240,7 @@ describe('#152 assessment reminder idempotency', () => {
     // Only recipient and content reach the provider; reminder metadata stays on the queue doc.
     expect(send.mock.calls[0]?.[0]).toEqual({
       to: ['security@example.com'],
-      message: { subject: expect.any(String), text: expect.any(String) },
+      message: { subject: expect.any(String), text: expect.any(String), html: expect.any(String) },
     });
   });
 });
@@ -271,12 +273,16 @@ describe('#365 overdue reminders', () => {
     expect(message.subject).toBe('Overdue: security assessment for Northwind Health');
     expect(message.text).toBe(
       'Hi Dana,\n\nNorthwind Health asked Example Vendor Inc to complete SOC 2 readiness. ' +
-        'It was due on 2026-12-13 and is now 7 days overdue.\n\n' +
+        'It was due on 13 December 2026 and is now 7 days overdue.\n\n' +
         'Complete it here: https://app.example.test/portal/asm_123\n\n' +
         'Your progress saves automatically, so you can continue where you stopped.\n\n' +
         'If you need more time, please contact Northwind Health directly.',
     );
-    expect(message.html).toBeUndefined();
+    // The HTML part says the same and carries the same link, as a button and in full.
+    expect(message.html).toContain('It was due on 13 December 2026 and is now 7 days overdue.');
+    expect(message.html).toContain('<a href="https://app.example.test/portal/asm_123"');
+    expect(message.html).toContain('>https://app.example.test/portal/asm_123</a>');
+    expect(message.html).not.toMatch(/<script|<img|<form|<link|@import|url\(/i);
     expect(validateMailInput({ to: 'a@b.co', ...message })).toBeNull();
   });
 
@@ -403,8 +409,8 @@ describe('#365 overdue reminders', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
     expect(h.mailDoc).toHaveBeenCalledWith('assessment-reminder_asm_123_on_due');
     const { message } = queuedMail();
-    expect(message.subject).toBe('Due 2026-12-19: security assessment for Northwind Health');
-    expect(message.text).toContain('It was due on 2026-12-19.');
+    expect(message.subject).toBe('Due 19 December 2026: security assessment for Northwind Health');
+    expect(message.text).toContain('It was due on 19 December 2026.');
     expect(message.text).not.toContain('today');
   });
 
@@ -476,6 +482,43 @@ describe('#365 overdue reminders', () => {
     await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
     expect(h.assessmentGet).toHaveBeenCalledTimes(10);
   });
+
+  it('continues behind the scan limit on the next tick, then starts from the oldest again', async () => {
+    const fullPage = Array.from({ length: 200 }, (_, i) =>
+      overdue(3, { lastReminderKind: 'after_3' }, `asm_${i}`),
+    );
+    h.assessmentGet.mockResolvedValue({ docs: fullPage });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+
+    h.assessmentGet.mockReset();
+    h.startAfter.mockClear();
+    h.assessmentGet.mockResolvedValue({ docs: [overdue(3, {}, 'asm_behind_the_limit')] });
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(1);
+    expect(h.startAfter).toHaveBeenCalledExactlyOnceWith(fullPage[199]);
+
+    h.startAfter.mockClear();
+    await processAssessmentReminders(NOW);
+    expect(h.startAfter).not.toHaveBeenCalled();
+  });
+
+  it('keeps its place when a page cannot be read, and drops a place that left the window', async () => {
+    const fullPage = Array.from({ length: 200 }, (_, i) =>
+      overdue(3, { lastReminderKind: 'after_3' }, `asm_${i}`),
+    );
+    h.assessmentGet.mockResolvedValueOnce({ docs: fullPage }).mockRejectedValueOnce(new Error('unavailable'));
+    await expect(processAssessmentReminders(NOW)).resolves.toBe(0);
+    h.startAfter.mockClear();
+    h.assessmentGet.mockReset();
+    h.assessmentGet.mockResolvedValueOnce({ docs: fullPage }).mockRejectedValueOnce(new Error('unavailable'));
+    await processAssessmentReminders(NOW);
+    expect(h.startAfter).toHaveBeenNthCalledWith(1, fullPage[199]);
+
+    h.startAfter.mockClear();
+    h.assessmentGet.mockReset();
+    h.assessmentGet.mockResolvedValue({ docs: [] });
+    await processAssessmentReminders(NOW + 30 * DAY);
+    expect(h.startAfter).not.toHaveBeenCalled();
+  });
 });
 
 describe('#365 reminder wording', () => {
@@ -498,7 +541,7 @@ describe('#365 reminder wording', () => {
       planned: { kind: 'before_3', phase: 'before', daysUntilDue: 3 },
     });
     expect(before.subject).toBe('Due in 3 days: security assessment for Northwind Health');
-    expect(before.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete SOC 2 readiness. It is due on 2026-12-23, in 3 days.');
+    expect(before.text).toContain('Hello,\n\nNorthwind Health asked Example Vendor to complete SOC 2 readiness. It is due on 23 December 2026, in 3 days.');
     expect(before.text).toContain(`Complete it here: ${base.portalUrl}`);
 
     const due = buildReminderMail({

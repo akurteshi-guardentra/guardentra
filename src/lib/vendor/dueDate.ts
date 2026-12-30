@@ -29,3 +29,20 @@ export function formatDueDay(day: string | null, locale?: string): string {
     timeZone: 'UTC',
   });
 }
+
+/** "Due in (days)" on the send step: the default, and the range the field accepts. */
+export const DEFAULT_DUE_IN_DAYS = 14;
+export const MAX_DUE_IN_DAYS = 180;
+
+/**
+ * The number of days the send step uses for whatever is typed in the field.
+ * Empty or not a number gives the default; fractions are cut; the result is
+ * always between 1 and MAX_DUE_IN_DAYS.
+ */
+export function clampDueInDays(typed: unknown): number {
+  const text = typeof typed === 'number' ? String(typed) : String(typed ?? '').trim();
+  if (text === '') return DEFAULT_DUE_IN_DAYS;
+  const value = Number(text);
+  if (!Number.isFinite(value)) return DEFAULT_DUE_IN_DAYS;
+  return Math.min(MAX_DUE_IN_DAYS, Math.max(1, Math.trunc(value)));
+}
