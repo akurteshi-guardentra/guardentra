@@ -18,6 +18,7 @@ import {
 } from '../lib/reviewWorkflow/workflow';
 import {
   approvalView,
+  workflowPlanDecision,
   gateOrgDecision,
   handleApprovalRead,
   handleReviewWorkflowRead,
@@ -209,6 +210,7 @@ describe('#530 review workflow: review deadline', () => {
 describe('#530 review workflow: applying the rules to one decision request', () => {
   const docs = (extra: Record<string, Record<string, unknown>> = {}) => {
     const all: Record<string, Record<string, unknown>> = {
+      'organizations/org': { planId: 'enterprise', subscriptionStatus: 'active' },
       'organizations/org/serverSettings/reviewWorkflow': { version: 2, workflow: { decider: 'admins_only', secondApproval: 'high_risk', reviewDays: 0 } },
       'users/adm': { organizationId: 'org', role: 'admin' },
       'users/mem': { organizationId: 'org', role: 'member' },
@@ -261,6 +263,13 @@ describe('#530 review workflow: applying the rules to one decision request', () 
     const g = await ask({ assessment: { organizationId: 'org', vendorId: 'v1', createdAt: 'c', portalOpen: true } });
     expect(g.gate.kind).toBe('not_yet');
   });
+  it('a workspace not on the plan has no workflow, whatever is stored', async () => {
+    for (const org of [null, { planId: 'business', subscriptionStatus: 'active' }, { planId: 'enterprise', subscriptionStatus: 'paused' }]) {
+      const g = await ask({ callerUid: 'mem' }, { 'organizations/org': org as never });
+      expect(g.gate, JSON.stringify(org)).toEqual({ kind: 'record', confirms: false });
+      expect(g.workflowVersion).toBe(0);
+    }
+  });
   it('a workspace that never saved a workflow has none', async () => {
     const g = await ask({ callerUid: 'mem' }, { 'organizations/org/serverSettings/reviewWorkflow': null as never });
     expect(g.gate).toEqual({ kind: 'record', confirms: false });
@@ -277,10 +286,11 @@ describe('#530 review workflow: routes', () => {
     decisionNotes: 'ok', remediationOwner: '', remediationDueAt: '', requestedBy: 'ann', requestedByName: 'Ann', requestedAt: '2027-01-05T10:00:00.000Z',
     requestedViaPartnerOrgId: '', confirmedBy: '', confirmedByName: '', confirmedAt: '',
   };
-  function setup(opts: { enabled?: boolean; user?: Record<string, unknown> | null; token?: Record<string, unknown>; saved?: unknown[]; firstApprover?: Record<string, unknown> | null; approval?: Partial<StoredApproval> } = {}) {
+  function setup(opts: { enabled?: boolean; user?: Record<string, unknown> | null; token?: Record<string, unknown>; saved?: unknown[]; firstApprover?: Record<string, unknown> | null; approval?: Partial<StoredApproval>; plan?: Record<string, unknown> | null } = {}) {
     const reads: string[] = [];
     const store: ReviewWorkflowStore = {
       async readDoc(path) { reads.push(`doc:${path}`); return path === 'users/ann' ? (opts.firstApprover === undefined ? { organizationId: 'org', role: 'admin' } : opts.firstApprover) : null; },
+      async planDecision() { return workflowPlanDecision(opts.plan === undefined ? { planId: 'enterprise', subscriptionStatus: 'active' } : opts.plan); },
       async read(org) { reads.push(`read:${org}`); return storedWorkflowOf({ version: 4, workflow: { decider: 'admins_only', secondApproval: 'always', reviewDays: 7 }, updatedByName: 'Ada' }); },
       async pendingApprovals(org) { reads.push(`pending:${org}`); return [{ ...approval, ...opts.approval }]; },
       async approval(id) { reads.push(`approval:${id}`); return { ...approval, ...opts.approval }; },
@@ -393,6 +403,29 @@ describe('#530 review workflow: routes', () => {
     const home = setup({ approval: { requestedByName: 'ann@client.example' } });
     await handleReviewWorkflowRead(home.req(), home.res as never, home.deps);
     expect(home.res.body.pendingApprovals[0].requestedByName).toBe('ann@client.example');
+  });
+
+  it('a workspace whose plan does not include custom workflows gets none of it', async () => {
+    for (const plan of [null, {}, { planId: 'business', subscriptionStatus: 'active' }, { planId: 'enterprise', subscriptionStatus: 'canceled' }, { planId: 'enterprise' }]) {
+      const label = JSON.stringify(plan);
+      expect(workflowPlanDecision(plan).allowed, label).toBe(false);
+      const list = setup({ plan });
+      await handleReviewWorkflowRead(list.req(), list.res as never, list.deps);
+      expect(list.res.body, label).toMatchObject({ available: false, planRequired: true, canEdit: false, version: 0, pendingApprovals: [] });
+      expect(list.res.body.workflow, label).toEqual(DEFAULT_REVIEW_WORKFLOW);
+      expect(list.reads, label).toEqual([]);
+      const one = setup({ plan });
+      await handleApprovalRead(one.req({ query: { assessmentId: 'a1' } }), one.res as never, one.deps);
+      expect(one.res.body, label).toEqual({ approval: null });
+      expect(one.reads, label).toEqual([]);
+    }
+    expect(workflowPlanDecision({ planId: 'enterprise', subscriptionStatus: 'active' }).allowed).toBe(true);
+    expect(workflowPlanDecision({ planId: 'gov', subscriptionStatus: 'trialing' }).allowed).toBe(true);
+    // Partner staff in a client workspace are not shown the client's plan.
+    const partner = setup({ plan: null });
+    await handleReviewWorkflowRead(partner.req({ headers: { authorization: 'Bearer t', 'x-guardentra-workspace': 'client' } }), partner.res as never, partner.deps);
+    expect(partner.res.body.available).toBe(false);
+    expect(partner.res.body.planRequired).toBeUndefined();
   });
 
   it('says whether the reader could give the second approval', async () => {

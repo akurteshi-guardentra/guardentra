@@ -16,6 +16,14 @@ The default is the behaviour before this feature. "Send back for corrections" is
 
 Turning it on for staging or production is a one-line change to the hosting file (release lane) and, for production, the owner's decision. Not tied to a plan: no feature is gated by plan today.
 
+## Plan
+
+Custom workflows are the `customWorkflows` row of `PLAN_FEATURES` (Enterprise; see `docs/PLAN_FEATURES.md`). The plan counts only while it is paid for.
+
+- A workspace on another plan sees "Custom workflows is part of the Enterprise plan" in Settings instead of the card, cannot save rules (403 `plan_feature_required`), and its decisions are recorded as they are today.
+- The plan is read inside the decision itself. If a plan ends, stored rules are kept but no longer applied or shown; a first approval that was waiting is closed by the next decision, which one person records, and the journal entry says what was closed. Back on the plan, the stored rules apply again.
+- Partner staff working in a client's workspace are decided by the client's plan and are not shown it.
+
 ## How a second approval works
 
 1. A person who may decide records an approval. Every existing check runs first (answers, evidence, notes, remediation plan). If the workflow asks for a second person, **no decision is recorded**: the request is kept as a first approval and the route answers `202 { pending: true }`.

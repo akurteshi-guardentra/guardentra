@@ -3,6 +3,8 @@ import { Loader2, Workflow } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { useAuth } from '../lib/AuthContext';
+import { usePlanFeature } from '../lib/usePlanFeature';
+import { PlanFeatureNotice } from './PlanFeatureNotice';
 import { loadReviewWorkflow, saveReviewWorkflow, type ReviewWorkflowView } from '../lib/reviewWorkflowClient';
 import {
   MAX_REVIEW_DAYS,
@@ -84,6 +86,7 @@ function Choice<T extends string>({
 
 export function ReviewWorkflowCard() {
   const { profile } = useAuth();
+  const plan = usePlanFeature('customWorkflows');
   const orgId = profile?.organizationId;
   const [stored, setStored] = useState<ReviewWorkflowView | null>(null);
   const [draft, setDraft] = useState<ReviewWorkflow | null>(null);
@@ -118,6 +121,13 @@ export function ReviewWorkflowCard() {
     };
   }, [orgId]);
 
+  if (stored && !stored.available && stored.planRequired && plan.decision && !plan.decision.allowed) {
+    return (
+      <div data-testid="review-workflow-plan">
+        <PlanFeatureNotice decision={plan.decision} />
+      </div>
+    );
+  }
   if (!stored?.available || !draft) return null;
 
   const canEdit = stored.canEdit;

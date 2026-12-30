@@ -34,7 +34,7 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
     const assessmentId = `asm-${id}`;
     const vendorId = `v-${id}`;
     const people = { ann: `ann-${id}`, bob: `bob-${id}`, mia: `mia-${id}` };
-    await db.doc(`organizations/${org}`).set({ name: 'Synthetic Org' });
+    await db.doc(`organizations/${org}`).set({ name: 'Synthetic Org', planId: 'enterprise', subscriptionStatus: 'active' });
     await db.doc(`users/${people.ann}`).set({ organizationId: org, role: 'admin' });
     await db.doc(`users/${people.bob}`).set({ organizationId: org, role: 'admin' });
     await db.doc(`users/${people.mia}`).set({ organizationId: org, role: 'member' });
@@ -88,6 +88,37 @@ describe.skipIf(!host)('#530 review workflow on the decision route (local emulat
     const journal = await entries(s);
     expect(journal.map((e) => e.eventType)).toEqual(['decision.finalized']);
     expect(journal[0].payload.secondApproval).toBeUndefined();
+  });
+
+  it('a workspace whose plan does not include custom workflows decides as before, whatever is stored', async () => {
+    for (const plan of [{ planId: 'business', subscriptionStatus: 'active' }, { planId: 'enterprise', subscriptionStatus: 'canceled' }, { planId: FieldValue.delete(), subscriptionStatus: FieldValue.delete() }]) {
+      const s = await seed({ decider: 'admins_only', secondApproval: 'always' }, 'Critical');
+      await db.doc(`organizations/${s.org}`).update(plan);
+      const res = await decide(s, 'mia', { residualRiskLevel: 'Critical' });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.pending).toBeUndefined();
+      expect(await outcomeOf(s)).toBe('approved');
+      expect(await read(approvalPath(s.assessmentId))).toBeUndefined();
+      const journal = await entries(s);
+      expect(journal.map((e) => e.eventType)).toEqual(['decision.finalized']);
+      expect(journal[0].payload.secondApproval).toBeUndefined();
+      // Saving new rules is refused with the plan's name; nothing is written.
+      const saved = await liveReviewWorkflowStore(() => db).save({ actorUid: s.people.ann, actorName: 'Ann', workflow: { decider: 'any_reviewer', secondApproval: 'off', reviewDays: 3 }, expectedVersion: 1, at: new Date().toISOString() });
+      expect(saved).toMatchObject({ outcome: 'plan_required', decision: { allowed: false, requiredPlanId: 'enterprise' } });
+      expect((await read(reviewWorkflowPath(s.org)))?.version).toBe(1);
+    }
+  });
+
+  it('a first approval given while on the plan is not confirmed after the plan ends: the next person decides alone and the journal says what was closed', async () => {
+    const s = await seed({ secondApproval: 'always' });
+    expect((await decide(s, 'mia')).statusCode).toBe(202);
+    await db.doc(`organizations/${s.org}`).update({ subscriptionStatus: 'canceled' });
+    const res = await decide(s, 'ann');
+    expect(res.statusCode).toBe(200);
+    expect((await read(approvalPath(s.assessmentId)))?.status).toBe('closed');
+    const last = (await entries(s)).at(-1)?.payload;
+    expect(last.secondApproval).toBeUndefined();
+    expect(last.closedWaitingApproval).toMatchObject({ requestedBy: s.people.mia });
   });
 
   it('switched on without a saved workflow: decisions are recorded as before', async () => {

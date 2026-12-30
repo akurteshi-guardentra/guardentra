@@ -33,6 +33,16 @@ async function signIn(page, email) {
   await page.waitForURL(/\/dashboard/, { timeout: 45_000 });
 }
 
+/** The plan as an operator or the payment webhook would leave it on the organization. */
+async function setPlan(planId, subscriptionStatus) {
+  const r = await fetch(`${DOCS}/organizations/${orgId}?updateMask.fieldPaths=planId&updateMask.fieldPaths=subscriptionStatus`, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { planId: { stringValue: planId }, subscriptionStatus: { stringValue: subscriptionStatus } } }),
+  });
+  if (!r.ok) throw new Error(`setPlan failed: ${r.status}`);
+}
+
 /** A second person in the same workspace, as an accepted invitation would leave them. */
 async function addColleague(email, name) {
   const r = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=emulator`, {
@@ -98,7 +108,13 @@ test('W1 an administrator sets the workflow in Settings; a rule nobody could fol
   const { uid } = await emulatorSignIn(annEmail, PASSWORD);
   orgId = (await waitForProfile(uid)).organizationId;
 
+  // A new workspace is not on the Enterprise plan: it sees what the plan would add, not the card.
   await page.goto('/settings');
+  await expect(page.getByTestId('review-workflow-plan')).toContainText('Custom workflows is part of the Enterprise plan');
+  await expect(page.getByTestId('review-workflow-card')).toHaveCount(0);
+  await shot(page, '0-settings-plan-needed');
+  await setPlan('enterprise', 'active');
+  await page.reload();
   const card = page.getByTestId('review-workflow-card');
   await expect(card).toBeVisible();
   // Nothing saved yet: today's behaviour is selected.

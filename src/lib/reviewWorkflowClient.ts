@@ -23,6 +23,8 @@ export type ApprovalView = {
 /** The workspace's own review workflow, as the server returns it. */
 export type ReviewWorkflowView = {
   available: boolean;
+  /** The workspace's plan does not include custom workflows. */
+  planRequired?: boolean;
   canEdit: boolean;
   version: number;
   updatedAt: string;

@@ -9,6 +9,8 @@ import {
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
+import { planAllowsFeature, type PlanFeatureDecision } from './plans.ts';
+import { PlanFeatureError } from './planFeatures.ts';
 import {
   WORKSPACE_REFUSED_MESSAGE,
   WorkspaceRefusedError,
@@ -203,6 +205,23 @@ export type OrgDecisionGate = {
 };
 
 /**
+ * Custom workflows belong to a paid plan (`customWorkflows` in PLAN_FEATURES). A
+ * workspace whose plan does not include them, or no longer does, decides as a
+ * workspace without a saved workflow: its stored rules are kept but not applied.
+ */
+export function workflowPlanDecision(org: Record<string, unknown> | null | undefined): PlanFeatureDecision {
+  return planAllowsFeature(
+    { planId: org?.planId, vendorCap: org?.vendorCap, subscriptionStatus: org?.subscriptionStatus, createdAtMs: null },
+    'customWorkflows',
+  );
+}
+
+/** The rules that apply: the stored ones on a plan that includes them, otherwise none. */
+function appliedWorkflow(stored: StoredReviewWorkflow, org: Record<string, unknown> | null | undefined): StoredReviewWorkflow {
+  return workflowPlanDecision(org).allowed ? stored : { ...EMPTY, workflow: { ...DEFAULT_REVIEW_WORKFLOW } };
+}
+
+/**
  * Applies the workspace's workflow to one decision request. Called from the
  * decision transaction, after every other check has passed, so a first approval
  * is only ever kept for a decision that could have been recorded.
@@ -224,7 +243,10 @@ export async function gateOrgDecision(input: {
 }): Promise<OrgDecisionGate> {
   const organizationId = text(input.assessment.organizationId);
   if (!organizationId) throw new HttpError(500, 'Assessment organization is required');
-  const stored = storedWorkflowOf(await input.readDoc(reviewWorkflowPath(organizationId)));
+  const stored = appliedWorkflow(
+    storedWorkflowOf(await input.readDoc(reviewWorkflowPath(organizationId))),
+    await input.readDoc(`organizations/${organizationId}`),
+  );
   const cycleToken = reviewCycleToken(input.assessment);
   const standingRaw = storedApprovalOf(await input.readDoc(approvalPath(input.assessmentId)));
   // A document that names another workspace is not this assessment's approval.
@@ -378,7 +400,10 @@ export async function storeApprovalRequest(
     }
 
     // The rules are read again here: a change saved in between means the request starts over.
-    const rulesNow = storedWorkflowOf((await tx.get(db.doc(reviewWorkflowPath(organizationId)))).data());
+    const rulesNow = appliedWorkflow(
+      storedWorkflowOf((await tx.get(db.doc(reviewWorkflowPath(organizationId)))).data()),
+      (await tx.get(db.collection('organizations').doc(organizationId))).data(),
+    );
     if (rulesNow.version !== input.workflowVersion) {
       throw new HttpError(409, 'The review workflow was changed in the meantime. Record your decision again.');
     }
@@ -491,7 +516,8 @@ export type WorkflowSaveResult =
   | { outcome: 'conflict'; stored: StoredReviewWorkflow }
   | { outcome: 'too_few_deciders'; have: number; need: number }
   | { outcome: 'not_admin' }
-  | { outcome: 'not_found' };
+  | { outcome: 'not_found' }
+  | { outcome: 'plan_required'; decision: PlanFeatureDecision };
 
 export type ReviewWorkflowStore = {
   /** One document by path, for the checks the screens share with the decision route. */
@@ -499,6 +525,8 @@ export type ReviewWorkflowStore = {
   read(organizationId: string): Promise<StoredReviewWorkflow>;
   pendingApprovals(organizationId: string): Promise<StoredApproval[]>;
   approval(assessmentId: string): Promise<StoredApproval | null>;
+  /** Whether the organization's plan includes custom workflows. */
+  planDecision(organizationId: string): Promise<PlanFeatureDecision>;
   save(input: {
     actorUid: string;
     actorName: string;
@@ -516,6 +544,10 @@ export function liveReviewWorkflowStore(getDb: () => Firestore = liveDb): Review
     async readDoc(path) {
       const snap = await getDb().doc(path).get();
       return snap.exists ? ((snap.data() || {}) as Record<string, unknown>) : null;
+    },
+    async planDecision(organizationId) {
+      const snap = await getDb().collection('organizations').doc(organizationId).get();
+      return workflowPlanDecision(snap.exists ? snap.data() : null);
     },
     async read(organizationId) {
       const snap = await getDb().doc(reviewWorkflowPath(organizationId)).get();
@@ -550,6 +582,8 @@ export function liveReviewWorkflowStore(getDb: () => Firestore = liveDb): Review
         }
         const orgSnap = await tx.get(db.collection('organizations').doc(organizationId));
         if (!orgSnap.exists) return { outcome: 'not_found' };
+        const plan = workflowPlanDecision(orgSnap.data());
+        if (!plan.allowed) return { outcome: 'plan_required', decision: plan };
         const ref = db.doc(reviewWorkflowPath(organizationId));
         const storedSnap = await tx.get(ref);
         const stored = storedWorkflowOf(storedSnap.exists ? storedSnap.data() : null);
@@ -600,6 +634,8 @@ export function liveReviewWorkflowStore(getDb: () => Firestore = liveDb): Review
 export type ReviewWorkflowView = {
   /** False where this deployment does not offer the workflow at all. */
   available: boolean;
+  /** Set when the only thing missing is the plan; the workspace's own people see what to upgrade to. */
+  planRequired?: boolean;
   canEdit: boolean;
   version: number;
   updatedAt: string;
@@ -696,6 +732,12 @@ export async function handleReviewWorkflowRead(req: Request, res: Response, deps
       }
     }
     const store = deps.store || liveReviewWorkflowStore();
+    if (!(await store.planDecision(organizationId)).allowed) {
+      // Stored rules of a workspace whose plan ended are not shown or applied.
+      const off = view(EMPTY, { available: false, canEdit: false });
+      res.json(organizationId === homeOrg ? { ...off, planRequired: true } : off);
+      return;
+    }
     const [stored, pending] = await Promise.all([store.read(organizationId), store.pendingApprovals(organizationId)]);
     // A first approval that no longer counts (the rules changed, or its giver may no longer
     // decide) is not shown as waiting: the next approval would be a new first one.
@@ -764,6 +806,11 @@ export async function handleReviewWorkflowSave(req: Request, res: Response, deps
       res.status(404).json({ error: 'Organization not found.', code: 'not_found' });
       return;
     }
+    if (result.outcome === 'plan_required') {
+      const refusal = new PlanFeatureError(result.decision);
+      res.status(refusal.status).json(refusal.body());
+      return;
+    }
     if (result.outcome === 'too_few_deciders') {
       res.status(409).json({
         error:
@@ -813,8 +860,12 @@ export async function handleApprovalRead(req: Request, res: Response, deps: Revi
     if (!assessment) throw new HttpError(404, 'Assessment not found');
     const acting = await requireWorkspaceAssessmentAccess(req, decoded, assessment, deps);
     const store = deps.store || liveReviewWorkflowStore();
-    const approval = await store.approval(assessmentId);
     const organizationId = text(assessment.organizationId);
+    if (!organizationId || !(await store.planDecision(organizationId)).allowed) {
+      res.json({ approval: null });
+      return;
+    }
+    const approval = await store.approval(assessmentId);
     let current =
       approval &&
       approval.organizationId === organizationId &&
