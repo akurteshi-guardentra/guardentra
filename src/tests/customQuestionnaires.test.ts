@@ -21,6 +21,7 @@ import {
   type CustomQuestionnairesStore,
   type StoredCustomQuestionnaires,
 } from '../../server/lib/customQuestionnaires';
+import { planAllowsFeature } from '../../server/lib/plans';
 import { validateAssessmentWizard } from '../lib/vendor/validators';
 import { buildQuestionsForPackIds, resolvePackIdsForFrameworks } from '../lib/vendor/frameworkPacks';
 import { activitySentence } from '../lib/activityHistory';
@@ -278,6 +279,9 @@ describe('#528 custom questionnaires: the two routes', () => {
     updatedByName: 'Ada Admin',
   };
 
+  const PRO = planAllowsFeature({ planId: 'professional', subscriptionStatus: 'active' }, 'customQuestionnaires');
+  const FREE = planAllowsFeature({}, 'customQuestionnaires');
+
   function res() {
     const out: any = { statusCode: 200, body: null, headers: {} as Record<string, string> };
     out.status = (n: number) => ((out.statusCode = n), out);
@@ -291,11 +295,17 @@ describe('#528 custom questionnaires: the two routes', () => {
     token?: Record<string, unknown>;
     user?: Record<string, unknown> | null;
     enabled?: boolean;
+    free?: boolean;
     save?: CustomQuestionnairesStore['save'];
   } = {}) {
     const reads: string[] = [];
+    const plans: string[] = [];
     const saves: unknown[] = [];
     const store: CustomQuestionnairesStore = {
+      plan: async (organizationId) => {
+        plans.push(organizationId);
+        return over.free ? FREE : PRO;
+      },
       read: async (organizationId) => {
         reads.push(organizationId);
         return stored;
@@ -304,11 +314,12 @@ describe('#528 custom questionnaires: the two routes', () => {
         over.save ||
         (async (input) => {
           saves.push(input);
-          return { outcome: 'changed', stored: { ...stored, version: 4 } };
+          return { outcome: 'changed', stored: { ...stored, version: 4 }, plan: PRO };
         }),
     };
     return {
       reads,
+      plans,
       saves,
       deps: {
         verifyIdToken: async () => ({ uid: 'u-admin', name: 'Ada Admin', ...(over.token || {}) }) as any,
@@ -326,7 +337,8 @@ describe('#528 custom questionnaires: the two routes', () => {
     await handleCustomQuestionnairesRead(req(), r, d.deps);
     expect(r.statusCode).toBe(200);
     expect(d.reads).toEqual(['org-a']);
-    expect(r.body).toMatchObject({ available: true, canEdit: false, version: 3 });
+    expect(d.plans).toEqual(['org-a']);
+    expect(r.body).toMatchObject({ available: true, canEdit: false, version: 3, plan: { allowed: true } });
     expect(r.body.questionnaires).toHaveLength(1);
     expect(r.headers['Cache-Control']).toBe('no-store');
   });
@@ -335,8 +347,42 @@ describe('#528 custom questionnaires: the two routes', () => {
     const d = deps({ enabled: false });
     const r = res();
     await handleCustomQuestionnairesRead(req(), r, d.deps);
-    expect(r.body).toEqual({ available: false, canEdit: false, version: 0, updatedAt: '', updatedByName: '', questionnaires: [] });
+    expect(r.body).toEqual({ available: false, plan: null, canEdit: false, version: 0, updatedAt: '', updatedByName: '', questionnaires: [] });
     expect(d.reads).toEqual([]);
+    expect(d.plans).toEqual([]);
+  });
+
+  it('read: a workspace below the Professional plan is told which plan has it, and its list is not read', async () => {
+    expect(PRO.allowed).toBe(true);
+    expect(FREE.allowed).toBe(false);
+    const d = deps({ free: true });
+    const r = res();
+    await handleCustomQuestionnairesRead(req(), r, d.deps);
+    expect(r.statusCode).toBe(200);
+    expect(r.body).toMatchObject({
+      available: true,
+      canEdit: false,
+      version: 0,
+      questionnaires: [],
+      plan: { allowed: false, feature: 'customQuestionnaires', requiredPlanId: 'professional', requiredPlanName: 'Professional' },
+    });
+    expect(d.reads).toEqual([]);
+  });
+
+  it('save: a workspace below the Professional plan is refused with 403 plan_feature_required', async () => {
+    const r = res();
+    await handleCustomQuestionnairesSave(
+      req({ questionnaires: [], expectedVersion: 0 }),
+      r,
+      deps({ save: async () => ({ outcome: 'plan_required', decision: FREE }) }).deps,
+    );
+    expect(r.statusCode).toBe(403);
+    expect(r.body).toEqual({
+      error: 'Custom questionnaires is part of the Professional plan.',
+      code: 'plan_feature_required',
+      feature: 'customQuestionnaires',
+      requiredPlan: 'professional',
+    });
   });
 
   it('read: a vendor session, a person without a workspace and an unclaimed seat get nothing', async () => {
@@ -360,7 +406,10 @@ describe('#528 custom questionnaires: the two routes', () => {
     const questionnaires = [{ name: 'Cloud', questions: [{ text: 'Do you have cyber insurance?' }] }];
     await handleCustomQuestionnairesSave(req({ questionnaires, expectedVersion: 3 }), r, d.deps);
     expect(r.statusCode).toBe(200);
-    expect(r.body).toMatchObject({ changed: true, questionnaires: { version: 4, canEdit: true, available: true } });
+    expect(r.body).toMatchObject({
+      changed: true,
+      questionnaires: { version: 4, canEdit: true, available: true, plan: { allowed: true } },
+    });
     expect(d.saves).toEqual([
       { actorUid: 'u-admin', actorName: 'Ada Admin', questionnaires, expectedVersion: 3, at: '2026-12-30T10:00:00.000Z' },
     ]);
@@ -398,7 +447,7 @@ describe('#528 custom questionnaires: the two routes', () => {
     await handleCustomQuestionnairesSave(
       req({ questionnaires: [], expectedVersion: 2 }),
       r,
-      deps({ save: async () => ({ outcome: 'conflict', stored }) }).deps,
+      deps({ save: async () => ({ outcome: 'conflict', stored, plan: PRO }) }).deps,
     );
     expect(r.statusCode).toBe(409);
     expect(r.body).toMatchObject({ code: 'conflict', questionnaires: { version: 3 } });

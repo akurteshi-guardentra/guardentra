@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
-import { emulatorSignIn, getDocFields, markEmailVerified, waitForProfile } from '../../lib/emulatorAdmin.mjs';
+import { emulatorSignIn, getDocFields, markEmailVerified, setStringFields, waitForProfile } from '../../lib/emulatorAdmin.mjs';
 
 // Issue #528: an administrator writes the workspace's own questionnaire, a sender
 // sends it to a vendor, the vendor answers it and the reviewer sees the answers.
@@ -54,8 +54,25 @@ test('C1 an administrator writes a questionnaire in Settings and it is stored', 
   await markEmailVerified(uid);
   await page.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
 
+  // A new workspace is on the Free plan: it is told which plan has the feature and gets no editor.
   await page.goto('/settings');
   const card = page.getByTestId('custom-questionnaires-card');
+  await expect(card.getByTestId('plan-feature-notice')).toContainText(
+    'Custom questionnaires is part of the Professional plan.',
+  );
+  await expect(card.getByRole('button', { name: 'Add a questionnaire', exact: true })).toHaveCount(0);
+  await shot(card, '0-settings-free-plan');
+  const { idToken } = await emulatorSignIn(email, PASSWORD);
+  const refused = await page.request.post('/api/org/questionnaires', {
+    headers: { Authorization: `Bearer ${idToken}` },
+    data: { questionnaires: [{ name: NAME, questions: [{ text: Q1 }] }], expectedVersion: 0 },
+  });
+  expect(refused.status()).toBe(403);
+  expect((await refused.json()).code).toBe('plan_feature_required');
+
+  // The workspace moves to the Professional plan (what an operator or the checkout does).
+  await setStringFields(`organizations/${orgId}`, { planId: 'professional', subscriptionStatus: 'active' });
+  await page.reload();
   await expect(card).toBeVisible();
   await expect(card.getByTestId('custom-questionnaires-empty')).toContainText('No questionnaires yet');
   await shot(card, '1-settings-empty');

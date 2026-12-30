@@ -10,6 +10,8 @@ import {
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
 import { ensureAdmin } from '../middleware/requireFirebaseAuth.ts';
+import { PlanFeatureError, planFeatureForOrgSnapshot } from './planFeatures.ts';
+import type { PlanFeatureDecision } from './plans.ts';
 import {
   QuestionnaireInputError,
   canonicalQuestionnairesText,
@@ -34,7 +36,13 @@ import {
  *   (assessmentCreate.ts), so a later edit never changes what a vendor was asked.
  * - Off unless CUSTOM_QUESTIONNAIRES_ENABLED is set: nothing can be read, stored
  *   or sent.
+ * - Part of the Professional plan (PLAN_FEATURES.customQuestionnaires, see
+ *   docs/PLAN_FEATURES.md). A workspace on a lower plan is told so and nothing of
+ *   its list is read, stored or sent. What it stored while it had the plan stays
+ *   where it is, and assessments already sent keep their copy of the questions.
  */
+
+export const CUSTOM_QUESTIONNAIRES_FEATURE = 'customQuestionnaires' as const;
 
 function flag(value: string | undefined): boolean {
   const v = String(value || '').trim().toLowerCase();
@@ -90,13 +98,16 @@ export async function readCustomQuestionnaires(
 }
 
 export type QuestionnairesSaveResult =
-  | { outcome: 'changed'; stored: StoredCustomQuestionnaires }
-  | { outcome: 'unchanged'; stored: StoredCustomQuestionnaires }
-  | { outcome: 'conflict'; stored: StoredCustomQuestionnaires }
+  | { outcome: 'changed'; stored: StoredCustomQuestionnaires; plan: PlanFeatureDecision }
+  | { outcome: 'unchanged'; stored: StoredCustomQuestionnaires; plan: PlanFeatureDecision }
+  | { outcome: 'conflict'; stored: StoredCustomQuestionnaires; plan: PlanFeatureDecision }
   | { outcome: 'not_admin' }
-  | { outcome: 'not_found' };
+  | { outcome: 'not_found' }
+  | { outcome: 'plan_required'; decision: PlanFeatureDecision };
 
 export type CustomQuestionnairesStore = {
+  /** Does the workspace's plan include custom questionnaires? */
+  plan(organizationId: string): Promise<PlanFeatureDecision>;
   read(organizationId: string): Promise<StoredCustomQuestionnaires>;
   save(input: {
     actorUid: string;
@@ -124,6 +135,11 @@ export function liveCustomQuestionnairesStore(
   },
 ): CustomQuestionnairesStore {
   return {
+    plan: async (organizationId) =>
+      planFeatureForOrgSnapshot(
+        await getDb().collection('organizations').doc(organizationId).get(),
+        CUSTOM_QUESTIONNAIRES_FEATURE,
+      ),
     read: (organizationId) => readCustomQuestionnaires(getDb(), organizationId),
     async save({ actorUid, actorName, questionnaires, expectedVersion, at }) {
       const db = getDb();
@@ -138,14 +154,17 @@ export function liveCustomQuestionnairesStore(
         }
         const orgSnap = await tx.get(db.collection('organizations').doc(organizationId));
         if (!orgSnap.exists) return { outcome: 'not_found' };
+        // The plan as it is at the moment of saving, not as it was when the page loaded.
+        const decision = planFeatureForOrgSnapshot(orgSnap, CUSTOM_QUESTIONNAIRES_FEATURE);
+        if (!decision.allowed) return { outcome: 'plan_required', decision };
         const ref = customQuestionnairesRef(db, organizationId);
         const storedSnap = await tx.get(ref);
         const stored = storedCustomQuestionnairesOf(storedSnap.exists ? storedSnap.data() : null);
         // Two administrators editing at once: the second one is shown the newer list
         // instead of silently replacing it.
-        if (stored.version !== expectedVersion) return { outcome: 'conflict', stored };
+        if (stored.version !== expectedVersion) return { outcome: 'conflict', stored, plan: decision };
         const next = parseQuestionnairesInput(questionnaires, stored.questionnaires, newId);
-        if (sameQuestionnaires(stored.questionnaires, next)) return { outcome: 'unchanged', stored };
+        if (sameQuestionnaires(stored.questionnaires, next)) return { outcome: 'unchanged', stored, plan: decision };
 
         const version = stored.version + 1;
         const saved: StoredCustomQuestionnaires = {
@@ -179,7 +198,7 @@ export function liveCustomQuestionnairesStore(
         tx.set(ref, saved);
         tx.set(ref.collection('versions').doc(String(version)), saved);
         commitPreparedMaterialAuditIntent(tx, preparedAudit);
-        return { outcome: 'changed', stored: saved };
+        return { outcome: 'changed', stored: saved, plan: decision };
       });
     },
   };
@@ -188,6 +207,11 @@ export function liveCustomQuestionnairesStore(
 export type CustomQuestionnairesView = {
   /** False where this deployment does not offer custom questionnaires at all. */
   available: boolean;
+  /**
+   * Whether the workspace's plan includes the feature. With `allowed: false` the
+   * list is empty and nothing was read; the browser shows which plan has it.
+   */
+  plan: PlanFeatureDecision | null;
   canEdit: boolean;
   version: number;
   updatedAt: string;
@@ -195,7 +219,10 @@ export type CustomQuestionnairesView = {
   questionnaires: CustomQuestionnaire[];
 };
 
-function view(stored: StoredCustomQuestionnaires, flags: { available: boolean; canEdit: boolean }): CustomQuestionnairesView {
+function view(
+  stored: StoredCustomQuestionnaires,
+  flags: { available: boolean; canEdit: boolean; plan: PlanFeatureDecision | null },
+): CustomQuestionnairesView {
   return {
     ...flags,
     version: stored.version,
@@ -252,11 +279,19 @@ export async function handleCustomQuestionnairesRead(
     res.setHeader('Cache-Control', 'no-store');
     if (!available) {
       // Nothing is read where the feature is off.
-      res.json(view(EMPTY, { available: false, canEdit: false }));
+      res.json(view(EMPTY, { available: false, canEdit: false, plan: null }));
       return;
     }
-    const stored = await (deps.store || liveCustomQuestionnairesStore()).read(organizationId);
-    res.json(view(stored, { available, canEdit: text(user.role) === 'admin' }));
+    const store = deps.store || liveCustomQuestionnairesStore();
+    const plan = await store.plan(organizationId);
+    if (!plan.allowed) {
+      // Answered as a normal page state, not an error: every "New assessment" asks.
+      // The list itself is not read for a plan that does not include it.
+      res.json(view(EMPTY, { available, canEdit: false, plan }));
+      return;
+    }
+    const stored = await store.read(organizationId);
+    res.json(view(stored, { available, canEdit: text(user.role) === 'admin', plan }));
   } catch (err) {
     sendError(res, err, 'read');
   }
@@ -301,7 +336,11 @@ export async function handleCustomQuestionnairesSave(
       res.status(404).json({ error: 'Organization not found.', code: 'not_found' });
       return;
     }
-    const flags = { available: true, canEdit: true };
+    if (result.outcome === 'plan_required') {
+      res.status(403).json(new PlanFeatureError(result.decision).body());
+      return;
+    }
+    const flags = { available: true, canEdit: true, plan: result.plan };
     if (result.outcome === 'conflict') {
       res.status(409).json({
         error:

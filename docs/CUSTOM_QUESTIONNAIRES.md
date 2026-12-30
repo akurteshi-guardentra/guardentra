@@ -46,12 +46,23 @@ An assessment keeps the copy it was created with. Editing or removing a question
 
 Rollback: set the switch to `false`. Stored questionnaires stay, and assessments already sent keep their questions and stay answerable and reviewable.
 
+## Plan
+
+Custom questionnaires are part of the **Professional** plan and every higher one (`PLAN_FEATURES.customQuestionnaires`, see [Plans in the app](PLAN_FEATURES.md)). The server decides, in three places:
+
+- `GET /api/org/questionnaires`: a workspace below the plan gets `plan.allowed: false` and an empty list; its stored list is not read. This is a normal answer, not an error, because every "New assessment" asks.
+- `POST /api/org/questionnaires`: refused with `403` and `code: 'plan_feature_required'`, decided in the saving transaction.
+- `POST /api/org/assessment-create` with `customQuestionnaireIds`: refused the same way, decided in the creating transaction. Sending packs alone is not affected.
+
+The browser shows the usual plan note ("Custom questionnaires is part of the Professional plan. See plans") in the Settings card and on the Custom tab, from the server's answer. A plan counts only while it is paid for. When a plan ends, the stored questionnaires stay where they are but cannot be changed or sent; assessments already sent keep their questions and stay answerable and reviewable.
+
+The price page keeps "(planned)" until the pull request that switches the feature on for production.
+
 ## Not in this version
 
 - Bulk send offers the Guardentra packs only.
 - Partner staff cannot pick a client's questionnaires (the read route is the caller's own workspace).
 - No free-text answer type: the vendor adds text in the comment box under every question.
-- No plan check: like every other feature today, it is not tied to a price plan.
 - The AI evidence review reads the answers like any other; the "why we ask" notes exist only for Guardentra questions.
 
 ## Tests

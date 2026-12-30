@@ -31,6 +31,7 @@ import {
   customQuestionnairesRef,
   storedCustomQuestionnairesOf,
 } from './customQuestionnaires.ts';
+import { PlanFeatureError, planFeatureForOrgSnapshot } from './planFeatures.ts';
 import { PORTAL_LINK_COLLECTION, buildPortalLinkRecord, newPortalLinkKey } from './portalLink.ts';
 import {
   actingAuditFields,
@@ -102,6 +103,10 @@ function requestAssessmentId(
 function sendError(res: Response, err: unknown): void {
   if (err instanceof AssessmentCreateError) {
     res.status(err.status).json({ error: err.message });
+    return;
+  }
+  if (err instanceof PlanFeatureError) {
+    res.status(err.status).json(err.body());
     return;
   }
   if (err instanceof WorkspaceRefusedError) {
@@ -304,6 +309,12 @@ export async function handleAssessmentCreate(
       }
       if (dueMs > requestedAtMs + MAX_DUE_DAYS_AHEAD * DAY_MS) {
         throw new AssessmentCreateError(400, 'Choose a due date within the next 12 months.');
+      }
+      // The sender's own questionnaires are part of a paid plan. Decided from the
+      // organization as it is in this transaction, after the access checks above.
+      if (customQuestionnaireIds.length) {
+        const decision = planFeatureForOrgSnapshot(orgSnap, 'customQuestionnaires');
+        if (!decision.allowed) throw new PlanFeatureError(decision);
       }
       const org = orgSnap.data() || {};
       const at = now().toISOString();

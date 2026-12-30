@@ -67,6 +67,7 @@ import {
   startingFrameworksForVendor,
 } from '../lib/vendor/fastTrackTriage';
 import { loadVendorTriage } from '../lib/vendor/vendorTriageStore';
+import { PlanFeatureNotice } from '../components/PlanFeatureNotice';
 import { emitAuditBestEffort } from '../lib/auditClient';
 import { DEFAULT_DUE_IN_DAYS, MAX_DUE_IN_DAYS, clampDueInDays } from '../lib/vendor/dueDate';
 import {
@@ -133,7 +134,9 @@ export function AssessmentWizard() {
       cancelled = true;
     };
   }, [orgId]);
-  const customAvailable = customView?.available === true;
+  // Switched on here, but the workspace's plan does not include it (the server decides).
+  const customPlanBlocked = customView?.available === true && customView.plan?.allowed === false;
+  const customAvailable = customView?.available === true && !customPlanBlocked;
   const chosenCustom = useMemo(
     () => (customAvailable ? pickQuestionnaires(customView?.questionnaires || [], customIds).chosen : []),
     [customAvailable, customView, customIds],
@@ -851,14 +854,20 @@ export function AssessmentWizard() {
                   </div>
                 )}
 
-                {frameworkTab === 'custom' && !customAvailable && (
+                {frameworkTab === 'custom' && customPlanBlocked && customView?.plan && (
+                  <div className="mt-3" data-testid="wizard-custom-plan-notice">
+                    <PlanFeatureNotice decision={customView.plan} />
+                  </div>
+                )}
+
+                {frameworkTab === 'custom' && !customAvailable && !customPlanBlocked && (
                   <p className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
                     Custom questionnaires are not available yet. Use Recommended / Industry frameworks —
                     selecting Custom alone is blocked because it produces an empty questionnaire.
                   </p>
                 )}
 
-                <div className={cn('mt-4 grid gap-3 sm:grid-cols-2', frameworkTab === 'custom' && customAvailable && 'hidden')}>
+                <div className={cn('mt-4 grid gap-3 sm:grid-cols-2', frameworkTab === 'custom' && (customAvailable || customPlanBlocked) && 'hidden')}>
                   {catalogByTab.map((f) => {
                     const on = frameworks.includes(f.id);
                     const disabled = f.id === 'custom';

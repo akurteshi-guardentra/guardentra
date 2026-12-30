@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { SelectMenu } from './ui/SelectMenu';
+import { PlanFeatureNotice } from './PlanFeatureNotice';
 import { useAuth } from '../lib/AuthContext';
 import {
   loadCustomQuestionnaires,
@@ -142,6 +143,23 @@ export function CustomQuestionnairesCard() {
   }, [orgId]);
 
   if (!view?.available) return null;
+  if (view.plan && !view.plan.allowed) {
+    // The workspace's plan does not include it: say which plan does, show no editor.
+    return (
+      <Card data-testid="custom-questionnaires-card" id="custom-questionnaires">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <ClipboardList className="h-5 w-5 text-primary-text" aria-hidden="true" />
+            Your own questionnaires
+          </CardTitle>
+          <CardDescription>Write your own questions for vendors and send them with an assessment.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <PlanFeatureNotice decision={view.plan} />
+        </CardContent>
+      </Card>
+    );
+  }
 
   const canEdit = view.canEdit;
   const dirty = fingerprint(rows) !== fingerprint(rowsOf(view));
@@ -189,7 +207,9 @@ export function CustomQuestionnairesCard() {
         setRows(rowsOf(err.questionnaires));
       }
       setError(
-        err?.status === 403
+        err?.code === 'plan_feature_required' && err?.message
+          ? err.message
+          : err?.status === 403
           ? 'Only an admin of this organization can change the questionnaires.'
           : err?.status === 413
             ? 'That is too much text to save at once. Shorten some questions or remove a questionnaire.'

@@ -1,9 +1,12 @@
 import { authHeaders } from './authHeaders';
 import type { CustomQuestionnaire } from './customQuestionnaires/questionnaires';
+import type { PlanFeatureDecision } from './plans';
 
 /** The workspace's own questionnaires (#528), as the server returns them. */
 export type CustomQuestionnairesView = {
   available: boolean;
+  /** The server's decision on the workspace's plan; `allowed: false` comes with an empty list. */
+  plan?: PlanFeatureDecision | null;
   canEdit: boolean;
   version: number;
   updatedAt: string;

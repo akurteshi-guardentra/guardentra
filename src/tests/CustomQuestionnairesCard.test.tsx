@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CustomQuestionnairesCard } from '../components/CustomQuestionnairesCard';
 
@@ -16,6 +17,7 @@ vi.mock('../lib/authHeaders', () => ({
 type Call = { url: string; method: string; body: any };
 const view = (over: Record<string, unknown> = {}) => ({
   available: true,
+  plan: { allowed: true, feature: 'customQuestionnaires', label: 'Custom questionnaires', tier: 'professional', requiredPlanId: 'professional', requiredPlanName: 'Professional' },
   canEdit: true,
   version: 2,
   updatedAt: '2026-12-20T09:00:00.000Z',
@@ -133,5 +135,26 @@ describe('#528: Settings card "Your own questionnaires"', () => {
     expect(screen.queryByRole('button', { name: 'Save questionnaires' })).toBeNull();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByText('Only organization admins can change the questionnaires.')).toBeInTheDocument();
+  });
+
+  it('a workspace below the Professional plan sees which plan has it, and no editor', async () => {
+    serve(
+      view({
+        plan: { allowed: false, feature: 'customQuestionnaires', label: 'Custom questionnaires', tier: 'free', requiredPlanId: 'professional', requiredPlanName: 'Professional' },
+        canEdit: false,
+        version: 0,
+        questionnaires: [],
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <CustomQuestionnairesCard />
+      </MemoryRouter>,
+    );
+    const notice = await screen.findByTestId('plan-feature-notice');
+    expect(notice.textContent).toContain('Custom questionnaires is part of the Professional plan.');
+    expect(screen.getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe('/pricing');
+    expect(screen.queryByRole('button', { name: 'Add a questionnaire' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save questionnaires' })).toBeNull();
   });
 });

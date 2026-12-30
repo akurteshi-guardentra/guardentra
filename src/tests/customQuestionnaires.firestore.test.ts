@@ -25,12 +25,20 @@ describe.skipIf(!host)('#528: custom questionnaires against real Firestore (loca
   const MEMBER = 'cq-member';
   const OTHER_ADMIN = 'cq-other-admin';
   const VENDOR = 'cq-vendor';
+  const FREE_ORG = 'cq-free-org';
+  const FREE_ADMIN = 'cq-free-admin';
+  const FREE_VENDOR = 'cq-free-vendor';
 
   beforeAll(async () => {
     app = initializeApp({ projectId: 'demo-guardentra-firestore-rules' }, 'custom-questionnaires-tests');
     db = getFirestore(app);
-    await db.collection('organizations').doc(ORG).set({ name: 'Synthetic Org' });
-    await db.collection('organizations').doc(OTHER).set({ name: 'Other Synthetic Org' });
+    // Custom questionnaires are part of the Professional plan; a plan counts only while it is paid for.
+    const paid = { planId: 'professional', subscriptionStatus: 'active' };
+    await db.collection('organizations').doc(ORG).set({ name: 'Synthetic Org', ...paid });
+    await db.collection('organizations').doc(OTHER).set({ name: 'Other Synthetic Org', ...paid, planId: 'enterprise' });
+    await db.collection('organizations').doc(FREE_ORG).set({ name: 'Free Synthetic Org' });
+    await db.collection('users').doc(FREE_ADMIN).set({ organizationId: FREE_ORG, role: 'admin' });
+    await db.collection('vendors').doc(FREE_VENDOR).set({ organizationId: FREE_ORG, name: 'Free Synthetic Vendor' });
     await db.collection('users').doc(ADMIN).set({ organizationId: ORG, role: 'admin' });
     await db.collection('users').doc(MEMBER).set({ organizationId: ORG, role: 'member' });
     await db.collection('users').doc(OTHER_ADMIN).set({ organizationId: OTHER, role: 'admin' });
@@ -239,5 +247,51 @@ describe.skipIf(!host)('#528: custom questionnaires against real Firestore (loca
     expect(doc.frameworks).toEqual(['soc2']);
     expect(doc.customQuestionnaires).toBeUndefined();
     expect(doc.questions.some((q: any) => String(q.controlKey).startsWith('custom:'))).toBe(false);
+  });
+
+  it('plan: Free, Starter and an unpaid Professional workspace can neither save nor send; a paid one can again', async () => {
+    const org = db.collection('organizations').doc(FREE_ORG);
+    const list = [{ name: 'Cloud providers', questions: [{ text: 'Do you tell us before you move our data?' }] }];
+    const refused = async () => {
+      expect((await store().plan(FREE_ORG)).allowed).toBe(false);
+      const saved = await save(FREE_ADMIN, list, 0);
+      expect(saved).toMatchObject({ outcome: 'plan_required', decision: { allowed: false, requiredPlanId: 'professional' } });
+      const r = await create(FREE_ADMIN, { vendorId: FREE_VENDOR, frameworks: ['soc2'], customQuestionnaireIds: ['cq_000000000000'] });
+      expect(r.statusCode).toBe(403);
+      expect(r.body).toMatchObject({ code: 'plan_feature_required', feature: 'customQuestionnaires', requiredPlan: 'professional' });
+    };
+    await refused();
+    await org.set({ planId: 'starter', subscriptionStatus: 'active' }, { merge: true });
+    await refused();
+    await org.set({ planId: 'professional', subscriptionStatus: 'incomplete' }, { merge: true });
+    await refused();
+    expect((await customQuestionnairesRef(db, FREE_ORG).get()).exists).toBe(false);
+    expect(await journal(FREE_ORG, CUSTOM_QUESTIONNAIRES_EVENT)).toHaveLength(0);
+    expect((await db.collection('assessments').where('organizationId', '==', FREE_ORG).get()).size).toBe(0);
+    // Sending packs alone is never held back by this check.
+    expect((await create(FREE_ADMIN, { vendorId: FREE_VENDOR, frameworks: ['soc2'] })).statusCode).toBe(200);
+
+    await org.set({ subscriptionStatus: 'active' }, { merge: true });
+    expect((await store().plan(FREE_ORG)).allowed).toBe(true);
+    const saved = await save(FREE_ADMIN, list, 0);
+    expect(saved.outcome).toBe('changed');
+    if (saved.outcome !== 'changed') return;
+    const sent = await create(FREE_ADMIN, {
+      vendorId: FREE_VENDOR,
+      frameworks: ['custom'],
+      customQuestionnaireIds: [saved.stored.questionnaires[0].id],
+    });
+    expect(sent.statusCode).toBe(200);
+
+    // The plan ends: the stored list stays, but it can no longer be changed or sent.
+    await org.set({ subscriptionStatus: 'canceled' }, { merge: true });
+    expect((await save(FREE_ADMIN, [], 1)).outcome).toBe('plan_required');
+    const after = await create(FREE_ADMIN, {
+      vendorId: FREE_VENDOR,
+      frameworks: ['soc2'],
+      customQuestionnaireIds: [saved.stored.questionnaires[0].id],
+    });
+    expect(after.statusCode).toBe(403);
+    expect((await customQuestionnairesRef(db, FREE_ORG).get()).data()?.version).toBe(1);
   });
 });
