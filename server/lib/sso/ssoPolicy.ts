@@ -245,6 +245,10 @@ export type SsoCompleteDecision =
  * provider of the workspace that proved the domain of their address. A
  * provider of another workspace can assert any address it likes; it never
  * matches the domain record of someone else's domain.
+ *
+ * The caller has already checked that `email` is the address this provider
+ * itself gave for the account (see handleSsoComplete), not only the account's
+ * own address.
  */
 export function decideSsoComplete(input: {
   signInProvider: unknown;
@@ -254,6 +258,14 @@ export function decideSsoComplete(input: {
   domain: string | null;
   profile: Record<string, unknown> | null;
   organization: Record<string, unknown> | null;
+  /**
+   * The company's provider is the account's only way to sign in. An account that
+   * was made some other way first (a password, Google) and had the provider
+   * attached afterwards is never put into a workspace here.
+   */
+  onlySignInMethod: boolean;
+  /** Open invitations of the workspace for other people; each holds a seat. */
+  openInvitationsForOthers?: number;
 }): SsoCompleteDecision {
   const { signInProvider, domainRecord, domain, profile, organization } = input;
   if (!isSsoProviderId(signInProvider) || !domain || emailDomain(input.email) !== domain) {
@@ -267,11 +279,14 @@ export function decideSsoComplete(input: {
       ? { outcome: 'member' }
       : { outcome: 'other_workspace' };
   }
+  if (input.onlySignInMethod !== true) return { outcome: 'not_set_up' };
   if (domainRecord.open !== true) return { outcome: 'not_open' };
   if (!organization) return { outcome: 'not_set_up' };
   const seatCount = typeof organization.seatCount === 'number' ? organization.seatCount : 1;
   const seatCap = typeof organization.seatCap === 'number' ? organization.seatCap : 3;
-  if (seatCount >= seatCap) return { outcome: 'no_seat' };
+  // Same sum as for a new invitation: a seat promised to an invited person is not given away.
+  const held = Math.max(0, Math.floor(Number(input.openInvitationsForOthers) || 0));
+  if (seatCount + held >= seatCap) return { outcome: 'no_seat' };
   return { outcome: 'join', organizationId: domainRecord.organizationId };
 }
 

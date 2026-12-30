@@ -34,6 +34,9 @@ import {
 
 export const SSO_DOMAINS_COLLECTION = 'sso_domains';
 
+/** Same limit as the seat check for a new invitation (server/lib/orgInvites.ts). */
+const OPEN_INVITATION_SCAN = 200;
+
 export const SSO_PLAN_MESSAGE = 'Company sign-in is part of the Enterprise plan.';
 export const SSO_NOT_ADMIN_MESSAGE = 'Administrator permission required';
 
@@ -92,7 +95,14 @@ export type SsoStore = {
     newProviderId: string;
     spEntityIdFor: (providerId: string) => string;
     at: string;
-  }): Promise<{ providerId: string; spEntityId: string; domain: string; organizationId: string }>;
+  }): Promise<{
+    providerId: string;
+    spEntityId: string;
+    domain: string;
+    organizationId: string;
+    /** True when the administrator switched company sign-in off; saving details must not undo that. */
+    switchedOff: boolean;
+  }>;
   saveProvider(input: {
     actorUid: string;
     providerId: string;
@@ -107,6 +117,8 @@ export type SsoStore = {
     email: string;
     displayName: string;
     signInProvider: string;
+    /** The company's provider is the account's only sign-in method. */
+    onlySignInMethod: boolean;
     at: string;
   }): Promise<SsoCompleteResult>;
 };
@@ -120,8 +132,15 @@ type AdminContext = {
 /**
  * Read in the transaction: a role or a plan taken away a moment ago changes
  * nothing. Throws 403 for anyone but an administrator of a paying Enterprise workspace.
+ * Switching off is the one change that needs no plan: a workspace that left
+ * Enterprise must still be able to close this door.
  */
-async function requireSsoAdmin(tx: Transaction, db: Firestore, actorUid: string): Promise<AdminContext> {
+async function requireSsoAdmin(
+  tx: Transaction,
+  db: Firestore,
+  actorUid: string,
+  options: { planRequired?: boolean } = {},
+): Promise<AdminContext> {
   const actorSnap = await tx.get(db.collection('users').doc(actorUid));
   const actor = actorSnap.exists ? actorSnap.data() || {} : null;
   const organizationId = text(actor?.organizationId);
@@ -131,7 +150,7 @@ async function requireSsoAdmin(tx: Transaction, db: Firestore, actorUid: string)
   const orgSnap = await tx.get(db.collection('organizations').doc(organizationId));
   if (!orgSnap.exists) throw new HttpError(404, 'Organization not found.');
   const organization = orgSnap.data() || {};
-  if (!planIncludesSso(organization)) throw new HttpError(403, SSO_PLAN_MESSAGE);
+  if (options.planRequired !== false && !planIncludesSso(organization)) throw new HttpError(403, SSO_PLAN_MESSAGE);
   const settingsSnap = await tx.get(ssoSettingsRef(db, organizationId));
   return { organizationId, organization, settings: (settingsSnap.exists ? settingsSnap.data() : {}) as SsoSettings };
 }
@@ -253,8 +272,9 @@ export function liveSsoStore(
         if (settings.domainStatus !== 'verified' || !domain) {
           throw new HttpError(409, 'Confirm your email domain first.');
         }
+        const switchedOff = settings.state === 'off';
         if (settings.providerId && settings.spEntityId) {
-          return { providerId: settings.providerId, spEntityId: settings.spEntityId, domain, organizationId };
+          return { providerId: settings.providerId, spEntityId: settings.spEntityId, domain, organizationId, switchedOff };
         }
         const providerId = newProviderId;
         const spEntityId = spEntityIdFor(providerId);
@@ -263,7 +283,7 @@ export function liveSsoStore(
           { providerId, spEntityId, updatedAt: at, updatedBy: actorUid },
           { merge: true },
         );
-        return { providerId, spEntityId, domain, organizationId };
+        return { providerId, spEntityId, domain, organizationId, switchedOff };
       });
     },
 
@@ -284,8 +304,8 @@ export function liveSsoStore(
           organizationId, actorUid, at, change: 'company_sign_in_provider_saved', domain,
         });
         // Saving details never opens sign-in by itself: a provider that was on stays on,
-        // anything else waits for the administrator to switch it on.
-        const state = settings.state === 'on' ? 'on' : 'ready';
+        // one that was switched off stays off, anything else waits to be switched on.
+        const state = settings.state === 'on' ? 'on' : settings.state === 'off' ? 'off' : 'ready';
         const next: SsoSettings = {
           ...settings, idpEntityId, ssoUrl, certificates, state, updatedAt: at, updatedBy: actorUid,
         };
@@ -299,7 +319,7 @@ export function liveSsoStore(
     async setState({ actorUid, on, at }) {
       const db = getDb();
       return db.runTransaction(async (tx) => {
-        const { organizationId, settings } = await requireSsoAdmin(tx, db, actorUid);
+        const { organizationId, settings } = await requireSsoAdmin(tx, db, actorUid, { planRequired: on });
         const domain = text(settings.domain);
         if (settings.domainStatus !== 'verified' || !domain || !settings.providerId || !settings.idpEntityId) {
           throw new HttpError(409, 'Connect your sign-in provider first.');
@@ -322,7 +342,7 @@ export function liveSsoStore(
       });
     },
 
-    async complete({ uid, email, displayName, signInProvider, at }) {
+    async complete({ uid, email, displayName, signInProvider, onlySignInMethod, at }) {
       const db = getDb();
       const domain = emailDomain(email);
       if (!domain) return { outcome: 'not_set_up' };
@@ -333,6 +353,17 @@ export function liveSsoStore(
         const orgRef = domainRecord ? db.collection('organizations').doc(domainRecord.organizationId) : null;
         const orgSnap = orgRef ? await tx.get(orgRef) : null;
         const organization = orgSnap?.exists ? orgSnap.data() || {} : null;
+        // Every open invitation of the workspace: the person's own is used up below and
+        // keeps its role, the others each hold a seat, as they do for a new invitation.
+        const openInvites = domainRecord && !userSnap.exists
+          ? (await tx.get(
+              db.collection('org_invites')
+                .where('organizationId', '==', domainRecord.organizationId)
+                .where('status', '==', 'pending')
+                .limit(OPEN_INVITATION_SCAN),
+            )).docs
+          : [];
+        const ownInvites = openInvites.filter((d) => text(d.get('email')).toLowerCase() === email.toLowerCase());
         const decision = decideSsoComplete({
           signInProvider,
           email,
@@ -340,6 +371,8 @@ export function liveSsoStore(
           domainRecord,
           profile: userSnap.exists ? userSnap.data() || {} : null,
           organization,
+          onlySignInMethod,
+          openInvitationsForOthers: openInvites.length - ownInvites.length,
         });
         if (decision.outcome !== 'join' || !orgRef || !organization) {
           return decision.outcome === 'join'
@@ -348,14 +381,7 @@ export function liveSsoStore(
         }
         const organizationId = decision.organizationId;
         // An open invitation for the same person in the same workspace is used up, and its role kept.
-        const invites = await tx.get(
-          db.collection('org_invites')
-            .where('organizationId', '==', organizationId)
-            .where('email', '==', email.toLowerCase())
-            .where('status', '==', 'pending')
-            .limit(5),
-        );
-        const role = invites.docs.some((d) => d.get('role') === 'admin') ? 'admin' : 'member';
+        const role = ownInvites.some((d) => d.get('role') === 'admin') ? 'admin' : 'member';
         const prepared = await prepareMaterialAuditIntent(tx, db, {
           eventId: materialAuditEventId([organizationId, 'member.joined', uid, at]),
           tenantId: organizationId,
@@ -379,7 +405,7 @@ export function liveSsoStore(
           ssoProviderId: signInProvider,
         });
         tx.update(orgRef, { seatCount: seatCount + 1 });
-        for (const invite of invites.docs) {
+        for (const invite of ownInvites) {
           tx.update(invite.ref, { status: 'accepted', acceptedByUid: uid, acceptedAt: at });
         }
         commitPreparedMaterialAuditIntent(tx, prepared);
@@ -405,6 +431,12 @@ export type SsoIdentityPlatform = {
   setProviderEnabled(providerId: string, enabled: boolean): Promise<void>;
   /** The address came from the workspace's own provider and lies in its proven domain. */
   markEmailVerified(uid: string): Promise<void>;
+  /**
+   * Every way the account can sign in, with the address each one gave. The
+   * address in a session's token is the account's own; only this list says
+   * which address a provider itself stated.
+   */
+  signInMethods(uid: string): Promise<{ providerId: string; email: string | null }[]>;
 };
 
 const codeOf = (err: unknown): string => String((err as { code?: unknown } | null)?.code || '');
@@ -437,6 +469,14 @@ export function liveSsoIdentityPlatform(): SsoIdentityPlatform {
     async markEmailVerified(uid) {
       ensureAdmin();
       await getAuth().updateUser(uid, { emailVerified: true });
+    },
+    async signInMethods(uid) {
+      ensureAdmin();
+      const user = await getAuth().getUser(uid);
+      return (user.providerData || []).map((entry) => ({
+        providerId: String(entry.providerId || ''),
+        email: typeof entry.email === 'string' && entry.email ? entry.email : null,
+      }));
     },
   };
 }

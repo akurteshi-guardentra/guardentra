@@ -115,6 +115,15 @@ describe('issue 532: a first sign-in through the company provider', () => {
     expect(screen.getByText('Loading')).toBeTruthy();
   });
 
+  it('creates nothing when it cannot tell how the person signed in', async () => {
+    const user = person(PROVIDER);
+    user.getIdTokenResult.mockRejectedValue(new Error('offline'));
+    await start(user);
+    await emit(missing);
+    expect(h.complete).not.toHaveBeenCalled();
+    expect(bootstrapUserProfile).not.toHaveBeenCalled();
+  });
+
   it('leaves password and Google sign-ups exactly as they were', async () => {
     for (const provider of ['password', 'google.com']) {
       vi.mocked(bootstrapUserProfile).mockClear();

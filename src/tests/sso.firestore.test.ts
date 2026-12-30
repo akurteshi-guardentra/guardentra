@@ -61,8 +61,12 @@ describe.skipIf(!host)('issue 532: company sign-in, real Firestore transactions 
     await store().setState({ actorUid: admin, on: true, at: at() });
     return { ...w, admin, provider };
   }
-  const join = (w: { domain: string; provider: string }, uid: string, extra: Partial<{ email: string; signInProvider: string; displayName: string }> = {}) =>
-    store().complete({ uid, email: `${uid}@${w.domain}`, displayName: 'Dana Lee', signInProvider: w.provider, at: at(), ...extra });
+  const join = (
+    w: { domain: string; provider: string },
+    uid: string,
+    extra: Partial<{ email: string; signInProvider: string; displayName: string; onlySignInMethod: boolean }> = {},
+  ) =>
+    store().complete({ uid, email: `${uid}@${w.domain}`, displayName: 'Dana Lee', signInProvider: w.provider, onlySignInMethod: true, at: at(), ...extra });
 
   it('only an administrator of a paying Enterprise workspace can start the setup', async () => {
     const enterprise = await workspace();
@@ -162,7 +166,7 @@ describe.skipIf(!host)('issue 532: company sign-in, real Firestore transactions 
     expect((await store().setState({ actorUid: admin, on: false, at: at() })).state).toBe('off');
     expect(await domainOf(w.domain)).toMatchObject({ providerId: provider, open: false });
     // New details after "off" do not switch it back on.
-    expect((await store().saveProvider({ actorUid: admin, ...details, at: at() })).state).toBe('ready');
+    expect((await store().saveProvider({ actorUid: admin, ...details, at: at() })).state).toBe('off');
     expect(await domainOf(w.domain)).toMatchObject({ open: false });
 
     expect((await journal(w.org)).map((e) => e.envelope.payload.change)).toEqual([
@@ -224,12 +228,52 @@ describe.skipIf(!host)('issue 532: company sign-in, real Firestore transactions 
     await refused('x4', join(a, 'x4', { email: `x4@sub.${a.domain}` }), 'not_set_up');
     await refused('x5', join(a, 'x5', { signInProvider: 'password' }), 'not_set_up');
     await refused('x6', join(a, 'x6', { email: 'not-an-address' }), 'not_set_up');
+    // An account made another way first, with A's provider attached afterwards.
+    await refused('x8', join(a, 'x8', { onlySignInMethod: false }), 'not_set_up');
     // Switched off: nobody new.
     await store().setState({ actorUid: a.admin, on: false, at: at() });
     await refused('x7', join(a, 'x7'), 'not_open');
     expect((await orgDoc(a.org)).seatCount).toBe(before);
     expect((await orgDoc(b.org)).seatCount).toBe(1);
     expect((await journal(a.org)).filter((e) => e.envelope.eventType === 'member.joined')).toEqual([]);
+  });
+
+  it('a seat held by an open invitation for someone else is not given away', async () => {
+    const w = await live({ seatCount: 2, seatCap: 4 });
+    const invited = `held-${run}-${n++}`;
+    await db.doc(`org_invites/held-${invited}`).set({ organizationId: w.org, email: `${invited}@${w.domain}`, role: 'member', status: 'pending' });
+    // One seat is free beside the promised one.
+    expect((await join(w, `walk1-${run}`)).outcome).toBe('joined');
+    expect((await join(w, `walk2-${run}`)).outcome).toBe('no_seat');
+    expect((await db.doc(`users/walk2-${run}`).get()).exists).toBe(false);
+    // The invited person's own invitation does not count against them.
+    expect((await join(w, invited)).outcome).toBe('joined');
+    expect((await orgDoc(w.org)).seatCount).toBe(4);
+    expect((await db.doc(`org_invites/held-${invited}`).get()).data()).toMatchObject({ status: 'accepted' });
+  });
+
+  it('a workspace that left the Enterprise plan can still switch off, and nothing else', async () => {
+    const w = await live();
+    await db.doc(`organizations/${w.org}`).update({ planId: 'business' });
+    expect(await status(store().saveProvider({ actorUid: w.admin, providerId: w.provider, idpEntityId: 'idp2', ssoUrl: 'https://idp.example.test/sso', certificates: [], at: at() }))).toBe(403);
+    const member = await w.person('member');
+    expect(await status(store().setState({ actorUid: member, on: false, at: at() }))).toBe(403);
+    expect((await store().setState({ actorUid: w.admin, on: false, at: at() })).state).toBe('off');
+    expect(await domainOf(w.domain)).toMatchObject({ open: false });
+    expect((await join(w, `late-${run}`)).outcome).toBe('not_open');
+    // On again needs the plan.
+    expect(await status(store().setState({ actorUid: w.admin, on: true, at: at() }))).toBe(403);
+    expect(await domainOf(w.domain)).toMatchObject({ open: false });
+  });
+
+  it('new provider details do not bring back a sign-in that was switched off', async () => {
+    const w = await live();
+    await store().setState({ actorUid: w.admin, on: false, at: at() });
+    const reserved = await store().reserveProvider({ actorUid: w.admin, newProviderId: providerId(), spEntityIdFor: spFor, at: at() });
+    expect(reserved).toMatchObject({ providerId: w.provider, switchedOff: true });
+    const saved = await store().saveProvider({ actorUid: w.admin, providerId: w.provider, idpEntityId: 'idp2', ssoUrl: 'https://idp.example.test/sso', certificates: [], at: at() });
+    expect(saved.state).toBe('off');
+    expect(await domainOf(w.domain)).toMatchObject({ open: false });
   });
 
   it('a person with a profile elsewhere is never moved', async () => {

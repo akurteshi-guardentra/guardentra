@@ -56,9 +56,14 @@ async function requireOrgPrincipal(req: Request, deps: Pick<SsoDeps, 'verifyIdTo
   return decoded;
 }
 
-async function requireAdminView(deps: Pick<SsoDeps, 'store'>, uid: string): Promise<SsoMemberView> {
+async function requireAdmin(deps: Pick<SsoDeps, 'store'>, uid: string): Promise<SsoMemberView> {
   const view = await deps.store.readForMember(uid);
   if (!view || view.role !== 'admin') throw new HttpError(403, SSO_NOT_ADMIN_MESSAGE);
+  return view;
+}
+
+async function requireAdminView(deps: Pick<SsoDeps, 'store'>, uid: string): Promise<SsoMemberView> {
+  const view = await requireAdmin(deps, uid);
   if (!planIncludesSso(view.organization)) throw new HttpError(403, SSO_PLAN_MESSAGE);
   return view;
 }
@@ -120,8 +125,10 @@ export async function handleSsoSettingsRead(req: Request, res: Response, deps: S
     res.setHeader('Cache-Control', 'no-store');
     if (view.role === 'admin') {
       const included = planIncludesSso(view.organization);
-      // A workspace without the plan sees that the feature exists, and nothing stored.
-      res.json(adminView(included ? view.settings : {}, included, deps.env));
+      // A workspace without the plan sees that the feature exists, and nothing stored;
+      // unless sign-in is still on from an earlier plan: then it sees that, to switch it off.
+      const stillOn = !included && view.settings.state === 'on';
+      res.json(adminView(included || stillOn ? view.settings : {}, included, deps.env));
       return;
     }
     const on = view.settings.state === 'on' && isSsoProviderId(view.settings.providerId);
@@ -214,20 +221,35 @@ export async function handleSsoProviderSave(req: Request, res: Response, deps: S
         certificates: input.certificates,
         spEntityId: reserved.spEntityId,
         acsUrl,
-        enabled: true,
+        // New details never bring back a sign-in the administrator switched off.
+        enabled: !reserved.switchedOff,
       });
     } catch (err) {
       console.error('[sso] identity service refused the provider', (err as { code?: unknown } | null)?.code || 'error');
       throw new HttpError(502, 'The sign-in provider could not be saved. Check the details and try again.');
     }
-    const settings = await deps.store.saveProvider({
-      actorUid: decoded.uid,
-      providerId: reserved.providerId,
-      idpEntityId: input.idpEntityId,
-      ssoUrl: input.ssoUrl,
-      certificates: input.summaries,
-      at,
-    });
+    let settings: SsoSettings;
+    try {
+      settings = await deps.store.saveProvider({
+        actorUid: decoded.uid,
+        providerId: reserved.providerId,
+        idpEntityId: input.idpEntityId,
+        ssoUrl: input.ssoUrl,
+        certificates: input.summaries,
+        at,
+      });
+    } catch (err) {
+      // The identity service already has the new details and our record and the journal
+      // do not. Saving again repairs it; say so, and leave a line that can be found.
+      console.error('[sso] provider changed at the identity service but not recorded', {
+        by: decoded.uid,
+        reason: err instanceof HttpError ? err.status : (err as { code?: unknown } | null)?.code || 'error',
+      });
+      throw new HttpError(
+        err instanceof HttpError && err.status < 500 ? err.status : 503,
+        'The sign-in provider was not saved completely. Open Settings again and save the details once more.',
+      );
+    }
     console.info('[sso] provider saved', { by: decoded.uid });
     res.setHeader('Cache-Control', 'no-store');
     res.json(adminView(settings, true, deps.env));
@@ -243,7 +265,8 @@ export async function handleSsoState(req: Request, res: Response, deps: SsoDeps)
     // Only a plain true or false: "yes", 1 or "true" must never open sign-in.
     if (typeof req.body?.on !== 'boolean') throw new HttpError(400, 'The setting is not valid.');
     const on: boolean = req.body.on;
-    const view = await requireAdminView(deps, decoded.uid);
+    // Switching off needs no plan: a workspace that left Enterprise can still close this door.
+    const view = on ? await requireAdminView(deps, decoded.uid) : await requireAdmin(deps, decoded.uid);
     const providerId = view.settings.providerId;
     if (!isSsoProviderId(providerId) || !view.settings.idpEntityId) {
       throw new HttpError(409, 'Connect your sign-in provider first.');
@@ -273,7 +296,7 @@ export async function handleSsoState(req: Request, res: Response, deps: SsoDeps)
     }
     console.info('[sso] state changed', { by: decoded.uid, on });
     res.setHeader('Cache-Control', 'no-store');
-    res.json(adminView(settings, true, deps.env));
+    res.json(adminView(settings, planIncludesSso(view.organization), deps.env));
   } catch (err) {
     fail(res, err, 'Could not change the setting.', 'state');
   }
@@ -306,7 +329,8 @@ export async function handleSsoDiscover(req: Request, res: Response, deps: Pick<
 /**
  * POST /api/sso/complete
  * Called by the browser right after a sign-in through a company provider, when the
- * person has no profile yet. Everything is read from the verified token.
+ * person has no profile yet. Nothing is taken from the request body: the session
+ * comes from the verified token, the address the provider stated from the account.
  */
 export async function handleSsoComplete(req: Request, res: Response, deps: SsoDeps): Promise<void> {
   try {
@@ -318,11 +342,23 @@ export async function handleSsoComplete(req: Request, res: Response, deps: SsoDe
       res.status(409).json({ outcome: 'not_set_up' });
       return;
     }
+    // The token's address is the account's own, and the token's provider only says how this
+    // session was opened. Neither proves that the company's provider stated this address:
+    // a provider can be attached to an account that carries any address. So the account
+    // itself is read, and the provider's own entry must carry the same address.
+    const methods = await deps.identity.signInMethods(decoded.uid);
+    const stated = methods.find((method) => method.providerId === signInProvider)?.email;
+    if (!stated || stated.trim().toLowerCase() !== email.toLowerCase()) {
+      console.warn('[sso] refused: the provider did not state the account address', { uid: decoded.uid });
+      res.status(409).json({ outcome: 'not_set_up' });
+      return;
+    }
     const result = await deps.store.complete({
       uid: decoded.uid,
       email,
       displayName: typeof decoded.name === 'string' ? decoded.name : '',
       signInProvider,
+      onlySignInMethod: methods.length === 1,
       at: deps.now().toISOString(),
     });
     if (result.outcome === 'joined' || result.outcome === 'member') {

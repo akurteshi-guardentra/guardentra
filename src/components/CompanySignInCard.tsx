@@ -144,13 +144,31 @@ export function CompanySignInCard() {
   if (!s.included) {
     return frame(
       'Your team signs in with the company account they already use (Okta, Microsoft Entra, Google Workspace and others).',
-      <p className="text-slate-300">
-        Part of the Enterprise plan. Email{' '}
-        <a href={SUPPORT_MAILTO} className="font-medium text-primary-text underline-offset-2 hover:underline">
-          {SUPPORT_EMAIL}
-        </a>{' '}
-        to change your plan.
-      </p>,
+      <>
+        <p className="text-slate-300">
+          Part of the Enterprise plan. Email{' '}
+          <a href={SUPPORT_MAILTO} className="font-medium text-primary-text underline-offset-2 hover:underline">
+            {SUPPORT_EMAIL}
+          </a>{' '}
+          to change your plan.
+        </p>
+        {s.state === 'on' && (
+          <>
+            <p className="text-amber-300">
+              Company sign-in is still on{s.domain ? ` for ${s.domain}` : ''} from your earlier plan. You can turn it
+              off here; turning it on again needs the Enterprise plan.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={Boolean(busy)}
+              onClick={() => run('state', () => setCompanySignInState(false), 'Company sign-in is off.')}
+            >
+              {spinner('state', 'Turn off')}
+            </Button>
+          </>
+        )}
+      </>,
     );
   }
 

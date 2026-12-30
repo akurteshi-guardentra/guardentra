@@ -21,11 +21,9 @@ export function isCompanyProviderId(value: unknown): value is string {
 
 /** Whether this session was opened through a company's sign-in provider. */
 export async function isCompanySignInSession(user: Pick<User, 'getIdTokenResult'>): Promise<boolean> {
-  try {
-    return isCompanyProviderId((await user.getIdTokenResult()).signInProvider);
-  } catch {
-    return false;
-  }
+  // An error is passed on. Answering "no" here would let the caller create a new
+  // workspace for a person who came through their company's provider.
+  return isCompanyProviderId((await user.getIdTokenResult()).signInProvider);
 }
 
 /** The provider entry for this address's domain, or null when the company has none switched on. */

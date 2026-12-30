@@ -407,7 +407,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               // Company sign-in (issue 532): a person who came through their company's provider is
               // put into that company's workspace by the server. This browser must not create a
               // new workspace for them, also not when the server says no.
-              if (companySignInEnabled() && (await isCompanySignInSession(currentUser))) {
+              let companySession = false;
+              if (companySignInEnabled()) {
+                try {
+                  companySession = await isCompanySignInSession(currentUser);
+                } catch {
+                  // Not known how this session was opened: try again, create nothing.
+                  bootstrapping = false;
+                  if (disposed || activeUser?.uid !== currentUser.uid) return;
+                  scheduleHostedRetry(currentUser, 'company-sign-in-failed');
+                  return;
+                }
+              }
+              if (companySession) {
                 try {
                   const outcome = await completeCompanySignIn();
                   if (disposed || activeUser?.uid !== currentUser.uid) return;

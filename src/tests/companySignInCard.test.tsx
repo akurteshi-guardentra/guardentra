@@ -66,6 +66,19 @@ describe('issue 532: the company sign-in card in Settings', () => {
     expect(screen.queryByLabelText('Company email domain')).toBeNull();
   });
 
+  it('a workspace that left the plan with sign-in still on can turn it off, and gets no setup fields', async () => {
+    h.load.mockResolvedValue(admin({ ...connected, included: false, state: 'on' }));
+    h.setState.mockResolvedValue(admin({ ...connected, included: false, state: 'off' }));
+    render(<CompanySignInCard />);
+    expect(await screen.findByText(/still on for acme\.example/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/email domain/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /switch on/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+    await waitFor(() => expect(h.setState).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull());
+    expect(screen.getByText(/Part of the Enterprise plan/)).toBeTruthy();
+  });
+
   it('step 1: the typed domain gives the record to add, then the check confirms it', async () => {
     h.load.mockResolvedValue(admin());
     h.saveDomain.mockResolvedValue(admin({ domain: 'acme.example', domainStatus: 'pending', dnsRecord: { type: 'TXT', host: 'acme.example', value: 'guardentra-domain-verification=abc' } }));

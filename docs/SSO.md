@@ -46,11 +46,12 @@ Every change (domain confirmed, provider saved, on, off) and every new member is
 
 - **Who may set it up.** Only an administrator of a workspace whose plan is `enterprise` with a paid subscription status. Checked inside every transaction.
 - **A domain belongs to one workspace.** It is claimed only after the server has seen the workspace's own random record in the domain's DNS. A second workspace is refused even with its own record in place.
-- **Who is let in.** The server reads the provider and the email address from the verified session, never from the request. A person joins a workspace only when the provider they signed in with is the provider of the workspace that confirmed the domain of their address. A provider of another workspace can assert any address; it never matches someone else's domain record.
+- **Who is let in.** Nothing is taken from the request. The server reads how the session was opened from the verified token, and the address from the account itself: the company provider's own entry on the account must carry the same address as the account. A person joins a workspace only when that provider is the provider of the workspace that confirmed the domain of their address. A provider of another workspace can state any address; it never matches someone else's domain record.
+- **Only accounts the provider made.** A new person is let in only when the company's provider is the account's single way to sign in. An account that was made with a password or Google first, and had the provider attached later, is not put into a workspace this way; its owner is invited as today, or connects company sign-in under Settings once they are a member.
 - **The browser decides nothing.** A session that came through a company provider never creates a workspace in the browser, also not when the server refuses.
-- **Seat limit.** Checked and counted in the same transaction that creates the member.
+- **Seat limit.** Checked and counted in the same transaction that creates the member. A seat held by an open invitation for someone else is not given away.
 - **Nobody is moved.** A person who already has a profile in another workspace stays there.
-- **Off means off.** Switching off closes our own record first, then disables the provider entry.
+- **Off means off.** Switching off closes our own record first, then disables the provider entry. Saving new provider details later does not switch it back on. Switching off needs no plan, so a workspace that left Enterprise can still close it.
 - **The email address counts as confirmed** only for a person who is in: the address came from the workspace's own provider and lies in its confirmed domain.
 
 ## What the first version does not do
@@ -63,7 +64,9 @@ Every change (domain confirmed, provider saved, on, off) and every new member is
 ## Things to know
 
 - **Removing a member** in Guardentra does not keep them out while the company's provider still lets them through: they join again on their next company sign-in. The card says so. To keep someone out, remove them in the provider.
-- **A workspace that stops paying** for Enterprise can no longer change the setup. Sign-in that is already on keeps working until someone switches it off.
+- **A workspace that stops paying** for Enterprise can no longer change the setup or switch it on. Sign-in that is already on keeps working until an administrator switches it off; the card shows that it is still on and offers only "Turn off".
+- **A removed member keeps the provider link on their sign-in account.** Removal deletes the profile and ends the sessions, as today. Unlinking the company provider from the account at removal is a follow-up (issue 532).
+- **If saving provider details fails half-way** the card says to save once more. Google's entry may then already hold the new details while our record and the journal do not; saving again brings them in line. The server log has the line `provider changed at the identity service but not recorded`.
 - **An address that is already taken.** A person (or another customer's provider) can create a sign-in account for an address before its real owner does, as with any email sign-up today. Such an account gets into no workspace. The real owner then has to use "Forgot password" once. A sign-in hook at Google's service would close this; it is a follow-up, not part of this change.
 
 ## Cost
@@ -82,6 +85,11 @@ Each line needs the owner's own yes where marked.
    - provider saved, administrator connects own account, switch on;
    - first sign-in of a new person: becomes a member, seat counted, journal entry;
    - sign-in with an address outside the domain, and through a second test workspace's provider: refused;
+   - the account's provider entry carries the address the provider stated (this depends on the name ID format; without it nobody is let in);
+   - a second test workspace's provider states the address of an existing account (one with a confirmed password, one with an unconfirmed password, one with Google): it must not open that account or replace its sign-in;
+   - the session of a company sign-in does not arrive with the address already marked as confirmed;
+   - which "one account per email address" and email-enumeration settings the project has, written down;
+   - an account made with a password first and the provider attached afterwards: not let in;
    - a person with an existing password account: gets the "connect under Settings" message, then connects;
    - the email address shows as confirmed after the first sign-in and stays so on the next;
    - sign-in window on phone Safari;
@@ -91,7 +99,7 @@ Each line needs the owner's own yes where marked.
 
 ## Not proven yet
 
-Nothing here has run against Google's real service. Unit tests and the local database emulator prove the server's decisions and the screens. The list in step 4 is what only staging can prove; the three most likely surprises are how Google reports an address that already has an account, whether the "confirmed" mark on the address survives the next company sign-in, and the sign-in window on phone Safari.
+Nothing here has run against Google's real service. Unit tests and the local database emulator prove the server's decisions and the screens. The list in step 4 is what only staging can prove. The checks on existing accounts in step 4 are release gates, not nice-to-haves: every customer's provider lives in the same sign-in project, so what Google does when a provider states someone else's address must be seen, not assumed. The three most likely surprises are how Google reports an address that already has an account, whether the "confirmed" mark on the address survives the next company sign-in, and the sign-in window on phone Safari.
 
 ## Rollback
 

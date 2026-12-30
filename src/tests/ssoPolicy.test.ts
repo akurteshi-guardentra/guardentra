@@ -176,6 +176,7 @@ describe('issue 532: who a company sign-in lets in', () => {
     domainRecord: record,
     profile: null,
     organization: { seatCount: 2, seatCap: 100 },
+    onlySignInMethod: true,
   };
 
   it('a new person from the right provider and domain joins that workspace', () => {
@@ -215,6 +216,20 @@ describe('issue 532: who a company sign-in lets in', () => {
     expect(decideSsoComplete({ ...base, organization: { seatCount: 100, seatCap: 100 } })).toEqual({ outcome: 'no_seat' });
     expect(decideSsoComplete({ ...base, organization: { seatCount: 3 } })).toEqual({ outcome: 'no_seat' });
     expect(decideSsoComplete({ ...base, organization: {} })).toEqual({ outcome: 'join', organizationId: 'orgA' });
+  });
+
+  it('never puts in an account that was made another way and had the provider attached later', () => {
+    expect(decideSsoComplete({ ...base, onlySignInMethod: false })).toEqual({ outcome: 'not_set_up' });
+    expect(decideSsoComplete({ ...base, onlySignInMethod: 'true' as unknown as boolean })).toEqual({ outcome: 'not_set_up' });
+    // Someone who is in already may have a password as well.
+    expect(decideSsoComplete({ ...base, onlySignInMethod: false, profile: { organizationId: 'orgA' } })).toEqual({ outcome: 'member' });
+  });
+
+  it('does not give away a seat that an open invitation holds', () => {
+    const organization = { seatCount: 2, seatCap: 4 };
+    expect(decideSsoComplete({ ...base, organization, openInvitationsForOthers: 1 })).toEqual({ outcome: 'join', organizationId: 'orgA' });
+    expect(decideSsoComplete({ ...base, organization, openInvitationsForOthers: 2 })).toEqual({ outcome: 'no_seat' });
+    expect(decideSsoComplete({ ...base, organization, openInvitationsForOthers: -5 })).toEqual({ outcome: 'join', organizationId: 'orgA' });
   });
 
   it('never moves a person who already has a profile', () => {

@@ -40,7 +40,8 @@ describe('issue 532: company sign-in in the browser', () => {
     expect(await isCompanySignInSession(session(PROVIDER))).toBe(true);
     expect(await isCompanySignInSession(session('password'))).toBe(false);
     expect(await isCompanySignInSession(session('google.com'))).toBe(false);
-    expect(await isCompanySignInSession({ getIdTokenResult: async () => { throw new Error('offline'); } } as never)).toBe(false);
+    // Not knowing is never "no": the caller would create a new workspace for a company person.
+    await expect(isCompanySignInSession({ getIdTokenResult: async () => { throw new Error('offline'); } } as never)).rejects.toThrow('offline');
   });
 
   it('finds the entry for an address, and nothing where the server names none or is switched off', async () => {

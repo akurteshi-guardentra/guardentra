@@ -25,6 +25,9 @@ function setup(options: {
   txt?: string[][] | Error;
   complete?: SsoCompleteResult;
   env?: Record<string, string>;
+  /** What the account itself lists; by default the company provider alone, with the address of `saml()`. */
+  methods?: { providerId: string; email: string | null }[];
+  switchedOff?: boolean;
 } = {}) {
   const calls: string[] = [];
   const views = options.views || {};
@@ -41,7 +44,10 @@ function setup(options: {
     }),
     reserveProvider: vi.fn(async () => {
       calls.push('store.reserveProvider');
-      return { providerId: PROVIDER, spEntityId: 'https://guardentra.com/sso/ge-00000000000000aa', domain: 'acme.example', organizationId: 'orgA' };
+      return {
+        providerId: PROVIDER, spEntityId: 'https://guardentra.com/sso/ge-00000000000000aa', domain: 'acme.example', organizationId: 'orgA',
+        switchedOff: options.switchedOff === true,
+      };
     }),
     saveProvider: vi.fn(async (input) => {
       calls.push('store.saveProvider');
@@ -63,6 +69,7 @@ function setup(options: {
     upsertSamlProvider: vi.fn(async () => { calls.push('identity.upsert'); }),
     setProviderEnabled: vi.fn(async (_id, enabled) => { calls.push(`identity.enabled:${enabled}`); }),
     markEmailVerified: vi.fn(async () => { calls.push('identity.verified'); }),
+    signInMethods: vi.fn(async () => options.methods || [{ providerId: PROVIDER, email: 'Dana@acme.example' }]),
   };
   const deps: SsoDeps = {
     verifyIdToken: vi.fn(async (raw: string) => {
@@ -295,6 +302,46 @@ describe('issue 532: connecting the provider and switching on', () => {
     expect(t.calls).toEqual(['store.reserveProvider']);
   });
 
+  it('says so when the service took the details and our record did not', async () => {
+    const t = setup({ views: { a: adminOf(verified) } });
+    (t.store.saveProvider as any).mockRejectedValue(new HttpError(409, 'The setup was changed in the meantime. Open Settings again.'));
+    const r = await (await serve(t))('/settings/provider', token({ uid: 'a' }), providerBody);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toContain('save the details once more');
+    (t.store.saveProvider as any).mockRejectedValue(new Error('database down'));
+    const again = await (await serve(t))('/settings/provider', token({ uid: 'a' }), providerBody);
+    expect(again.status).toBe(503);
+    expect(JSON.stringify(again.body)).not.toContain('database down');
+  });
+
+  it('new details do not re-enable an entry that was switched off', async () => {
+    const off = setup({ views: { a: adminOf({ ...connected, state: 'off' }) }, switchedOff: true });
+    await (await serve(off))('/settings/provider', token({ uid: 'a' }), providerBody);
+    expect(off.identity.upsertSamlProvider).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+    close?.();
+    const ready = setup({ views: { a: adminOf(connected) } });
+    await (await serve(ready))('/settings/provider', token({ uid: 'a' }), providerBody);
+    expect(ready.identity.upsertSamlProvider).toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
+  });
+
+  it('a workspace that left Enterprise sees that sign-in is still on and can switch it off, nothing more', async () => {
+    const starter = { planId: 'starter', subscriptionStatus: 'active' };
+    const t = setup({ views: { a: adminOf({ ...connected, state: 'on' }, starter), r: adminOf(connected, starter), m: memberOf({ ...connected, state: 'on' }) } });
+    const call = await serve(t);
+    const seen = await call('/settings', token({ uid: 'a' }));
+    expect(seen.body).toMatchObject({ included: false, state: 'on', domain: 'acme.example' });
+    // Not on: nothing stored is shown, as before.
+    expect((await call('/settings', token({ uid: 'r' }))).body).toMatchObject({ included: false, state: null, domain: null });
+    expect((await call('/settings/state', token({ uid: 'a' }), { on: true })).status).toBe(403);
+    expect((await call('/settings/provider', token({ uid: 'a' }), providerBody)).status).toBe(403);
+    expect((await call('/settings/state', token({ uid: 'm' }), { on: false })).status).toBe(403);
+    expect(t.calls).toEqual([]);
+    const off = await call('/settings/state', token({ uid: 'a' }), { on: false });
+    expect(off.status).toBe(200);
+    expect(off.body).toMatchObject({ included: false, state: 'off' });
+    expect(t.calls).toEqual(['store.setState:false', 'identity.enabled:false']);
+  });
+
   it('refuses bad details before anything is called', async () => {
     const t = setup({ views: { a: adminOf(verified) } });
     const r = await (await serve(t))('/settings/provider', token({ uid: 'a' }), { ...providerBody, ssoUrl: 'http://idp.example.test' });
@@ -342,8 +389,10 @@ describe('issue 532: the first sign-in', () => {
     );
     expect(r).toEqual({ status: 200, body: { outcome: 'joined' } });
     expect(t.store.complete).toHaveBeenCalledWith({
-      uid: 'new1', email: 'dana@acme.example', displayName: 'Dana Lee', signInProvider: PROVIDER, at: '2027-01-10T12:00:00.000Z',
+      uid: 'new1', email: 'dana@acme.example', displayName: 'Dana Lee', signInProvider: PROVIDER, onlySignInMethod: true,
+      at: '2027-01-10T12:00:00.000Z',
     });
+    expect(t.identity.signInMethods).toHaveBeenCalledWith('new1');
     expect(t.calls).toEqual(['store.complete', 'identity.verified']);
   });
 
@@ -362,6 +411,43 @@ describe('issue 532: the first sign-in', () => {
     }
     expect((await call('/complete', token({ uid: 'portal_1', portalAssessmentId: 'a', email: 'd@acme.example', firebase: { sign_in_provider: PROVIDER } }), {})).status).toBe(404);
     expect((await call('/complete', undefined, {})).status).toBe(401);
+    expect(t.calls).toEqual([]);
+  });
+
+  it('refuses when the company provider did not itself state the account address', async () => {
+    const cases: { providerId: string; email: string | null }[][] = [
+      // The provider was attached to an account that carries a colleague's address.
+      [{ providerId: 'password', email: 'dana@acme.example' }, { providerId: PROVIDER, email: 'intern@acme.example' }],
+      // The address was changed after the provider created the account.
+      [{ providerId: PROVIDER, email: 'intern@acme.example' }],
+      // The provider gave no address, or the account does not list this provider at all.
+      [{ providerId: PROVIDER, email: null }],
+      [{ providerId: PROVIDER, email: '' }],
+      [{ providerId: 'saml.ge-00000000000000bb', email: 'dana@acme.example' }],
+      [{ providerId: 'password', email: 'dana@acme.example' }],
+      [],
+    ];
+    for (const methods of cases) {
+      const t = setup({ methods });
+      const r = await (await serve(t))('/complete', saml('u', 'dana@acme.example'), {});
+      expect(r, JSON.stringify(methods)).toEqual({ status: 409, body: { outcome: 'not_set_up' } });
+      // Nobody is put in, and no address is marked as confirmed.
+      expect(t.calls, JSON.stringify(methods)).toEqual([]);
+      close?.();
+    }
+  });
+
+  it('tells the store when the account has another way to sign in', async () => {
+    const t = setup({ methods: [{ providerId: PROVIDER, email: 'dana@acme.example' }, { providerId: 'password', email: 'dana@acme.example' }] });
+    await (await serve(t))('/complete', saml('u', 'dana@acme.example'), {});
+    expect(t.store.complete).toHaveBeenCalledWith(expect.objectContaining({ onlySignInMethod: false }));
+  });
+
+  it('lets nobody in when the account cannot be read', async () => {
+    const t = setup();
+    (t.identity.signInMethods as any).mockRejectedValue(new Error('down'));
+    const r = await (await serve(t))('/complete', saml('u', 'dana@acme.example'), {});
+    expect(r.status).toBe(500);
     expect(t.calls).toEqual([]);
   });
 
