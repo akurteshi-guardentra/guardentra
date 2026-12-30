@@ -77,12 +77,18 @@ describe('pricing page copy', () => {
       expect(source).toContain(`'${feature} (planned)'`);
       expect(source).not.toContain(`'${feature}'`);
     }
-    // Built and switched on in production (#537): no "(planned)" on these two.
+    expect(source).not.toMatch(/Priority email support|AI review assists/);
+  });
+
+  it('lists the partner report styles without "planned" because they are on in production (#537)', () => {
+    for (const file of ['../../apphosting.prod.yaml', '../../apphosting.production.yaml']) {
+      const yaml = readFileSync(path.resolve(__dirname, file), 'utf8');
+      expect(yaml, file).toMatch(/variable: PARTNER_REPORT_BRANDING_ENABLED\n\s+value: "true"/);
+    }
     for (const feature of ['Co-branded reports', 'White-label reporting']) {
       expect(source).toContain(`'${feature}'`);
       expect(source).not.toContain(`'${feature} (planned)'`);
     }
-    expect(source).not.toMatch(/Priority email support|AI review assists/);
   });
 
   it('lists the Reports features without "planned" because they are on in production (#535)', () => {
