@@ -8,6 +8,7 @@ import { getAdminDb } from '../lib/adminDb.ts';
 import { partnerWorkspacesEnabled } from '../lib/partner/workspaceAccess.ts';
 import { requestedWorkspaceId, WorkspaceRefusedError } from '../lib/partner/callerWorkspace.ts';
 import {
+  apiPlanRefusalBody,
   cleanApiKeyName,
   isApiKeyId,
   liveApiKeyAdminStore,
@@ -121,7 +122,7 @@ export function createApiKeyAdminRouter(options: ApiKeyAdminRouterOptions = {}):
       return true;
     }
     if (outcome === 'no_api_access') {
-      res.status(403).json({ error: 'API access is not part of this workspace\'s plan.', code: 'no_api_access' });
+      res.status(403).json(apiPlanRefusalBody());
       return true;
     }
     if (outcome === 'collision') {

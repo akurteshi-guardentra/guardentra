@@ -9,7 +9,6 @@ import {
   cleanApiKeyName,
   generateApiKey,
   hashApiKeySecret,
-  orgHasApiAccess,
   parseApiKey,
   publicApiEnabled,
   type ApiKeyAdminStore,
@@ -72,8 +71,6 @@ describe('#529 the key itself', () => {
     expect(publicApiEnabled({})).toBe(false);
     for (const v of ['1', 'yes', 'on', 'false', 'truee', '']) expect(publicApiEnabled({ PUBLIC_API_ENABLED: v })).toBe(false);
     expect(publicApiEnabled({ PUBLIC_API_ENABLED: ' TRUE ' })).toBe(true);
-    for (const v of [null, undefined, {}, { enabled: 'true' }, { enabled: 1 }, { enabled: false }]) expect(orgHasApiAccess(v as Data)).toBe(false);
-    expect(orgHasApiAccess({ enabled: true })).toBe(true);
   });
 
   it('names: trimmed, one line, at most 60 characters', () => {
@@ -101,7 +98,7 @@ function world() {
     cust2Admin: { organizationId: 'cust2', role: 'admin' },
     partnerAdmin: { organizationId: 'partner1', role: 'admin' },
   }));
-  const access = new Map<string, Data>(Object.entries({ cust1: { enabled: true }, cust2: { enabled: true }, partner1: { enabled: true } }));
+  const access = new Map<string, boolean>(Object.entries({ cust1: true, cust2: true, partner1: true }));
   const memberships = new Map<string, Data>(Object.entries({
     partnerAdmin_client1: { uid: 'partnerAdmin', organizationId: 'client1', partnerOrgId: 'partner1', role: 'member', status: 'active' },
   }));
@@ -114,7 +111,7 @@ function world() {
     partnerEnabled: true,
     loadKey: async (id) => { reads.push(`key:${id}`); return keyDocs.get(id) || null; },
     loadUser: async (uid) => { reads.push(`user:${uid}`); return users.get(uid) || null; },
-    loadApiAccess: async (org) => { reads.push(`access:${org}`); return access.get(org) || null; },
+    loadApiAccess: async (org) => { reads.push(`access:${org}`); return access.get(org) as boolean; },
     loadMembership: async (id) => { reads.push(`membership:${id}`); return memberships.get(id) || null; },
     loadPartnerLink: async (id) => { reads.push(`link:${id}`); return links.get(id) || null; },
   };
@@ -178,12 +175,12 @@ describe('#529 who a key is', () => {
     }
   });
 
-  it('stops when the workspace has no API access', async () => {
+  it('stops when the plan of the key\'s workspace does not include the API (only an exact true counts)', async () => {
     const w = world();
-    for (const value of [undefined, { enabled: false }, { enabled: 'true' }]) {
-      if (value) w.access.set('cust1', value); else w.access.delete('cust1');
+    for (const value of [undefined, false, 'true', 1, {}]) {
+      if (value !== undefined) w.access.set('cust1', value as boolean); else w.access.delete('cust1');
       const r = await authenticateApiKey(w.keys.customer.key, '', w.deps);
-      expect(r).toMatchObject({ ok: false, refusal: { status: 403, code: 'api_access_off' } });
+      expect(r).toMatchObject({ ok: false, refusal: { status: 403, code: 'plan_feature_required' } });
     }
   });
 
@@ -568,7 +565,7 @@ describe('#529 /api/org/api-keys', () => {
     // Without API access the list still answers, so existing keys can be revoked; creating is refused.
     expect((await nc('/', { key: 'good' })).body).toEqual({ keys: [], maxActive: 5, canCreate: false });
     const r = await nc('/', { key: 'good', method: 'POST', body: { name: 'x' } });
-    expect([r.status, r.body.code]).toEqual([403, 'no_api_access']);
+    expect([r.status, r.body.code, r.body.feature, r.body.requiredPlan]).toEqual([403, 'plan_feature_required', 'apiIntegrations', 'enterprise']);
   });
 
   it('revokes; another workspace\'s key and a malformed id look the same as a missing one', async () => {

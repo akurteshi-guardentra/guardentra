@@ -35,10 +35,9 @@ import {
 import type { OrgMembershipRecord, PartnerLinkRecord } from '../partner/workspaceAccess.ts';
 import {
   API_KEYS_COLLECTION,
-  apiAccessRef,
   apiKeyRecordActive,
   apiKeySecretMatches,
-  orgHasApiAccess,
+  workspacePlanIncludesApi,
   parseApiKey,
 } from './apiKeys.ts';
 
@@ -62,7 +61,8 @@ export interface ApiAuthDeps {
   partnerEnabled: boolean;
   loadKey: (keyId: string) => Promise<Data | null | undefined>;
   loadUser: (uid: string) => Promise<Data | null | undefined>;
-  loadApiAccess: (organizationId: string) => Promise<Data | null | undefined>;
+  /** Does the plan of the key's own workspace include the API? (workspacePlanIncludesApi) */
+  loadApiAccess: (organizationId: string) => Promise<boolean>;
   loadMembership: (docId: string) => Promise<OrgMembershipRecord | null | undefined>;
   loadPartnerLink: (docId: string) => Promise<PartnerLinkRecord | null | undefined>;
 }
@@ -99,8 +99,8 @@ export async function authenticateApiKey(
   if (!organizationId || !uid) return { ok: false, refusal: INVALID };
 
   // From here on the caller holds a working key, so the answers may say more.
-  if (!orgHasApiAccess(await deps.loadApiAccess(organizationId))) {
-    return refuse(403, 'api_access_off', 'API access is not turned on for this workspace.');
+  if ((await deps.loadApiAccess(organizationId)) !== true) {
+    return refuse(403, 'plan_feature_required', 'API access is part of the Enterprise plan and the Elite partner plan.');
   }
   const user = await deps.loadUser(uid);
   const role = text(user?.role);
@@ -200,10 +200,7 @@ export function firestoreApiAuthLoaders(db: Firestore) {
   return {
     loadKey: (keyId: string) => one(API_KEYS_COLLECTION, keyId),
     loadUser: (uid: string) => one('users', uid),
-    loadApiAccess: async (organizationId: string) => {
-      const snap = await apiAccessRef(db, organizationId).get();
-      return snap.exists ? (snap.data() as Data) || {} : null;
-    },
+    loadApiAccess: (organizationId: string) => workspacePlanIncludesApi(db, organizationId),
     loadMembership: (id: string) => one('org_memberships', id),
     loadPartnerLink: (id: string) => one('partner_links', id),
   };

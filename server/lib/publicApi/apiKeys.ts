@@ -13,11 +13,16 @@
  *
  * Three things must all be true before any of this answers:
  *   1. the deployment switch PUBLIC_API_ENABLED is exactly "true";
- *   2. the workspace has API access turned on (a server-only record);
+ *   2. the workspace's plan includes the API: Enterprise ("API integrations")
+ *      or the Elite partner plan (docs/PLAN_FEATURES.md);
  *   3. the caller is an administrator of that workspace right now.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { PLAN_FEATURES, partnerPlanAllowsFeature } from '../plans.ts';
+import { planFeatureForOrgSnapshot } from '../planFeatures.ts';
+import { activePartnerPlan, PARTNER_PLAN_COLLECTION } from '../partner/partnerPlan.ts';
+import { isSafeWorkspaceId } from '../partner/workspaceAccess.ts';
 import { getAdminDb } from '../adminDb.ts';
 import { inviteSeatUnclaimed } from '../inviteSeat.ts';
 import {
@@ -116,17 +121,41 @@ export function apiKeyRecordActive(record: Data | null | undefined, nowMs: numbe
 /* ------------------------------------------------------------------ */
 
 /**
- * Where a workspace's API access is kept: organizations/{orgId}/serverSettings/apiAccess.
- * No security rule matches that path, so no browser can read or write it. It is set
- * by hand with the Admin SDK when a plan that includes the API starts.
+ * Does this workspace's plan include the API? Two plans do (price sheet,
+ * December 2026): the direct Enterprise plan ("API integrations") and the Elite
+ * partner plan ("API"). Both are decided by the plan tables of
+ * server/lib/plans.ts, from records only the server writes: the plan on the
+ * organization document, counted only while it is paid, and the partner's own
+ * `partner_plans/{orgId}` record, counted only while it is active.
+ *
+ * Pass the transaction to read both inside it. Anything unreadable throws, and
+ * every caller treats that as a refusal.
  */
-export function apiAccessRef(db: Firestore, organizationId: string) {
-  return db.collection('organizations').doc(organizationId).collection('serverSettings').doc('apiAccess');
+export async function workspacePlanIncludesApi(
+  db: Firestore,
+  organizationId: string,
+  tx?: Transaction,
+): Promise<boolean> {
+  if (!isSafeWorkspaceId(organizationId)) return false;
+  const orgRef = db.collection('organizations').doc(organizationId);
+  const orgSnap = tx ? await tx.get(orgRef) : await orgRef.get();
+  if (!orgSnap.exists) return false;
+  if (planFeatureForOrgSnapshot(orgSnap, 'apiIntegrations').allowed) return true;
+  const planRef = db.collection(PARTNER_PLAN_COLLECTION).doc(organizationId);
+  const planSnap = tx ? await tx.get(planRef) : await planRef.get();
+  const held = activePartnerPlan(planSnap.exists ? (planSnap.data() as Data) : null);
+  return partnerPlanAllowsFeature(held?.id ?? null, 'partnerApi').allowed;
 }
 
-/** Only an exact `true` counts as on. */
-export function orgHasApiAccess(settings: Data | null | undefined): boolean {
-  return settings?.enabled === true;
+/** The refusal a route answers with; the same shape as PlanFeatureError's body. */
+export function apiPlanRefusalBody() {
+  const rule = PLAN_FEATURES.apiIntegrations;
+  return {
+    error: 'API access is part of the Enterprise plan and the Elite partner plan.',
+    code: 'plan_feature_required',
+    feature: 'apiIntegrations' as const,
+    requiredPlan: rule.minPlan,
+  };
 }
 
 /**
@@ -220,8 +249,7 @@ export function liveApiKeyAdminStore(
       const actorSnap = await db.collection('users').doc(actorUid).get();
       const organizationId = adminOrganization(actorSnap.exists ? actorSnap.data() : null);
       if (!organizationId) return { outcome: 'not_admin' };
-      const accessSnap = await apiAccessRef(db, organizationId).get();
-      const canCreate = orgHasApiAccess(accessSnap.exists ? accessSnap.data() : null);
+      const canCreate = await workspacePlanIncludesApi(db, organizationId);
       const nowMs = Date.parse(at);
       const docs = (await keysOf(db, organizationId).get()).docs;
       // Whether each creator is still an administrator here, one read per person.
@@ -250,8 +278,8 @@ export function liveApiKeyAdminStore(
         const actorSnap = await tx.get(db.collection('users').doc(actorUid));
         const organizationId = adminOrganization(actorSnap.exists ? actorSnap.data() : null);
         if (!organizationId) return { outcome: 'not_admin' };
-        const accessSnap = await tx.get(apiAccessRef(db, organizationId));
-        if (!orgHasApiAccess(accessSnap.exists ? accessSnap.data() : null)) return { outcome: 'no_api_access' };
+        // Read in the transaction too: a plan that ended a moment ago creates nothing.
+        if (!(await workspacePlanIncludesApi(db, organizationId, tx))) return { outcome: 'no_api_access' };
 
         const ledgerRef = apiKeyLedgerRef(db, organizationId);
         await tx.get(ledgerRef);

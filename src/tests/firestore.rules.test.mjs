@@ -3482,11 +3482,12 @@ async function main() {
     await check('#476: an admin CANNOT create a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/new'), { count: 0 })));
   }
 
-  // #529: API keys and a workspace's API access are server-only.
+  // #529: API keys and the per-workspace key ledger are server-only. What gives a workspace API access
+  // is its plan: the plan fields and partner_plans are covered by the plan checks above.
   {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'api_keys/seeded'), { organizationId: ORG, createdBy: 'member-1', secretHash: 'x', revokedAt: null });
-      await setDoc(doc(ctx.firestore(), `organizations/${ORG}/serverSettings/apiAccess`), { enabled: false });
+      await setDoc(doc(ctx.firestore(), `organizations/${ORG}/serverSettings/apiKeys`), { lastCreatedAt: 'x' });
     });
     await check('#529: an admin CANNOT read an API key record of their own workspace', () => assertFails(getDoc(doc(db, 'api_keys/seeded'))));
     await check('#529: an admin CANNOT list API key records', () =>
@@ -3499,9 +3500,9 @@ async function main() {
       Promise.all([assertFails(getDoc(doc(memberDb, 'api_keys/seeded'))), assertFails(deleteDoc(doc(memberDb, 'api_keys/seeded')))]));
     await check('#529: a signed-out visitor CANNOT read an API key record', () =>
       assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(), 'api_keys/seeded'))));
-    await check('#529: an admin CANNOT turn API access on for their workspace', () =>
-      assertFails(setDoc(doc(db, `organizations/${ORG}/serverSettings/apiAccess`), { enabled: true })));
-    await check('#529: nor read it', () => assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/apiAccess`))));
+    await check('#529: an admin CANNOT write the server-only API key ledger of their workspace', () =>
+      assertFails(setDoc(doc(db, `organizations/${ORG}/serverSettings/apiKeys`), { lastCreatedAt: 'y' })));
+    await check('#529: nor read it', () => assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/apiKeys`))));
   }
 
   await testEnv.cleanup();

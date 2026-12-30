@@ -205,7 +205,7 @@ export function ApiKeysCard() {
               </h3>
               {!result.canCreate ? (
                 <p className="text-sm text-slate-400" data-testid="api-keys-not-in-plan">
-                  API access is not part of this workspace&apos;s plan. Write to us if you would like to add it.
+                  API access is part of the Enterprise plan and the Elite partner plan. Keys made earlier do not work until the plan includes it; you can still revoke them here.
                 </p>
               ) : full ? (
                 <p className="text-sm text-slate-400">

@@ -10,7 +10,7 @@ The API lets another system read a workspace's vendors, its assessments and the 
 |---|---|---|
 | `PUBLIC_API_ENABLED=true` | server environment | `/api/v1` and `/api/org/api-keys` answer 404 |
 | `VITE_FEATURE_PUBLIC_API=true` | build environment | the "API keys" card in Settings is hidden |
-| `organizations/{id}/serverSettings/apiAccess` with `enabled: true` | set by hand with the Admin SDK, per workspace | that workspace cannot create keys and its keys do not work |
+| The workspace's plan | Enterprise ("API integrations", counted only while paid) or an active Elite partner plan; see `docs/PLAN_FEATURES.md` | that workspace cannot create keys and its keys do not work; existing keys can still be listed and revoked |
 
 Turning any of them on in staging or production is an owner decision.
 
@@ -18,7 +18,7 @@ Turning any of them on in staging or production is an owner decision.
 
 1. **Network address behind the proxy.** The limit per network address is only right when `TRUST_PROXY_HOPS` matches the hosting. On the environment, check which address the server sees for a request (`docs/ERROR_REPORTING.md` describes the check) and record the result. One hop too few puts all callers into one count; one too many lets a caller choose their own address.
 2. **Limit per key.** It is counted per server process unless `RATE_LIMIT_SHARED_STORE=firestore`; with the shared store every API request costs one database write. Record which mode applies.
-3. **Partner reach.** A partner key reads a client when the partner's workspace has API access; the client's own plan is not asked. The client sees the use in its activity history and ends it by removing the partner or the person's assignment. Confirm this with the owner.
+3. **Partner reach.** A partner key reads a client when the partner holds the Elite partner plan (or its own Enterprise plan); the client's own plan is not asked. The client sees the use in its activity history and ends it by removing the partner or the person's assignment. Confirm this with the owner.
 4. Run the calls in this guide against the environment with a made-up workspace and record the result.
 
 ## Keys
@@ -87,7 +87,7 @@ This works only for clients the key's creator is assigned to, and only while the
 |---|---|---|
 | 400 | `bad_cursor`, `bad_query`, `bad_workspace` | a parameter or the workspace header is not valid |
 | 401 | `invalid_api_key` | no key, or a key that does not work |
-| 403 | `api_access_off` | the workspace has no API access |
+| 403 | `plan_feature_required` | the plan of the key's workspace does not include the API |
 | 403 | `key_owner_inactive` | the key's creator is no longer an administrator |
 | 403 | `recent_sign_in_required` | (creating a key) sign in again first |
 | 403 | `workspace_access_denied` | the key has no access to the named workspace |
@@ -102,4 +102,4 @@ This works only for clients the key's creator is assigned to, and only while the
 
 ## Not in this version
 
-Creating or changing anything through the API, webhooks, answers and evidence files, turning API access on automatically from the plan.
+Creating or changing anything through the API, webhooks, answers and evidence files.

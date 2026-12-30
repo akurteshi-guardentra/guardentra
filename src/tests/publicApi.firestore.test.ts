@@ -5,7 +5,6 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import {
   API_KEYS_COLLECTION,
   API_KEY_MAX_ACTIVE,
-  apiAccessRef,
   liveApiKeyAdminStore,
   parseApiKey,
 } from '../../server/lib/publicApi/apiKeys';
@@ -34,10 +33,13 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
   });
   afterAll(async () => { await db.terminate(); await deleteApp(app); });
 
-  async function workspace(access: unknown = { enabled: true }) {
+  const ENTERPRISE = { planId: 'enterprise', subscriptionStatus: 'active' };
+  const NO_PLAN = { planId: 'starter' };
+  /** `plan` is what the organization document says; `partnerPlan` is the partner's own plan record, if any. */
+  async function workspace(plan: Record<string, unknown> = ENTERPRISE, partnerPlan?: Record<string, unknown>) {
     const org = `api-${run}-${n++}`;
-    await db.doc(`organizations/${org}`).set({ name: `Org ${org}`, planId: 'starter' });
-    if (access) await apiAccessRef(db, org).set(access as Record<string, unknown>);
+    await db.doc(`organizations/${org}`).set({ name: `Org ${org}`, ...plan });
+    if (partnerPlan) await db.doc(`partner_plans/${org}`).set(partnerPlan);
     const person = async (role: string, extra: Record<string, unknown> = {}) => {
       const uid = `u-${run}-${n++}`;
       await db.doc(`users/${uid}`).set({ organizationId: org, role, ...extra });
@@ -82,8 +84,22 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
       expect(await store().create({ actorUid: uid, name: 'x', at: AT })).toEqual({ outcome: 'not_admin' });
       expect(await store().list({ actorUid: uid, at: AT })).toEqual({ outcome: 'not_admin' });
     }
-    for (const access of [null, { enabled: false }, { enabled: 'true' }]) {
-      const w = await workspace(access);
+    const notIncluded: Array<[Record<string, unknown>, Record<string, unknown>?]> = [
+      [NO_PLAN],
+      [{ planId: 'business', subscriptionStatus: 'active' }],
+      // The Enterprise plan counts only while it is paid.
+      [{ planId: 'enterprise' }],
+      [{ planId: 'enterprise', subscriptionStatus: 'canceled' }],
+      [{ planId: 'enterprise', subscriptionStatus: 'incomplete' }],
+      // A hand-written field on the organization document counts for nothing.
+      [{ planId: 'starter', apiAccess: true, apiIntegrations: true, enabled: true }],
+      // Partner plans below Elite, and an Elite plan that has ended.
+      [NO_PLAN, { planId: 'scale', status: 'active' }],
+      [NO_PLAN, { planId: 'elite', status: 'ended' }],
+      [NO_PLAN, { planId: 'elite' }],
+    ];
+    for (const [plan, partnerPlan] of notIncluded) {
+      const w = await workspace(plan, partnerPlan);
       const admin = await w.person('admin');
       expect(await store().create({ actorUid: admin, name: 'x', at: AT })).toEqual({ outcome: 'no_api_access' });
       expect(await store().list({ actorUid: admin, at: AT })).toEqual({ outcome: 'ok', keys: [], maxActive: API_KEY_MAX_ACTIVE, canCreate: false });
@@ -127,7 +143,7 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
     const b = await store().create({ actorUid: second, name: 'By second', at: '2027-01-10T11:00:00.000Z' });
     if (a.outcome !== 'created' || b.outcome !== 'created') throw new Error('setup');
     await db.doc(`users/${first}`).update({ role: 'member' });
-    await apiAccessRef(db, org).set({ enabled: false });
+    await db.doc(`organizations/${org}`).update({ subscriptionStatus: 'canceled' });
 
     const listed = await store().list({ actorUid: second, at: AT });
     expect(listed).toMatchObject({
@@ -167,7 +183,7 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
     expect(stored).toMatchObject({ revokedAt: later, revokedBy: adminA });
   });
 
-  it('a key stops at its end date, when API access is turned off, and when its creator is no longer an administrator', async () => {
+  it('a key stops at its end date, when the plan is no longer paid, and when its creator is no longer an administrator', async () => {
     const { org, person } = await workspace();
     const admin = await person('admin');
     const created = await store().create({ actorUid: admin, name: 'k', at: AT });
@@ -175,9 +191,10 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
     expect(await auth(created.key)).toMatchObject({ ok: true, caller: { uid: admin, workspace: { via: 'home', organizationId: org } } });
     expect(await auth(created.key, '', new Date('2028-01-10T10:00:00.000Z'))).toMatchObject({ ok: false, refusal: { status: 401 } });
 
-    await apiAccessRef(db, org).set({ enabled: false });
-    expect(await auth(created.key)).toMatchObject({ ok: false, refusal: { code: 'api_access_off' } });
-    await apiAccessRef(db, org).set({ enabled: true });
+    await db.doc(`organizations/${org}`).update({ subscriptionStatus: 'canceled' });
+    expect(await auth(created.key)).toMatchObject({ ok: false, refusal: { status: 403, code: 'plan_feature_required' } });
+    await db.doc(`organizations/${org}`).update({ subscriptionStatus: 'past_due' });
+    expect(await auth(created.key)).toMatchObject({ ok: true });
 
     await db.doc(`users/${admin}`).update({ role: 'member' });
     expect(await auth(created.key)).toMatchObject({ ok: false, refusal: { code: 'key_owner_inactive' } });
@@ -186,9 +203,10 @@ describe.skipIf(!host)('#529 API keys and API reads on real Firestore (local emu
   });
 
   it('use is journalled once per key, workspace and day, in the workspace that is read; a revoked key records nothing', async () => {
-    const partner = await workspace();
+    // The partner holds the Elite partner plan and no direct plan; the client has no plan with the API.
+    const partner = await workspace(NO_PLAN, { planId: 'elite', status: 'active' });
     const partnerAdmin = await partner.person('admin');
-    const client = await workspace(null);
+    const client = await workspace(NO_PLAN);
     await db.doc(`partner_links/${partner.org}_${client.org}`).set({ partnerOrgId: partner.org, clientOrgId: client.org, status: 'active' });
     await db.doc(`org_memberships/${partnerAdmin}_${client.org}`).set({ uid: partnerAdmin, organizationId: client.org, partnerOrgId: partner.org, role: 'member', status: 'active' });
     const created = await store().create({ actorUid: partnerAdmin, name: 'Partner key', at: AT });
