@@ -25,7 +25,7 @@ Above the first message, every time: that this is an AI assistant and not a pers
 |---|---|
 | Request body | 8 KB, checked before parsing |
 | Message length | 1,000 characters |
-| Messages per address | 8 a minute, 80 a day (per server process) |
+| Messages per address | 8 a minute, 80 a day (per server process; at most 20,000 addresses remembered) |
 | New conversations per address | 10 a day (per server process) |
 | Inbox requests per address | 60 a minute, counted before the sign-in is checked |
 | Stored call transcript | 200 turns, 2,000 characters a turn, 400 KB together |
@@ -38,7 +38,9 @@ Beyond the daily model ceiling, or when the model fails, the visitor gets a fixe
 
 The per-address limits rely on the server seeing the visitor's real address (`TRUST_PROXY_HOPS`) and are counted per server process. A handful of addresses working together can still use up the day's model answers for everyone; the chat then only offers a person, and the cost stays bounded.
 
-Each staff request to the inbox writes one log line (`"event":"support_inbox"`) with the staff address, the action and the record id, never the content. The inbox shows 50 records a page, newest first, with "Load older".
+Each staff request to the inbox writes one log line (`"event":"support_inbox"`) with the staff address, the action and the record id, never the content. The inbox shows 50 records a page, newest first by last change and then by id, with "Load older". "Only open ones" is filtered on the server; a page looks through at most 1,000 records and then offers "Load older", so an open record behind many handled ones is still reached. A writer is named by the verified sign-in address; an address typed under "Talk to a person" is marked as typed and not verified.
+
+In the browser a chat is kept for the tab (session storage) and belongs to the identity it was started under: signing in, signing out or changing the account drops it and closes the window.
 
 ## Switches
 
@@ -54,7 +56,7 @@ Uses the existing `GEMINI_API_KEY` and model (`gemini-3.5-flash`). No new servic
 
 ## Before switching on (owner)
 
-1. Staging: set the two switches and the staff list, confirm in the server log that two visitors from different networks are counted as different addresses, then one live run: a few questions, a hidden-instruction attempt, a question outside the product, "Talk to a person", and reading it all in the inbox.
+1. Staging: set the two switches and the staff list, confirm in the server log that two visitors from different networks are counted as different addresses, open `/support-inbox` once (its list orders by last change and id; if Firestore asks for an index there, the page shows an error and the index goes through the backend lane), then one live run: a few questions, a hidden-instruction attempt, a question outside the product, "Talk to a person", and reading it all in the inbox.
 2. Decide how long chats and call notes are kept, and add a Firestore TTL policy on `support_conversations.expireAt` (without the policy nothing is deleted).
 3. The privacy text must say that support chats are saved and processed by the AI provider.
 4. Confirm the support address is read by someone.

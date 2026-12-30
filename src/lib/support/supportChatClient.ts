@@ -9,6 +9,7 @@ const STORAGE_KEY = 'guardentra.supportChat.v1';
 
 export type ChatMessage = { role: 'visitor' | 'assistant'; text: string };
 export type ChatSession = { conversationId: string; secret: string; messages: ChatMessage[] };
+export const SUPPORT_IDENTITY_EVENT = 'guardentra:support-identity';
 
 type HeaderProvider = () => Promise<Record<string, string>>;
 let headerProvider: HeaderProvider | null = null;
@@ -18,6 +19,22 @@ export function setSupportHeaderProvider(provider: HeaderProvider | null) {
   headerProvider = provider;
 }
 
+/**
+ * Who is using this tab: a signed-in user's uid, or null. A saved chat belongs
+ * to the identity it was started under and is dropped when that changes (sign
+ * out, another account), so the next person at the same tab cannot read or
+ * continue it. The signed-in app reports every change (AuthContext.tsx).
+ */
+let identity: string | null = null;
+export function setSupportIdentity(uid: string | null) {
+  if (uid === identity) return;
+  identity = uid;
+  if (!uid) headerProvider = null;
+  // Drops a saved chat that was started under another identity; one started under this one stays.
+  loadChatSession();
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SUPPORT_IDENTITY_EVENT));
+}
+
 export function openSupportChat() {
   window.dispatchEvent(new CustomEvent(SUPPORT_OPEN_EVENT));
 }
@@ -25,7 +42,12 @@ export function openSupportChat() {
 export function loadChatSession(): ChatSession | null {
   try {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as Partial<ChatSession>) : null;
+    const parsed = raw ? (JSON.parse(raw) as Partial<ChatSession> & { owner?: unknown }) : null;
+    // Started under another identity: not this visitor's chat.
+    if (parsed && (parsed.owner ?? null) !== identity) {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
     if (!parsed || typeof parsed.conversationId !== 'string' || typeof parsed.secret !== 'string') return null;
     const messages = Array.isArray(parsed.messages)
       ? parsed.messages.filter(
@@ -41,7 +63,7 @@ export function loadChatSession(): ChatSession | null {
 
 export function saveChatSession(session: ChatSession | null) {
   try {
-    if (session) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    if (session) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...session, owner: identity }));
     else window.sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     /* private mode: the chat still works for this page */

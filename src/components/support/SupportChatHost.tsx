@@ -1,7 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
-import { SUPPORT_OPEN_EVENT } from '../../lib/support/supportChatClient';
+import { SUPPORT_IDENTITY_EVENT, SUPPORT_OPEN_EVENT } from '../../lib/support/supportChatClient';
 import { hasPersistedFirebaseSession } from '../../lib/sessionRedirect';
 
 const SupportChatPanel = lazy(() => import('./SupportChatPanel').then((m) => ({ default: m.SupportChatPanel })));
@@ -24,8 +24,14 @@ export function SupportChatHost() {
 
   React.useEffect(() => {
     const onOpen = () => setOpen(true);
+    // Sign-out or another account: the open window shows the previous person's chat, so close it.
+    const onIdentity = () => setOpen(false);
     window.addEventListener(SUPPORT_OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(SUPPORT_OPEN_EVENT, onOpen);
+    window.addEventListener(SUPPORT_IDENTITY_EVENT, onIdentity);
+    return () => {
+      window.removeEventListener(SUPPORT_OPEN_EVENT, onOpen);
+      window.removeEventListener(SUPPORT_IDENTITY_EVENT, onIdentity);
+    };
   }, []);
 
   // The vendor questionnaire page has no support chat: close it when a visitor moves there.

@@ -14,6 +14,8 @@ import {
 import {
   cleanEmail,
   cleanText,
+  decodeSupportCursor,
+  encodeSupportCursor,
   hashSecret,
   newConversationId,
   newConversationSecret,
@@ -191,7 +193,15 @@ export function createSupportRouter(deps: SupportRouterDeps) {
   const tooMany = `Too many messages. Please wait a little, or use "Talk to a person".`;
   const tooManyNew = 'You have started many chats today. Please continue an open one, or write to us by email.';
   chat.use(createRateLimiter({ windowMs: 60_000, max: deps.perMinute ?? SUPPORT_PER_MINUTE, keyFn: addressKey, errorMessage: tooMany }));
-  chat.use(createRateLimiter({ windowMs: 86_400_000, max: deps.perDay ?? SUPPORT_PER_DAY, keyFn: addressKey, errorMessage: tooMany }));
+  // A day-long window: the bounded counter, so the addresses remembered cannot grow without end.
+  const takeDailyMessage = createBoundedCounter(86_400_000, deps.perDay ?? SUPPORT_PER_DAY, SUPPORT_ADDRESS_MEMORY, now);
+  chat.use((req, res, next) => {
+    if (!takeDailyMessage(addressKey(req))) {
+      res.status(429).json({ error: tooMany });
+      return;
+    }
+    next();
+  });
   chat.use(express.json({ limit: SUPPORT_MAX_BODY_BYTES, type: 'application/json' }));
 
   chat.post('/chat', async (req: Request, res: Response, next: NextFunction) => {
@@ -382,18 +392,17 @@ export function createSupportRouter(deps: SupportRouterDeps) {
     }));
   inbox.get('/', async (req, res, next) => {
     try {
-      // ?before=<updatedAt of the last row shown> gives the next, older page.
-      const beforeRaw = typeof req.query.before === 'string' ? Number(req.query.before) : NaN;
-      const before = Number.isSafeInteger(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined;
+      // ?after=<the nextAfter of the page before> gives the next, older page.
+      const after = decodeSupportCursor(req.query.after);
       // ?open=1: only records the team has not handled yet.
       const openOnly = req.query.open === '1';
-      const rows = await deps.store.list(SUPPORT_INBOX_LIMIT, { before, openOnly });
+      const page = await deps.store.list(SUPPORT_INBOX_LIMIT, { after, openOnly });
       staffLog(req, 'list');
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        conversations: rows.map((row) => toInboxItem(row.id, row.record)),
-        // Present when there may be older records.
-        ...(rows.length === SUPPORT_INBOX_LIMIT ? { nextBefore: rows[rows.length - 1].record.updatedAt } : {}),
+        conversations: page.rows.map((row) => toInboxItem(row.id, row.record)),
+        // Present whenever the end was not reached, also on a page with few or no rows.
+        ...(page.next ? { nextAfter: encodeSupportCursor(page.next) } : {}),
       });
     } catch (err) {
       next(err);
@@ -437,7 +446,9 @@ export function createSupportRouter(deps: SupportRouterDeps) {
   const onError: ErrorRequestHandler = (err, _req, res, _next) => {
     const status = (err as { status?: number; statusCode?: number })?.status
       ?? (err as { statusCode?: number })?.statusCode;
-    if (status === 413 || status === 400) {
+    // A body the parser refused (too long, unreadable, unsupported encoding or
+    // charset): the caller's fault, a fixed answer, and nothing of the request logged.
+    if (typeof status === 'number' && status >= 400 && status < 500) {
       res.status(status).json({ error: status === 413 ? 'That message is too long.' : 'That request could not be read.' });
       return;
     }

@@ -9,6 +9,8 @@ import {
   newConversationSecret,
   saveSupportNote,
   SUPPORT_COLLECTION,
+  SUPPORT_LIST_SCAN_MAX,
+  type SupportCursor,
   SUPPORT_USAGE_COLLECTION,
   type SupportRecord,
 } from '../../server/lib/supportNotes';
@@ -30,6 +32,12 @@ describe.skipIf(!host)('support notes store, real Firestore (local emulator only
   });
 
   const t0 = Date.UTC(2027, 0, 10, 12, 0, 0);
+  /**
+   * A time later than every record already in the emulator, also those of an
+   * earlier test or an earlier run against the same emulator: the paging tests
+   * need their own records to be the newest.
+   */
+  const newestBase = () => Date.UTC(2100, 0, 1) + Date.now() * 10;
   const chat = (secret: string): SupportRecord => ({
     channel: 'chat', status: 'open', createdAt: t0, updatedAt: t0, startedAt: t0,
     turns: [{ role: 'visitor', text: 'first', at: t0 }], visitorTurns: 1,
@@ -93,27 +101,61 @@ describe.skipIf(!host)('support notes store, real Firestore (local emulator only
     expect(await store.get(id)).toMatchObject({
       summary: 'Longer summary', status: 'handled', handledBy: 'team@guardentra.test', createdAt: t0 + 10, updatedAt: t0 + 30, needsHuman: true,
     });
-    const listed = await store.list(500);
-    expect(listed.filter((row) => row.id === id)).toHaveLength(1);
-    expect(listed.map((row) => row.record.updatedAt)).toEqual([...listed.map((row) => row.record.updatedAt)].sort((a, b) => b - a));
     expect(await store.markHandled(newConversationId(), 'x', t0)).toBe(false);
   });
 
-  it('lists page by page, and "only open" reads past handled records to fill a page', async () => {
+  it('lists page by page; records changed in the same millisecond each appear exactly once', async () => {
     const store = createFirestoreSupportStore(() => db);
-    // Far in the future, so these are the newest records whatever else the emulator holds.
-    const base = Date.UTC(2090, 0, 1) + Math.floor(Math.random() * 1e9);
+    const base = newestBase();
     const ids: string[] = [];
     for (let i = 0; i < 12; i += 1) {
       const id = newConversationId();
       ids.push(id);
-      await store.create(id, { ...chat(newConversationSecret()), updatedAt: base + i, status: i < 2 ? 'open' : 'handled' });
+      // Four records per millisecond.
+      await store.create(id, { ...chat(newConversationSecret()), updatedAt: base + Math.floor(i / 4) });
     }
-    const first = await store.list(5);
-    expect(first.map((row) => row.id)).toEqual(ids.slice(7).reverse());
-    const second = await store.list(5, { before: first[4].record.updatedAt });
-    expect(second.map((row) => row.id)).toEqual(ids.slice(2, 7).reverse());
-    const open = await store.list(2, { openOnly: true });
-    expect(open.map((row) => row.id)).toEqual([ids[1], ids[0]]);
+    const seen: string[] = [];
+    let after: SupportCursor | undefined;
+    for (let page = 0; page < 3; page += 1) {
+      const result = await store.list(5, { after });
+      seen.push(...result.rows.map((row) => row.id));
+      after = result.next ?? undefined;
+    }
+    expect(seen.slice(0, 12).sort()).toEqual([...ids].sort());
+    expect(new Set(seen.slice(0, 12)).size).toBe(12);
   }, 30_000);
+
+  it('"only open" reads past handled records, and says where to go on when it stops looking', async () => {
+    const store = createFirestoreSupportStore(() => db);
+    const base = newestBase();
+    const open = newConversationId();
+    await store.create(open, { ...chat(newConversationSecret()), updatedAt: base });
+    let batch = db.batch();
+    for (let i = 1; i <= SUPPORT_LIST_SCAN_MAX + 20; i += 1) {
+      batch.set(db.collection(SUPPORT_COLLECTION).doc(newConversationId()), { ...chat('s'), status: 'handled', updatedAt: base + i });
+      if (i % 400 === 0 || i === SUPPORT_LIST_SCAN_MAX + 20) {
+        await batch.commit();
+        batch = db.batch();
+      }
+    }
+    const first = await store.list(5, { openOnly: true });
+    // More than the scan bound of handled records are newer: nothing found yet, but not the end.
+    expect(first.rows).toEqual([]);
+    expect(first.next).not.toBeNull();
+    const second = await store.list(5, { openOnly: true, after: first.next! });
+    expect(second.rows.map((row) => row.id)).toContain(open);
+  }, 60_000);
+
+  it('a request for a person puts a handled chat back among the open ones', async () => {
+    const store = createFirestoreSupportStore(() => db);
+    const id = newConversationId();
+    const secret = newConversationSecret();
+    await store.create(id, chat(secret));
+    await store.markHandled(id, 'team@guardentra.test', t0 + 1);
+    expect(await store.requestHuman(id, secret, { note: 'still stuck', at: t0 + 2 })).toBe(true);
+    expect(await store.get(id)).toMatchObject({ status: 'open', needsHuman: true, updatedAt: t0 + 2 });
+    // A call note has no secret and cannot be marked through the chat's path.
+    const noteId = await saveSupportNote(store, { channel: 'phone', externalId: `c-${id}`, startedAt: t0, summary: 's' });
+    expect(await store.requestHuman(noteId, secret, { at: t0 })).toBe(false);
+  });
 });

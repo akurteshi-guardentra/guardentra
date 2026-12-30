@@ -30,12 +30,17 @@ type InboxDetail = InboxItem & {
 
 const when = (ms: number) =>
   new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
-const who = (item: InboxItem) =>
-  item.contact?.email || item.signedInEmail || item.contact?.phone || item.contact?.name || 'Visitor';
+/** The verified sign-in address is the name; an address someone typed is marked as such. */
+export const who = (item: Pick<InboxItem, 'contact' | 'signedInEmail'>) =>
+  item.signedInEmail ||
+  (item.contact?.email ? `${item.contact.email} (typed, not verified)` : '') ||
+  item.contact?.phone ||
+  item.contact?.name ||
+  'Visitor';
 
 /** The address of one list page: only open records or all, from the newest or older than `before`. */
-export function inboxListPath(openOnly: boolean, before?: number): string {
-  const params = [openOnly ? 'open=1' : '', before ? `before=${before}` : ''].filter(Boolean).join('&');
+export function inboxListPath(openOnly: boolean, after?: string): string {
+  const params = [openOnly ? 'open=1' : '', after ? `after=${encodeURIComponent(after)}` : ''].filter(Boolean).join('&');
   return params ? `?${params}` : '';
 }
 
@@ -51,9 +56,9 @@ export function SupportInbox() {
   const [detail, setDetail] = React.useState<InboxDetail | null>(null);
   const [error, setError] = React.useState('');
 
-  const [older, setOlder] = React.useState<number | null>(null);
+  const [older, setOlder] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async (onlyOpen: boolean, before?: number) => {
+  const load = React.useCallback(async (onlyOpen: boolean, before?: string) => {
     try {
       const { ok, data } = await api(inboxListPath(onlyOpen, before));
       if (!ok) {
@@ -64,7 +69,7 @@ export function SupportInbox() {
       }
       const rows = data.conversations as InboxItem[];
       setItems((list) => (before ? [...list, ...rows.filter((row) => !list.some((item) => item.id === row.id))] : rows));
-      setOlder(typeof data.nextBefore === 'number' ? data.nextBefore : null);
+      setOlder(typeof data.nextAfter === 'string' ? data.nextAfter : null);
       setState('ready');
     } catch {
       if (before) setError('Older conversations could not be loaded.');
@@ -125,7 +130,11 @@ export function SupportInbox() {
       )}
       <div className="grid gap-6 lg:grid-cols-2">
         <ul className="space-y-2" aria-label="Conversations">
-          {shown.length === 0 && <li className="text-sm text-slate-400">Nothing here.</li>}
+          {shown.length === 0 && (
+            <li className="text-sm text-slate-400">
+              {older !== null ? 'Nothing among the newest records. Load older ones to look further back.' : 'Nothing here.'}
+            </li>
+          )}
           {shown.map((item) => (
             <li key={item.id}>
               <button
@@ -174,6 +183,7 @@ export function SupportInbox() {
                 <div className="min-w-0 text-sm text-slate-300">
                   <p className="font-semibold text-white [overflow-wrap:anywhere]">{who(detail)}</p>
                   <p>Started {when(detail.startedAt)}</p>
+                  {detail.contact?.email && detail.signedInEmail && <p>Typed address (not verified): {detail.contact.email}</p>}
                   {detail.contact?.company && <p>Company: {detail.contact.company}</p>}
                   {detail.contact?.phone && <p>Phone: {detail.contact.phone}</p>}
                   {detail.signedInEmail && <p>Signed in as {detail.signedInEmail} (verified address)</p>}

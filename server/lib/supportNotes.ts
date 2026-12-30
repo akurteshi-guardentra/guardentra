@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
-import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { FieldPath, Timestamp, type Firestore } from 'firebase-admin/firestore';
 
 /**
  * The Guardentra team's internal notes of support conversations (#531): AI
@@ -120,6 +120,24 @@ function cleanContact(value: unknown): SupportContact | undefined {
   return Object.keys(contact).length ? contact : undefined;
 }
 
+export interface SupportCursor {
+  updatedAt: number;
+  id: string;
+}
+export interface SupportPage {
+  rows: Array<{ id: string; record: SupportRecord }>;
+  next: SupportCursor | null;
+}
+
+const CURSOR_RE = /^(\d{1,16})_([a-f0-9]{32})$/;
+export function encodeSupportCursor(cursor: SupportCursor): string {
+  return `${cursor.updatedAt}_${cursor.id}`;
+}
+export function decodeSupportCursor(value: unknown): SupportCursor | undefined {
+  const match = typeof value === 'string' ? CURSOR_RE.exec(value) : null;
+  return match ? { updatedAt: Number(match[1]), id: match[2] } : undefined;
+}
+
 export type SupportDailyCount = 'modelCalls' | 'conversations';
 
 export type ReserveResult =
@@ -136,8 +154,13 @@ export interface SupportStore {
   /** Counts one model call or one new conversation for `day`; false when that day's ceiling is reached. */
   takeDaily(day: string, what: SupportDailyCount, max: number): Promise<boolean>;
   upsert(id: string, record: SupportRecord): Promise<void>;
-  /** Newest first. `before`: only records last changed before that time (the next page). */
-  list(limit: number, options?: { before?: number; openOnly?: boolean }): Promise<Array<{ id: string; record: SupportRecord }>>;
+  /**
+   * Newest first (by last change, then by id, so that two records changed in the
+   * same millisecond both have a place). `after` continues behind that position.
+   * `next` is the position to continue from, or null when the end was reached;
+   * a page can hold fewer rows than `limit`, even none, and still have a `next`.
+   */
+  list(limit: number, options?: { after?: SupportCursor; openOnly?: boolean }): Promise<SupportPage>;
   get(id: string): Promise<SupportRecord | null>;
   markHandled(id: string, by: string, at: number): Promise<boolean>;
 }
@@ -240,25 +263,27 @@ export function createFirestoreSupportStore(
       });
     },
     async list(limit, options = {}) {
-      // Ordered by one field only, so no composite index is needed. "Only open"
-      // is therefore filtered here, reading on in pages until `limit` rows are
-      // found or a bounded number of records has been looked at.
+      // Ordered by the last change and then the record id, both newest first:
+      // served by the automatic single-field index. "Only open" is filtered
+      // here, reading on until `limit` rows are found or a bounded number of
+      // records has been looked at; `next` then says where to go on.
       const rows: Array<{ id: string; record: SupportRecord }> = [];
-      let cursor = options.before;
-      for (let looked = 0; looked < SUPPORT_LIST_SCAN_MAX && rows.length < limit; ) {
-        let query = col().orderBy('updatedAt', 'desc');
-        if (cursor !== undefined) query = query.startAfter(cursor);
-        const snap = await query.limit(limit).get();
+      let cursor = options.after;
+      let looked = 0;
+      for (;;) {
+        let query = col().orderBy('updatedAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
+        if (cursor) query = query.startAfter(cursor.updatedAt, cursor.id);
+        const want = limit - rows.length;
+        const snap = await query.limit(want).get();
         for (const doc of snap.docs) {
           const record = doc.data() as SupportRecord;
-          if (rows.length < limit && (!options.openOnly || record.status === 'open')) rows.push({ id: doc.id, record });
+          cursor = { updatedAt: record.updatedAt, id: doc.id };
+          if (!options.openOnly || record.status === 'open') rows.push({ id: doc.id, record });
         }
         looked += snap.size;
-        if (snap.size < limit) break;
-        cursor = (snap.docs[snap.size - 1].data() as SupportRecord).updatedAt;
-        if (!options.openOnly) break;
+        if (snap.size < want) return { rows, next: null };
+        if (rows.length >= limit || looked >= SUPPORT_LIST_SCAN_MAX) return { rows, next: cursor ?? null };
       }
-      return rows;
     },
     async get(id) {
       const snap = await col().doc(id).get();

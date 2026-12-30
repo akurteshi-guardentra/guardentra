@@ -62,8 +62,10 @@ function memoryStore() {
     },
     async requestHuman(id, secret, patch) {
       const r = records.get(id);
-      if (!r || !secretMatches(r.secretHash, secret)) return false;
+      if (!r || r.channel !== 'chat' || !secretMatches(r.secretHash, secret)) return false;
       r.needsHuman = true;
+      r.status = 'open';
+      r.updatedAt = patch.at;
       if (patch.email) r.contact = { ...(r.contact || {}), email: patch.email };
       if (patch.note) r.humanNote = patch.note;
       return true;
@@ -79,11 +81,16 @@ function memoryStore() {
       records.set(id, structuredClone(record));
     },
     async list(limit, options = {}) {
-      return [...records.entries()]
-        .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
-        .filter(([, r]) => (options.before === undefined || r.updatedAt < options.before) && (!options.openOnly || r.status === 'open'))
-        .slice(0, limit)
-        .map(([id, record]) => ({ id, record }));
+      const after = options.after;
+      const all = [...records.entries()]
+        .sort((x, y) => y[1].updatedAt - x[1].updatedAt || (x[0] < y[0] ? 1 : -1))
+        .filter(([id, r]) => !after || r.updatedAt < after.updatedAt || (r.updatedAt === after.updatedAt && id < after.id));
+      const pageRows = all.slice(0, limit);
+      const last = pageRows.at(-1);
+      return {
+        rows: pageRows.filter(([, r]) => !options.openOnly || r.status === 'open').map(([id, record]) => ({ id, record })),
+        next: all.length > limit && last ? { updatedAt: last[1].updatedAt, id: last[0] } : null,
+      };
     },
     async get(id) {
       return records.get(id) ?? null;
@@ -303,6 +310,30 @@ describe('support chat: limits', () => {
     expect(t.model).toHaveBeenCalledTimes(1);
   });
 
+  it('answers a body the parser refuses with a fixed text and logs nothing of the request', async () => {
+    const t = await start();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const base = `http://127.0.0.1:${(server!.address() as AddressInfo).port}/api/support/chat`;
+    for (const headers of [
+      { 'Content-Type': 'application/json; charset=evil-marker-1' } as Record<string, string>,
+      { 'Content-Type': 'application/json', 'Content-Encoding': 'evil-marker-2' },
+    ]) {
+      const res = await fetch(base, { method: 'POST', headers, body: '{"message":"hi"}' });
+      expect(res.status).toBe(415);
+      expect(await res.json()).toEqual({ error: 'That request could not be read.' });
+    }
+    expect(error).not.toHaveBeenCalled();
+    expect(t.records.size).toBe(0);
+    error.mockRestore();
+  });
+
+  it('is mounted before the global JSON parser, so its own limits and body cap come first', () => {
+    const source = readFileSync('server.ts', 'utf8');
+    const mount = source.indexOf('"/api/support"');
+    expect(mount).toBeGreaterThan(-1);
+    expect(mount).toBeLessThan(source.indexOf('app.use(express.json());'));
+  });
+
   it('limits messages per address a minute, before the body is read', async () => {
     const t = await start({ perMinute: 3 });
     const codes: number[] = [];
@@ -426,6 +457,15 @@ describe('support chat: asking for a person', () => {
     });
   });
 
+  it('puts a handled chat back among the open ones', async () => {
+    const t = await start();
+    const chat = (await t.call('/chat', { message: 'hello' })).json;
+    await t.call(`/inbox/${chat.conversationId}/handled`, {}, 'staff');
+    expect((await t.call('/inbox?open=1', undefined, 'staff')).json.conversations).toHaveLength(0);
+    await t.call('/person', { conversationId: chat.conversationId, secret: chat.secret, note: 'still stuck' });
+    expect((await t.call('/inbox?open=1', undefined, 'staff')).json.conversations).toMatchObject([{ id: chat.conversationId, needsHuman: true }]);
+  });
+
   it('works without a chat, and refuses a bad address or an empty request', async () => {
     const t = await start();
     expect((await t.call('/person', { email: 'not an address' })).status).toBe(400);
@@ -481,29 +521,48 @@ describe('support inbox: pages, limits and the staff log', () => {
     const t = await start();
     const total = SUPPORT_INBOX_LIMIT * 2 + 5;
     for (let i = 0; i < total; i += 1) {
+      // Many share one millisecond: the page position is the time and the id together.
+      const at = 1000 + Math.floor(i / 7);
       await t.store.create(i.toString(16).padStart(32, '0'), {
-        channel: 'chat', status: i % 2 ? 'handled' : 'open', createdAt: 1000 + i, updatedAt: 1000 + i, startedAt: 1000 + i,
-        turns: [{ role: 'visitor', text: `q${i}`, at: 1000 + i }], visitorTurns: 1, needsHuman: i === 0, urgency: 'normal',
+        channel: 'chat', status: i % 2 ? 'handled' : 'open', createdAt: at, updatedAt: at, startedAt: at,
+        turns: [{ role: 'visitor', text: `q${i}`, at }], visitorTurns: 1, needsHuman: i === 0, urgency: 'normal',
       });
     }
-    const seen: string[] = [];
-    let path = '/inbox';
-    for (let page = 0; page < 5 && path; page += 1) {
-      const res = await t.call(path, undefined, 'staff');
-      expect(res.json.conversations.length).toBeLessThanOrEqual(SUPPORT_INBOX_LIMIT);
-      seen.push(...res.json.conversations.map((c: any) => c.id));
-      path = res.json.nextBefore ? `/inbox?before=${res.json.nextBefore}` : '';
-    }
-    expect(new Set(seen).size).toBe(total);
+    const walk = async (query: string) => {
+      const seen: any[] = [];
+      let after = '';
+      for (let page = 0; page < 10; page += 1) {
+        const res = await t.call(`/inbox?${query}${after ? `&after=${after}` : ''}`, undefined, 'staff');
+        expect(res.status).toBe(200);
+        expect(res.json.conversations.length).toBeLessThanOrEqual(SUPPORT_INBOX_LIMIT);
+        seen.push(...res.json.conversations);
+        after = res.json.nextAfter ?? '';
+        if (!after) break;
+      }
+      return seen;
+    };
+    const all = await walk('x=1');
+    expect(all).toHaveLength(total);
+    expect(new Set(all.map((c) => c.id)).size).toBe(total);
     // The oldest record, which wants a person, is reached.
-    expect(seen.at(-1)).toBe('0'.padStart(32, '0'));
+    expect(all.at(-1)).toMatchObject({ id: '0'.padStart(32, '0'), needsHuman: true });
+    const open = await walk('open=1');
+    expect(open).toHaveLength(Math.ceil(total / 2));
+    expect(open.every((c) => c.status === 'open')).toBe(true);
+    // A position that is not one of ours is ignored, never passed to the store.
+    for (const bad of ['abc', '5', `5_${'g'.repeat(32)}`, '5_../x']) {
+      expect((await t.call(`/inbox?after=${encodeURIComponent(bad)}`, undefined, 'staff')).json.conversations[0].id).toBe(all[0].id);
+    }
+  });
 
-    const open = await t.call('/inbox?open=1', undefined, 'staff');
-    expect(open.json.conversations).toHaveLength(SUPPORT_INBOX_LIMIT);
-    expect(open.json.conversations.every((c: any) => c.status === 'open')).toBe(true);
-    const openOlder = await t.call(`/inbox?open=1&before=${open.json.nextBefore}`, undefined, 'staff');
-    expect(openOlder.json.conversations.at(-1)).toMatchObject({ needsHuman: true, preview: 'q0' });
-    expect((await t.call('/inbox?before=abc', undefined, 'staff')).json.conversations).toHaveLength(SUPPORT_INBOX_LIMIT);
+  it('a page without rows still says there is more, so "only open" never ends early', async () => {
+    const mem = memoryStore();
+    mem.store.list = async (_limit, options) =>
+      options?.after ? { rows: [], next: null } : { rows: [], next: { updatedAt: 5, id: 'a'.repeat(32) } };
+    const t = await start({ store: mem.store });
+    const res = await t.call('/inbox?open=1', undefined, 'staff');
+    expect(res.json).toEqual({ conversations: [], nextAfter: `5_${'a'.repeat(32)}` });
+    expect((await t.call(`/inbox?open=1&after=${res.json.nextAfter}`, undefined, 'staff')).json).toEqual({ conversations: [] });
   });
 
   it('limits inbox requests per address before the sign-in is looked at', async () => {
