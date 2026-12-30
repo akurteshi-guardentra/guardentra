@@ -35,15 +35,15 @@ export const PRICING_PLANS = [
   directPlan(
     'professional',
     999,
-    ['Everything in Starter', 'Remediation tracking', 'Automated reminders', 'Custom questionnaires (planned)'],
+    ['Everything in Starter', 'Remediation tracking', 'Automated reminders', 'Custom questionnaires'],
     true,
   ),
   directPlan('business', 1749, [
     'Everything in Professional',
     'Role-based access',
     'Priority support',
-    'Advanced analytics (planned)',
-    'Executive reporting (planned)',
+    'Advanced analytics',
+    'Executive reporting',
   ]),
   directPlan('enterprise', 2999, [
     'Everything in Business',
@@ -95,8 +95,8 @@ function partnerPlan(id: PartnerPlanId, monthly: number, features: string[]) {
 
 export const PARTNER_PLANS = [
   partnerPlan('launch', 299, ['Multi-tenant dashboard', 'Partner support']),
-  partnerPlan('growth', 699, ['Centralized risk management', 'Co-branded reports (planned)']),
-  partnerPlan('scale', 1499, ['Priority partner support', 'White-label reporting (planned)']),
+  partnerPlan('growth', 699, ['Centralized risk management', 'Co-branded reports']),
+  partnerPlan('scale', 1499, ['Priority partner support', 'White-label reporting']),
   partnerPlan('elite', 2499, [
     'Dedicated support',
     'White-label platform (planned)',

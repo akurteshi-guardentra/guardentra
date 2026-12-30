@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  highRiskTileCaption,
   deriveReportAnalytics,
   formatDays,
   median,
@@ -260,5 +261,33 @@ describe('the Reports switch', () => {
       // A comment may name the switch; a variable entry may not.
       expect(readFileSync(path.join(root, name), 'utf8'), name).not.toMatch(/variable:\s*["']?VITE_FEATURE_REPORTS_ALL_PLANS/);
     }
+  });
+});
+
+describe('the line under the "Critical or High after review" tile', () => {
+  const vendors = (over: Partial<ReturnType<typeof deriveReportAnalytics>['vendors']>) => ({
+    ...deriveReportAnalytics([], [], '30d', Date.UTC(2026, 11, 30)).vendors,
+    ...over,
+  });
+
+  it('never says everything is reviewed while a vendor is still waiting', () => {
+    const line = highRiskTileCaption(vendors({ active: 3, reviewed: 1, importantNotReviewed: 0 }));
+    expect(line).toBe('Of 1 reviewed vendor. 2 not reviewed yet');
+    expect(line).not.toMatch(/every|all/i);
+  });
+
+  it('names important vendors that are not reviewed first', () => {
+    expect(highRiskTileCaption(vendors({ active: 5, reviewed: 2, importantNotReviewed: 1 }))).toBe(
+      '1 vendor of Critical or High importance not reviewed yet',
+    );
+    expect(highRiskTileCaption(vendors({ active: 5, reviewed: 2, importantNotReviewed: 2 }))).toBe(
+      '2 vendors of Critical or High importance not reviewed yet',
+    );
+  });
+
+  it('says all are reviewed only when all are, with the number', () => {
+    expect(highRiskTileCaption(vendors({ active: 4, reviewed: 4 }))).toBe('All 4 active vendors are reviewed');
+    expect(highRiskTileCaption(vendors({ active: 1, reviewed: 1 }))).toBe('The 1 active vendor is reviewed');
+    expect(highRiskTileCaption(vendors({ active: 0, reviewed: 0 }))).toBe('No active vendors yet');
   });
 });
