@@ -70,17 +70,30 @@ export class QuestionnaireInputError extends Error {}
 // eslint-disable-next-line no-control-regex
 const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
+// The kept joiners and variation selectors draw nothing on their own, so they
+// never count as text: not for "is it empty", the shortest length or "the same wording".
+const INVISIBLE_KEPT = /[\u200c\u200d\ufe00-\ufe0f]/g;
+const visible = (text: string) => text.replace(INVISIBLE_KEPT, '');
+
 export function cleanText(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value.replace(UNPRINTABLE, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = value
+    .replace(UNPRINTABLE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    // A joiner has nothing to join at the start of a text.
+    .replace(/^[\s\u200c\u200d\ufe00-\ufe0f]+/, '');
+  return visible(cleaned).trim() ? cleaned : '';
 }
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-const chars = (text: string) => Array.from(text).length;
-const fold = (text: string) => text.toLocaleLowerCase('en-US');
+// The shortest length counts what a reader sees; the longest counts everything stored.
+const chars = (text: string) => Array.from(visible(text)).length;
+const storedChars = (text: string) => Array.from(text).length;
+const fold = (text: string) => visible(text).toLocaleLowerCase('en-US');
 
 function parseOptions(raw: unknown, where: string): string[] {
   if (!Array.isArray(raw)) throw new QuestionnaireInputError(`${where} needs its answer choices.`);
@@ -90,7 +103,7 @@ function parseOptions(raw: unknown, where: string): string[] {
     const option = cleanText(entry);
     // An empty line in the editor is not a choice.
     if (!option) continue;
-    if (chars(option) > MAX_OPTION_CHARS) {
+    if (storedChars(option) > MAX_OPTION_CHARS) {
       throw new QuestionnaireInputError(`${where} has an answer choice longer than ${MAX_OPTION_CHARS} characters.`);
     }
     if (seen.has(fold(option))) throw new QuestionnaireInputError(`${where} has the answer choice "${option}" twice.`);
@@ -142,7 +155,7 @@ export function parseQuestionnairesInput(
     const label = name ? `"${name}"` : `Questionnaire ${index + 1}`;
     if (!name) throw new QuestionnaireInputError(`Questionnaire ${index + 1} has no name. Give it one or remove it.`);
     if (chars(name) < MIN_NAME_CHARS) throw new QuestionnaireInputError(`The name ${label} is too short.`);
-    if (chars(name) > MAX_NAME_CHARS) {
+    if (storedChars(name) > MAX_NAME_CHARS) {
       throw new QuestionnaireInputError(`The name of questionnaire ${index + 1} is longer than ${MAX_NAME_CHARS} characters.`);
     }
     if (usedNames.has(fold(name))) throw new QuestionnaireInputError(`Two questionnaires are called ${label}. Rename one.`);
@@ -172,7 +185,7 @@ export function parseQuestionnairesInput(
       if (chars(text) < MIN_QUESTION_CHARS) {
         throw new QuestionnaireInputError(`${where} is too short for a vendor to answer. Write a full question.`);
       }
-      if (chars(text) > MAX_QUESTION_CHARS) {
+      if (storedChars(text) > MAX_QUESTION_CHARS) {
         throw new QuestionnaireInputError(`${where} is longer than ${MAX_QUESTION_CHARS} characters. Split it in two.`);
       }
       if (usedTexts.has(fold(text))) throw new QuestionnaireInputError(`${where} repeats an earlier question.`);
