@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   deriveReportAnalytics,
@@ -248,5 +250,15 @@ describe('the Reports switch', () => {
     expect(FEATURES.executiveReports).toBe(false);
     expect(FEATURES.reportsAllPlans).toBe(false);
     expect(isRouteEnabled('/executive-reports')).toBe(false);
+  });
+
+  it('never shows Reports to every plan in a hosted environment: the plan decides there', () => {
+    const root = path.resolve(__dirname, '../..');
+    const hosted = readdirSync(root).filter((name) => /^apphosting.*\.ya?ml$/.test(name));
+    expect(hosted).toEqual(expect.arrayContaining(['apphosting.staging.yaml', 'apphosting.prod.yaml', 'apphosting.production.yaml']));
+    for (const name of hosted) {
+      // A comment may name the switch; a variable entry may not.
+      expect(readFileSync(path.join(root, name), 'utf8'), name).not.toMatch(/variable:\s*VITE_FEATURE_REPORTS_ALL_PLANS/);
+    }
   });
 });

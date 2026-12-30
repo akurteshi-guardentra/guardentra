@@ -58,6 +58,8 @@ export const FEATURES = {
   executiveReports: envOverride('EXECUTIVE_REPORTS', false),
   // The price list sells reports with the Business plan and above
   // (src/lib/reports/access.ts). On = every workspace gets them whatever its plan.
+  // Only the local look check sets it (scripts/run-look-check.mjs); no hosted
+  // environment may, and src/tests/reportAnalytics.test.ts holds that.
   reportsAllPlans: envOverride('REPORTS_ALL_PLANS', false),
 } as const;
 

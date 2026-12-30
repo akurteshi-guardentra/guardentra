@@ -113,15 +113,11 @@ env:
       - BUILD
 
   # Reports page: analytics and the executive report (PDF). Counted in the browser from rows the
-  # team already reads, so there is no server switch. Staging shows it to every workspace so it can
-  # be checked without a Business plan. Production: off until it is released; then set
-  # VITE_FEATURE_EXECUTIVE_REPORTS only, so the plan decides who sees it.
+  # team already reads, so there is no server switch. The plan decides who sees it (Business and
+  # up, docs/PLAN_FEATURES.md), as it will in production: the made-up paid company proves the page
+  # and the Free regression account proves the notice (e2e/tests/paid-companies). Never set
+  # VITE_FEATURE_REPORTS_ALL_PLANS in an apphosting file; it is for the local look check only.
   - variable: VITE_FEATURE_EXECUTIVE_REPORTS
-    value: "true"
-    availability:
-      - BUILD
-
-  - variable: VITE_FEATURE_REPORTS_ALL_PLANS
     value: "true"
     availability:
       - BUILD
