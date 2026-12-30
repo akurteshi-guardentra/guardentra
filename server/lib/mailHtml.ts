@@ -14,6 +14,8 @@
  * - Table layout and inline styles only, because mail programs ignore the rest.
  */
 
+import { BRAND_LINE } from '../../src/lib/brand.ts';
+
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -103,7 +105,7 @@ export function renderMailHtml(input: MailHtmlInput, maxLength = 10000): string 
     `<p style="${P}">${e(input.greeting)},</p>${paragraphs}${facts}${button}${closing}` +
     `</td></tr>` +
     `<tr><td style="padding:16px 28px;background:#f8fafc;border-radius:0 0 12px 12px;${FONT}font-size:12px;line-height:18px;color:#64748b;">` +
-    `Sent by Guardentra for ${e(input.organizationName)}.</td></tr>` +
+    `Sent by Guardentra for ${e(input.organizationName)}.<br>${BRAND_LINE}.</td></tr>` +
     `</table></td></tr></table></body></html>`;
   return html.length <= maxLength ? html : null;
 }
