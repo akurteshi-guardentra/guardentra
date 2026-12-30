@@ -158,7 +158,7 @@ describe('#144 completed checkout reconciles current subscription state', () => 
     'gives no paid capacity while the subscription is %s', async status => {
       boundary.retrieve.mockResolvedValue(subscription(status));
       expect((await deliver()).statusCode).toBe(200);
-      expect(records.get(orgPath)).toMatchObject({ subscriptionStatus: status, vendorCap: 25, seatCap: 3 });
+      expect(records.get(orgPath)).toMatchObject({ subscriptionStatus: status, planId: 'growth', vendorCap: 25, seatCap: 3 });
     },
   );
 

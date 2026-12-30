@@ -72,7 +72,7 @@ function buildOrgPlanPatch(
   const paid = isPaidSubscriptionStatus(extras.subscriptionStatus);
   const caps = paid ? planCaps(planId) : UNPAID_CAPS;
   return {
-    planId: paid || extras.subscriptionStatus !== 'canceled' ? planCaps(planId).planId : UNPAID_CAPS.planId,
+    planId: extras.subscriptionStatus === 'canceled' ? UNPAID_CAPS.planId : planCaps(planId).planId,
     vendorCap: caps.vendorCap,
     seatCap: caps.seatCap,
     subscriptionStatus: extras.subscriptionStatus,

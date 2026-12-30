@@ -132,14 +132,14 @@ async function describeStep3(page, step3, answer) {
     parts.push(`status=${Number(answer.status) || 0}`);
     const code = /^[a-z_]{1,40}$/.exec(String(answer.body?.code || ''))?.[0];
     if (code) parts.push(`code=${code}`);
-    const limit = new RegExp(`^Vendor limit reached \\((\\d{1,6}) on (${PLAN_NAMES})\\)`).exec(String(answer.body?.error || ''));
+    const limit = new RegExp(`^Vendor limit reached \\((\\d{1,6}) on (${PLAN_NAMES})[,)]`).exec(String(answer.body?.error || ''));
     if (limit) parts.push(`refusal="Vendor limit reached (${limit[1]} on ${limit[2]})"`);
   }
   try {
     const body = await page.locator('body').innerText({ timeout: 5_000 });
     const meter = new RegExp(`(${PLAN_NAMES}) · (\\d{1,6}) / (\\d{1,6}) vendors on your plan`).exec(body);
     parts.push(meter ? `planMeter="${meter[1]} ${meter[2]}/${meter[3]}"` : 'planMeter=missing');
-    const shown = new RegExp(`Vendor limit reached \\((\\d{1,6}) on (${PLAN_NAMES})\\)`).exec(body);
+    const shown = new RegExp(`Vendor limit reached \\((\\d{1,6}) on (${PLAN_NAMES})[,)]`).exec(body);
     if (shown) parts.push(`limitNotice="${shown[1]} on ${shown[2]}"`);
     parts.push(`saveFailedNotice=${body.includes('Unable to save this vendor to the cloud')}`);
     parts.push(`loadFailedNotice=${body.includes('Unable to load vendors from the cloud')}`);
