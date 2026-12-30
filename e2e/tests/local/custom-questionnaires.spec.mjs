@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
+import { clearChosenPacks } from '../../lib/wizardPacks.mjs';
 import { emulatorSignIn, getDocFields, markEmailVerified, setStringFields, waitForProfile } from '../../lib/emulatorAdmin.mjs';
 
 // Issue #528: an administrator writes the workspace's own questionnaire, a sender
@@ -132,9 +133,8 @@ test('C2 the questionnaire is sent on its own, the vendor answers it and the rev
   await page.getByRole('button', { name: new RegExp(vendorName) }).click();
   await expect(page.getByText('Selected vendor')).toBeVisible();
   // Clear the two packs picked by default, so only the workspace's own questions go out.
-  for (const pack of ['NIST CSF 2.0', 'SOC 2']) {
-    await page.getByRole('button', { name: new RegExp(`^${pack}`) }).first().click();
-  }
+  // Whatever was preselected, as the staging check does it (lib/wizardPacks.mjs).
+  expect(await clearChosenPacks(page)).toBe(2);
   await page.getByRole('button', { name: 'Custom', exact: true }).click();
   const tab = page.getByTestId('wizard-custom-questionnaires');
   await expect(tab).toBeVisible();
@@ -201,10 +201,24 @@ test('C2 the questionnaire is sent on its own, the vendor answers it and the rev
       { timeout: 20_000 },
     )
     .toEqual(['Yes', 'Elsewhere|In the EU']);
+  // The vendor submits; the staging check walks the same steps.
+  await vendor.setViewportSize({ width: 1280, height: 800 });
+  await vendor.getByRole('main').getByRole('button', { name: 'Review and submit', exact: true }).click();
+  await expect(vendor.getByTestId('portal-review-status')).toContainText('Every required question has an answer');
+  await vendor.getByRole('checkbox', { name: /answers and evidence provided are accurate/i }).check();
+  await vendor.getByRole('checkbox', { name: /authorized to respond/i }).check();
+  await vendor.getByPlaceholder('Your name').fill('Synthetic Contact');
+  const [submitted] = await Promise.all([
+    vendor.waitForResponse((r) => r.url().endsWith('/api/portal/submit') && r.request().method() === 'POST'),
+    vendor.getByRole('button', { name: 'Submit', exact: true }).click(),
+  ]);
+  expect(submitted.status()).toBe(200);
+  await expect.poll(async () => (await getDocFields(`assessments/${assessmentId}`)).status, { timeout: 30_000 }).toBe('Under Review');
   await vendorContext.close();
 
   // The reviewer sees the workspace's own questions with the vendor's answers.
   await page.goto('/assessments');
+  await page.getByPlaceholder('Search assessments...').fill(vendorName);
   const row = page.getByRole('row').filter({ hasText: vendorName });
   await expect(row).toContainText(NAME);
   await row.getByRole('button', { name: 'Review' }).click();
@@ -213,5 +227,6 @@ test('C2 the questionnaire is sent on its own, the vendor answers it and the rev
   await expect(review.getByText(Q1).first()).toBeVisible({ timeout: 30_000 });
   await expect(review.getByText(Q2).first()).toBeVisible();
   await expect(review.getByText(/In the EU/).first()).toBeVisible();
+  await expect(review.getByText(/Elsewhere/).first()).toBeVisible();
   await shot(page, '8-review');
 });

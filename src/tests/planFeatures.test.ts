@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as clientPlans from '../lib/plans';
 import * as serverPlans from '../../server/lib/plans';
-import { planFeatureFromOrgData } from '../lib/usePlanFeature';
+import { currentPlanCard, planFeatureFromOrgData } from '../lib/usePlanFeature';
 import { PlanFeatureError, planFeatureForOrgSnapshot, requirePlanFeature } from '../../server/lib/planFeatures';
 import {
   activePartnerPlan,
@@ -262,6 +262,32 @@ describe('partner program plans', () => {
     for (const world of [partnerStore(null, 60), partnerStore('elite', 60)]) {
       expect((await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'next' }, world.deps)).status).toBe(200);
     }
+  });
+
+  it('counts the connected clients inside the change, so two confirmations at once cannot both take the last place', async () => {
+    // The plain read is out of date (4 connected); the read that belongs to the
+    // transaction sees the client another request connected a moment ago (5).
+    const world = partnerStore('launch', 4);
+    const fresh = [...world.links.values()].filter((l) => l.status === 'active').concat(link('p1', 'just-now'));
+    const inner = world.deps.store.transaction;
+    world.deps.store.transaction = (run) =>
+      inner((tx) => run({ ...tx, listLinksByPartner: async (id, limit) => fresh.filter((l) => l.partnerOrgId === id).slice(0, limit) }));
+    const refused = await confirmPartnerLink({ uid: 'admin' }, { clientOrgId: 'next' }, world.deps);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: 'partner_client_limit' });
+    expect(world.links.get('p1_next')?.status).toBe('pending');
+  });
+
+  it("marks the workspace's own plan on the price page only when it is Free or paid", () => {
+    const at = '2027-02-01T00:00:00.000Z';
+    expect(currentPlanCard({ planId: 'starter', subscriptionStatus: 'none', createdAt: at })).toBe('free');
+    expect(currentPlanCard({ planId: 'starter', subscriptionStatus: 'active', vendorCap: 100, createdAt: at })).toBe('starter');
+    expect(currentPlanCard({ planId: 'business', subscriptionStatus: 'past_due', createdAt: at })).toBe('business');
+    // Chosen but not paid, or ended: no card is marked.
+    expect(currentPlanCard({ planId: 'professional', subscriptionStatus: 'incomplete', createdAt: at })).toBeNull();
+    expect(currentPlanCard({ planId: 'professional', subscriptionStatus: 'canceled', createdAt: at })).toBeNull();
+    expect(currentPlanCard(null)).toBeNull();
+    expect(currentPlanCard(undefined)).toBeNull();
   });
 
   it("shows the partner's own admins how much of the plan is used", async () => {
