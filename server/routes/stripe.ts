@@ -20,6 +20,7 @@ import {
   planIdForCompletedCheckout,
   resolvePlanIdFromPriceId,
   type PlanId,
+  UNPAID_CAPS,
 } from '../lib/plans';
 import {
   CHECKOUT_MEMBERSHIP_UNAVAILABLE,
@@ -64,7 +65,8 @@ function buildOrgPlanPatch(
     stripeSubscriptionId?: string | null;
   },
 ) {
-  const caps = planCaps(planId);
+  // An ended subscription goes back to the sign-up caps, not to paid Starter capacity.
+  const caps = extras.subscriptionStatus === 'canceled' ? UNPAID_CAPS : planCaps(planId);
   return {
     planId: caps.planId,
     vendorCap: caps.vendorCap,
