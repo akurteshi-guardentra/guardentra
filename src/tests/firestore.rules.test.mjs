@@ -3474,6 +3474,28 @@ async function main() {
     await check('#476: an admin CANNOT create a request counter', () => assertFails(setDoc(doc(adminDb, 'rate_limits/new'), { count: 0 })));
   }
 
+  // #529: API keys and a workspace's API access are server-only.
+  {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'api_keys/seeded'), { organizationId: ORG, createdBy: 'member-1', secretHash: 'x', revokedAt: null });
+      await setDoc(doc(ctx.firestore(), `organizations/${ORG}/serverSettings/apiAccess`), { enabled: false });
+    });
+    await check('#529: an admin CANNOT read an API key record of their own workspace', () => assertFails(getDoc(doc(db, 'api_keys/seeded'))));
+    await check('#529: an admin CANNOT list API key records', () =>
+      assertFails(getDocs(query(collection(db, 'api_keys'), where('organizationId', '==', ORG)))));
+    await check('#529: an admin CANNOT create an API key record from a browser', () =>
+      assertFails(setDoc(doc(db, 'api_keys/made-in-browser'), { organizationId: ORG, createdBy: 'member-1', secretHash: 'y', revokedAt: null })));
+    await check('#529: an admin CANNOT reopen or change an API key record', () =>
+      assertFails(setDoc(doc(db, 'api_keys/seeded'), { revokedAt: null, secretHash: 'z' }, { merge: true })));
+    await check('#529: a member CANNOT read or delete an API key record', () =>
+      Promise.all([assertFails(getDoc(doc(memberDb, 'api_keys/seeded'))), assertFails(deleteDoc(doc(memberDb, 'api_keys/seeded')))]));
+    await check('#529: a signed-out visitor CANNOT read an API key record', () =>
+      assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(), 'api_keys/seeded'))));
+    await check('#529: an admin CANNOT turn API access on for their workspace', () =>
+      assertFails(setDoc(doc(db, `organizations/${ORG}/serverSettings/apiAccess`), { enabled: true })));
+    await check('#529: nor read it', () => assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/apiAccess`))));
+  }
+
   await testEnv.cleanup();
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

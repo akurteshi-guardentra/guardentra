@@ -1,0 +1,300 @@
+/**
+ * API for customers and partners (#529), part 1: workspace API keys.
+ *
+ * An administrator creates, lists and revokes keys for their own workspace. A
+ * key is a long random secret that is shown once, when it is created. Only a
+ * hash of it is stored, so nobody (no administrator, no database reader) can
+ * get a working key back out of the record.
+ *
+ * Records live in `api_keys/{keyId}` and are read and written by the server
+ * only: no security rule matches the collection, so every browser read and
+ * write is refused. Each change is written to the audit journal in the same
+ * transaction as the change.
+ *
+ * Three things must all be true before any of this answers:
+ *   1. the deployment switch PUBLIC_API_ENABLED is exactly "true";
+ *   2. the workspace has API access turned on (a server-only record);
+ *   3. the caller is an administrator of that workspace right now.
+ */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { Firestore } from 'firebase-admin/firestore';
+import { getAdminDb } from '../adminDb.ts';
+import { inviteSeatUnclaimed } from '../inviteSeat.ts';
+import {
+  commitPreparedMaterialAuditIntent,
+  materialAuditEventId,
+  prepareMaterialAuditIntent,
+} from '../audit/materialIntent.ts';
+import { ensureAdmin } from '../../middleware/requireFirebaseAuth.ts';
+
+type Data = Record<string, unknown>;
+
+export const API_KEYS_COLLECTION = 'api_keys';
+/** Keys that work at the same time in one workspace. */
+export const API_KEY_MAX_ACTIVE = 5;
+/** Records read per workspace for the list (revoked and expired ones included). */
+export const API_KEY_LIST_LIMIT = 50;
+export const API_KEY_NAME_MAX = 60;
+/** A key stops working this long after it was created. */
+export const API_KEY_LIFETIME_DAYS = 365;
+
+/** Deployment switch. Off unless exactly "true" (case and surrounding spaces ignored). */
+export function publicApiEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.PUBLIC_API_ENABLED || '').trim().toLowerCase() === 'true';
+}
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+/** The name an administrator gives a key, or '' when it is not usable. */
+export function cleanApiKeyName(raw: unknown): string {
+  const value = text(raw).replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
+  if (!value || Array.from(value).length > API_KEY_NAME_MAX) return '';
+  return value;
+}
+
+/* ------------------------------------------------------------------ */
+/* The key itself                                                      */
+/* ------------------------------------------------------------------ */
+
+const KEY_PREFIX = 'gek';
+const KEY_RE = /^gek_([a-f0-9]{32})_([A-Za-z0-9_-]{43})$/;
+const KEY_ID_RE = /^[a-f0-9]{32}$/;
+
+export function isApiKeyId(value: unknown): value is string {
+  return typeof value === 'string' && KEY_ID_RE.test(value);
+}
+
+export type ParsedApiKey = { keyId: string; secret: string };
+
+/** Splits a presented key into its record id and its secret; null for anything else. */
+export function parseApiKey(presented: unknown): ParsedApiKey | null {
+  if (typeof presented !== 'string' || presented.length > 100) return null;
+  const match = KEY_RE.exec(presented);
+  return match ? { keyId: match[1], secret: match[2] } : null;
+}
+
+/** What is stored instead of the secret. The secret is 32 random bytes, so a plain hash is enough. */
+export function hashApiKeySecret(keyId: string, secret: string): string {
+  return createHash('sha256').update(`${keyId}:${secret}`, 'utf8').digest('hex');
+}
+
+/** Compares in constant time; false for a stored value that is not a hash. */
+export function apiKeySecretMatches(keyId: string, secret: string, storedHash: unknown): boolean {
+  if (typeof storedHash !== 'string' || !/^[a-f0-9]{64}$/.test(storedHash)) return false;
+  const expected = Buffer.from(storedHash, 'hex');
+  const actual = Buffer.from(hashApiKeySecret(keyId, secret), 'hex');
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+export type NewApiKey = { keyId: string; key: string; secretHash: string; hint: string };
+
+export function generateApiKey(random: (bytes: number) => Buffer = randomBytes): NewApiKey {
+  const keyId = random(16).toString('hex');
+  const secret = random(32).toString('base64url');
+  return {
+    keyId,
+    key: `${KEY_PREFIX}_${keyId}_${secret}`,
+    secretHash: hashApiKeySecret(keyId, secret),
+    // The last four characters, so a person can tell their keys apart.
+    hint: secret.slice(-4),
+  };
+}
+
+/** Whether a stored record is a key that works at `nowMs` (the secret is checked elsewhere). */
+export function apiKeyRecordActive(record: Data | null | undefined, nowMs: number): boolean {
+  if (!record) return false;
+  if (record.revokedAt !== null && record.revokedAt !== undefined) return false;
+  const expires = Date.parse(text(record.expiresAt));
+  return Number.isFinite(expires) && nowMs < expires;
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-workspace access                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Where a workspace's API access is kept: organizations/{orgId}/serverSettings/apiAccess.
+ * No security rule matches that path, so no browser can read or write it. It is set
+ * by hand with the Admin SDK when a plan that includes the API starts.
+ */
+export function apiAccessRef(db: Firestore, organizationId: string) {
+  return db.collection('organizations').doc(organizationId).collection('serverSettings').doc('apiAccess');
+}
+
+/** Only an exact `true` counts as on. */
+export function orgHasApiAccess(settings: Data | null | undefined): boolean {
+  return settings?.enabled === true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Administration                                                      */
+/* ------------------------------------------------------------------ */
+
+export type ApiKeyView = {
+  id: string;
+  name: string;
+  hint: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  lastUsedOn: string | null;
+  /** Created by the person asking. */
+  mine: boolean;
+  active: boolean;
+};
+
+export function apiKeyView(id: string, record: Data, callerUid: string, nowMs: number): ApiKeyView {
+  return {
+    id,
+    name: text(record.name),
+    hint: text(record.hint),
+    createdAt: text(record.createdAt),
+    expiresAt: text(record.expiresAt),
+    revokedAt: text(record.revokedAt) || null,
+    lastUsedOn: text(record.lastUsedOn) || null,
+    mine: record.createdBy === callerUid,
+    active: apiKeyRecordActive(record, nowMs),
+  };
+}
+
+export type ApiKeyAdminRefusal = 'not_admin' | 'no_api_access';
+
+export type ApiKeyListResult =
+  | { outcome: 'ok'; keys: ApiKeyView[]; maxActive: number }
+  | { outcome: ApiKeyAdminRefusal };
+
+export type ApiKeyCreateResult =
+  | { outcome: 'created'; key: string; view: ApiKeyView }
+  | { outcome: ApiKeyAdminRefusal | 'too_many' | 'collision' };
+
+export type ApiKeyRevokeResult =
+  | { outcome: 'revoked' | 'already_revoked' }
+  | { outcome: 'not_admin' | 'not_found' | 'collision' };
+
+export type ApiKeyAdminStore = {
+  list(input: { actorUid: string; at: string }): Promise<ApiKeyListResult>;
+  create(input: { actorUid: string; name: string; at: string }): Promise<ApiKeyCreateResult>;
+  revoke(input: { actorUid: string; keyId: string; at: string }): Promise<ApiKeyRevokeResult>;
+};
+
+/** The caller's workspace when they are a settled administrator of it, else ''. */
+function adminOrganization(actor: Data | null | undefined): string {
+  const organizationId = text(actor?.organizationId).trim();
+  const role = text(actor?.role);
+  if (!actor || !organizationId || (role !== 'admin' && role !== 'owner') || inviteSeatUnclaimed(actor)) return '';
+  return organizationId;
+}
+
+export function liveApiKeyAdminStore(
+  getDb: () => Firestore = () => {
+    ensureAdmin();
+    return getAdminDb();
+  },
+  generate: () => NewApiKey = () => generateApiKey(),
+): ApiKeyAdminStore {
+  const keysOf = (db: Firestore, organizationId: string) =>
+    db.collection(API_KEYS_COLLECTION).where('organizationId', '==', organizationId).limit(API_KEY_LIST_LIMIT);
+
+  return {
+    async list({ actorUid, at }) {
+      const db = getDb();
+      const actorSnap = await db.collection('users').doc(actorUid).get();
+      const organizationId = adminOrganization(actorSnap.exists ? actorSnap.data() : null);
+      if (!organizationId) return { outcome: 'not_admin' };
+      const accessSnap = await apiAccessRef(db, organizationId).get();
+      if (!orgHasApiAccess(accessSnap.exists ? accessSnap.data() : null)) return { outcome: 'no_api_access' };
+      const nowMs = Date.parse(at);
+      const keys = (await keysOf(db, organizationId).get()).docs
+        .map((doc) => apiKeyView(doc.id, (doc.data() as Data) || {}, actorUid, nowMs))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+      return { outcome: 'ok', keys, maxActive: API_KEY_MAX_ACTIVE };
+    },
+
+    async create({ actorUid, name, at }) {
+      const db = getDb();
+      const fresh = generate();
+      const nowMs = Date.parse(at);
+      const expiresAt = new Date(nowMs + API_KEY_LIFETIME_DAYS * 86_400_000).toISOString();
+      return db.runTransaction(async (tx): Promise<ApiKeyCreateResult> => {
+        // Read in the transaction: a role taken away a moment ago creates nothing.
+        const actorSnap = await tx.get(db.collection('users').doc(actorUid));
+        const organizationId = adminOrganization(actorSnap.exists ? actorSnap.data() : null);
+        if (!organizationId) return { outcome: 'not_admin' };
+        const accessSnap = await tx.get(apiAccessRef(db, organizationId));
+        if (!orgHasApiAccess(accessSnap.exists ? accessSnap.data() : null)) return { outcome: 'no_api_access' };
+
+        const existing = await tx.get(keysOf(db, organizationId));
+        const active = existing.docs.filter((doc) => apiKeyRecordActive(doc.data() as Data, nowMs)).length;
+        // A full list is refused too: beyond it the count of working keys would not be known.
+        if (active >= API_KEY_MAX_ACTIVE || existing.size >= API_KEY_LIST_LIMIT) return { outcome: 'too_many' };
+
+        const keyRef = db.collection(API_KEYS_COLLECTION).doc(fresh.keyId);
+        if ((await tx.get(keyRef)).exists) return { outcome: 'collision' };
+
+        const record = {
+          organizationId,
+          name,
+          secretHash: fresh.secretHash,
+          hint: fresh.hint,
+          createdBy: actorUid,
+          createdAt: at,
+          expiresAt,
+          revokedAt: null,
+          revokedBy: null,
+          lastUsedOn: null,
+        };
+        const audit = await prepareMaterialAuditIntent(tx, db, {
+          eventId: materialAuditEventId([organizationId, 'api_key.created', fresh.keyId]),
+          tenantId: organizationId,
+          eventType: 'api_key.created',
+          actorId: actorUid,
+          actorType: 'user',
+          objectType: 'api_key',
+          objectId: fresh.keyId,
+          createdAt: at,
+          // Never the key or its hash: the entry says which key, not how to use it.
+          payload: { keyName: name, keyHint: fresh.hint, expiresAt, change: 'api_key_created' },
+        });
+        if (audit.exists) return { outcome: 'collision' };
+        tx.create(keyRef, record);
+        commitPreparedMaterialAuditIntent(tx, audit);
+        return { outcome: 'created', key: fresh.key, view: apiKeyView(fresh.keyId, record, actorUid, nowMs) };
+      });
+    },
+
+    async revoke({ actorUid, keyId, at }) {
+      const db = getDb();
+      return db.runTransaction(async (tx): Promise<ApiKeyRevokeResult> => {
+        const actorSnap = await tx.get(db.collection('users').doc(actorUid));
+        // Revoking needs no API access: a workspace that lost it can still close its keys.
+        const organizationId = adminOrganization(actorSnap.exists ? actorSnap.data() : null);
+        if (!organizationId) return { outcome: 'not_admin' };
+        const keyRef = db.collection(API_KEYS_COLLECTION).doc(keyId);
+        const keySnap = await tx.get(keyRef);
+        const record = keySnap.exists ? (keySnap.data() as Data) || {} : null;
+        // Another workspace's key is answered exactly like one that does not exist.
+        if (!record || record.organizationId !== organizationId) return { outcome: 'not_found' };
+        if (record.revokedAt !== null && record.revokedAt !== undefined) return { outcome: 'already_revoked' };
+
+        const audit = await prepareMaterialAuditIntent(tx, db, {
+          eventId: materialAuditEventId([organizationId, 'api_key.revoked', keyId]),
+          tenantId: organizationId,
+          eventType: 'api_key.revoked',
+          actorId: actorUid,
+          actorType: 'user',
+          objectType: 'api_key',
+          objectId: keyId,
+          createdAt: at,
+          payload: { keyName: text(record.name), keyHint: text(record.hint), change: 'api_key_revoked' },
+        });
+        if (audit.exists) return { outcome: 'collision' };
+        tx.update(keyRef, { revokedAt: at, revokedBy: actorUid });
+        commitPreparedMaterialAuditIntent(tx, audit);
+        return { outcome: 'revoked' };
+      });
+    },
+  };
+}
