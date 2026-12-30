@@ -9,6 +9,7 @@
  * Public output is limited to fixed step names. Nothing is uploaded; no token or address is printed.
  */
 import { readFile } from 'node:fs/promises';
+import { request as playwrightRequest } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { paidCompanyLogin } from '../../lib/paidCompanies.mjs';
@@ -28,6 +29,37 @@ function tokenFrom(page) {
   });
 }
 
+// What the run changed on the two shared companies, for the tidy-up below.
+const tokens = {};
+const made = { baseURL: '', partnerCode: '', connected: false, styled: false };
+
+/** /api/partner answers 30 requests a minute per address: one wait and one more try on "too many". */
+async function partnerApi(request, token, method, path, data) {
+  for (let attempt = 0; ; attempt += 1) {
+    const r = await request.fetch(`/api/partner${path}`, { method, data, headers: { Authorization: `Bearer ${token}` } });
+    if (r.status() !== 429 || attempt === 1) return { status: r.status(), body: await r.json().catch(() => ({})) };
+    await new Promise((resolve) => setTimeout(resolve, 61_000));
+  }
+}
+
+// The companies are shared: the style goes back and the connection this run made ends, also when
+// the test above failed or ran out of time (its own request fixture is gone by then).
+test.afterAll(async () => {
+  if (!made.styled && !made.connected) return;
+  const request = await playwrightRequest.newContext({ baseURL: made.baseURL });
+  let tidy = true;
+  try {
+    if (made.styled) tidy = (await partnerApi(request, tokens.partner, 'POST', '/branding', { mode: 'none' }).catch(() => ({}))).status === 200 && tidy;
+    if (made.connected) {
+      tidy = (await partnerApi(request, tokens.client, 'POST', '/links/remove', { partnerOrgId: made.partnerCode }).catch(() => ({}))).status === 200 && tidy;
+    }
+  } finally {
+    await request.dispose();
+  }
+  if (!tidy) throw new Error('Report brand on staging: the style or the connection was not put back.');
+  console.log('REPORT-BRAND tidy up PASS');
+});
+
 test('Report brand: the Elite partner brands the client report, an account without a partner plan cannot', async ({ browser, request, target }) => {
   const adminEmail = process.env.E2E_ADMIN_EMAIL;
   const adminPassword = process.env.E2E_ADMIN_PASSWORD;
@@ -42,6 +74,8 @@ test('Report brand: the Elite partner brands the client report, an account witho
   expect(release?.sourceSha).toBe(expectedSha);
   expect(release?.projectId).toBe('guardentra-staging');
 
+  made.baseURL = target.baseURL;
+  const api = (token, method, path, data) => partnerApi(request, token, method, path, data);
   const contexts = [];
   const newPage = async () => {
     const context = await browser.newContext({ baseURL: target.baseURL, acceptDownloads: true });
@@ -49,18 +83,7 @@ test('Report brand: the Elite partner brands the client report, an account witho
     await context.addInitScript(() => localStorage.setItem('guardentra_guide_seen', 'true'));
     return context.newPage();
   };
-  // /api/partner answers 30 requests a minute per address: one wait and one more try on "too many".
-  const api = async (token, method, path, data) => {
-    for (let attempt = 0; ; attempt += 1) {
-      const r = await request.fetch(`/api/partner${path}`, { method, data, headers: { Authorization: `Bearer ${token}` } });
-      if (r.status() !== 429 || attempt === 1) return { status: r.status(), body: await r.json().catch(() => ({})) };
-      await new Promise((resolve) => setTimeout(resolve, 61_000));
-    }
-  };
-  const tokens = {};
   let partnerCode = '';
-  let connected = false;
-  let styled = false;
   let failed = 'partner: sign in';
   try {
     // 1. Both companies sign in.
@@ -79,11 +102,11 @@ test('Report brand: the Elite partner brands the client report, an account witho
     failed = 'connect: the partner code';
     const before = await api(tokens.partner, 'GET', '/overview');
     expect(before.status).toBe(200);
-    partnerCode = String(before.body.partnerCode || '');
+    made.partnerCode = partnerCode = String(before.body.partnerCode || '');
     expect(partnerCode).not.toBe('');
     failed = 'connect: the client asks';
     expect((await api(tokens.client, 'POST', '/links/accept', { partnerOrgId: partnerCode })).status).toBe(200);
-    connected = true;
+    made.connected = true;
     failed = 'connect: the partner confirms';
     const asked = await api(tokens.partner, 'GET', '/overview');
     const named = (rows) => (Array.isArray(rows) ? rows : []).find((row) => row?.clientName === 'E2E Paid Enterprise');
@@ -93,7 +116,7 @@ test('Report brand: the Elite partner brands the client report, an account witho
     if (waiting) expect((await api(tokens.partner, 'POST', '/links/confirm', { clientOrgId })).status).toBe(200);
     // A run that was cut off may have left a style on.
     expect((await api(tokens.partner, 'POST', '/branding', { mode: 'none' })).status).toBe(200);
-    styled = true;
+    made.styled = true;
     console.log('REPORT-BRAND connect PASS');
 
     // 3. The partner picks "your company only" on the screen; the client's report names no Guardentra.
@@ -152,12 +175,6 @@ test('Report brand: the Elite partner brands the client report, an account witho
     // The raw error can carry a typed value, so only its kind is printed.
     failed += /timeout/i.test(`${err?.name} ${err?.message}`) ? ' (a wait timed out)' : ' (a check failed)';
   } finally {
-    // The companies are shared: put the style back and end the connection this run made.
-    let tidy = true;
-    if (styled) tidy = (await api(tokens.partner, 'POST', '/branding', { mode: 'none' }).catch(() => ({}))).status === 200 && tidy;
-    if (connected) tidy = (await api(tokens.client, 'POST', '/links/remove', { partnerOrgId: partnerCode }).catch(() => ({}))).status === 200 && tidy;
-    if (!tidy) failed = `${failed ? `${failed}; ` : ''}tidy up: the style or the connection was not put back`;
-    else console.log('REPORT-BRAND tidy up PASS');
     for (const context of contexts) await context.close().catch(() => {});
   }
   if (failed) throw new Error(`Report brand on staging stopped at: ${failed}`);

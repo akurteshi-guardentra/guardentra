@@ -150,6 +150,9 @@ test('P2 Growth: the partner picks "with Guardentra" and the client report carri
   const report = await downloadReport(clientPage);
   expect(report.name).toMatch(/^guardentra-vendor-risk-report-.+\.pdf$/);
   expect(pdfText(report.bytes)).toContain(`${partner.company} with Guardentra`);
+  // The check used for the white-label file below does find the name where it is.
+  expect(pdfMentions(report.bytes, 'Guardentra')).toBe(true);
+  expect(pdfMentions(report.bytes, `${partner.company} with Guardentra`)).toBe(true);
 
   const refused = await api('partner', 'POST', '/branding', { mode: 'whitelabel' });
   expect(refused.status).toBe(403);

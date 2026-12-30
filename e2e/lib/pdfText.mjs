@@ -21,15 +21,33 @@ export function pdfText(bytes) {
   return out;
 }
 
-/** Everything a reader or a file manager can show: the drawn text and the file's own properties. */
+/** Every stream of the file, inflated where it is deflated: pdf-lib keeps the file's properties in one. */
+function pdfStreams(bytes) {
+  const buf = Buffer.from(bytes);
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const start = buf.indexOf('stream\n', from);
+    if (start < 0) break;
+    const end = buf.indexOf('endstream', start);
+    if (end < 0) break;
+    try {
+      out += `${inflateSync(buf.subarray(start + 7, end)).toString('latin1')}\n`;
+    } catch {
+      // not deflated: the raw bytes are searched as they are
+    }
+    from = end + 9;
+  }
+  return out;
+}
+
+/**
+ * Everything a reader or a file manager can show: the drawn text and the file's own properties
+ * (title, author, creator, producer), which are stored as plain text or as UTF-16 hex.
+ */
 export function pdfMentions(bytes, word) {
-  const raw = Buffer.from(bytes);
   const needle = word.toLowerCase();
-  // Properties are stored as plain text or as UTF-16 hex.
   const hex16 = Buffer.from(word, 'utf16le').swap16().toString('hex').toLowerCase();
-  return (
-    pdfText(bytes).toLowerCase().includes(needle) ||
-    raw.toString('latin1').toLowerCase().includes(needle) ||
-    raw.toString('latin1').toLowerCase().includes(hex16)
-  );
+  const all = `${pdfText(bytes)}\n${Buffer.from(bytes).toString('latin1')}\n${pdfStreams(bytes)}`.toLowerCase();
+  return all.includes(needle) || all.includes(hex16);
 }
