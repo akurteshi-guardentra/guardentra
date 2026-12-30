@@ -89,7 +89,10 @@ export function Pricing() {
         }
         renderAction={(plan) => {
           const priceId = plan.priceId.monthly;
-          const checkoutDisabled = hasActiveSubscription;
+          // A workspace whose own plan is known changes plan by email; the old "Current Plan"
+          // label on every card would contradict the one card that is marked.
+          const ownPlanKnown = currentCard !== null && currentCard !== 'free';
+          const checkoutDisabled = hasActiveSubscription && !ownPlanKnown;
           if (currentCard === plan.id) {
             return (
               <p
@@ -103,11 +106,13 @@ export function Pricing() {
           return (
             <Button
               className={`w-full ${plan.popular ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-white/5 hover:bg-white/10 text-white border border-white/10'} ${checkoutDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-              onClick={() => handleSubscribe(priceId)}
-              disabled={(Boolean(priceId) && loadingPlan === priceId) || hasActiveSubscription}
+              onClick={() => handleSubscribe(ownPlanKnown ? '' : priceId)}
+              disabled={(Boolean(priceId) && loadingPlan === priceId) || checkoutDisabled}
             >
               {priceId && loadingPlan === priceId ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
+              ) : ownPlanKnown ? (
+                'Email us to change plan'
               ) : hasActiveSubscription ? (
                 t('pricing.current_plan')
               ) : !stripeConfigured || !priceId ? (

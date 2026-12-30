@@ -291,10 +291,10 @@ export async function confirmPartnerLink(principal: Principal, body: { clientOrg
     tx.setLink(id, { ...link, status: 'active', confirmedAt: at, updatedAt: at });
     return true;
   });
-  if (found === 'limit' && plan) {
+  if (found === 'limit') {
     return fail(
       409,
-      `Your partner plan (${plan.name}) includes ${plan.clientOrganizations} client organizations. Move to a larger plan to connect more.`,
+      `Your partner plan (${plan?.name}) includes ${plan?.clientOrganizations} client organizations. Move to a larger plan to connect more.`,
       'partner_client_limit',
     );
   }
