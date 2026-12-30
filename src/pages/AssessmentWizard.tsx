@@ -41,6 +41,12 @@ import {
   getBuyerPack,
 } from '../lib/vendor/buyerPacks';
 import { useOrgVendors } from '../lib/vendor/useOrgVendors';
+import {
+  MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT,
+  buildCustomPortalQuestions,
+  pickQuestionnaires,
+} from '../lib/customQuestionnaires/questionnaires';
+import { loadCustomQuestionnaires, type CustomQuestionnairesView } from '../lib/customQuestionnairesClient';
 import { createLocalAssessment } from '../lib/vendor/localAssessmentStore';
 import {
   HOSTED_ASSESSMENT_SAVE_FAILED,
@@ -107,6 +113,33 @@ export function AssessmentWizard() {
     if (!orgId) return;
     void loadOrgFrameworkPackDefaults(orgId).then(setPackDefaults);
   }, [orgId]);
+
+  // The workspace's own questionnaires (#528). Null until read, and where they are not offered.
+  const [customView, setCustomView] = useState<CustomQuestionnairesView | null>(null);
+  const [customIds, setCustomIds] = useState<string[]>([]);
+  useEffect(() => {
+    setCustomView(null);
+    setCustomIds([]);
+    if (!orgId) return;
+    let cancelled = false;
+    loadCustomQuestionnaires()
+      .then((next) => {
+        if (!cancelled) setCustomView(next);
+      })
+      .catch(() => {
+        // Not knowing is shown as "not available".
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId]);
+  const customAvailable = customView?.available === true;
+  const chosenCustom = useMemo(
+    () => (customAvailable ? pickQuestionnaires(customView?.questionnaires || [], customIds).chosen : []),
+    [customAvailable, customView, customIds],
+  );
+  const toggleCustom = (id: string) =>
+    setCustomIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   useEffect(() => {
     if (!orgId) return;
@@ -192,10 +225,30 @@ export function AssessmentWizard() {
     [frameworkPackIds]
   );
 
-  const previewQuestions = useMemo(
+  const packQuestions = useMemo(
     () => applyTierQuestionCap(uncappedQuestions, activeTier),
     [uncappedQuestions, activeTier]
   );
+  // The sender's own questions follow the pack questions; the size limit never drops them.
+  const customQuestions = useMemo(
+    () => buildCustomPortalQuestions(chosenCustom, packQuestions),
+    [chosenCustom, packQuestions]
+  );
+  const previewQuestions = useMemo(
+    () => [...packQuestions, ...customQuestions],
+    [packQuestions, customQuestions]
+  );
+  // What is stored and sent: "custom" stands for the workspace's own questionnaires.
+  const sentFrameworks = useMemo<FrameworkId[]>(
+    () => (chosenCustom.length ? [...frameworks.filter((id) => id !== 'custom'), 'custom'] : frameworks),
+    [frameworks, chosenCustom]
+  );
+  const selectionNames = [
+    ...frameworks
+      .filter((id) => id !== 'custom')
+      .map((id) => FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id),
+    ...chosenCustom.map((q) => q.name),
+  ].join(', ');
 
   const selected = vendors.find((v) => v.id === vendorId);
 
@@ -234,14 +287,18 @@ export function AssessmentWizard() {
     return map;
   }, [previewQuestions]);
 
-  const sourceQuestions = frameworks.reduce((sum, id) => {
-    const f = FRAMEWORK_CATALOG.find((x) => x.id === id);
-    return sum + (f?.questionCount || 0);
-  }, 0);
+  const sourceQuestions =
+    frameworks.reduce((sum, id) => {
+      const f = FRAMEWORK_CATALOG.find((x) => x.id === id);
+      return sum + (f?.questionCount || 0);
+    }, 0) + chosenCustom.reduce((sum, q) => sum + q.questions.length, 0);
   const uniqueQuestions = previewQuestions.length;
   const sizeNote = questionnaireSizeNote({
-    packCounts: frameworkPackIds.map((id) => buildQuestionsForPackIds([id]).length),
-    merged: uncappedQuestions.length,
+    packCounts: [
+      ...frameworkPackIds.map((id) => buildQuestionsForPackIds([id]).length),
+      ...chosenCustom.map((q) => q.questions.length),
+    ],
+    merged: uncappedQuestions.length + customQuestions.length,
     final: uniqueQuestions,
     tier: activeTier,
   });
@@ -253,13 +310,19 @@ export function AssessmentWizard() {
   };
 
   const continueToPreview = () => {
-    const err = validateAssessmentWizard({ vendorId, frameworks });
+    const err = validateAssessmentWizard({ vendorId, frameworks, customQuestionnaires: chosenCustom.length });
     if (err) {
       setError(err);
       return;
     }
     if (!previewQuestions.length) {
       setError(SAFE_NO_QUESTIONS);
+      return;
+    }
+    if (customQuestions.length > MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT) {
+      setError(
+        `One assessment can carry at most ${MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT} of your own questions. Choose fewer questionnaires.`
+      );
       return;
     }
     setError('');
@@ -284,14 +347,12 @@ export function AssessmentWizard() {
     const due = new Date();
     due.setDate(due.getDate() + dueInDays);
     const schedule = reminderScheduleById(reminderId);
-    const frameworkName = frameworks
-      .map((id) => FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id)
-      .join(', ');
+    const frameworkName = selectionNames;
     const fields = buildCreateAssessmentFields({
       vendorId,
       vendorName: selected.name,
       organizationId: orgId,
-      frameworks,
+      frameworks: sentFrameworks,
       frameworkPackIds,
       frameworkName,
       questions: previewQuestions,
@@ -335,7 +396,7 @@ export function AssessmentWizard() {
       objectId: local.id,
       payload: {
         vendorId,
-        frameworks,
+        frameworks: sentFrameworks,
         triageTier: activeTier,
         questionCount: fields.questionCount,
         local: true,
@@ -346,7 +407,7 @@ export function AssessmentWizard() {
   };
 
   const createAssessment = async () => {
-    const err = validateAssessmentWizard({ vendorId, frameworks });
+    const err = validateAssessmentWizard({ vendorId, frameworks, customQuestionnaires: chosenCustom.length });
     if (err) {
       setError(err);
       return;
@@ -363,9 +424,7 @@ export function AssessmentWizard() {
       const due = new Date();
       due.setDate(due.getDate() + dueInDays);
       const schedule = reminderScheduleById(reminderId);
-      const frameworkName = frameworks
-        .map((id) => FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id)
-        .join(', ');
+      const frameworkName = selectionNames;
 
       if (mayCreateLocalAssessment(vendorMode, vendorId)) {
         await createLocalAndOpen();
@@ -388,7 +447,7 @@ export function AssessmentWizard() {
         vendorId,
         vendorName: selected.name,
         organizationId: orgId,
-        frameworks,
+        frameworks: sentFrameworks,
         frameworkPackIds,
         frameworkName,
         questions: previewQuestions,
@@ -416,7 +475,8 @@ export function AssessmentWizard() {
           body: JSON.stringify({
             requestId: createRequestId,
             vendorId,
-            frameworks,
+            frameworks: sentFrameworks,
+            ...(chosenCustom.length ? { customQuestionnaireIds: chosenCustom.map((q) => q.id) } : {}),
             dueAt: fields.dueAt,
             triageTier: activeTier,
             reviewCadence,
@@ -738,14 +798,67 @@ export function AssessmentWizard() {
                   </p>
                 )}
 
-                {frameworkTab === 'custom' && (
+                {frameworkTab === 'custom' && customAvailable && (
+                  <div className="mt-3 space-y-3" data-testid="wizard-custom-questionnaires">
+                    <p className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-300">
+                      Your workspace’s own questionnaires. Add one to the packs you picked, or clear the packs
+                      and send it on its own. The vendor always gets every question of a questionnaire you pick.
+                    </p>
+                    {(customView?.questionnaires || []).length === 0 ? (
+                      <p className="text-sm text-slate-300">
+                        Your workspace has no questionnaires of its own yet.{' '}
+                        {customView?.canEdit ? (
+                          <Link to="/settings#custom-questionnaires" className="text-primary-text underline">
+                            Write one in Settings
+                          </Link>
+                        ) : (
+                          'An organization admin can write one in Settings.'
+                        )}
+                      </p>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {(customView?.questionnaires || []).map((q) => {
+                          const on = customIds.includes(q.id);
+                          return (
+                            <button
+                              key={q.id}
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() => toggleCustom(q.id)}
+                              className={cn(
+                                'rounded-xl border p-4 text-left',
+                                on ? 'border-primary bg-primary/15' : 'border-white/10 bg-black/20 hover:bg-white/5'
+                              )}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="min-w-0 break-words font-medium text-white [overflow-wrap:anywhere]">{q.name}</p>
+                                <span
+                                  className={cn(
+                                    'mt-0.5 h-4 w-4 shrink-0 rounded border',
+                                    on ? 'border-primary bg-primary' : 'border-white/20'
+                                  )}
+                                />
+                              </div>
+                              <p className="mt-1 text-sm text-slate-400">Written by your workspace</p>
+                              <p className="mt-2 text-xs text-primary-text">
+                                {q.questions.length} {q.questions.length === 1 ? 'question' : 'questions'}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {frameworkTab === 'custom' && !customAvailable && (
                   <p className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
                     Custom questionnaires are not available yet. Use Recommended / Industry frameworks —
                     selecting Custom alone is blocked because it produces an empty questionnaire.
                   </p>
                 )}
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className={cn('mt-4 grid gap-3 sm:grid-cols-2', frameworkTab === 'custom' && customAvailable && 'hidden')}>
                   {catalogByTab.map((f) => {
                     const on = frameworks.includes(f.id);
                     const disabled = f.id === 'custom';
@@ -813,7 +926,7 @@ export function AssessmentWizard() {
               <span className="font-medium">{selected.name}</span>
               <span className="text-slate-400">
                 {' '}
-                · {frameworks.map((id) => FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id).join(', ')}
+                · {selectionNames}
               </span>
             </div>
           )}
@@ -866,7 +979,7 @@ export function AssessmentWizard() {
                             {q.question}
                           </p>
                           <p className="mt-1 text-xs text-slate-400">
-                            Single choice · {q.options.join(' / ')}
+                            {q.type === 'multiple_choice' ? 'Several choices' : 'Single choice'} · {q.options.join(' / ')}
                             {q.required ? ' · Required' : ''}
                           </p>
                         </li>
@@ -970,9 +1083,7 @@ export function AssessmentWizard() {
               Security assessment request — {selected.name}
             </p>
             <p className="mt-2 whitespace-pre-wrap text-slate-400">
-              {`${selected.name} has been asked to complete a security assessment (${frameworks
-                .map((id) => FRAMEWORK_CATALOG.find((f) => f.id === id)?.name || id)
-                .join(', ')}).\n\nDue in ${dueInDays} day(s). Reminders: ${reminderScheduleById(reminderId).label}.\n\nThe email includes the vendor’s private link.`}
+              {`${selected.name} has been asked to complete a security assessment (${selectionNames}).\n\nDue in ${dueInDays} day(s). Reminders: ${reminderScheduleById(reminderId).label}.\n\nThe email includes the vendor’s private link.`}
             </p>
             <p className="mt-3 text-xs text-slate-400">
               {uniqueQuestions} questions{activeTier ? ` · ${activeTier} assessment` : ''}

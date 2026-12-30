@@ -20,6 +20,17 @@ import { FRAMEWORK_CATALOG } from '../../src/lib/vendor/constants.ts';
 import { safeOrgLogoPath } from '../../src/lib/orgLogo.ts';
 import { vendorAnswerReuseEnabled } from './portalPreviousAnswers.ts';
 import type { FrameworkId } from '../../src/lib/vendor/types.ts';
+import {
+  MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT,
+  MAX_QUESTIONNAIRES,
+  buildCustomPortalQuestions,
+  pickQuestionnaires,
+} from '../../src/lib/customQuestionnaires/questionnaires.ts';
+import {
+  customQuestionnairesEnabled,
+  customQuestionnairesRef,
+  storedCustomQuestionnairesOf,
+} from './customQuestionnaires.ts';
 import { PORTAL_LINK_COLLECTION, buildPortalLinkRecord, newPortalLinkKey } from './portalLink.ts';
 import {
   actingAuditFields,
@@ -38,6 +49,8 @@ export type AssessmentCreateDeps = {
   answerReuseEnabled?: () => boolean;
   /** Server switch for partner workspaces; defaults to PARTNER_WORKSPACES_ENABLED. */
   partnerWorkspacesEnabled?: () => boolean;
+  /** Server switch for custom questionnaires; defaults to CUSTOM_QUESTIONNAIRES_ENABLED. */
+  customQuestionnairesEnabled?: () => boolean;
 };
 
 const DAY_MS = 86_400_000;
@@ -148,7 +161,32 @@ export async function handleAssessmentCreate(
     ) {
       throw new AssessmentCreateError(400, 'At least one valid framework is required.');
     }
-    const frameworks = rawFrameworks as FrameworkId[];
+    // The workspace's own questionnaires the sender added (#528). Only ids travel;
+    // the questions themselves are read from the workspace's stored list below.
+    const rawCustomIds = req.body?.customQuestionnaireIds;
+    const customQuestionnaireIds =
+      rawCustomIds === undefined || rawCustomIds === null
+        ? []
+        : [...new Set(stringArray(rawCustomIds, 'customQuestionnaireIds'))];
+    if (
+      customQuestionnaireIds.length > MAX_QUESTIONNAIRES ||
+      customQuestionnaireIds.some((id) => id.length > 64 || !/^[A-Za-z0-9_-]+$/.test(id))
+    ) {
+      throw new AssessmentCreateError(400, 'The chosen questionnaires are not valid.');
+    }
+    if (
+      customQuestionnaireIds.length &&
+      !(deps.customQuestionnairesEnabled || (() => customQuestionnairesEnabled()))()
+    ) {
+      throw new AssessmentCreateError(409, 'Custom questionnaires are not available yet.');
+    }
+    // "custom" names the workspace's own questionnaires: it is set exactly when some were chosen.
+    const frameworks = [
+      ...new Set([
+        ...(rawFrameworks as FrameworkId[]).filter((id) => id !== 'custom'),
+        ...(customQuestionnaireIds.length ? (['custom'] as FrameworkId[]) : []),
+      ]),
+    ];
     const dueAt = String(req.body?.dueAt || '').trim();
     const dueMs = Date.parse(dueAt);
     if (!dueAt || Number.isNaN(dueMs)) {
@@ -206,11 +244,15 @@ export async function handleAssessmentCreate(
       const vendorRef = db.collection('vendors').doc(vendorId);
       const orgRef = db.collection('organizations').doc(organizationId);
 
-      const [assessmentSnap, currentUserSnap, vendorSnap, orgSnap] = await Promise.all([
+      const [assessmentSnap, currentUserSnap, vendorSnap, orgSnap, customSnap] = await Promise.all([
         tx.get(assessmentRef),
         tx.get(userRef),
         tx.get(vendorRef),
         tx.get(orgRef),
+        // Read only when the sender chose some, and always from the workspace acted in.
+        customQuestionnaireIds.length
+          ? tx.get(customQuestionnairesRef(db, organizationId))
+          : Promise.resolve(null),
       ]);
 
       const currentUser = currentUserSnap.data();
@@ -272,24 +314,52 @@ export async function handleAssessmentCreate(
           : undefined;
       const frameworkPackIds = resolvePackIdsForFrameworks(frameworks, orgPackDefaults);
       const triageTier = optionalString(req.body?.triageTier) || null;
-      const snapshotQuestions = applyTierQuestionCap(
+      const packQuestions = applyTierQuestionCap(
         buildQuestionsForPackIds(frameworkPackIds),
         triageTier,
       );
-      if (!frameworkPackIds.length || !snapshotQuestions.length) {
+      // The sender's own questions come after the pack questions and are never
+      // dropped by the size limit: they are sent because the sender picked them.
+      const storedCustom = storedCustomQuestionnairesOf(customSnap?.exists ? customSnap.data() : null);
+      const picked = pickQuestionnaires(storedCustom.questionnaires, customQuestionnaireIds);
+      if (picked.missing.length) {
+        throw new AssessmentCreateError(
+          409,
+          'One of the chosen questionnaires was changed or removed. Reload the page and choose again.',
+        );
+      }
+      const customQuestions = buildCustomPortalQuestions(picked.chosen, packQuestions);
+      if (customQuestions.length > MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT) {
+        throw new AssessmentCreateError(
+          400,
+          `One assessment can carry at most ${MAX_CUSTOM_QUESTIONS_PER_ASSESSMENT} of your own questions. Choose fewer questionnaires.`,
+        );
+      }
+      const snapshotQuestions = [...packQuestions, ...customQuestions];
+      if ((!frameworkPackIds.length && !customQuestions.length) || !snapshotQuestions.length) {
         throw new AssessmentCreateError(
           409,
           'No authoritative questionnaire pack is available for the selected frameworks.',
         );
       }
-      const frameworkName = frameworks
-        .map((id) => FRAMEWORK_CATALOG.find((item) => item.id === id)?.name || id)
-        .join(', ');
-      const sourceQuestionCount = frameworks.reduce(
-        (sum, id) =>
-          sum + (FRAMEWORK_CATALOG.find((item) => item.id === id)?.questionCount || 0),
-        0,
-      );
+      // The vendor sees this line, so the workspace's own questionnaires go by the names it gave them.
+      const frameworkName = [
+        ...frameworks
+          .filter((id) => id !== 'custom')
+          .map((id) => FRAMEWORK_CATALOG.find((item) => item.id === id)?.name || id),
+        ...picked.chosen.map((q) => q.name),
+      ].join(', ');
+      const sourceQuestionCount =
+        frameworks.reduce(
+          (sum, id) =>
+            sum + (FRAMEWORK_CATALOG.find((item) => item.id === id)?.questionCount || 0),
+          0,
+        ) + picked.chosen.reduce((sum, q) => sum + q.questions.length, 0);
+      const customQuestionnaires = picked.chosen.map((q) => ({
+        id: q.id,
+        name: q.name,
+        questionCount: q.questions.length,
+      }));
 
       const fields = buildCreateAssessmentFields({
         vendorId,
@@ -309,6 +379,9 @@ export async function handleAssessmentCreate(
         // The sender's own choice for this one assessment; only exactly true counts,
         // and only while the server switch is on, so nothing is marked ahead of time.
         allowAnswerReuse: req.body?.allowAnswerReuse === true && answerReuseEnabled(),
+        ...(customQuestionnaires.length
+          ? { customQuestionnaires, customQuestionnairesVersion: storedCustom.version }
+          : {}),
         inviteEmail: optionalString(vendor.primaryContactEmail) || null,
         requesterOrgName: optionalString(org.name) || null,
         // Only a logo this server stored for this company; never an outside link (#359).
@@ -335,6 +408,14 @@ export async function handleAssessmentCreate(
           questionCount: fields.questionCount,
           // Recorded only when the sender allowed answer reuse for this assessment.
           ...(fields.allowAnswerReuse === true ? { allowAnswerReuse: true } : {}),
+          // Which of the workspace's own questionnaires were sent, and in which saved version.
+          ...(customQuestionnaires.length
+            ? {
+                customQuestionnaireIds: customQuestionnaires.map((q) => q.id),
+                customQuestionnairesVersion: storedCustom.version,
+                customQuestionCount: customQuestions.length,
+              }
+            : {}),
           ...actingAuditFields(workspace),
         },
         createdAt: at,

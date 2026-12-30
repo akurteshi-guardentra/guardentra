@@ -35,6 +35,7 @@ Object.assign(env, {
   VITE_FEATURE_PARTNER_WORKSPACES: 'true',
   VITE_TWO_STEP_SIGN_IN: '1',
   VENDOR_STANDARD_ENABLED: 'true',
+  CUSTOM_QUESTIONNAIRES_ENABLED: 'true',
 });
 const baseURL = `http://127.0.0.1:${env.PORT}`;
 // LOOK_BROWSER=safari runs the same walk with Safari's engine (WebKit).

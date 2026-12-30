@@ -1,0 +1,243 @@
+// @vitest-environment node
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import {
+  CUSTOM_QUESTIONNAIRES_EVENT,
+  customQuestionnairesRef,
+  liveCustomQuestionnairesStore,
+  questionnairesHash,
+} from '../../server/lib/customQuestionnaires';
+import { handleAssessmentCreate } from '../../server/lib/assessmentCreate';
+import { MATERIAL_AUDIT_COLLECTION } from '../../server/lib/audit/materialIntent';
+import { buildQuestionsForPackIds, resolvePackIdsForFrameworks } from '../lib/vendor/frameworkPacks';
+
+const host = process.env.FIRESTORE_EMULATOR_HOST;
+// Hard guard against any live Firebase/GCP access from this suite.
+if (host && !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) throw new Error('Local emulator required');
+
+describe.skipIf(!host)('#528: custom questionnaires against real Firestore (local emulator only)', () => {
+  let app: App;
+  let db: Firestore;
+  const ORG = 'cq-org';
+  const OTHER = 'cq-other-org';
+  const ADMIN = 'cq-admin';
+  const MEMBER = 'cq-member';
+  const OTHER_ADMIN = 'cq-other-admin';
+  const VENDOR = 'cq-vendor';
+
+  beforeAll(async () => {
+    app = initializeApp({ projectId: 'demo-guardentra-firestore-rules' }, 'custom-questionnaires-tests');
+    db = getFirestore(app);
+    await db.collection('organizations').doc(ORG).set({ name: 'Synthetic Org' });
+    await db.collection('organizations').doc(OTHER).set({ name: 'Other Synthetic Org' });
+    await db.collection('users').doc(ADMIN).set({ organizationId: ORG, role: 'admin' });
+    await db.collection('users').doc(MEMBER).set({ organizationId: ORG, role: 'member' });
+    await db.collection('users').doc(OTHER_ADMIN).set({ organizationId: OTHER, role: 'admin' });
+    await db.collection('users').doc('cq-unclaimed').set({ organizationId: ORG, role: 'admin', seatCountApplied: false });
+    await db.collection('vendors').doc(VENDOR).set({ organizationId: ORG, name: 'Synthetic Vendor' });
+  });
+  afterAll(async () => {
+    await db.terminate();
+    await deleteApp(app);
+  });
+
+  const store = () => liveCustomQuestionnairesStore(() => db);
+  const save = (actorUid: string, questionnaires: unknown, expectedVersion: number) =>
+    store().save({ actorUid, actorName: 'Ada Admin', questionnaires, expectedVersion, at: new Date().toISOString() });
+
+  async function journal(tenant: string, eventType: string) {
+    const snap = await db.collection(MATERIAL_AUDIT_COLLECTION).where('envelope.tenantId', '==', tenant).get();
+    return snap.docs.map((d) => d.data().envelope).filter((e) => e.eventType === eventType);
+  }
+
+  function res() {
+    const out: any = { statusCode: 200, body: null };
+    out.status = (n: number) => ((out.statusCode = n), out);
+    out.json = (body: unknown) => ((out.body = body), out);
+    return out;
+  }
+  let requestSeq = 0;
+  async function create(uid: string, body: Record<string, unknown>, enabled = true) {
+    requestSeq += 1;
+    const r = res();
+    await handleAssessmentCreate(
+      {
+        headers: { authorization: 'Bearer t' },
+        body: {
+          requestId: `cq-request-${requestSeq}-${Date.now()}`,
+          vendorId: VENDOR,
+          dueAt: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+          ...body,
+        },
+      } as any,
+      r,
+      {
+        db,
+        verifyIdToken: async () => ({ uid }) as any,
+        customQuestionnairesEnabled: () => enabled,
+        partnerWorkspacesEnabled: () => false,
+      },
+    );
+    return r;
+  }
+
+  let cloudId = '';
+  let agencyId = '';
+
+  it('an administrator saves versions 1 and 2, each with a copy and one journal entry without the text', async () => {
+    const first = await save(ADMIN, [{ name: 'Cloud providers', questions: [{ text: 'Do you tell us before you move our data?' }] }], 0);
+    expect(first.outcome).toBe('changed');
+    if (first.outcome !== 'changed') return;
+    cloudId = first.stored.questionnaires[0].id;
+    expect(cloudId).toMatch(/^cq_[0-9a-f]{12}$/);
+    const firstQuestionId = first.stored.questionnaires[0].questions[0].id;
+    expect(firstQuestionId).toMatch(/^cqq_[0-9a-f]{12}$/);
+
+    const second = await save(
+      ADMIN,
+      [
+        {
+          id: cloudId,
+          name: 'Cloud providers',
+          questions: [
+            { id: firstQuestionId, text: 'Do you tell us before you move our data?' },
+            { text: 'Where is our data stored?', type: 'multiple_choice', options: ['In the EU', 'In the US'], category: 'Data Protection' },
+          ],
+        },
+        { name: 'Agencies', questions: [{ text: 'Do you screen new staff before they start?', category: 'Access Control' }] },
+      ],
+      1,
+    );
+    expect(second.outcome).toBe('changed');
+    if (second.outcome !== 'changed') return;
+    expect(second.stored.questionnaires[0].questions[0].id).toBe(firstQuestionId);
+    agencyId = second.stored.questionnaires[1].id;
+
+    const ref = customQuestionnairesRef(db, ORG);
+    expect((await ref.get()).data()).toMatchObject({ version: 2, updatedBy: ADMIN });
+    expect((await ref.collection('versions').doc('1').get()).data()?.questionnaires).toHaveLength(1);
+    expect((await ref.collection('versions').doc('2').get()).data()?.questionnaires).toHaveLength(2);
+
+    const entries = await journal(ORG, CUSTOM_QUESTIONNAIRES_EVENT);
+    expect(entries).toHaveLength(2);
+    const last = entries.find((e) => e.payload.version === 2);
+    expect(last.payload).toMatchObject({
+      previousVersion: 1,
+      questionnaires: 2,
+      questions: 3,
+      added: 1,
+      removed: 0,
+      changed: 1,
+      questionnairesHash: questionnairesHash(second.stored.questionnaires),
+    });
+    expect(JSON.stringify(entries)).not.toContain('move our data');
+  });
+
+  it('saving the same list again, an old version, a member and an unclaimed seat change nothing', async () => {
+    const current = await store().read(ORG);
+    expect((await save(ADMIN, current.questionnaires, 2)).outcome).toBe('unchanged');
+    expect((await save(ADMIN, [], 1)).outcome).toBe('conflict');
+    expect((await save(MEMBER, [], 2)).outcome).toBe('not_admin');
+    expect((await save('cq-unclaimed', [], 2)).outcome).toBe('not_admin');
+    expect((await save('cq-nobody', [], 2)).outcome).toBe('not_admin');
+    expect((await store().read(ORG)).version).toBe(2);
+    expect(await journal(ORG, CUSTOM_QUESTIONNAIRES_EVENT)).toHaveLength(2);
+  });
+
+  it('a member sends a questionnaire of the workspace on its own', async () => {
+    const r = await create(MEMBER, { frameworks: ['custom'], customQuestionnaireIds: [cloudId] });
+    expect(r.statusCode).toBe(200);
+    const doc = (await db.collection('assessments').doc(r.body.assessmentId).get()).data()!;
+    expect(doc.organizationId).toBe(ORG);
+    expect(doc.frameworks).toEqual(['custom']);
+    expect(doc.frameworkPackIds).toEqual([]);
+    expect(doc.frameworkName).toBe('Cloud providers');
+    expect(doc.questionCount).toBe(2);
+    expect(doc.sourceQuestionCount).toBe(2);
+    expect(doc.customQuestionnaires).toEqual([{ id: cloudId, name: 'Cloud providers', questionCount: 2 }]);
+    expect(doc.customQuestionnairesVersion).toBe(2);
+    expect(doc.questions.map((q: any) => [q.id, q.question, q.type, q.options, q.category])).toEqual([
+      ['q_1', 'Do you tell us before you move our data?', 'yesno', ['Yes', 'No', 'Partially', 'Not Applicable'], 'Company Profile'],
+      ['q_2', 'Where is our data stored?', 'multiple_choice', ['In the EU', 'In the US'], 'Data Protection'],
+    ]);
+    expect(doc.questions[0].controlKey).toMatch(new RegExp(`^custom:${cloudId}:cqq_`));
+
+    const created = (await journal(ORG, 'assessment.created')).find((e) => e.objectId === r.body.assessmentId);
+    expect(created.payload).toMatchObject({
+      frameworks: ['custom'],
+      questionCount: 2,
+      customQuestionnaireIds: [cloudId],
+      customQuestionnairesVersion: 2,
+      customQuestionCount: 2,
+    });
+  });
+
+  it('adds two questionnaires after the pack questions, which the size limit does not drop', async () => {
+    const r = await create(MEMBER, {
+      frameworks: ['soc2'],
+      customQuestionnaireIds: [agencyId, cloudId],
+      triageTier: 'Lite',
+    });
+    expect(r.statusCode).toBe(200);
+    const doc = (await db.collection('assessments').doc(r.body.assessmentId).get()).data()!;
+    const pack = buildQuestionsForPackIds(resolvePackIdsForFrameworks(['soc2']));
+    const packCount = Math.min(20, pack.length);
+    expect(doc.frameworks).toEqual(['soc2', 'custom']);
+    expect(doc.questionCount).toBe(packCount + 3);
+    expect(doc.questions.slice(0, packCount).every((q: any) => !String(q.controlKey).startsWith('custom:'))).toBe(true);
+    expect(doc.questions.slice(packCount).map((q: any) => q.question)).toEqual([
+      'Do you screen new staff before they start?',
+      'Do you tell us before you move our data?',
+      'Where is our data stored?',
+    ]);
+    expect(new Set(doc.questions.map((q: any) => q.id)).size).toBe(doc.questionCount);
+    expect(doc.frameworkName).toMatch(/, Agencies, Cloud providers$/);
+  });
+
+  it('a later edit does not change an assessment already created', async () => {
+    const r = await create(MEMBER, { frameworks: ['custom'], customQuestionnaireIds: [agencyId] });
+    const current = await store().read(ORG);
+    const edited = current.questionnaires.map((q) =>
+      q.id === agencyId ? { ...q, questions: [{ id: q.questions[0].id, text: 'Do you screen every new member of staff?', category: 'Access Control' }] } : q,
+    );
+    expect((await save(ADMIN, edited, current.version)).outcome).toBe('changed');
+    const doc = (await db.collection('assessments').doc(r.body.assessmentId).get()).data()!;
+    expect(doc.questions[0].question).toBe('Do you screen new staff before they start?');
+    expect(doc.customQuestionnairesVersion).toBe(2);
+  });
+
+  it('refuses ids that are not stored for this workspace, another workspace’s ids included', async () => {
+    const theirs = await save(OTHER_ADMIN, [{ name: 'Theirs', questions: [{ text: 'A question of the other workspace?' }] }], 0);
+    expect(theirs.outcome).toBe('changed');
+    if (theirs.outcome !== 'changed') return;
+    const theirId = theirs.stored.questionnaires[0].id;
+    for (const ids of [[theirId], ['cq_000000000000'], [cloudId, theirId]]) {
+      const r = await create(MEMBER, { frameworks: ['soc2'], customQuestionnaireIds: ids });
+      expect(r.statusCode).toBe(409);
+      expect(r.body.error).toMatch(/changed or removed/);
+    }
+    const all = await db.collection('assessments').where('organizationId', '==', ORG).get();
+    expect(JSON.stringify(all.docs.map((d) => d.data().questions))).not.toContain('other workspace');
+  });
+
+  it('refuses malformed ids, and everything while the switch is off', async () => {
+    for (const ids of ['cq_a', ['a/b'], [42], Array.from({ length: 11 }, (_, i) => `cq_${i}`)]) {
+      expect((await create(MEMBER, { frameworks: ['soc2'], customQuestionnaireIds: ids })).statusCode).toBe(400);
+    }
+    const off = await create(MEMBER, { frameworks: ['soc2'], customQuestionnaireIds: [cloudId] }, false);
+    expect(off.statusCode).toBe(409);
+    expect(off.body.error).toMatch(/not available yet/);
+  });
+
+  it('without chosen questionnaires nothing changes: "custom" alone is refused, with a pack it is dropped', async () => {
+    const alone = await create(MEMBER, { frameworks: ['custom'] });
+    expect(alone.statusCode).toBe(409);
+    const withPack = await create(MEMBER, { frameworks: ['soc2', 'custom'] }, false);
+    expect(withPack.statusCode).toBe(200);
+    const doc = (await db.collection('assessments').doc(withPack.body.assessmentId).get()).data()!;
+    expect(doc.frameworks).toEqual(['soc2']);
+    expect(doc.customQuestionnaires).toBeUndefined();
+    expect(doc.questions.some((q: any) => String(q.controlKey).startsWith('custom:'))).toBe(false);
+  });
+});
