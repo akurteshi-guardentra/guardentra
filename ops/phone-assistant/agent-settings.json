@@ -1,0 +1,19 @@
+{
+  "_note": "Reference values for the voice agent (Retell AI field names, read from its API reference on 30 Dec 2026). Set them in the dashboard or through the API; check each name against the current reference first. STAGING_OR_PROD_HOST is the app's own address.",
+  "language": "en-US",
+  "webhook_url": "https://STAGING_OR_PROD_HOST/api/phone-notes/retell",
+  "webhook_events": ["call_analyzed"],
+  "data_storage_setting": "basic_attributes_only",
+  "data_storage_retention_days": 1,
+  "opt_in_signed_url": true,
+  "max_call_duration_ms": 900000,
+  "end_call_after_silence_ms": 30000,
+  "post_call_analysis_data": [
+    { "type": "system-presets", "name": "call_summary", "description": "Two to four plain sentences for the support team: who called, what they need, what was promised. No passwords, codes or card numbers even if the caller said one." },
+    { "type": "string", "name": "caller_name", "description": "The caller's name as they gave it. Empty if not given." },
+    { "type": "string", "name": "caller_company", "description": "The caller's company as they gave it. Empty if not given." },
+    { "type": "string", "name": "caller_email", "description": "The caller's email address exactly as spelled and confirmed. Empty if not given." },
+    { "type": "boolean", "name": "urgent", "description": "True if the caller reports a security problem or possible account break-in, cannot sign in at all with work due, says the site is down, or asks for a person about a complaint." },
+    { "type": "boolean", "name": "needs_follow_up", "description": "True if a person on the team should reply. False only for a wrong number, a sales call, silence, or a question that was fully answered." }
+  ]
+}
