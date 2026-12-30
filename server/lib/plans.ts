@@ -237,6 +237,49 @@ export function isPartnerPlanId(value: unknown): value is PartnerPlanId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PARTNER_PLANS, value);
 }
 
+/**
+ * Paid extras of the partner program, decided by the partner's program plan and
+ * not by an organization's direct plan. No plan record = not included.
+ */
+export const PARTNER_PLAN_RANK: Record<PartnerPlanId, number> = { launch: 1, growth: 2, scale: 3, elite: 4 };
+
+export const PARTNER_PLAN_FEATURES = {
+  cobrandedReports: { minPlan: 'growth', label: 'Co-branded reports' },
+  whiteLabelReports: { minPlan: 'scale', label: 'White-label reporting' },
+  whiteLabelPlatform: { minPlan: 'elite', label: 'White-label platform' },
+  partnerApi: { minPlan: 'elite', label: 'API' },
+} as const satisfies Record<string, { minPlan: PartnerPlanId; label: string }>;
+
+export type PartnerPlanFeature = keyof typeof PARTNER_PLAN_FEATURES;
+
+export function isPartnerPlanFeature(value: unknown): value is PartnerPlanFeature {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PARTNER_PLAN_FEATURES, value);
+}
+
+export type PartnerPlanFeatureDecision = {
+  allowed: boolean;
+  feature: PartnerPlanFeature;
+  label: string;
+  /** The partner's active plan, or null when it has none. */
+  planId: PartnerPlanId | null;
+  requiredPlanId: PartnerPlanId;
+  requiredPlanName: string;
+};
+
+/** `planId` is the partner's ACTIVE program plan, or null/unknown when it has none. */
+export function partnerPlanAllowsFeature(planId: unknown, feature: PartnerPlanFeature): PartnerPlanFeatureDecision {
+  const rule = PARTNER_PLAN_FEATURES[feature];
+  const held = isPartnerPlanId(planId) ? planId : null;
+  return {
+    allowed: held !== null && PARTNER_PLAN_RANK[held] >= PARTNER_PLAN_RANK[rule.minPlan],
+    feature,
+    label: rule.label,
+    planId: held,
+    requiredPlanId: rule.minPlan,
+    requiredPlanName: PARTNER_PLANS[rule.minPlan].name,
+  };
+}
+
 /** Env-backed Stripe price → plan map (server secrets / App Hosting env). */
 export function buildServerStripePriceMap(
   env: NodeJS.ProcessEnv = process.env

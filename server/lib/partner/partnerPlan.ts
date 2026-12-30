@@ -8,7 +8,14 @@
  * A partner with no active record is not counted and works as before.
  */
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
-import { isPartnerPlanId, PARTNER_PLANS, type PartnerPlanDefinition } from '../plans.ts';
+import {
+  isPartnerPlanId,
+  PARTNER_PLANS,
+  partnerPlanAllowsFeature,
+  type PartnerPlanDefinition,
+  type PartnerPlanFeature,
+  type PartnerPlanFeatureDecision,
+} from '../plans.ts';
 import { isSafeWorkspaceId, partnerLinkDocId } from './workspaceAccess.ts';
 
 export const PARTNER_PLAN_COLLECTION = 'partner_plans';
@@ -63,4 +70,43 @@ export async function partnerPoolsForClient(tx: Transaction, db: Firestore, clie
     pools.push({ partnerOrgId, plan, used });
   }
   return pools;
+}
+
+/** Refusal of a partner extra the partner's plan does not include. Same answer shape as PlanFeatureError. */
+export class PartnerPlanFeatureError extends Error {
+  readonly status = 403;
+  readonly code = 'plan_feature_required';
+  constructor(readonly decision: PartnerPlanFeatureDecision) {
+    super(`${decision.label} is part of the ${decision.requiredPlanName} partner plan.`);
+    this.name = 'PartnerPlanFeatureError';
+  }
+  body() {
+    return { error: this.message, code: this.code, feature: this.decision.feature, requiredPlan: this.decision.requiredPlanId };
+  }
+}
+
+/**
+ * Does this partner's program plan include the extra? Never throws for a missing
+ * or ended plan: the answer is then `allowed: false`. Use it where a refusal must
+ * not be an error (for example falling back to a plainer report style).
+ */
+export async function partnerPlanFeature(
+  db: Firestore,
+  partnerOrgId: string,
+  feature: PartnerPlanFeature,
+): Promise<PartnerPlanFeatureDecision> {
+  if (!isSafeWorkspaceId(partnerOrgId)) return partnerPlanAllowsFeature(null, feature);
+  const snap = await db.collection(PARTNER_PLAN_COLLECTION).doc(partnerOrgId).get();
+  return partnerPlanAllowsFeature(activePartnerPlan(snap.exists ? (snap.data() as Data) : null)?.id ?? null, feature);
+}
+
+/** The same decision, throwing PartnerPlanFeatureError when it is not included (for a route that saves a setting). */
+export async function requirePartnerPlanFeature(
+  db: Firestore,
+  partnerOrgId: string,
+  feature: PartnerPlanFeature,
+): Promise<PartnerPlanFeatureDecision> {
+  const decision = await partnerPlanFeature(db, partnerOrgId, feature);
+  if (!decision.allowed) throw new PartnerPlanFeatureError(decision);
+  return decision;
 }

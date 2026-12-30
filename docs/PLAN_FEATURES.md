@@ -76,3 +76,25 @@ With an active record:
 With no record, nothing is counted and partners work as before. Ending a plan
 (`status` other than `active`) removes nothing; clients above their own plan limit
 simply cannot add more.
+
+### Partner extras (co-branded and white-label reports, white-label platform, API)
+
+These follow the partner's program plan, not an organization's direct plan:
+`PARTNER_PLAN_FEATURES` in both plan files. No plan record means not included.
+
+```ts
+import { partnerPlanFeature, requirePartnerPlanFeature, PartnerPlanFeatureError } from '../lib/partner/partnerPlan.ts';
+
+// Saving a setting: refuse (403 plan_feature_required, same shape as PlanFeatureError).
+await requirePartnerPlanFeature(db, partnerOrgId, 'whiteLabelReports');
+// Producing something: never an error, fall back when `allowed` is false.
+const { allowed } = await partnerPlanFeature(db, partnerOrgId, 'whiteLabelReports');
+```
+
+## Proving a plan feature on staging
+
+One shared set of made-up staging workspaces for every feature: an Enterprise
+workspace, a partner on Launch, and the regression account left on Free for the
+refusal. The owner's-PC scripts and run sheet are in the project files under
+`ops/staging-paid-test-workspaces/` (staging only; needs the owner's typed line).
+A feature that needs a higher partner plan asks for that record to be changed there.

@@ -4,7 +4,14 @@ import * as clientPlans from '../lib/plans';
 import * as serverPlans from '../../server/lib/plans';
 import { planFeatureFromOrgData } from '../lib/usePlanFeature';
 import { PlanFeatureError, planFeatureForOrgSnapshot, requirePlanFeature } from '../../server/lib/planFeatures';
-import { activePartnerPlan, partnerPoolsForClient, vendorCountOf } from '../../server/lib/partner/partnerPlan';
+import {
+  activePartnerPlan,
+  PartnerPlanFeatureError,
+  partnerPlanFeature,
+  partnerPoolsForClient,
+  requirePartnerPlanFeature,
+  vendorCountOf,
+} from '../../server/lib/partner/partnerPlan';
 import { assertPartnerPoolHasRoom, VendorMutationError } from '../../server/lib/vendorMutation';
 import { confirmPartnerLink, partnerOverview, type PartnerStore } from '../../server/lib/partner/partnerAdmin';
 import { parsePartnerOverview } from '../lib/partner/partnerClient';
@@ -97,6 +104,26 @@ describe('partner program plans', () => {
       expect(plan.features[0]).toBe(`${caps.pooledVendors.toLocaleString('en-US')} pooled vendors`);
       expect(plan.features[1]).toBe(`${caps.clientOrganizations ?? 'Unlimited'} client organizations`);
     }
+  });
+
+  it('partner extras follow the partner plan, and no plan means not included', async () => {
+    expect(serverPlans.PARTNER_PLAN_FEATURES).toEqual(clientPlans.PARTNER_PLAN_FEATURES);
+    const allowed = (planId: unknown, f: serverPlans.PartnerPlanFeature) => serverPlans.partnerPlanAllowsFeature(planId, f).allowed;
+    expect([null, 'launch', 'growth', 'scale', 'elite'].map((p) => allowed(p, 'cobrandedReports'))).toEqual([false, false, true, true, true]);
+    expect([null, 'launch', 'growth', 'scale', 'elite'].map((p) => allowed(p, 'whiteLabelReports'))).toEqual([false, false, false, true, true]);
+    expect([null, 'growth', 'scale', 'elite', 'toString'].map((p) => allowed(p, 'whiteLabelPlatform'))).toEqual([false, false, false, true, false]);
+    const db = (record: Data | null) => ({
+      collection: () => ({ doc: () => ({ get: async () => ({ exists: Boolean(record), data: () => record || undefined }) }) }),
+    }) as never;
+    expect(await partnerPlanFeature(db({ planId: 'scale', status: 'active' }), 'p1', 'whiteLabelReports')).toMatchObject({ allowed: true, planId: 'scale' });
+    expect(await partnerPlanFeature(db({ planId: 'scale', status: 'ended' }), 'p1', 'cobrandedReports')).toMatchObject({ allowed: false, planId: null });
+    expect((await partnerPlanFeature(db(null), 'p1', 'cobrandedReports')).allowed).toBe(false);
+    expect((await partnerPlanFeature(db({ planId: 'elite', status: 'active' }), 'not a safe id!', 'partnerApi')).allowed).toBe(false);
+    const refused = await requirePartnerPlanFeature(db({ planId: 'launch', status: 'active' }), 'p1', 'cobrandedReports').catch((e) => e);
+    expect(refused).toBeInstanceOf(PartnerPlanFeatureError);
+    expect(refused.body()).toEqual({
+      error: 'Co-branded reports is part of the Growth partner plan.', code: 'plan_feature_required', feature: 'cobrandedReports', requiredPlan: 'growth',
+    });
   });
 
   it('only an active record with a known plan counts', () => {
