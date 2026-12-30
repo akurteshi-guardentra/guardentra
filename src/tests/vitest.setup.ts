@@ -30,6 +30,9 @@ vi.mock('firebase/auth', () => ({
   signOut: vi.fn(),
   sendEmailVerification: vi.fn(async () => undefined),
   GoogleAuthProvider: vi.fn(),
+  // Company sign-in (issue 532).
+  SAMLAuthProvider: vi.fn(),
+  linkWithPopup: vi.fn(),
   setPersistence: vi.fn(() => Promise.resolve()),
   browserLocalPersistence: 'browserLocalPersistence',
 }));

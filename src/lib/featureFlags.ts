@@ -48,6 +48,10 @@ export const FEATURES = {
   // gave this same organization before. Set per environment in apphosting.<env>.yaml. Server switch: VENDOR_ANSWER_REUSE_ENABLED.
   vendorAnswerReuse: envOverride('VENDOR_ANSWER_REUSE', false),
 
+  // Company sign-in (single sign-on, issue 532, docs/SSO.md). Off everywhere until the owner
+  // switches it on per environment. The server has its own switch, SSO_ENABLED.
+  sso: envOverride('SSO', false),
+
   // Vendor portal (#436 B8): "Download a copy of your answers" and "Ask a
   // colleague". Both run in the vendor's browser with the link they already
   // hold, so there is no server switch. On; set to false to hide the buttons.

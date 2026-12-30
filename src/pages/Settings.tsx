@@ -34,6 +34,7 @@ import { VendorStandardCard } from '../components/VendorStandardCard';
 import { WeeklySummaryCard } from '../components/WeeklySummaryCard';
 import { PlanUsageCard } from '../components/PlanUsageCard';
 import { TwoStepSignInCard } from '../components/TwoStepSignInCard';
+import { CompanySignInCard } from '../components/CompanySignInCard';
 import { twoStepSettingsEnabled } from '../lib/twoStep';
 import { PartnerWorkspacesCard } from '../components/PartnerWorkspacesCard';
 import { FEATURES } from '../lib/featureFlags';
@@ -369,6 +370,8 @@ export function Settings() {
         {FEATURES.partnerWorkspaces && (
           <Section id="partners"><PartnerWorkspacesCard /></Section>
         )}
+        {/* No own entry in the section links: the card shows only where company sign-in is switched on (issue 532). */}
+        <CompanySignInCard />
         {twoStepSettingsEnabled() && (
           <Section id="sign-in">
             <TwoStepSignInCard />

@@ -3,6 +3,11 @@ import { AlertCircle, Loader2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { INVITE_EMAIL_UNVERIFIED_MESSAGE, INVITE_NO_SEAT_MESSAGE, useAuth } from '../lib/AuthContext';
 import { logOut, resendVerificationEmail } from '../lib/firebase-utils';
+import {
+  COMPANY_SIGN_IN_NO_SEAT_MESSAGE,
+  COMPANY_SIGN_IN_NOT_OPEN_MESSAGE,
+  COMPANY_SIGN_IN_NOT_SET_UP_MESSAGE,
+} from '../lib/sso';
 
 /**
  * Recoverable hosted profile failure UI.
@@ -47,9 +52,11 @@ export function ProfileLoadErrorPanel() {
             <h1 className="text-lg font-semibold tracking-tight">
               {awaitingInviteVerification
                 ? 'Verify your email to join your team'
-                : profileError === INVITE_NO_SEAT_MESSAGE
+                : profileError === INVITE_NO_SEAT_MESSAGE || profileError === COMPANY_SIGN_IN_NO_SEAT_MESSAGE
                   ? 'No free seat in your team'
-                  : 'Profile could not be loaded'}
+                  : profileError === COMPANY_SIGN_IN_NOT_OPEN_MESSAGE || profileError === COMPANY_SIGN_IN_NOT_SET_UP_MESSAGE
+                    ? 'Company sign-in is not ready for you'
+                    : 'Profile could not be loaded'}
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">{profileError}</p>
             {resendNote && <p className="text-xs text-slate-400">{resendNote}</p>}

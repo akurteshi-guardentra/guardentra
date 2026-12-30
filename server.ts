@@ -14,6 +14,7 @@ import portalRoutes from "./server/routes/portal.ts";
 import brandingRoutes from "./server/routes/branding.ts";
 import orgEvidenceRoutes from "./server/routes/orgEvidence.ts";
 import { createPartnerRouter } from "./server/routes/partner.ts";
+import { createSsoRouter } from "./server/routes/sso.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
 import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
@@ -113,6 +114,9 @@ export async function createApp() {
   // Partner (MSP) links and memberships. Verifies the ID token itself; answers 404
   // while PARTNER_WORKSPACES_ENABLED is not "true".
   app.use("/api/partner", createPartnerRouter());
+  // Single sign-on for Enterprise workspaces (issue 532). Verifies the ID token itself;
+  // answers 404 while SSO_ENABLED is not "true".
+  app.use("/api/sso", createSsoRouter());
   // Public company-logo images shown to vendors (#359); serves only PNGs this server encoded.
   app.use("/api/branding", brandingRoutes);
   // Internal malware scanner (shared secret). Not behind Firebase Auth —

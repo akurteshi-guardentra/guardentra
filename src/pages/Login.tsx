@@ -22,6 +22,7 @@ import {
   twoStepSignInExpired,
 } from '../lib/twoStep';
 import { isGoogleSignInReady, warmGoogleSignIn, whenGoogleSignInReady } from '../lib/googleSignInWarmup';
+import { companySignInEnabled, companySignInErrorMessage, findCompanySignIn, signInWithCompany } from '../lib/sso';
 
 export function Login() {
   usePageTitle('Sign in');
@@ -42,6 +43,8 @@ export function Login() {
   // Set while a sign-in waits for the code from the person's authenticator app.
   const [twoStep, setTwoStep] = useState<MultiFactorResolver | null>(null);
   const [twoStepCode, setTwoStepCode] = useState('');
+  // Company sign-in (single sign-on): the provider entry found for the typed address.
+  const [companyProvider, setCompanyProvider] = useState<string | null>(null);
   const isInIframe = window.self !== window.top;
 
   // Phones and Safari only allow the Google popup when it opens straight from
@@ -231,6 +234,51 @@ export function Login() {
     }
   };
 
+  // Two clicks on purpose. The first asks the server whether the address's company has its own
+  // sign-in; the second opens the window straight from the click, which phones and Safari require.
+  const handleFindCompanySignIn = async () => {
+    setError('');
+    setResetMessage('');
+    const typed = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)) {
+      setError('Type your work email above first.');
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const providerId = await findCompanySignIn(typed);
+      if (providerId) {
+        warmGoogleSignIn();
+        setCompanyProvider(providerId);
+      } else {
+        setError('Company sign-in is not set up for this address. Use your password or Google.');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Company sign-in could not be looked up. Try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCompanySignIn = async () => {
+    if (!companyProvider) return;
+    setError('');
+    latestAttempt.current += 1;
+    const attempt = latestAttempt.current;
+    const mayNeverEnd = isAppleHomeScreenApp();
+    if (!mayNeverEnd) setIsLoading(true);
+    try {
+      await signInWithCompany(companyProvider);
+    } catch (err) {
+      if (attempt !== latestAttempt.current) return;
+      if (askForTwoStepCode(err)) return;
+      const message = companySignInErrorMessage(err);
+      if (message) setError(message);
+    } finally {
+      if (!mayNeverEnd) setIsLoading(false);
+    }
+  };
+
   const handleForgotPassword = async () => {
     setError('');
     setResetMessage('');
@@ -391,7 +439,11 @@ export function Login() {
                 inputMode="email"
                 placeholder="Email Address"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  // What was found belongs to the address it was found for.
+                  setCompanyProvider(null);
+                }}
                 className="pl-10 h-10 bg-black/20 border-input text-white"
                 required
               />
@@ -478,6 +530,34 @@ export function Login() {
           </svg>
           Google
         </Button>
+
+        {companySignInEnabled() && !isSignUp && (
+          companyProvider ? (
+            <div className="mb-6 space-y-2" data-testid="company-sign-in">
+              <p className="text-sm text-slate-300">Your company uses its own sign-in.</p>
+              <Button
+                type="button"
+                onClick={handleCompanySignIn}
+                disabled={isLoading || !googleReady}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white h-11 text-base font-medium"
+              >
+                <Building2 className="h-5 w-5 mr-2" aria-hidden="true" />
+                Continue to company sign-in
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleFindCompanySignIn}
+              disabled={isLoading}
+              className="w-full h-11 text-base font-medium mb-6 border-white/20 text-white hover:bg-white/10"
+            >
+              <Building2 className="h-5 w-5 mr-2" aria-hidden="true" />
+              Company sign-in (SSO)
+            </Button>
+          )
+        )}
 
         <p className="text-slate-400 text-sm">
           {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}

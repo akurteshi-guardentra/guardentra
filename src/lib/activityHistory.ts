@@ -104,11 +104,17 @@ export function activityAction(item: ActivityItem): string {
       if (d.change === 'ai_file_reading_off') return 'turned off AI reading of uploaded files';
       if (d.change === 'weekly_summary_on') return 'turned on the weekly summary email';
       if (d.change === 'weekly_summary_off') return 'turned off the weekly summary email';
+      if (d.change === 'company_sign_in_domain_confirmed') return 'confirmed the email domain for company sign-in';
+      if (d.change === 'company_sign_in_provider_saved') return 'saved the sign-in provider for company sign-in';
+      if (d.change === 'company_sign_in_on') return 'turned on company sign-in';
+      if (d.change === 'company_sign_in_off') return 'turned off company sign-in';
       return 'changed the workspace settings';
     case 'member.invited':
       return `invited ${d.memberEmail || 'a teammate'} as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.invite_revoked':
       return `withdrew the invitation for ${d.memberEmail || 'a teammate'}`;
+    case 'member.joined':
+      return `joined the workspace through company sign-in as ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.role_changed':
       return `changed ${d.memberEmail || 'a member'} to ${d.toRole === 'admin' ? 'administrator' : 'member'}`;
     case 'member.removed':
