@@ -1298,7 +1298,8 @@ audit database option, acceptance of the ADR.
 - Issue: #507 (#508). Owner approval typed for staging and for production.
 - 15:44Z staging, 15:53Z production: redeployed from `0b22221` with the same
   settings; one test email delivered in each; no scheduled recovery run missed. #507
-  comment 8191369510. Staging journey run 52555777812 passed afterwards.
+  comment 8191369510. Staging journey run 52555777812 passed after the
+  staging update.
 - Impact: at the mailbox's daily limit, waiting emails are kept instead of lost.
   Limitation: the limit itself was not reached on a hosted environment. Rollback:
   redeploy from `3fad7be` with the saved settings.
@@ -1327,4 +1328,4 @@ audit database option, acceptance of the ADR.
   back to the earlier ruleset; first switch `CUSTOM_QUESTIONNAIRES_ENABLED` off there.
 - Next: the final full test and the release planned for 4 Jan 2027. Remaining owner
   decisions: that release with its rules publish, the legal pages, and the ones
-  listed for Release 8.
+  listed for Release 8 except the synthetic test files, which are now removed.
