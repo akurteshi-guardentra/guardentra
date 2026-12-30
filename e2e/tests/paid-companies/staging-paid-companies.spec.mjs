@@ -7,7 +7,7 @@
  */
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
-import { PAID_COMPANIES, openPaidCompany, paidCompanyLogin } from '../../lib/paidCompanies.mjs';
+import { NOT_THERE, PAID_COMPANIES, WRONG_WORKSPACE, openPaidCompany, paidCompanyLogin } from '../../lib/paidCompanies.mjs';
 
 test('the made-up paid companies can be signed in to', async ({ browser, request, target }) => {
   const adminEmail = process.env.E2E_ADMIN_EMAIL;
@@ -37,13 +37,13 @@ test('the made-up paid companies can be signed in to', async ({ browser, request
     for (const which of Object.keys(PAID_COMPANIES)) {
       failed = which;
       const login = paidCompanyLogin(which, { adminEmail, adminPassword: process.env.E2E_ADMIN_PASSWORD });
-      console.log(`PAID_COMPANY ${which} ${await openPaidCompany(newPage, login, { create: wanted === 'yes' })} PASS`);
+      console.log(`PAID_COMPANY ${which} ${await openPaidCompany(newPage, login, target, { create: wanted === 'yes' })} PASS`);
     }
     failed = '';
   } catch (err) {
     // The raw error can carry a typed value, so only its kind is printed.
-    const missing = err?.message === 'The made-up company does not exist yet.';
-    failed += missing ? ' (it does not exist yet)' : /timeout/i.test(`${err?.name} ${err?.message}`) ? ' (a wait timed out)' : ' (a check failed)';
+    const known = [NOT_THERE, WRONG_WORKSPACE].find((text) => err?.message === text);
+    failed += ` (${known || (/timeout/i.test(`${err?.name} ${err?.message}`) ? 'a wait timed out' : 'a check failed')})`;
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
   }

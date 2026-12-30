@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { emulatorSignIn, getDocFields } from '../../lib/emulatorAdmin.mjs';
-import { openPaidCompany, paidCompanyLogin } from '../../lib/paidCompanies.mjs';
+import { WRONG_WORKSPACE, openPaidCompany, paidCompanyLogin } from '../../lib/paidCompanies.mjs';
 import { resolveTarget } from '../../lib/targets.mjs';
 
 // Runs only against the app on the Firebase emulators (scripts/run-local-browser-tests.mjs).
@@ -18,10 +18,10 @@ test('a made-up paid company is created once, only when asked, and signs in agai
     return context.newPage();
   };
   try {
-    await expect(openPaidCompany(newPage, login)).rejects.toThrow('does not exist yet');
+    await expect(openPaidCompany(newPage, login, target)).rejects.toThrow('does not exist yet');
     await expect(emulatorSignIn(login.email, login.password)).rejects.toThrow(/sign-in failed/);
 
-    expect(await openPaidCompany(newPage, login, { create: true })).toBe('created');
+    expect(await openPaidCompany(newPage, login, target, { create: true })).toBe('created');
     const { uid } = await emulatorSignIn(login.email, login.password);
     const { organizationId } = await getDocFields(`users/${uid}`);
     // What the operator's scripts look for: the exact name on the sign-up plan.
@@ -29,7 +29,10 @@ test('a made-up paid company is created once, only when asked, and signs in agai
       name: 'E2E Paid Partner', planId: 'starter', vendorCap: 25, seatCap: 3, subscriptionStatus: 'none',
     });
 
-    expect(await openPaidCompany(newPage, login, { create: true })).toBe('signed in');
+    expect(await openPaidCompany(newPage, login, target, { create: true })).toBe('signed in');
+
+    // A sign-up that was cut off leaves an account in a workspace of another name: that must not pass.
+    await expect(openPaidCompany(newPage, { ...login, company: 'E2E Paid Enterprise' }, target)).rejects.toThrow(WRONG_WORKSPACE);
   } finally {
     for (const context of contexts) await context.close();
   }
