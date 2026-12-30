@@ -74,7 +74,7 @@ export function PublicFooter() {
       <footer className="border-t border-white/5 py-10">
         <div className="container mx-auto px-6 text-center text-slate-400 text-sm space-y-2">
           <p className="font-medium text-slate-300">{BRAND_LINE}.</p>
-          <p>© 2026 Guardentra. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} Guardentra. All rights reserved.</p>
           <p>
             Support:{' '}
             <a href={SUPPORT_MAILTO} className="text-slate-300 underline-offset-2 hover:text-white hover:underline">

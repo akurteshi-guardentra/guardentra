@@ -4,8 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import * as firestore from 'firebase/firestore';
 import { ExecutiveReports, REPORT_LOAD_TIMEOUT_MS, REPORT_READ_LIMIT, REPORT_RETRY_WAITS_MS } from '../pages/ExecutiveReports';
 import { downloadExecutiveReportPdf } from '../lib/reports/executiveReportPdf';
+import { fetchReportBrand } from '../lib/partner/partnerClient';
 
-const flags = vi.hoisted(() => ({ allPlans: false }));
+const flags = vi.hoisted(() => ({ allPlans: false, partners: false }));
 
 vi.mock('../lib/AuthContext', () => ({
   useAuth: () => ({
@@ -20,10 +21,13 @@ vi.mock('../lib/featureFlags', async (original) => {
   return {
     ...real,
     FEATURES: new Proxy(real.FEATURES, {
-      get: (target, key) => (key === 'reportsAllPlans' ? flags.allPlans : target[key as keyof typeof target]),
+      get: (target, key) =>
+        key === 'reportsAllPlans' ? flags.allPlans : key === 'partnerWorkspaces' ? flags.partners : target[key as keyof typeof target],
     }),
   };
 });
+
+vi.mock('../lib/partner/partnerClient', () => ({ fetchReportBrand: vi.fn(async () => null) }));
 
 vi.mock('../lib/reports/executiveReportPdf', () => ({
   downloadExecutiveReportPdf: vi.fn(async () => 'report.pdf'),
@@ -65,6 +69,7 @@ describe('Reports page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     flags.allPlans = false;
+    flags.partners = false;
   });
 
   it('shows the numbers and the lists to a Business workspace', async () => {
@@ -104,6 +109,38 @@ describe('Reports page', () => {
       incomplete: false,
     });
     expect(await screen.findByText('Report downloaded.')).toBeInTheDocument();
+  });
+
+  it('does not ask for a partner style where partner workspaces are off', async () => {
+    mockData({ name: 'Acme Ltd', planId: 'enterprise', subscriptionStatus: 'active' });
+    open();
+    fireEvent.click(await screen.findByTestId('reports-download-pdf'));
+    await waitFor(() => expect(downloadExecutiveReportPdf).toHaveBeenCalledTimes(1));
+    expect(fetchReportBrand).not.toHaveBeenCalled();
+    expect(vi.mocked(downloadExecutiveReportPdf).mock.calls[0][0].brand).toBeNull();
+  });
+
+  it('puts the partner style of this workspace on the report', async () => {
+    flags.partners = true;
+    const brand = { mode: 'whitelabel' as const, partnerName: 'Northwind MSP' };
+    vi.mocked(fetchReportBrand).mockResolvedValueOnce(brand);
+    mockData({ name: 'Acme Ltd', planId: 'enterprise', subscriptionStatus: 'active' });
+    open();
+    fireEvent.click(await screen.findByTestId('reports-download-pdf'));
+    await waitFor(() => expect(downloadExecutiveReportPdf).toHaveBeenCalledTimes(1));
+    expect(fetchReportBrand).toHaveBeenCalledWith('org-1');
+    expect(vi.mocked(downloadExecutiveReportPdf).mock.calls[0][0].brand).toEqual(brand);
+  });
+
+  it('makes no report when the partner style cannot be checked', async () => {
+    flags.partners = true;
+    vi.mocked(fetchReportBrand).mockRejectedValueOnce(new Error('offline'));
+    mockData({ name: 'Acme Ltd', planId: 'enterprise', subscriptionStatus: 'active' });
+    open();
+    fireEvent.click(await screen.findByTestId('reports-download-pdf'));
+    expect(await screen.findByText('Could not create the report. Please try again.')).toBeInTheDocument();
+    expect(downloadExecutiveReportPdf).not.toHaveBeenCalled();
+    expect(screen.getByTestId('reports-download-pdf')).toBeEnabled();
   });
 
   it('shows a smaller plan what reports are, without numbers or downloads', async () => {

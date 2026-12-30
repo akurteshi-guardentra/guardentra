@@ -29,6 +29,14 @@ import {
   type RollupStore,
 } from '../lib/partner/partnerRollup.ts';
 
+import {
+  ownReportBranding,
+  PARTNER_BRANDING_COLLECTION,
+  partnerReportBrandingEnabled,
+  reportBrandingFor,
+  setReportBranding,
+  type BrandingStore,
+} from '../lib/partner/reportBranding.ts';
 import { PARTNER_PLAN_COLLECTION } from '../lib/partner/partnerPlan.ts';
 
 type Data = Record<string, unknown>;
@@ -121,6 +129,9 @@ export function firestorePartnerStore(database?: () => ReturnType<typeof getAdmi
               id: d.id,
               data: (d.data() as Data) || {},
             })),
+          listLinksByPartner: async (partnerOrgId, limit) =>
+            (await tx.get(links.where('partnerOrgId', '==', partnerOrgId).where('status', '==', 'active').limit(limit)))
+              .docs.map((d) => (d.data() as Data) || {}),
           setLink: (id, data) => {
             tx.set(links.doc(id), data);
           },
@@ -155,12 +166,35 @@ export function firestoreRollupStore(database?: () => ReturnType<typeof getAdmin
   };
 }
 
+/** Firestore-backed store of each partner's report branding choice. Admin SDK only; rules deny every client. */
+export function firestoreBrandingStore(database?: () => ReturnType<typeof getAdminDb>): BrandingStore {
+  const db =
+    database ||
+    (() => {
+      ensureAdmin();
+      return getAdminDb();
+    });
+  return {
+    getBranding: async (partnerOrgId) => {
+      const snap = await db().collection(PARTNER_BRANDING_COLLECTION).doc(partnerOrgId).get();
+      return snap.exists ? (snap.data() as Data) || {} : null;
+    },
+    setBranding: async (partnerOrgId, data) => {
+      await db().collection(PARTNER_BRANDING_COLLECTION).doc(partnerOrgId).set(data);
+    },
+  };
+}
+
 export interface PartnerRouterOptions {
+  /** Report branding: its store and its own switch (on top of the partner switch). */
+  branding?: () => { store: BrandingStore; enabled: boolean };
   verifyIdToken?: (token: string) => Promise<Principal>;
   deps?: () => PartnerDeps;
   /** Reads for the roll-up; the Firestore one unless a test passes its own. */
   rollupData?: () => RollupStore;
   perMinute?: number;
+  /** Requests a minute per address for GET /report-branding alone (default 120). */
+  reportBrandingPerMinute?: number;
 }
 
 /**
@@ -178,9 +212,9 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
       return getAuth().verifyIdToken(token) as Promise<Principal>;
     });
   const deps = options.deps || (() => ({ store: firestorePartnerStore(), enabled: partnerWorkspacesEnabled() }));
-  router.use(createRateLimiter({ windowMs: 60_000, max: options.perMinute ?? 30 }));
-
-  const handle = (run: (principal: Principal, body: Data, d: PartnerDeps) => Promise<PartnerResult>) =>
+  const branding =
+    options.branding || (() => ({ store: firestoreBrandingStore(), enabled: partnerReportBrandingEnabled() }));
+  const handle = (run: (principal: Principal, body: Data, d: PartnerDeps, req: Request) => Promise<PartnerResult>) =>
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
       const d = deps();
@@ -197,7 +231,7 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
       }
       try {
         const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as Data) : {};
-        const result = await run(principal, body, d);
+        const result = await run(principal, body, d, req);
         return res.status(result.status).json(result.body);
       } catch (err) {
         console.error('[partner] request failed', err instanceof Error ? err.name : 'error');
@@ -205,8 +239,31 @@ export function createPartnerRouter(options: PartnerRouterOptions = {}): Router 
       }
     };
 
+  const brandDeps = (d: PartnerDeps) => {
+    const b = branding();
+    return { store: d.store, branding: b.store, enabled: d.enabled && b.enabled, now: d.now };
+  };
+  // Every PDF report download asks this route. While report branding is off the
+  // answer is a plain 404 before any limiter, token check or read. While it is on
+  // the route has a request limit of its own, so report downloads neither use up
+  // nor depend on the budget of the partner settings routes below.
+  router.get(
+    '/report-branding',
+    (_req: Request, res: Response, next) => {
+      if (deps().enabled && branding().enabled) return next();
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(404).json({ error: 'Not found.' });
+    },
+    createRateLimiter({ windowMs: 60_000, max: options.reportBrandingPerMinute ?? 120 }),
+    handle((principal, _body, d, req) =>
+      reportBrandingFor(principal, { organizationId: req.query.organizationId }, brandDeps(d))),
+  );
+  router.use(createRateLimiter({ windowMs: 60_000, max: options.perMinute ?? 30 }));
+
   const rollupData = options.rollupData || (() => firestoreRollupStore());
   router.get('/rollup', handle((principal, _body, d) => partnerRollup(principal, { ...d, data: rollupData() })));
+  router.get('/branding', handle((principal, _body, d) => ownReportBranding(principal, brandDeps(d))));
+  router.post('/branding', handle((principal, body, d) => setReportBranding(principal, body, brandDeps(d))));
   router.get('/overview', handle((principal, _body, d) => partnerOverview(principal, d)));
   router.post('/links/accept', handle((principal, body, d) => acceptPartner(principal, body, d)));
   router.post('/links/confirm', handle((principal, body, d) => confirmPartnerLink(principal, body, d)));

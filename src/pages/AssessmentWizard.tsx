@@ -881,6 +881,8 @@ export function AssessmentWizard() {
                         key={f.id}
                         type="button"
                         disabled={disabled}
+                        aria-pressed={on && !disabled}
+                        data-testid="wizard-pack"
                         onClick={() => {
                           if (disabled) return;
                           toggleFramework(f.id);

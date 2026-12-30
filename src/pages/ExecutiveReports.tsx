@@ -21,7 +21,9 @@ import { PAGE_INTRO_CLASS, PAGE_TITLE_CLASS } from '../components/ui/typography'
 import { db } from '../firebase';
 import { useAuth } from '../lib/AuthContext';
 import { MATRIX_COLUMNS } from '../lib/dashboardOverview';
+import { FEATURES } from '../lib/featureFlags';
 import { fetchOrgLogoPng } from '../lib/orgLogoClient';
+import { fetchReportBrand } from '../lib/partner/partnerClient';
 import { planIncludesReports, reportsAccess } from '../lib/reports/access';
 import {
   DEFAULT_REPORT_PERIOD,
@@ -190,9 +192,12 @@ export function ExecutiveReports() {
     setNotice(null);
     try {
       // The PDF code is loaded only when a report is asked for.
-      const [{ downloadExecutiveReportPdf }, logoPng] = await Promise.all([
+      // A partner's report style applies only where partner workspaces exist. If it cannot be
+      // checked, no report is made (see fetchReportBrand): never Guardentra's name by accident.
+      const [{ downloadExecutiveReportPdf }, logoPng, brand] = await Promise.all([
         import('../lib/reports/executiveReportPdf'),
         fetchOrgLogoPng(data.org?.logoUrl, orgId),
+        FEATURES.partnerWorkspaces && orgId ? fetchReportBrand(orgId) : null,
       ]);
       await downloadExecutiveReportPdf({
         analytics,
@@ -200,6 +205,7 @@ export function ExecutiveReports() {
         preparedBy: profile?.displayName || user?.email || '',
         incomplete: data.truncated,
         logoPng,
+        brand,
       });
       setNotice({ tone: 'ok', text: 'Report downloaded.' });
     } catch (err) {
