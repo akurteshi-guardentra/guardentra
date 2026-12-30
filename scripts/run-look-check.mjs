@@ -43,7 +43,8 @@ Object.assign(env, {
 });
 // LOOK_SWITCHES=production: only what apphosting.production.yaml has on (LOOK_SWITCHES_OFF = comma list to take out).
 if (process.env.LOOK_SWITCHES === 'production') {
-  for (const key of (process.env.LOOK_SWITCHES_OFF || 'VENDOR_SIGNALS_ENABLED,VITE_FEATURE_EXECUTIVE_REPORTS,VITE_FEATURE_REPORTS_ALL_PLANS,CUSTOM_QUESTIONNAIRES_ENABLED').split(',')) delete env[key.trim()];
+  for (const key of (process.env.LOOK_SWITCHES_OFF || 'VENDOR_SIGNALS_ENABLED,VITE_FEATURE_REPORTS_ALL_PLANS').split(',')) delete env[key.trim()];
+  env.PARTNER_REPORT_BRANDING_ENABLED = 'true';
 }
 const baseURL = `http://127.0.0.1:${env.PORT}`;
 // LOOK_BROWSER=safari runs the same walk with Safari's engine (WebKit).
