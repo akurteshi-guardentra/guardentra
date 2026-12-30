@@ -10,7 +10,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { DEFAULT_PLAN_ID, DEFAULT_SEAT_CAP, DEFAULT_VENDOR_CAP, PLANS } from './plans';
+import { DEFAULT_PLAN_ID, DEFAULT_SEAT_CAP, DEFAULT_VENDOR_CAP } from './plans';
 
 /** @deprecated Prefer DEFAULT_SEAT_CAP from `./plans`. Re-exported for existing imports. */
 export { DEFAULT_SEAT_CAP };
@@ -293,7 +293,6 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
     // below. Putting it here broke joining entirely.
   } else {
     const orgRef = doc(collection(db, 'organizations'));
-    const starter = PLANS[DEFAULT_PLAN_ID];
     batch.set(orgRef, {
       // The name the vendor sees on the questionnaire, the emails and the report.
       // The placeholder is only for sign-ups that never asked (Google sign-in).
@@ -304,7 +303,7 @@ async function runBootstrapUserProfile(uid: string, rawFields: NewProfileFields)
       // the server's deployment region first (docs/adr/one-deployment-per-region.md).
       dataRegion: 'us',
       // SaaS Starter defaults — Stripe webhook raises planId + caps on paid upgrade.
-      planId: starter.id,
+      planId: DEFAULT_PLAN_ID,
       vendorCount: 0,
       vendorCap: DEFAULT_VENDOR_CAP,
       // The creator occupies the first seat.

@@ -3,7 +3,7 @@
  * @see docs/ARCHITECTURE_FOUNDATION.md §4
  */
 
-export type PlanId = 'starter' | 'growth' | 'gov';
+export type PlanId = 'starter' | 'professional' | 'business' | 'enterprise' | 'growth' | 'gov';
 
 export type PlanDefinition = {
   id: PlanId;
@@ -13,15 +13,26 @@ export type PlanDefinition = {
 };
 
 export const PLANS: Record<PlanId, PlanDefinition> = {
-  starter: { id: 'starter', name: 'Starter', vendorCap: 25, seatCap: 3 },
+  starter: { id: 'starter', name: 'Starter', vendorCap: 100, seatCap: 3 },
+  professional: { id: 'professional', name: 'Professional', vendorCap: 250, seatCap: 10 },
+  business: { id: 'business', name: 'Business', vendorCap: 500, seatCap: 25 },
+  enterprise: { id: 'enterprise', name: 'Enterprise', vendorCap: 1_000, seatCap: 100 },
+  // No longer sold (Jan 2027). Kept so an org document that carries the id keeps its caps.
   growth: { id: 'growth', name: 'Growth', vendorCap: 150, seatCap: 10 },
   gov: { id: 'gov', name: 'Gov', vendorCap: 10_000, seatCap: 100 },
 };
 
 export const DEFAULT_PLAN_ID: PlanId = 'starter';
 
+/**
+ * Caps of a workspace that pays for nothing: what sign-up writes (firestore.rules
+ * accepts exactly this shape) and what an ended subscription goes back to. Fixed
+ * here on purpose, so they do not follow the paid Starter plan's caps.
+ */
+export const UNPAID_CAPS = { planId: DEFAULT_PLAN_ID, vendorCap: 25, seatCap: 3 } as const;
+
 export function isPlanId(value: unknown): value is PlanId {
-  return value === 'starter' || value === 'growth' || value === 'gov';
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PLANS, value);
 }
 
 export function getPlan(planId: unknown): PlanDefinition {
@@ -99,7 +110,11 @@ export function effectiveVendorEntitlement(org: {
   const storedCap =
     typeof org.vendorCap === 'number' && Number.isFinite(org.vendorCap)
       ? org.vendorCap
-      : plan.vendorCap;
+      : // No stored cap: a Starter document that is not being paid for gets the sign-up cap,
+        // never paid Starter capacity.
+        plan.id === DEFAULT_PLAN_ID && !isPaidSubscriptionStatus(org.subscriptionStatus)
+        ? UNPAID_CAPS.vendorCap
+        : plan.vendorCap;
   const startsAt = typeof org.startsAtMs === 'number' ? org.startsAtMs : freePlanStartsAtMs();
   const isNew =
     typeof org.createdAtMs === 'number' &&
@@ -126,10 +141,30 @@ export function buildServerStripePriceMap(
   const pairs: [string | undefined, PlanId][] = [
     [env.STRIPE_PRICE_STARTER_MONTHLY || env.VITE_STRIPE_PRICE_STARTER_MONTHLY, 'starter'],
     [env.STRIPE_PRICE_STARTER_ANNUAL || env.VITE_STRIPE_PRICE_STARTER_ANNUAL, 'starter'],
+    [env.STRIPE_PRICE_PROFESSIONAL_MONTHLY || env.VITE_STRIPE_PRICE_PROFESSIONAL_MONTHLY, 'professional'],
+    [env.STRIPE_PRICE_BUSINESS_MONTHLY || env.VITE_STRIPE_PRICE_BUSINESS_MONTHLY, 'business'],
+    [env.STRIPE_PRICE_ENTERPRISE_MONTHLY || env.VITE_STRIPE_PRICE_ENTERPRISE_MONTHLY, 'enterprise'],
     [env.STRIPE_PRICE_GROWTH_MONTHLY || env.VITE_STRIPE_PRICE_GROWTH_MONTHLY, 'growth'],
     [env.STRIPE_PRICE_GROWTH_ANNUAL || env.VITE_STRIPE_PRICE_GROWTH_ANNUAL, 'growth'],
   ];
   for (const [priceId, planId] of pairs) {
+    if (priceId) map[priceId] = planId;
+  }
+  return map;
+}
+
+/**
+ * Prices a new checkout may be opened for: the plans sold today, monthly only.
+ * The wider map above still resolves a retired price for a subscription that
+ * already exists, but nobody can newly buy one.
+ */
+export function buildServerCheckoutPriceMap(
+  env: NodeJS.ProcessEnv = process.env
+): Partial<Record<string, PlanId>> {
+  const map: Partial<Record<string, PlanId>> = {};
+  for (const planId of ['starter', 'professional', 'business', 'enterprise'] as const) {
+    const name = `STRIPE_PRICE_${planId.toUpperCase()}_MONTHLY`;
+    const priceId = env[name] || env[`VITE_${name}`];
     if (priceId) map[priceId] = planId;
   }
   return map;

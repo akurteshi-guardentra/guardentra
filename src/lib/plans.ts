@@ -1,10 +1,12 @@
 /**
- * SaaS plan catalog — single source for Starter / Growth / Gov caps and labels.
+ * SaaS plan catalog — single source for plan caps and labels.
+ * Sold from Jan 2027: Starter, Professional, Business, Enterprise. Growth and Gov
+ * are no longer sold; their ids stay so a stored org document keeps its caps.
  * Keep in sync with server/lib/plans.ts (Stripe webhook applies the same caps).
  * @see docs/ARCHITECTURE_FOUNDATION.md §4
  */
 
-export type PlanId = 'starter' | 'growth' | 'gov';
+export type PlanId = 'starter' | 'professional' | 'business' | 'enterprise' | 'growth' | 'gov';
 
 export type PlanDefinition = {
   id: PlanId;
@@ -18,9 +20,30 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
   starter: {
     id: 'starter',
     name: 'Starter',
-    vendorCap: 25,
+    vendorCap: 100,
     seatCap: 3,
     description: 'Vendor risk reviews for teams moving off spreadsheets.',
+  },
+  professional: {
+    id: 'professional',
+    name: 'Professional',
+    vendorCap: 250,
+    seatCap: 10,
+    description: 'More vendors and more seats for a growing review program.',
+  },
+  business: {
+    id: 'business',
+    name: 'Business',
+    vendorCap: 500,
+    seatCap: 25,
+    description: 'For teams that review vendors across several departments.',
+  },
+  enterprise: {
+    id: 'enterprise',
+    name: 'Enterprise',
+    vendorCap: 1_000,
+    seatCap: 100,
+    description: 'High vendor volume with dedicated account support.',
   },
   growth: {
     id: 'growth',
@@ -39,11 +62,17 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
 };
 
 export const DEFAULT_PLAN_ID: PlanId = 'starter';
-export const DEFAULT_VENDOR_CAP = PLANS.starter.vendorCap;
-export const DEFAULT_SEAT_CAP = PLANS.starter.seatCap;
+/**
+ * Caps written on a new workspace's org document at sign-up. firestore.rules
+ * accepts exactly these values (Starter shape, 25 vendors, 3 seats), so they are
+ * fixed here and do not follow the paid Starter plan's cap. A new workspace is
+ * on Free until a paid plan is applied, which then writes that plan's caps.
+ */
+export const DEFAULT_VENDOR_CAP = 25;
+export const DEFAULT_SEAT_CAP = 3;
 
 export function isPlanId(value: unknown): value is PlanId {
-  return value === 'starter' || value === 'growth' || value === 'gov';
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PLANS, value);
 }
 
 export function getPlan(planId: unknown): PlanDefinition {
@@ -121,7 +150,11 @@ export function effectiveVendorEntitlement(org: {
   const storedCap =
     typeof org.vendorCap === 'number' && Number.isFinite(org.vendorCap)
       ? org.vendorCap
-      : plan.vendorCap;
+      : // No stored cap: a Starter document that is not being paid for gets the sign-up cap,
+        // never paid Starter capacity.
+        plan.id === DEFAULT_PLAN_ID && !isPaidSubscriptionStatus(org.subscriptionStatus)
+        ? DEFAULT_VENDOR_CAP
+        : plan.vendorCap;
   const startsAt = typeof org.startsAtMs === 'number' ? org.startsAtMs : freePlanStartsAtMs();
   const isNew =
     typeof org.createdAtMs === 'number' &&
@@ -171,6 +204,9 @@ export function buildViteStripePriceMap(): Partial<Record<string, PlanId>> {
   const pairs: [string | undefined, PlanId][] = [
     [import.meta.env.VITE_STRIPE_PRICE_STARTER_MONTHLY, 'starter'],
     [import.meta.env.VITE_STRIPE_PRICE_STARTER_ANNUAL, 'starter'],
+    [import.meta.env.VITE_STRIPE_PRICE_PROFESSIONAL_MONTHLY, 'professional'],
+    [import.meta.env.VITE_STRIPE_PRICE_BUSINESS_MONTHLY, 'business'],
+    [import.meta.env.VITE_STRIPE_PRICE_ENTERPRISE_MONTHLY, 'enterprise'],
     [import.meta.env.VITE_STRIPE_PRICE_GROWTH_MONTHLY, 'growth'],
     [import.meta.env.VITE_STRIPE_PRICE_GROWTH_ANNUAL, 'growth'],
   ];
