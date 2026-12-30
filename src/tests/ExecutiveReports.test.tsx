@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import * as firestore from 'firebase/firestore';
-import { ExecutiveReports } from '../pages/ExecutiveReports';
+import { ExecutiveReports, REPORT_READ_LIMIT } from '../pages/ExecutiveReports';
 import { downloadExecutiveReportPdf } from '../lib/reports/executiveReportPdf';
 
 const flags = vi.hoisted(() => ({ allPlans: false }));
@@ -120,6 +120,28 @@ describe('Reports page', () => {
     mockData({ planId: 'starter' });
     open();
     expect(await screen.findByTestId('reports-coverage')).toBeInTheDocument();
+  });
+
+  it('warns when the read was cut off and passes that on to the report', async () => {
+    mockData({ planId: 'business', subscriptionStatus: 'active' });
+    vi.mocked(firestore.getDocs).mockImplementation((async (ref: { name: string }) => ({
+      ...snap(ref.name === 'vendors' ? vendorRows : assessmentRows),
+      size: ref.name === 'vendors' ? vendorRows.length : REPORT_READ_LIMIT,
+    })) as never);
+    open();
+    expect(await screen.findByText(/more records than one report reads/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('reports-download-pdf'));
+    await waitFor(() => expect(downloadExecutiveReportPdf).toHaveBeenCalledTimes(1));
+    const input = vi.mocked(downloadExecutiveReportPdf).mock.calls[0][0];
+    expect(input.incomplete).toBe(true);
+    expect(input.analytics.vendors.reviewOverdue).toBeNull();
+  });
+
+  it('does not read the rows of a workspace whose plan has no reports', async () => {
+    mockData({ planId: 'starter', subscriptionStatus: 'active' });
+    open();
+    await screen.findByTestId('reports-plan-notice');
+    expect(firestore.getDocs).not.toHaveBeenCalled();
   });
 
   it('says so when there is nothing to report', async () => {

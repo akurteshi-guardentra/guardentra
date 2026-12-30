@@ -10,27 +10,23 @@
  * only its latest decision, so an earlier "send back" that was later replaced is
  * not counted twice.
  *
- * Left out on purpose, so the numbers match the Dashboard and the weekly email:
+ * How a questionnaire is counted, so the numbers hold through a "sent back for
+ * fixes" round and match the Dashboard and the weekly email:
+ * - Answered: once, at the vendor's first submit. A later submit after a send-back
+ *   replaces submittedSnapshot.submittedAt and keeps the earlier rounds in
+ *   submittedSnapshot.earlierSubmissions; the first of those is the answer.
+ *   Time to answer and "on time" are measured to that first submit.
+ * - Decided: the stored decisionOutcome with its decidedAt, also while the vendor
+ *   has since submitted again (the decision was made and stays made).
+ *   Time to decide runs from the latest submit before the decision.
+ * - Older rows have no submit time of the vendor's own, only completedAt, which a
+ *   closing decision moves to the decision time. Such a row counts as answered
+ *   only while completedAt is not the decision time, and is never timed.
  * - An empty assessment that was archived is stored as Completed and "rejected";
  *   nobody answered or decided it, so it is not counted at all.
- * - Time to answer, time to decide and "on time" need the vendor's own submit time
- *   (submittedSnapshot.submittedAt). Older rows only have completedAt, which a
- *   closing decision moves to the decision time; they count as answered but are
- *   not timed. A second submit after "sent back for fixes" is not timed against
- *   the first due date either.
  */
-
-/** An empty assessment closed with a reason: stored as Completed with archivedAt. */
-export function isArchivedAssessment(row: { status?: unknown; archivedAt?: unknown }): boolean {
-  return row.status === 'Archived' || Boolean(row.archivedAt);
-}
-import { submittedTimeOf } from '../vendor/submittedTime';
 import { assessmentDueDay } from '../vendor/dueDate';
-import {
-  isBackWithVendorForRemediation,
-  isResubmittedAfterRemediation,
-  recordedDecisionOutcome,
-} from '../vendor/assessmentLifecycle';
+import { isBackWithVendorForRemediation } from '../vendor/assessmentLifecycle';
 import { reviewDueState } from '../vendor/reviewDue';
 import { MATRIX_COLUMNS, RISK_ORDER, deriveRiskMatrix, type RiskMatrix } from '../dashboardOverview';
 import type { RiskLevel } from '../vendor/types';
@@ -45,6 +41,11 @@ type Row = Record<string, unknown> & {
 };
 
 const DAY_MS = 86_400_000;
+
+/** An empty assessment closed with a reason: stored as Completed with archivedAt. */
+export function isArchivedAssessment(row: { status?: unknown; archivedAt?: unknown }): boolean {
+  return row.status === 'Archived' || Boolean(row.archivedAt);
+}
 const RISK_LEVELS = new Set<string>(RISK_ORDER);
 
 export const REPORT_PERIODS = [
@@ -119,8 +120,11 @@ export type ReportAnalytics = {
     highResidual: number;
     /** Critical or High importance with no recorded review result. */
     importantNotReviewed: number;
-    /** Next review date has arrived and no assessment is under way (same rule as the Dashboard). */
-    reviewOverdue: number;
+    /**
+     * Next review date has arrived and no assessment is under way (same rule as the Dashboard).
+     * Null when the rows read may be incomplete: a missing open assessment would make a vendor look due.
+     */
+    reviewOverdue: number | null;
     added: PeriodCount;
   };
   flow: {
@@ -155,9 +159,28 @@ export type ReportAnalytics = {
 };
 
 function timeOf(value: unknown): number | null {
+  // ISO strings from the app; a Firestore Timestamp on older seeded rows.
+  const stamp = value as { toMillis?: unknown } | null;
+  if (stamp && typeof stamp === 'object' && typeof stamp.toMillis === 'function') {
+    const ms = Number(stamp.toMillis());
+    return Number.isFinite(ms) ? ms : null;
+  }
   if (typeof value !== 'string' || !value) return null;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Every time the vendor submitted, oldest first, from the frozen snapshot and the
+ * rounds it replaced. Empty for a row that has no submit time of the vendor's own.
+ */
+export function submitTimesOf(row: Record<string, unknown>): number[] {
+  const snapshot = row.submittedSnapshot as { submittedAt?: unknown; earlierSubmissions?: unknown } | null | undefined;
+  if (!snapshot || typeof snapshot !== 'object') return [];
+  const earlier = Array.isArray(snapshot.earlierSubmissions) ? snapshot.earlierSubmissions : [];
+  return [...earlier.map((e) => timeOf((e as { submittedAt?: unknown } | null)?.submittedAt)), timeOf(snapshot.submittedAt)]
+    .filter((ms): ms is number => ms !== null)
+    .sort((a, b) => a - b);
 }
 
 function text(value: unknown, fallback = ''): string {
@@ -197,6 +220,8 @@ export function deriveReportAnalytics(
   vendors: Row[],
   periodId: ReportPeriodId,
   nowMs: number = Date.now(),
+  /** False when a read hit its row limit. */
+  complete: boolean = true,
 ): ReportAnalytics {
   const period = reportPeriod(periodId);
   const from = nowMs - period.days * DAY_MS;
@@ -246,18 +271,17 @@ export function deriveReportAnalytics(
 
   for (const row of liveAssessments) {
     const sentMs = timeOf(row.sentAt);
-    const submittedIso = submittedTimeOf(row);
-    const submittedMs = timeOf(submittedIso);
-    const outcome = recordedDecisionOutcome(row as never) as Outcome | null;
-    const decidedMs = outcome ? timeOf(row.decidedAt) : null;
+    const submits = submitTimesOf(row);
+    const storedOutcome = OUTCOME_ORDER.includes(row.decisionOutcome as Outcome) ? (row.decisionOutcome as Outcome) : null;
+    const decidedMs = storedOutcome ? timeOf(row.decidedAt) : null;
+    const outcome = decidedMs === null ? null : storedOutcome;
+    // The answer is the vendor's first submit. Without one, completedAt is the
+    // submit time only while a decision has not moved it.
+    const completedMs = timeOf(row.completedAt);
+    const submittedMs = submits.length ? submits[0] : completedMs !== null && completedMs !== decidedMs ? completedMs : null;
+    const timed = submits.length > 0;
     const dueDay = assessmentDueDay(row);
     const status = text(row.status, 'Sent');
-    // Only the vendor's own submit time can be measured against; see the note at the top.
-    const snapshot = row.submittedSnapshot as { submittedAt?: unknown } | null | undefined;
-    const timed =
-      timeOf(snapshot && typeof snapshot === 'object' ? snapshot.submittedAt : null) !== null &&
-      !isResubmittedAfterRemediation(row as never) &&
-      row.decisionOutcome !== 'remediate';
 
     addMonth(sentMs, 'sent');
     addMonth(submittedMs, 'submitted');
@@ -271,16 +295,16 @@ export function deriveReportAnalytics(
     }
     if (bump(submitted, submittedMs) && timed) {
       if (sentMs !== null && sentMs <= (submittedMs as number)) answerDays.push(wholeDays(sentMs, submittedMs as number));
-      if (dueDay && submittedIso) {
+      if (dueDay) {
         onTimeBase += 1;
-        if (submittedIso.slice(0, 10) <= dueDay) onTime += 1;
+        if (new Date(submittedMs as number).toISOString().slice(0, 10) <= dueDay) onTime += 1;
       }
     }
     if (bump(decided, decidedMs)) {
       outcomeCounts.set(outcome as Outcome, (outcomeCounts.get(outcome as Outcome) || 0) + 1);
-      if (timed && submittedMs !== null && submittedMs <= (decidedMs as number)) {
-        decisionDays.push(wholeDays(submittedMs, decidedMs as number));
-      }
+      // From the answers the decision was about: the latest submit before it.
+      const basis = submits.filter((ms) => ms <= (decidedMs as number)).pop();
+      if (basis !== undefined) decisionDays.push(wholeDays(basis, decidedMs as number));
     }
 
     if (status === 'Completed') continue;
@@ -320,7 +344,7 @@ export function deriveReportAnalytics(
     if (residual) reviewed += 1;
     // The same rule as the Dashboard and the reminder: not for a vendor that has
     // ended, and not while a new assessment is already under way.
-    if (reviewDueState(v, byVendorId.get(v.id), nowMs) === 'due') reviewOverdue += 1;
+    if (complete && reviewDueState(v, byVendorId.get(v.id), nowMs) === 'due') reviewOverdue += 1;
     const category = text(v.category, 'No category');
     const counts = byCategory.get(category) ?? MATRIX_COLUMNS.map(() => 0);
     counts[MATRIX_COLUMNS.indexOf(residual ?? 'Not reviewed')] += 1;
@@ -362,7 +386,7 @@ export function deriveReportAnalytics(
       coveragePct: activeVendors.length ? Math.round((reviewed / activeVendors.length) * 100) : null,
       highResidual,
       importantNotReviewed: matrix.importantNotReviewed,
-      reviewOverdue,
+      reviewOverdue: complete ? reviewOverdue : null,
       added,
     },
     flow: {
@@ -436,7 +460,7 @@ export function reportHighlights(a: ReportAnalytics): string[] {
       `${a.open.waitingForReview} answered ${a.open.waitingForReview === 1 ? 'questionnaire is' : 'questionnaires are'} waiting for a decision.`,
     );
   }
-  if (v.reviewOverdue > 0) {
+  if (v.reviewOverdue !== null && v.reviewOverdue > 0) {
     out.push(`${v.reviewOverdue} ${v.reviewOverdue === 1 ? 'vendor is' : 'vendors are'} due for a new review.`);
   }
   return out;

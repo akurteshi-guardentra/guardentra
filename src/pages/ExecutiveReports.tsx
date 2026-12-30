@@ -110,7 +110,7 @@ export function ExecutiveReports() {
   }, [loading, orgId, retry]);
 
   const analytics = useMemo(
-    () => (data ? deriveReportAnalytics(data.assessments, data.vendors, periodId) : null),
+    () => (data ? deriveReportAnalytics(data.assessments, data.vendors, periodId, Date.now(), !data.truncated) : null),
     [data, periodId],
   );
 
@@ -227,7 +227,7 @@ export function ExecutiveReports() {
         <>
           {data.truncated && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-              This workspace has more records than one report reads, so some counts are lower than the true numbers.
+              This workspace has more records than one report reads, so some counts are lower than the true numbers. Vendors due for a new review are not counted.
             </p>
           )}
           <PeriodPicker value={periodId} onChange={setPeriodId} />

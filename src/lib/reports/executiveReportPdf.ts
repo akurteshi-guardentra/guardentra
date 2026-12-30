@@ -10,18 +10,18 @@ import { getCurrentPack } from '../vendor/frameworkPacks';
 import type { FrameworkId } from '../vendor/types';
 import { formatPacketDay, formatPacketTimestamp } from '../vendor/reportExport';
 import { renderVendorReportPdf, type ReportBlock } from '../vendor/vendorReportPdf';
-import { recordedDecisionOutcome } from '../vendor/assessmentLifecycle';
-import { OUTCOME_LABELS, formatDays, isArchivedAssessment, reportHighlights, reportPeriod, type ReportAnalytics } from './analytics';
+import { OUTCOME_LABELS, OUTCOME_ORDER, formatDays, isArchivedAssessment, reportHighlights, reportPeriod, type ReportAnalytics } from './analytics';
 
 export const EXECUTIVE_REPORT_TITLE = 'Vendor risk report';
 export const EXECUTIVE_REPORT_SCOPE_NOTE =
   'This report counts what is recorded in Guardentra: vendors, questionnaires and the decisions reviewers recorded. Risk levels are the ones a reviewer chose. It is not an audit opinion or a certification.';
 export const EXECUTIVE_REPORT_INCOMPLETE_NOTE =
-  'This workspace holds more rows than one report reads, so some counts are lower than the true numbers.';
+  'This workspace holds more rows than one report reads, so some counts are lower than the true numbers. Vendors due for a new review are not counted.';
 /** Longest lists printed; the rest is summed in one line so the report stays short. */
 export const EXECUTIVE_REPORT_LIST_LIMIT = 25;
 
 export type ExecutiveReportInput = {
+  /** Derived with complete = !incomplete. */
   analytics: ReportAnalytics;
   organizationName?: string;
   preparedBy?: string;
@@ -81,7 +81,7 @@ export function buildExecutiveReportModel(input: ExecutiveReportInput): ReportBl
         ['Reviewed', `${a.vendors.reviewed} (${pct(a.vendors.coveragePct)})`],
         ['Rated Critical or High', String(a.vendors.highResidual)],
         ['Important, not reviewed', String(a.vendors.importantNotReviewed)],
-        ['Due for a new review', String(a.vendors.reviewOverdue)],
+        ['Due for a new review', a.vendors.reviewOverdue === null ? 'Not counted (see the note above)' : String(a.vendors.reviewOverdue)],
         ['Added in the period', `${a.vendors.added.now} (${a.vendors.added.before} in the ${days} days before)`],
       ],
     },
@@ -269,7 +269,7 @@ export async function downloadExecutiveReportPdf(input: ExecutiveReportInput): P
  */
 export function csvCell(value: unknown): string {
   let s = value === null || value === undefined ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/^\s*[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -303,7 +303,7 @@ export function buildAnalyticsCsv(vendors: Row[], assessments: Row[]): string {
   for (const v of sorted) {
     const rows = byVendor.get(v.id) || [];
     const decided = rows
-      .filter((r) => recordedDecisionOutcome(r as never) !== null)
+      .filter((r) => OUTCOME_ORDER.includes(r.decisionOutcome as never) && typeof r.decidedAt === 'string' && r.decidedAt)
       .sort((a, b) => String(b.decidedAt).localeCompare(String(a.decidedAt)))[0];
     lines.push(
       [

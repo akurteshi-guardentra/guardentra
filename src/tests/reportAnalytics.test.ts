@@ -61,7 +61,8 @@ describe('report analytics', () => {
   it('counts the period beside the period before it', () => {
     expect(a.period).toMatchObject({ from: '2026-10-01', to: '2026-12-30' });
     expect(a.flow.sent).toEqual({ now: 5, before: 1 });
-    expect(a.flow.submitted).toEqual({ now: 4, before: 1 });
+    // a1, a2 and a6. a9 has no submit time left: its decision moved completedAt.
+    expect(a.flow.submitted).toEqual({ now: 3, before: 1 });
     // a6 has an outcome but no decision time; a4 was decided in the period before.
     expect(a.flow.decided).toEqual({ now: 2, before: 1 });
     expect(a.outcomes.find((o) => o.outcome === 'approved')?.count).toBe(2);
@@ -90,7 +91,7 @@ describe('report analytics', () => {
   it('puts each date in its calendar month and counts packs of sent questionnaires', () => {
     expect(a.months.map((m) => m.month)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
     expect(a.months[5]).toMatchObject({ label: 'Dec 2026', sent: 3, submitted: 2, decided: 1 });
-    expect(a.months[4]).toMatchObject({ sent: 1, submitted: 2, decided: 1 });
+    expect(a.months[4]).toMatchObject({ sent: 1, submitted: 1, decided: 1 });
     expect(a.months[1]).toMatchObject({ sent: 1, submitted: 1, decided: 0 });
     expect(a.frameworks).toEqual([{ id: 'soc2', count: 3 }, { id: 'iso27001', count: 1 }]);
   });
@@ -119,8 +120,73 @@ describe('report analytics', () => {
     expect(lines[0]).toBe('3 of 4 active vendors have a recorded review result (75%).');
     expect(lines).toContain('2 vendors are rated Critical or High after review.');
     expect(lines).toContain('1 vendor of Critical or High importance has not been reviewed yet.');
-    expect(lines).toContain('Last 90 days: 5 questionnaires sent, 4 answered, 2 decided.');
+    expect(lines).toContain('Last 90 days: 5 questionnaires sent, 3 answered, 2 decided.');
     expect(lines).toContain('2 open questionnaires are past the due date.');
+  });
+
+  describe('a "sent back for fixes" round', () => {
+    const base = { vendorId: 'v3', vendorName: 'Gamma', sentAt: day('2026-12-01'), dueAt: day('2026-12-10') };
+    const firstRound = { submittedAt: day('2026-12-04') };
+
+    it('keeps the send-back decision after the vendor has submitted again', () => {
+      const r = deriveReportAnalytics(
+        [{ ...base, id: 'r1', status: 'Under Review', portalOpen: false, decisionOutcome: 'remediate', decidedAt: day('2026-12-06'), completedAt: day('2026-12-20'), submittedSnapshot: { submittedAt: day('2026-12-20'), earlierSubmissions: [firstRound] } }],
+        [],
+        '30d',
+        NOW,
+      );
+      expect(r.flow.decided.now).toBe(1);
+      expect(r.outcomes.find((o) => o.outcome === 'remediate')?.count).toBe(1);
+      expect(r.months[r.months.length - 1].decided).toBe(1);
+      // Answered once, at the first submit: 3 days, before the due day.
+      expect(r.flow.submitted.now).toBe(1);
+      expect(r.flow.medianDaysToAnswer).toBe(3);
+      expect(r.flow.onTimePct).toBe(100);
+      // The decision was about the first answers: 4 Dec to 6 Dec.
+      expect(r.flow.medianDaysToDecision).toBe(2);
+      expect(r.open).toMatchObject({ waitingForReview: 1, withVendor: 0, overdue: 0 });
+    });
+
+    it('times a later approval from the first answer and from the answers it was about', () => {
+      const r = deriveReportAnalytics(
+        [{ ...base, id: 'r2', status: 'Completed', portalOpen: false, decisionOutcome: 'approved', decidedAt: day('2026-12-22'), completedAt: day('2026-12-22'), submittedSnapshot: { submittedAt: day('2026-12-20'), earlierSubmissions: [firstRound] } }],
+        [],
+        '30d',
+        NOW,
+      );
+      expect(r.flow.submitted.now).toBe(1);
+      expect(r.flow.medianDaysToAnswer).toBe(3);
+      expect(r.flow.onTimePct).toBe(100);
+      expect(r.flow.medianDaysToDecision).toBe(2);
+      expect(r.outcomes.find((o) => o.outcome === 'approved')?.count).toBe(1);
+      expect(r.outcomes.find((o) => o.outcome === 'remediate')?.count).toBe(0);
+    });
+
+    it('does not count a decision on a questionnaire the vendor never submitted as an answer', () => {
+      const r = deriveReportAnalytics(
+        [{ ...base, id: 'r3', status: 'Completed', portalOpen: false, decisionOutcome: 'rejected', decidedAt: day('2026-12-15'), completedAt: day('2026-12-15') }],
+        [],
+        '30d',
+        NOW,
+      );
+      expect(r.flow.submitted.now).toBe(0);
+      expect(r.flow.decided.now).toBe(1);
+      expect(r.flow.medianDaysToAnswer).toBeNull();
+      expect(r.flow.medianDaysToDecision).toBeNull();
+      expect(r.flow.onTimePct).toBeNull();
+    });
+  });
+
+  it('does not count reviews that have come due when the rows read are incomplete', () => {
+    const vendor = [{ id: 'd1', name: 'Due', status: 'Active', criticality: 'Low', nextReviewAt: day('2026-12-10') }];
+    const cut = deriveReportAnalytics([], vendor, '30d', NOW, false);
+    expect(cut.vendors.reviewOverdue).toBeNull();
+    expect(reportHighlights(cut).join(' ')).not.toContain('due for a new review');
+  });
+
+  it('reads a stored timestamp as well as an ISO time', () => {
+    const r = deriveReportAnalytics([], [{ id: 't1', name: 'Seeded', status: 'Active', createdAt: { toMillis: () => NOW - 86_400_000 } }], '30d', NOW);
+    expect(r.vendors.added.now).toBe(1);
   });
 
   it('uses the Dashboard rule for a review that has come due', () => {

@@ -49,7 +49,8 @@ describe('executive report', () => {
   });
 
   it('says so when the rows read were not all the rows', () => {
-    const blocks = buildExecutiveReportModel({ analytics, incomplete: true, generatedAt: GENERATED });
+    const blocks = buildExecutiveReportModel({ analytics: deriveReportAnalytics(assessments, vendors, '90d', NOW, false), incomplete: true, generatedAt: GENERATED });
+    expect(textOf(blocks)).toContain('Not counted (see the note above)');
     expect(textOf(blocks)).toContain(EXECUTIVE_REPORT_INCOMPLETE_NOTE);
     expect(textOf(blocks)).not.toContain('Prepared for');
   });
@@ -85,6 +86,7 @@ describe('data file', () => {
   it('escapes cells', () => {
     expect(csvCell('a,b')).toBe('"a,b"');
     expect(csvCell('+1')).toBe("'+1");
+    expect(csvCell('  =1+1')).toBe("'  =1+1");
     expect(csvCell(null)).toBe('');
     expect(csvCell(3)).toBe('3');
   });
