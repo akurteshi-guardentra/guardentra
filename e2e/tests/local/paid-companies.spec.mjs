@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { emulatorSignIn, getDocFields } from '../../lib/emulatorAdmin.mjs';
-import { WRONG_WORKSPACE, openPaidCompany, paidCompanyLogin } from '../../lib/paidCompanies.mjs';
+import { paidCompanyLogin } from '../../lib/paidCompanies.mjs';
+import { WRONG_WORKSPACE, openPaidCompany } from '../../lib/paidCompaniesRound.mjs';
 import { resolveTarget } from '../../lib/targets.mjs';
 
 // Runs only against the app on the Firebase emulators (scripts/run-local-browser-tests.mjs).

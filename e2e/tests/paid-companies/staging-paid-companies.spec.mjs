@@ -7,7 +7,8 @@
  */
 import { test, expect } from '../../lib/fixtures.mjs';
 import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
-import { NOT_THERE, PAID_COMPANIES, WRONG_WORKSPACE, openPaidCompany, paidCompanyLogin } from '../../lib/paidCompanies.mjs';
+import { PAID_COMPANIES, paidCompanyLogin } from '../../lib/paidCompanies.mjs';
+import { NAME_UNREADABLE, NOT_THERE, WRONG_WORKSPACE, openPaidCompany } from '../../lib/paidCompaniesRound.mjs';
 
 test('the made-up paid companies can be signed in to', async ({ browser, request, target }) => {
   const adminEmail = process.env.E2E_ADMIN_EMAIL;
@@ -42,7 +43,7 @@ test('the made-up paid companies can be signed in to', async ({ browser, request
     failed = '';
   } catch (err) {
     // The raw error can carry a typed value, so only its kind is printed.
-    const known = [NOT_THERE, WRONG_WORKSPACE].find((text) => err?.message === text);
+    const known = [NOT_THERE, WRONG_WORKSPACE, NAME_UNREADABLE].find((text) => err?.message === text);
     failed += ` (${known || (/timeout/i.test(`${err?.name} ${err?.message}`) ? 'a wait timed out' : 'a check failed')})`;
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
