@@ -107,8 +107,10 @@ describe('ReportBrandingSection', () => {
   }
 
   it('reads an odd answer as no brand', async () => {
-    stub(json(200, { mode: 'platform', hasLogo: 'yes' }));
-    expect(await fetchOwnReportBranding()).toEqual({ available: true, mode: 'none', hasLogo: false });
+    stub(json(200, { mode: 'platform', hasLogo: 'yes', needsPlan: { cobranded: 7, whitelabel: ' Scale ', none: 'x' } }));
+    expect(await fetchOwnReportBranding()).toEqual({
+      available: true, mode: 'none', hasLogo: false, needsPlan: { whitelabel: 'Scale' },
+    });
   });
 
   it('renders nothing while the server switch is off', async () => {
@@ -141,6 +143,25 @@ describe('ReportBrandingSection', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Only an organization admin can do this.');
     expect((screen.getByLabelText(/Your company with Guardentra/) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByText('Saved. New reports use this style.')).toBeNull();
+  });
+
+  it('a style the partner plan does not include cannot be picked and names the plan', async () => {
+    const calls = stub(json(200, { mode: 'cobranded', hasLogo: true, needsPlan: { whitelabel: 'Scale' } }));
+    render(<ReportBrandingSection />);
+    const white = (await screen.findByLabelText(/Your company only/)) as HTMLInputElement;
+    expect(white.disabled).toBe(true);
+    expect(screen.getByText('Part of the Scale partner plan.')).toBeTruthy();
+    expect((screen.getByLabelText(/Your company with Guardentra/) as HTMLInputElement).disabled).toBe(false);
+    fireEvent.click(white);
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
+  it('says so when the picked style is no longer in the plan', async () => {
+    stub(json(200, { mode: 'whitelabel', hasLogo: true, needsPlan: { whitelabel: 'Scale' } }));
+    render(<ReportBrandingSection />);
+    await screen.findByText(/Until then, reports use the plainer style your plan includes\./);
+    // The way back to a plainer style stays open.
+    expect((screen.getByLabelText(/Guardentra only/) as HTMLInputElement).disabled).toBe(false);
   });
 
   it('shows an error when the setting cannot be loaded', async () => {

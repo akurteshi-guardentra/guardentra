@@ -37,6 +37,7 @@ import {
   setReportBranding,
   type BrandingStore,
 } from '../lib/partner/reportBranding.ts';
+import { PARTNER_PLAN_COLLECTION } from '../lib/partner/partnerPlan.ts';
 
 type Data = Record<string, unknown>;
 
@@ -70,6 +71,7 @@ export function firestorePartnerStore(database?: () => ReturnType<typeof getAdmi
   return {
     getUser: (uid) => one('users', uid),
     getOrganization: (orgId) => one('organizations', orgId),
+    getPartnerPlan: (partnerOrgId) => one(PARTNER_PLAN_COLLECTION, partnerOrgId),
     getLink: (id) => one('partner_links', id),
     getMembership: (id) => one('org_memberships', id),
     listLinksByClient: async (clientOrgId, limit, status = 'active') =>

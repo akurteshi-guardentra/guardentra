@@ -48,6 +48,31 @@ export interface PartnerOverview {
   clients: ClientRow[];
   requests: PartnerRequestRow[];
   workspaces: WorkspaceRow[];
+  /** The partner's program plan and how much of it is used. Null when the company has none. Admins only. */
+  partnerPlan: PartnerPlanUse | null;
+}
+
+export interface PartnerPlanUse {
+  name: string;
+  /** `limit` null = no limit. */
+  clientOrganizations: { used: number; limit: number | null };
+  pooledVendors: { used: number; limit: number };
+}
+
+const planCount = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+
+function parsePartnerPlan(raw: unknown): PartnerPlanUse | null {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const clients = (p.clientOrganizations && typeof p.clientOrganizations === 'object' ? p.clientOrganizations : {}) as Record<string, unknown>;
+  const pool = (p.pooledVendors && typeof p.pooledVendors === 'object' ? p.pooledVendors : {}) as Record<string, unknown>;
+  const name = typeof p.name === 'string' ? p.name.slice(0, 40) : '';
+  const poolLimit = planCount(pool.limit);
+  if (!name || poolLimit === null) return null;
+  return {
+    name,
+    clientOrganizations: { used: planCount(clients.used) ?? 0, limit: planCount(clients.limit) },
+    pooledVendors: { used: planCount(pool.used) ?? 0, limit: poolLimit },
+  };
 }
 
 export type PartnerOverviewResult =
@@ -77,6 +102,7 @@ function partnerStatus(value: unknown): PartnerRow['status'] {
 export function parsePartnerOverview(body: unknown): PartnerOverview {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   return {
+    partnerPlan: parsePartnerPlan(b.partnerPlan),
     partnerCode: text(b.partnerCode) || null,
     partners: list(b.partners)
       .filter((p) => text(p.partnerOrgId))
@@ -277,7 +303,15 @@ export const REPORT_BRAND_CHOICES: Array<{ mode: ReportBrandMode; label: string;
 const brandMode = (value: unknown): ReportBrandMode =>
   value === 'cobranded' || value === 'whitelabel' ? value : 'none';
 
-export type OwnReportBranding = { available: true; mode: ReportBrandMode; hasLogo: boolean } | { available: false };
+export type OwnReportBranding =
+  | {
+      available: true;
+      mode: ReportBrandMode;
+      hasLogo: boolean;
+      /** Styles the company's partner plan does not include, with the name of the plan that does. */
+      needsPlan: Partial<Record<ReportBrandMode, string>>;
+    }
+  | { available: false };
 
 /** The signed-in admin's own company's choice. `available: false` while the server switch is off. */
 export async function fetchOwnReportBranding(fetcher: typeof fetch = fetch): Promise<OwnReportBranding> {
@@ -286,8 +320,14 @@ export async function fetchOwnReportBranding(fetcher: typeof fetch = fetch): Pro
   const res = await fetcher('/api/partner/branding', { headers });
   if (res.status === 404) return { available: false };
   if (!res.ok) throw new Error(await errorMessage(res, 'Report branding could not be loaded.'));
-  const body = (await res.json()) as { mode?: unknown; hasLogo?: unknown };
-  return { available: true, mode: brandMode(body.mode), hasLogo: body.hasLogo === true };
+  const body = (await res.json()) as { mode?: unknown; hasLogo?: unknown; needsPlan?: unknown };
+  const raw = (body.needsPlan && typeof body.needsPlan === 'object' ? body.needsPlan : {}) as Record<string, unknown>;
+  const needsPlan: Partial<Record<ReportBrandMode, string>> = {};
+  for (const mode of ['cobranded', 'whitelabel'] as const) {
+    const plan = text(raw[mode]).trim();
+    if (plan) needsPlan[mode] = plan.slice(0, 40);
+  }
+  return { available: true, mode: brandMode(body.mode), hasLogo: body.hasLogo === true, needsPlan };
 }
 
 export const saveReportBranding = (mode: ReportBrandMode, fetcher: typeof fetch = fetch) =>

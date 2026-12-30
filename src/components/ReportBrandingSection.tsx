@@ -14,6 +14,7 @@ import {
 export function ReportBrandingSection() {
   const [mode, setMode] = useState<ReportBrandMode | null>(null);
   const [hasLogo, setHasLogo] = useState(true);
+  const [needsPlan, setNeedsPlan] = useState<Partial<Record<ReportBrandMode, string>>>({});
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -27,6 +28,7 @@ export function ReportBrandingSection() {
         if (!result.available) return setHidden(true);
         setMode(result.mode);
         setHasLogo(result.hasLogo);
+        setNeedsPlan(result.needsPlan);
       },
       (e: unknown) => alive && setError(e instanceof Error ? e.message : 'Report branding could not be loaded.'),
     );
@@ -66,24 +68,36 @@ export function ReportBrandingSection() {
       {mode !== null && (
         <fieldset disabled={busy} className="space-y-2">
           <legend className="sr-only">Report style</legend>
-          {REPORT_BRAND_CHOICES.map((choice) => (
-            <label
-              key={choice.mode}
-              className="flex cursor-pointer items-start gap-3 rounded-md border border-white/10 p-3 text-sm"
-            >
-              <input
-                type="radio"
-                name="partner-report-brand"
-                className="mt-1"
-                checked={mode === choice.mode}
-                onChange={() => void choose(choice.mode)}
-              />
-              <span>
-                <span className="block text-white">{choice.label}</span>
-                <span className="block text-xs text-slate-400">{choice.hint}</span>
-              </span>
-            </label>
-          ))}
+          {REPORT_BRAND_CHOICES.map((choice) => {
+            const plan = needsPlan[choice.mode];
+            return (
+              <label
+                key={choice.mode}
+                className={`flex items-start gap-3 rounded-md border border-white/10 p-3 text-sm ${
+                  plan ? 'opacity-70' : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="partner-report-brand"
+                  className="mt-1"
+                  checked={mode === choice.mode}
+                  disabled={Boolean(plan)}
+                  onChange={() => void choose(choice.mode)}
+                />
+                <span>
+                  <span className="block text-white">{choice.label}</span>
+                  <span className="block text-xs text-slate-400">{choice.hint}</span>
+                  {plan && (
+                    <span className="block text-xs text-amber-200">
+                      Part of the {plan} partner plan.
+                      {mode === choice.mode ? ' Until then, reports use the plainer style your plan includes.' : ''}
+                    </span>
+                  )}
+                </span>
+              </label>
+            );
+          })}
         </fieldset>
       )}
       {mode !== null && mode !== 'none' && !hasLogo && (

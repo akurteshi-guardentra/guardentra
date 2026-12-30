@@ -19,6 +19,12 @@
  *    branding on. With two or more such partners the report stays unbranded,
  *    because the server cannot tell which of them the report is for.
  *
+ * Plans (docs/PLAN_FEATURES.md): co-branded reports are part of the Growth partner
+ * plan and up, white-label reports of Scale and up (`partner_plans/{partnerOrgId}`,
+ * set by an operator). Saving a style the plan does not include is refused. When a
+ * report is made, a stored style the plan no longer covers falls back to the next
+ * plainer one it does cover, without an error. No active plan: Guardentra only.
+ *
  * Switch: PARTNER_REPORT_BRANDING_ENABLED, on top of PARTNER_WORKSPACES_ENABLED.
  * Off: the routes answer 404 and every report is Guardentra's.
  */
@@ -32,6 +38,8 @@ import {
   type PartnerResult,
   type PartnerStore,
 } from './partnerAdmin.ts';
+import { partnerPlanAllowsFeature, type PartnerPlanFeature, type PartnerPlanFeatureDecision } from '../plans.ts';
+import { activePartnerPlan } from './partnerPlan.ts';
 import {
   isSafeWorkspaceId,
   resolveWorkspaceAccess,
@@ -58,6 +66,29 @@ export function reportBrandMode(value: unknown): ReportBrandMode {
   return value === 'cobranded' || value === 'whitelabel' ? value : 'none';
 }
 
+/** The partner plan extra each style needs. `none` needs nothing. */
+const STYLE_FEATURE: Record<Exclude<ReportBrandMode, 'none'>, PartnerPlanFeature> = {
+  cobranded: 'cobrandedReports',
+  whitelabel: 'whiteLabelReports',
+};
+
+/** The partner's active program plan id, or null. A store that cannot read plans counts as no plan. */
+async function planIdOf(store: PartnerStore, partnerOrgId: string): Promise<string | null> {
+  const record = store.getPartnerPlan ? await store.getPartnerPlan(partnerOrgId) : null;
+  return activePartnerPlan(record)?.id ?? null;
+}
+
+function styleDecision(planId: string | null, mode: ReportBrandMode): PartnerPlanFeatureDecision | null {
+  return mode === 'none' ? null : partnerPlanAllowsFeature(planId, STYLE_FEATURE[mode]);
+}
+
+/** The stored style as the plan covers it today: white-label falls back to co-branded, then to none. */
+export function styleThePlanCovers(planId: string | null, stored: ReportBrandMode): ReportBrandMode {
+  if (stored === 'whitelabel' && !styleDecision(planId, 'whitelabel')?.allowed) stored = 'cobranded';
+  if (stored === 'cobranded' && !styleDecision(planId, 'cobranded')?.allowed) stored = 'none';
+  return stored;
+}
+
 export interface BrandingStore {
   getBranding(partnerOrgId: string): Promise<Data | null>;
   setBranding(partnerOrgId: string, data: Data): Promise<void>;
@@ -80,14 +111,23 @@ export async function ownReportBranding(principal: Principal, deps: ReportBrandi
   const caller = await loadCaller(deps.store, principal);
   if (isResult(caller)) return caller;
   if (!caller.isAdmin) return fail(403, 'Only an organization admin can do this.', 'admin_required');
-  const [record, org] = await Promise.all([
+  const [record, org, planId] = await Promise.all([
     deps.branding.getBranding(caller.organizationId),
     deps.store.getOrganization(caller.organizationId),
+    planIdOf(deps.store, caller.organizationId),
   ]);
   return {
     status: 200,
     body: {
+      // The choice as stored, so the admin sees what was picked even if the plan no longer covers it.
       mode: reportBrandMode(record?.reportMode),
+      // For each style the plan does not include: the plan that does.
+      needsPlan: Object.fromEntries(
+        (['cobranded', 'whitelabel'] as const)
+          .map((mode) => [mode, styleDecision(planId, mode)] as const)
+          .filter(([, d]) => d && !d.allowed)
+          .map(([mode, d]) => [mode, d!.requiredPlanName]),
+      ),
       // So the screen can say that a report without a logo shows the name only.
       hasLogo: Boolean(safeOrgLogoPath(org?.logoUrl, caller.organizationId)),
     },
@@ -107,6 +147,19 @@ export async function setReportBranding(
   if (typeof body.mode !== 'string' || !(REPORT_BRAND_MODES as readonly string[]).includes(body.mode)) {
     return fail(400, 'Choose one of the listed report styles.', 'invalid_mode');
   }
+  const decision = styleDecision(await planIdOf(deps.store, caller.organizationId), body.mode as ReportBrandMode);
+  if (decision && !decision.allowed) {
+    // Same answer shape as every plan refusal (PartnerPlanFeatureError).
+    return {
+      status: 403,
+      body: {
+        error: `${decision.label} is part of the ${decision.requiredPlanName} partner plan.`,
+        code: 'plan_feature_required',
+        feature: decision.feature,
+        requiredPlan: decision.requiredPlanId,
+      },
+    };
+  }
   await deps.branding.setBranding(caller.organizationId, {
     organizationId: caller.organizationId,
     reportMode: body.mode,
@@ -118,7 +171,9 @@ export async function setReportBranding(
 
 async function brandOf(partnerOrgId: string, deps: ReportBrandingDeps): Promise<Data | null> {
   if (!isSafeWorkspaceId(partnerOrgId)) return null;
-  const mode = reportBrandMode((await deps.branding.getBranding(partnerOrgId))?.reportMode);
+  const stored = reportBrandMode((await deps.branding.getBranding(partnerOrgId))?.reportMode);
+  if (stored === 'none') return null;
+  const mode = styleThePlanCovers(await planIdOf(deps.store, partnerOrgId), stored);
   if (mode === 'none') return null;
   const org = await deps.store.getOrganization(partnerOrgId);
   // A partner organization that cannot be read is not named from a guess.

@@ -41,6 +41,11 @@ function setup(enabled = true) {
   const links = new Map<string, Data>();
   const memberships = new Map<string, Data>();
   const brandingDocs = new Map<string, Data>();
+  // Both partners hold a plan that includes every style unless a test says otherwise.
+  const plans = new Map<string, Data>([
+    ['partner1', { planId: 'elite', status: 'active' }],
+    ['partner2', { planId: 'scale', status: 'active' }],
+  ]);
   const link = (partnerOrgId: string, clientOrgId: string, status = 'active') =>
     links.set(partnerLinkDocId(partnerOrgId, clientOrgId), { partnerOrgId, clientOrgId, status });
   const assign = (uid: string, partnerOrgId: string, organizationId: string, status = 'active') =>
@@ -52,6 +57,7 @@ function setup(enabled = true) {
     getOrganization: async (id: string) => orgs[id] || null,
     getLink: async (id: string) => links.get(id) || null,
     getMembership: async (id: string) => memberships.get(id) || null,
+    getPartnerPlan: async (id: string) => plans.get(id) || null,
     listLinksByClient: async (c: string, limit: number, status = 'active') =>
       [...links.values()].filter((l) => l.clientOrgId === c && l.status === status).slice(0, limit),
   } as unknown as PartnerStore;
@@ -60,7 +66,7 @@ function setup(enabled = true) {
     setBranding: async (id, data) => void brandingDocs.set(id, data),
   };
   const deps: ReportBrandingDeps = { store, branding, enabled, now: () => new Date('2026-12-30T10:00:00.000Z') };
-  return { deps, orgs, links, memberships, brandingDocs, link, assign };
+  return { deps, orgs, links, memberships, brandingDocs, plans, link, assign };
 }
 const as = (uid: string) => ({ uid });
 const NONE = { mode: 'none', partnerName: null, logoPath: null };
@@ -90,7 +96,7 @@ describe('report branding switch and modes', () => {
 describe('a partner admin sets the report style', () => {
   it('starts as none, saves a choice for the own organization only, and reads it back', async () => {
     const t = setup();
-    expect(await ownReportBranding(as('partnerAdmin'), t.deps)).toEqual({ status: 200, body: { mode: 'none', hasLogo: true } });
+    expect(await ownReportBranding(as('partnerAdmin'), t.deps)).toEqual({ status: 200, body: { mode: 'none', needsPlan: {}, hasLogo: true } });
     const saved = await setReportBranding(as('partnerAdmin'), { mode: 'cobranded', organizationId: 'partner2' } as never, t.deps);
     expect(saved).toEqual({ status: 200, body: { mode: 'cobranded' } });
     expect([...t.brandingDocs.keys()]).toEqual(['partner1']);
@@ -100,9 +106,9 @@ describe('a partner admin sets the report style', () => {
       updatedAt: '2026-12-30T10:00:00.000Z',
       updatedBy: 'partnerAdmin',
     });
-    expect((await ownReportBranding(as('partnerAdmin'), t.deps)).body).toEqual({ mode: 'cobranded', hasLogo: true });
+    expect((await ownReportBranding(as('partnerAdmin'), t.deps)).body).toEqual({ mode: 'cobranded', needsPlan: {}, hasLogo: true });
     // A logo address of another company does not count as having a logo.
-    expect((await ownReportBranding(as('partner2Admin'), t.deps)).body).toEqual({ mode: 'none', hasLogo: false });
+    expect((await ownReportBranding(as('partner2Admin'), t.deps)).body).toEqual({ mode: 'none', needsPlan: {}, hasLogo: false });
   });
 
   it('refuses members, unknown people, unclaimed seats, vendor sessions and unknown modes', async () => {
@@ -196,6 +202,93 @@ describe('whose brand a report carries', () => {
     }
     delete t.orgs.partner1;
     expect((await reportBrandingFor(as('clientAdmin'), {}, t.deps)).body).toEqual(NONE);
+  });
+});
+
+describe('partner plans decide which styles a partner may use', () => {
+  const brand = (mode: string) => ({ mode, partnerName: 'Northwind MSP', logoPath: LOGO('partner1') });
+  const refusal = (feature: string, plan: string, name: string, label: string) => ({
+    status: 403,
+    body: { error: `${label} is part of the ${name} partner plan.`, code: 'plan_feature_required', feature, requiredPlan: plan },
+  });
+
+  it('no plan, an ended plan or an unknown plan: only "Guardentra only" can be saved', async () => {
+    for (const record of [null, { planId: 'elite', status: 'ended' }, { planId: 'platinum', status: 'active' }, { planId: 'elite' }]) {
+      const t = setup();
+      if (record) t.plans.set('partner1', record);
+      else t.plans.delete('partner1');
+      expect(await setReportBranding(as('partnerAdmin'), { mode: 'cobranded' }, t.deps)).toEqual(
+        refusal('cobrandedReports', 'growth', 'Growth', 'Co-branded reports'),
+      );
+      expect(await setReportBranding(as('partnerAdmin'), { mode: 'whitelabel' }, t.deps)).toEqual(
+        refusal('whiteLabelReports', 'scale', 'Scale', 'White-label reporting'),
+      );
+      expect(t.brandingDocs.size).toBe(0);
+      expect((await setReportBranding(as('partnerAdmin'), { mode: 'none' }, t.deps)).status).toBe(200);
+      expect((await ownReportBranding(as('partnerAdmin'), t.deps)).body).toEqual({
+        mode: 'none', needsPlan: { cobranded: 'Growth', whitelabel: 'Scale' }, hasLogo: true,
+      });
+    }
+  });
+
+  it('Launch: neither style. Growth: co-branded only. Scale and Elite: both', async () => {
+    const saves = async (planId: string) => {
+      const t = setup();
+      t.plans.set('partner1', { planId, status: 'active' });
+      return [
+        (await setReportBranding(as('partnerAdmin'), { mode: 'cobranded' }, t.deps)).status,
+        (await setReportBranding(as('partnerAdmin'), { mode: 'whitelabel' }, t.deps)).status,
+      ];
+    };
+    expect(await saves('launch')).toEqual([403, 403]);
+    expect(await saves('growth')).toEqual([200, 403]);
+    expect(await saves('scale')).toEqual([200, 200]);
+    expect(await saves('elite')).toEqual([200, 200]);
+    const t = setup();
+    t.plans.set('partner1', { planId: 'growth', status: 'active' });
+    expect((await ownReportBranding(as('partnerAdmin'), t.deps)).body).toEqual({
+      mode: 'none', needsPlan: { whitelabel: 'Scale' }, hasLogo: true,
+    });
+  });
+
+  it('a stored style the plan no longer covers falls back when a report is made, without an error', async () => {
+    const t = setup();
+    await setReportBranding(as('partnerAdmin'), { mode: 'whitelabel' }, t.deps);
+    const made = async () => (await reportBrandingFor(as('clientMember'), {}, t.deps)).body;
+    expect(await made()).toEqual(brand('whitelabel'));
+    t.plans.set('partner1', { planId: 'growth', status: 'active' });
+    expect(await made()).toEqual(brand('cobranded'));
+    expect((await reportBrandingFor(as('partnerStaff'), { organizationId: 'client1' }, t.deps)).body).toEqual(brand('cobranded'));
+    // The admin still sees what was picked, and why it is not used.
+    expect((await ownReportBranding(as('partnerAdmin'), t.deps)).body).toEqual({
+      mode: 'whitelabel', needsPlan: { whitelabel: 'Scale' }, hasLogo: true,
+    });
+    for (const record of [{ planId: 'launch', status: 'active' }, { planId: 'elite', status: 'paused' }, null]) {
+      if (record) t.plans.set('partner1', record);
+      else t.plans.delete('partner1');
+      expect(await made()).toEqual(NONE);
+    }
+    // The plan comes back: so does the stored style.
+    t.plans.set('partner1', { planId: 'scale', status: 'active' });
+    expect(await made()).toEqual(brand('whitelabel'));
+  });
+
+  it('a partner whose plan dropped no longer counts as a second branded partner', async () => {
+    const t = setup();
+    t.link('partner2', 'client1');
+    await setReportBranding(as('partnerAdmin'), { mode: 'whitelabel' }, t.deps);
+    await setReportBranding(as('partner2Admin'), { mode: 'cobranded' }, t.deps);
+    expect((await reportBrandingFor(as('clientAdmin'), {}, t.deps)).body).toEqual(NONE);
+    t.plans.delete('partner2');
+    expect((await reportBrandingFor(as('clientAdmin'), {}, t.deps)).body).toEqual(brand('whitelabel'));
+  });
+
+  it('a store that cannot read plans counts as no plan', async () => {
+    const t = setup();
+    delete (t.deps.store as { getPartnerPlan?: unknown }).getPartnerPlan;
+    expect((await setReportBranding(as('partnerAdmin'), { mode: 'cobranded' }, t.deps)).status).toBe(403);
+    t.brandingDocs.set('partner1', { reportMode: 'whitelabel' });
+    expect((await reportBrandingFor(as('clientMember'), {}, t.deps)).body).toEqual(NONE);
   });
 });
 

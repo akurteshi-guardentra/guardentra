@@ -82,7 +82,7 @@ describe('partner client helpers', () => {
   });
 
   it('reads an odd server answer without breaking', () => {
-    expect(parsePartnerOverview(null)).toEqual({ partnerCode: null, partners: [], clients: [], requests: [], workspaces: [] });
+    expect(parsePartnerOverview(null)).toEqual({ partnerPlan: null, partnerCode: null, partners: [], clients: [], requests: [], workspaces: [] });
     const parsed = parsePartnerOverview({
       partnerCode: 7,
       partners: [
