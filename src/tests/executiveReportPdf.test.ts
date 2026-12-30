@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
 import { deriveReportAnalytics } from '../lib/reports/analytics';
 import {
   ANALYTICS_CSV_HEADERS,
@@ -70,6 +71,41 @@ describe('executive report', () => {
     expect(Buffer.from(bytes.slice(0, 5)).toString()).toBe('%PDF-');
     expect(bytes.length).toBeGreaterThan(2000);
     expect(executiveReportFileName('90d', GENERATED)).toBe('guardentra-vendor-risk-report-90d-2026-12-30.pdf');
+  });
+});
+
+describe('executive report with a partner brand', () => {
+  const whitelabel = { mode: 'whitelabel' as const, partnerName: 'Northwind MSP' };
+  const cobranded = { mode: 'cobranded' as const, partnerName: 'Northwind MSP' };
+
+  it('never names Guardentra in a white-label report, its file name or its properties', async () => {
+    const many = Array.from({ length: EXECUTIVE_REPORT_LIST_LIMIT + 5 }, (_, i) => ({
+      id: `v${i}`, name: `Vendor ${String(i).padStart(2, '0')}`, category: 'SaaS', criticality: 'High', status: 'Active', residualRiskLevel: 'Critical',
+    }));
+    const input = { analytics: deriveReportAnalytics(assessments, many, '30d', NOW), organizationName: 'Acme Ltd', generatedAt: GENERATED, brand: whitelabel };
+    expect(textOf(buildExecutiveReportModel(input))).not.toMatch(/guardentra/i);
+    expect(textOf(buildExecutiveReportModel({ ...input, incomplete: true }))).not.toMatch(/guardentra/i);
+    expect(executiveReportFileName('30d', GENERATED, whitelabel)).toBe('vendor-risk-report-30d-2026-12-30.pdf');
+    const bytes = await buildExecutiveReportPdf(input);
+    const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+    for (const value of [pdf.getTitle(), pdf.getAuthor(), pdf.getCreator(), pdf.getProducer(), pdf.getSubject()]) {
+      expect(value || '').not.toMatch(/guardentra/i);
+    }
+    expect(pdf.getProducer()).toBe('Northwind MSP');
+  });
+
+  it('keeps both names in a co-branded report and the usual file name', async () => {
+    const input = { analytics, organizationName: 'Acme Ltd', generatedAt: GENERATED, brand: cobranded };
+    expect(textOf(buildExecutiveReportModel(input))).toContain(EXECUTIVE_REPORT_SCOPE_NOTE);
+    expect(executiveReportFileName('90d', GENERATED, cobranded)).toBe('guardentra-vendor-risk-report-90d-2026-12-30.pdf');
+    const pdf = await PDFDocument.load(await buildExecutiveReportPdf(input), { updateMetadata: false });
+    expect(pdf.getProducer()).toBe('Northwind MSP with Guardentra');
+  });
+
+  it('is unchanged without a brand', () => {
+    const plain = buildExecutiveReportModel({ analytics, generatedAt: GENERATED });
+    expect(buildExecutiveReportModel({ analytics, generatedAt: GENERATED, brand: null })).toEqual(plain);
+    expect(executiveReportFileName('90d', GENERATED, null)).toBe(executiveReportFileName('90d', GENERATED));
   });
 });
 

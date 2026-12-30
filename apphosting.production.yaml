@@ -209,6 +209,14 @@ env:
     availability:
       - BUILD
 
+  # Reports page with the vendor risk report (PDF) and the data file (#535). Browser only: it reads
+  # what the team already reads, so there is no server switch. The plan decides who sees it
+  # (Business and up, docs/PLAN_FEATURES.md). Rollback: remove this variable; the page stores nothing.
+  - variable: VITE_FEATURE_EXECUTIVE_REPORTS
+    value: "true"
+    availability:
+      - BUILD
+
   # Custom questionnaires (#528): a company writes its own questionnaires in Settings and sends them
   # with or without the framework packs. The plan decides who gets it (Professional and up,
   # docs/PLAN_FEATURES.md); the questions are stored and copied by the server only.

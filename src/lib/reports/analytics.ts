@@ -465,3 +465,18 @@ export function reportHighlights(a: ReportAnalytics): string[] {
   }
   return out;
 }
+
+/**
+ * The line under the "Critical or High after review" tile. It never says that everything is
+ * reviewed while a vendor is still waiting: it names how many are reviewed and how many are not.
+ */
+export function highRiskTileCaption(v: ReportAnalytics['vendors']): string {
+  const plural = (n: number) => (n === 1 ? 'vendor' : 'vendors');
+  if (v.importantNotReviewed > 0) {
+    return `${v.importantNotReviewed} ${plural(v.importantNotReviewed)} of Critical or High importance not reviewed yet`;
+  }
+  if (v.active === 0) return 'No active vendors yet';
+  const waiting = v.active - v.reviewed;
+  if (waiting > 0) return `Of ${v.reviewed} reviewed ${plural(v.reviewed)}. ${waiting} not reviewed yet`;
+  return v.active === 1 ? 'The 1 active vendor is reviewed' : `All ${v.active} active vendors are reviewed`;
+}

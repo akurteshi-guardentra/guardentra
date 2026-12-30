@@ -112,6 +112,13 @@ env:
     availability:
       - BUILD
 
+  # A partner's name and logo on the PDF vendor reports of its clients (co-branded or
+  # white-label). Staging only for now; production has no such variable, so it is off there.
+  - variable: PARTNER_REPORT_BRANDING_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
   # Reports page: analytics and the executive report (PDF). Counted in the browser from rows the
   # team already reads, so there is no server switch. The plan decides who sees it (Business and
   # up, docs/PLAN_FEATURES.md), as it will in production: the made-up paid company proves the page

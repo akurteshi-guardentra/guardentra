@@ -80,7 +80,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.browser == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Three runs of the local browser suite take 22 to 27 minutes since the suite grew (Dec 2026);
+    # 30 was hit on #538. The number of runs stays 3.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
