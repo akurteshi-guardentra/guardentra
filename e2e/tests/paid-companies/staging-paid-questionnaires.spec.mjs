@@ -1,9 +1,11 @@
 /**
  * Custom questionnaires follow the plan on staging (#528): the made-up Enterprise company writes a
  * questionnaire of its own in Settings and removes it again, and the regression account, which
- * stays on Free, gets the plan notice and is refused by the server.
- * Runs with the paid-companies suite (manual dispatch only). It leaves both workspaces as it found
- * them, sends nothing to a vendor and sends no email.
+ * stays on Free, gets the plan notice, no editor, and the server's answer that its plan lacks it.
+ * Runs with the paid-companies suite (manual dispatch only). It sends nothing to a vendor and no
+ * email. The paid company's list ends as it began, but each run adds two versions and two journal
+ * entries; a run that stops between saving and removing leaves "Staging check questionnaire"
+ * behind until the next run clears it.
  *
  * Public output is limited to fixed step names. Nothing is uploaded.
  */
@@ -80,10 +82,13 @@ test('Custom questionnaires: the paid company writes and removes one, the Free a
       await expect(mine).toHaveCount(0);
     }
     const before = await card.getByTestId('custom-questionnaire').count();
+    failed = 'paid company: room for one more questionnaire';
+    expect(before).toBeLessThan(10);
+    await expect(add).toBeEnabled();
 
     failed = 'paid company: writing a questionnaire';
     await add.click();
-    await card.getByLabel('Name').last().fill(NAME);
+    await card.getByTestId('custom-questionnaire').last().getByLabel('Name', { exact: true }).fill(NAME);
     await card.getByRole('textbox', { name: `Question 1 of ${NAME}`, exact: true }).fill(QUESTION);
     await save.click();
     await expect(card.getByRole('alert')).toHaveCount(0);
@@ -103,7 +108,7 @@ test('Custom questionnaires: the paid company writes and removes one, the Free a
     await expect(card.getByTestId('custom-questionnaire')).toHaveCount(before);
     console.log('QUESTIONNAIRES paid-company remove PASS');
 
-    // 2. The regression account stays on Free: the notice, no editor, and the server refuses a save.
+    // 2. The regression account stays on Free: the notice, no editor, and the server says so itself.
     failed = 'free account: sign in';
     const free = await newPage();
     await free.goto('/login');
@@ -112,7 +117,16 @@ test('Custom questionnaires: the paid company writes and removes one, the Free a
     await free.getByRole('button', { name: 'Sign In', exact: true }).click();
     await free.waitForURL(/\/dashboard/, { timeout: 90_000 });
     failed = 'free account: the plan notice';
-    await free.goto('/settings');
+    const [answer] = await Promise.all([
+      free.waitForResponse(
+        (r) => r.url().endsWith('/api/org/questionnaires') && r.request().method() === 'GET',
+        { timeout: 60_000 },
+      ),
+      free.goto('/settings'),
+    ]);
+    const served = await answer.json();
+    expect(served?.plan?.allowed).toBe(false);
+    expect(served?.questionnaires).toEqual([]);
     const freeCard = free.getByTestId('custom-questionnaires-card');
     await expect(freeCard.getByTestId('plan-feature-notice')).toContainText(
       'Custom questionnaires is part of the Professional plan.',
