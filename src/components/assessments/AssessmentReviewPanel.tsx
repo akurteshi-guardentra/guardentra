@@ -36,6 +36,7 @@ import type { RiskLevel } from '../../lib/vendor/types';
 import { ReviewEvidenceList } from './ReviewEvidenceList';
 import { AiEvidenceReviewCard } from './AiEvidenceReviewCard';
 import { StandardCheckCard } from './StandardCheckCard';
+import { ReviewWorkflowNotice } from './ReviewWorkflowNotice';
 import { buildReviewSources } from '../../lib/aiReview/evidenceReview';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { useWorkspace } from '../../lib/partner/activeWorkspace';
@@ -683,6 +684,23 @@ export function AssessmentReviewPanel({
                 </CardContent>
               </Card>
 
+              {!hasEmptyQuestionSnapshot(reviewAssessment) && (
+                <ReviewWorkflowNotice
+                  assessment={reviewAssessment}
+                  isLocal={isLocal}
+                  onUseApproval={(approval) => {
+                    if (approval.outcome === 'approved' || approval.outcome === 'conditional') {
+                      onDecisionOutcomeChange(approval.outcome);
+                    }
+                    if ((['Critical', 'High', 'Medium', 'Low'] as string[]).includes(approval.residualRiskLevel)) {
+                      onResidualRiskLevelChange(approval.residualRiskLevel as RiskLevel);
+                    }
+                    onDecisionNotesChange(approval.decisionNotes);
+                    onRemediationOwnerChange(approval.remediationOwner);
+                    onRemediationDueDateChange(approval.remediationDueAt.slice(0, 10));
+                  }}
+                />
+              )}
               {!hasEmptyQuestionSnapshot(reviewAssessment) && (
                 <AssessmentDecisionBar
                   decisionOutcome={decisionOutcome}

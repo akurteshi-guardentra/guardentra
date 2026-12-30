@@ -23,6 +23,7 @@ import { handleOrgMemberRemove, handleOrgMemberRole } from '../lib/orgMembers.ts
 import { handleOrgMemberInvite, handleOrgMemberInviteRevoke } from '../lib/orgInvites.ts';
 import { handleAiFileReadingRead, handleOrgSettings, handleWeeklySummaryRead } from '../lib/orgSettings.ts';
 import { handleVendorStandardRead, handleVendorStandardSave } from '../lib/vendorStandard.ts';
+import { handleApprovalRead, handleReviewWorkflowRead, handleReviewWorkflowSave } from '../lib/reviewWorkflow.ts';
 import {
   handleVendorSignalsCheck,
   handleVendorSignalsDetail,
@@ -81,6 +82,11 @@ router.get('/settings/weekly-summary', settingsReadLimiter, (req, res) => handle
 // The workspace's own vendor standard (#436 B11). Off unless VENDOR_STANDARD_ENABLED is set.
 router.get('/standard', settingsReadLimiter, (req, res) => handleVendorStandardRead(req, res, deps));
 router.post('/standard', limiter, (req, res) => handleVendorStandardSave(req, res, deps));
+// The workspace's own review workflow (#530). Off unless REVIEW_WORKFLOW_ENABLED is set.
+// The assessment list and the review screen read it on every open, so reads have their own count.
+router.get('/review-workflow', settingsReadLimiter, (req, res) => handleReviewWorkflowRead(req, res, deps));
+router.get('/review-workflow/approval', settingsReadLimiter, (req, res) => handleApprovalRead(req, res, deps));
+router.post('/review-workflow', limiter, (req, res) => handleReviewWorkflowSave(req, res, deps));
 
 router.post('/archive-empty-assessment', limiter, (req, res) =>
   handleArchiveEmptyAssessment(req, res, deps)

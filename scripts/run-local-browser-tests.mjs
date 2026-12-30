@@ -24,6 +24,9 @@ const env = prepareLocalDemoLaunchEnv({ PATH: process.env.PATH, LANG: process.en
 // The local demo never looks anything up (service.ts offlineCheckDeps): results
 // are seeded by the spec, and a check run here ends as "could not be checked".
 env.VENDOR_SIGNALS_ENABLED = 'true';
+// The workspace's own review workflow (#530) is on for this suite. It writes to the
+// emulator only; a workspace that never saves a workflow behaves as before.
+env.REVIEW_WORKFLOW_ENABLED = 'true';
 const baseURL = `http://127.0.0.1:${env.PORT}`;
 // One node process (tsx as an import hook) so stopping it leaves no child behind.
 const server = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], {

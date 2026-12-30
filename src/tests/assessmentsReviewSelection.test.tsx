@@ -171,7 +171,8 @@ describe('Assessments review selection follows the latest same-org record', () =
     expect(await screen.findByText('Loading — not a complete decision record')).toBeInTheDocument();
     expect(document.querySelector('[role="combobox"][data-value="Low"]')).toBeNull();
     expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    // Nothing is sent. Reading the review workflow (#530) is a GET of settings, not a send.
+    expect(fetchMock.mock.calls.filter(([url]) => !String(url).startsWith('/api/org/review-workflow'))).toEqual([]);
 
     state.reviewOverlay = 'ready';
     state.assessments = [
@@ -194,7 +195,8 @@ describe('Assessments review selection follows the latest same-org record', () =
     fireEvent.click(screen.getByRole('button', { name: 'Remediate' }));
     expect(screen.getByDisplayValue('Security')).toBeInTheDocument();
     expect(screen.queryByDisplayValue('Public Owner')).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    // Nothing is sent. Reading the review workflow (#530) is a GET of settings, not a send.
+    expect(fetchMock.mock.calls.filter(([url]) => !String(url).startsWith('/api/org/review-workflow'))).toEqual([]);
     vi.unstubAllGlobals();
   });
 

@@ -82,6 +82,37 @@ async function main() {
     assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/notifications`))),
   );
 
+  console.log('Review workflow (#530) is server-only:');
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `organizations/${ORG}/serverSettings/reviewWorkflow`), {
+      version: 1, workflow: { decider: 'admins_only', secondApproval: 'always', reviewDays: 5 },
+    });
+    await setDoc(doc(ctx.firestore(), 'assessment_approvals/asm-wf'), {
+      organizationId: ORG, assessmentId: 'asm-wf', status: 'pending', requestedBy: 'member-2', outcome: 'approved',
+    });
+  });
+  await check('nobody reads or changes the workflow from a browser, not even an administrator', () =>
+    Promise.all([
+      assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/reviewWorkflow`))),
+      assertFails(setDoc(doc(db, `organizations/${ORG}/serverSettings/reviewWorkflow`), {
+        version: 2, workflow: { decider: 'any_reviewer', secondApproval: 'off', reviewDays: 0 },
+      })),
+      assertFails(setDoc(doc(memberDb, `organizations/${ORG}/serverSettings/reviewWorkflow/versions/2`), { version: 2 })),
+    ]),
+  );
+  await check('nobody reads, confirms, forges or removes a waiting approval from a browser', () =>
+    Promise.all([
+      assertFails(getDoc(doc(db, 'assessment_approvals/asm-wf'))),
+      assertFails(getDoc(doc(memberDb, 'assessment_approvals/asm-wf'))),
+      assertFails(setDoc(doc(db, 'assessment_approvals/asm-wf'), { status: 'confirmed' }, { merge: true })),
+      assertFails(setDoc(doc(memberDb, 'assessment_approvals/asm-new'), {
+        organizationId: ORG, assessmentId: 'asm-new', status: 'pending', requestedBy: 'member-1', outcome: 'approved',
+      })),
+      assertFails(deleteDoc(doc(db, 'assessment_approvals/asm-wf'))),
+    ]),
+  );
+
   console.log('Accepts real document shapes:');
 
   await check('risk with the real field shape', () =>

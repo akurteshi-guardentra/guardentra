@@ -25,6 +25,8 @@ const AssessmentReviewPanel = lazy(() =>
   }))
 );
 import { authHeaders } from '../lib/authHeaders';
+import { loadReviewWorkflow, type ReviewWorkflowView } from '../lib/reviewWorkflowClient';
+import { reviewDeadline } from '../lib/reviewWorkflow/workflow';
 import { cn } from '../lib/utils';
 import { useOrgAssessments } from '../lib/vendor/useOrgAssessments';
 import { useOrgVendors } from '../lib/vendor/useOrgVendors';
@@ -508,6 +510,41 @@ export function Assessments() {
     setParams(next, { replace: true });
   }, [createdId]);
 
+  // The workspace's review workflow (#530): waiting approvals and late reviews are marked in
+  // the list. Nothing is shown where the feature is off or the read failed.
+  const [workflowView, setWorkflowView] = useState<ReviewWorkflowView | null>(null);
+  const [workflowRefresh, setWorkflowRefresh] = useState(0);
+  useEffect(() => {
+    setWorkflowView(null);
+    if (mode === 'local' || !orgId) return;
+    let cancelled = false;
+    loadReviewWorkflow(workspace.headers)
+      .then((next) => {
+        if (!cancelled && next.available) setWorkflowView(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // workspace.headers follows orgId.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, mode, workflowRefresh]);
+  const reviewMarks = useMemo(() => {
+    const marks: Record<string, string> = {};
+    if (!workflowView) return marks;
+    const nowMs = Date.now();
+    for (const a of liveAssessments) {
+      const deadline = reviewDeadline({ workflow: workflowView.workflow, assessment: a, nowMs });
+      if (deadline?.overdue) {
+        marks[a.id] = deadline.days === 0 ? 'Review late' : `Review ${deadline.days} ${deadline.days === 1 ? 'day' : 'days'} late`;
+      }
+    }
+    for (const approval of workflowView.pendingApprovals) {
+      marks[approval.assessmentId] = approval.mine ? 'Waiting for a second approval' : 'Needs your approval';
+    }
+    return marks;
+  }, [workflowView, liveAssessments]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return assessments.filter((a) => {
@@ -900,6 +937,20 @@ export function Assessments() {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(body.error || 'Could not record decision.');
         }
+        // The workspace's review workflow (#530) asks for a second person: nothing is
+        // recorded yet, so none of the "decision recorded" steps below apply.
+        const answer = (await res.json().catch(() => ({}))) as { pending?: boolean };
+        if (answer.pending === true) {
+          setToast({
+            tone: 'ok',
+            text: 'Your approval is saved. The decision is recorded once a second person confirms it.',
+          });
+          setIsReviewing(false);
+          setReviewId(null);
+          setRecoveredAssessment(null);
+          setWorkflowRefresh((n) => n + 1);
+          return;
+        }
       }
 
       if (preferLocal || reviewAssessment.vendorId.startsWith('local_')) {
@@ -941,6 +992,7 @@ export function Assessments() {
         rejected: 'Rejected. Portal closed and vendor assessment marked complete.',
       };
       setToast({ tone: 'ok', text: messages[outcome] });
+      setWorkflowRefresh((n) => n + 1);
       setIsReviewing(false);
       setReviewId(null);
       setRecoveredAssessment(null);
@@ -1149,6 +1201,7 @@ export function Assessments() {
             onChangeDueDate={mode === 'local' ? undefined : openChangeDueDate}
             onReview={handleReviewAssessment}
             onCreateNew={() => navigate('/assessments/triage')}
+            reviewMarks={reviewMarks}
           />
         </PageBand>
       </div>

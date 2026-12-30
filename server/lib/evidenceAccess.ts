@@ -57,6 +57,7 @@ import {
   prepareMaterialAuditIntent,
 } from './audit/materialIntent.ts';
 import type { AuditEmitEnvelope } from './audit/types.ts';
+import { reviewWorkflowEnabled } from './reviewWorkflowSwitch.ts';
 import { evidenceTrustAuditIntent } from './audit/evidenceJournal.ts';
 import { clearDownloadTokenAtGeneration } from './downloadToken.ts';
 import { authoritativeGeneration, fileAtGeneration } from './storageGeneration.ts';
@@ -134,6 +135,8 @@ export type EvidenceDeps = {
       current: Record<string, unknown>,
       /** The reviewer-only record of this assessment, read in the same transaction. */
       readReview?: () => Promise<Record<string, unknown> | null>,
+      /** Any one document by its path, read in the same transaction (before the first write). */
+      readDoc?: (path: string) => Promise<Record<string, unknown> | null>,
     ) => Record<string, unknown> | Promise<Record<string, unknown>>,
     auditIntentFactory?: (
       current: Record<string, unknown>,
@@ -150,6 +153,11 @@ export type EvidenceDeps = {
       patch: Record<string, unknown>,
     ) => Promise<(() => void) | void>,
   ) => Promise<Record<string, unknown>>;
+  /**
+   * The workspace's own review workflow (#530). Absent, or `enabled()` false,
+   * means the decision route behaves exactly as it did before the feature.
+   */
+  reviewWorkflow?: import('./reviewWorkflow.ts').ReviewWorkflowDecisionDeps;
 };
 
 /** The standing decision was sent again unchanged: the transaction ends without a write. */
@@ -539,10 +547,17 @@ export async function executeAssessmentTransaction(
     if (!snap.exists) throw new HttpError(404, 'Assessment not found');
     if (hooks?.afterAssessmentRead) await hooks.afterAssessmentRead(attempt);
     const current = (snap.data() || {}) as Record<string, unknown>;
-    const patch = await updater(current, async () => {
-      const review = await tx.get(db.collection('assessment_reviews').doc(assessmentId));
-      return review.exists ? ((review.data() || {}) as Record<string, unknown>) : null;
-    });
+    const patch = await updater(
+      current,
+      async () => {
+        const review = await tx.get(db.collection('assessment_reviews').doc(assessmentId));
+        return review.exists ? ((review.data() || {}) as Record<string, unknown>) : null;
+      },
+      async (path) => {
+        const doc = await tx.get(db.doc(path));
+        return doc.exists ? ((doc.data() || {}) as Record<string, unknown>) : null;
+      },
+    );
 
     const auditIntent = auditIntentFactory?.(current, patch) || null;
     const preparedAudit = auditIntent
@@ -721,6 +736,14 @@ export function liveEvidenceDeps(): EvidenceDeps {
         skipProductWriteWhen,
         prepareRelatedWrites,
       );
+    },
+    reviewWorkflow: {
+      enabled: () => reviewWorkflowEnabled(),
+      async requestApproval(input, at) {
+        ensureAdmin();
+        const { storeApprovalRequest } = await import('./reviewWorkflow.ts');
+        return storeApprovalRequest(getAdminDb(), input, at);
+      },
     },
   };
 }
@@ -1267,9 +1290,14 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
       await import('../../src/lib/vendor/assessmentLifecycle.ts');
 
     let acting: CallerWorkspace | null = null;
+    // The workspace's own review workflow (#530). Null while the feature is off:
+    // then nothing below reads, refuses or writes anything it did not before.
+    const workflowOn = deps.reviewWorkflow?.enabled() === true;
+    const workflowLib = workflowOn ? await import('./reviewWorkflow.ts') : null;
+    let workflowGate: import('./reviewWorkflow.ts').OrgDecisionGate | null = null;
     const patch = await deps.runAssessmentTransaction(
       assessmentId,
-      async (current, readReview) => {
+      async (current, readReview, readDoc) => {
       // Checked inside the transaction callback, so access (own member or
       // assigned partner staff) is read again on every attempt.
       acting = await requireWorkspaceAssessmentAccess(req, decoded, current, deps);
@@ -1400,6 +1428,38 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         // A retry of the same request: already saved and recorded.
         if (unchanged) throw new SameDecisionAgain({ ...decisionPatch, decidedAt: current.decidedAt, status: current.status });
       }
+      // Last, so a first approval is only ever kept for a decision that passed every check above.
+      workflowGate = null;
+      if (workflowLib) {
+        // Without a way to read the rules in this transaction the decision is refused, not waved through.
+        if (!readDoc) throw new HttpError(500, 'Could not record decision.');
+        const gated = await workflowLib.gateOrgDecision({
+          readDoc,
+          assessmentId,
+          assessment: current,
+          outcome,
+          residualRiskLevel,
+          callerUid: decoded.uid,
+          actingAsPartner: acting !== null,
+        });
+        if (gated.gate.kind === 'refused') throw new HttpError(403, gated.gate.message);
+        if (gated.gate.kind === 'request') {
+          throw new workflowLib.NeedsSecondApproval({
+            assessmentId,
+            cycleToken: gated.cycleToken,
+            workflowVersion: gated.workflowVersion,
+            outcome,
+            residualRiskLevel,
+            decisionNotes: decisionNotes.trim(),
+            remediationOwner,
+            remediationDueAt: remediationDueAt || '',
+            requestedBy: decoded.uid,
+            requestedByName: String(decisionPatch.decidedByName || '').slice(0, 120),
+            acting,
+          });
+        }
+        workflowGate = gated;
+      }
       // Sending it back again while the vendor is working must not stop their draft
       // from saving: firestore.rules saves drafts only while it is "In Progress".
       return outcome === 'remediate' && current.portalOpen === true && current.status === 'In Progress'
@@ -1453,11 +1513,41 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
             // Counts only: question ids, question text and answers stay on the assessment.
             ...flagged,
             ...(acting ? actingAuditFields(acting) : {}),
+            // Second approval (#530): who approved first, and under which version of the rules.
+            ...(workflowGate?.gate.kind === 'record' && workflowGate.gate.confirms && workflowGate.standing
+              ? {
+                  secondApproval: true,
+                  firstApprovedBy: workflowGate.standing.requestedBy,
+                  firstApprovedAt: workflowGate.standing.requestedAt,
+                  workflowVersion: workflowGate.workflowVersion,
+                }
+              : {}),
           },
         };
       },
       undefined,
       async (tx, db, current, decisionPatch) => {
+        // A first approval on file is settled with the decision, in the same transaction:
+        // confirmed by this second person, or closed because something else was decided.
+        const standingApproval = workflowGate?.standing?.status === 'pending' ? workflowGate.standing : null;
+        const confirmsApproval = workflowGate?.gate.kind === 'record' && workflowGate.gate.confirms;
+        const settleApproval =
+          standingApproval && workflowLib
+            ? () => {
+                tx.set(
+                  db.doc(workflowLib.approvalPath(assessmentId)),
+                  confirmsApproval
+                    ? {
+                        status: 'confirmed',
+                        confirmedBy: decoded.uid,
+                        confirmedByName: String(decisionPatch.decidedByName || '').slice(0, 120),
+                        confirmedAt: String(decisionPatch.decidedAt || ''),
+                      }
+                    : { status: 'closed' },
+                  { merge: true },
+                );
+              }
+            : null;
         // Partner staff: profile, membership and link are read again in this
         // transaction, so access taken away meanwhile stops the decision.
         if (acting) {
@@ -1472,11 +1562,11 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         // A missing or foreign vendor never blocks the decision; it is simply not projected.
         const tenantId = String(current.organizationId || '').trim();
         const vendorId = String(current.vendorId || '').trim();
-        if (!tenantId || !vendorId) return;
+        if (!tenantId || !vendorId) return settleApproval || undefined;
         const vendorRef = db.collection('vendors').doc(vendorId);
         const vendorSnap = await tx.get(vendorRef);
-        if (!vendorSnap.exists) return;
-        if (String(vendorSnap.data()?.organizationId || '') !== tenantId) return;
+        if (!vendorSnap.exists) return settleApproval || undefined;
+        if (String(vendorSnap.data()?.organizationId || '') !== tenantId) return settleApproval || undefined;
         const projection = buildVendorDecisionProjection({
           outcome,
           residualRiskLevel,
@@ -1485,12 +1575,25 @@ export async function handleOrgDecision(req: Request, res: Response, deps: Evide
         });
         return () => {
           tx.set(vendorRef, projection, { merge: true });
+          settleApproval?.();
         };
       },
     );
 
     res.json({ ok: true, patch });
   } catch (err) {
+    // Nothing was recorded: the workflow asks for a second person. Keep this as the first approval.
+    if (err && typeof err === 'object' && (err as { name?: unknown }).name === 'NeedsSecondApproval' && deps.reviewWorkflow) {
+      try {
+        const { approvalView } = await import('./reviewWorkflow.ts');
+        const request = (err as unknown as import('./reviewWorkflow.ts').NeedsSecondApproval).request;
+        const approval = await deps.reviewWorkflow.requestApproval(request, new Date().toISOString());
+        res.status(202).json({ ok: true, pending: true, approval: approvalView(approval, request.requestedBy) });
+      } catch (inner) {
+        sendError(res, inner, 'Could not record decision.');
+      }
+      return;
+    }
     if (err instanceof SameDecisionAgain) {
       res.json({ ok: true, patch: err.patch });
       return;
