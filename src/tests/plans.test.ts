@@ -3,6 +3,7 @@ import {
   DEFAULT_PLAN_ID,
   DEFAULT_SEAT_CAP,
   DEFAULT_VENDOR_CAP,
+  effectiveVendorEntitlement,
   getPlan,
   planCaps,
   PLANS,
@@ -32,6 +33,15 @@ describe('plans catalog', () => {
     }
     expect(Object.keys(serverPlans.PLANS).sort()).toEqual(Object.keys(PLANS).sort());
     expect(serverPlans.UNPAID_CAPS).toEqual({ planId: 'starter', vendorCap: DEFAULT_VENDOR_CAP, seatCap: DEFAULT_SEAT_CAP });
+    // A Starter document with no stored cap: 25 unless it is being paid for.
+    for (const plans of [serverPlans, { effectiveVendorEntitlement }]) {
+      expect(plans.effectiveVendorEntitlement({ planId: 'starter', subscriptionStatus: 'none', createdAtMs: 0, startsAtMs: 1 }).vendorCap).toBe(25);
+      expect(plans.effectiveVendorEntitlement({ planId: 'starter', subscriptionStatus: 'active', createdAtMs: 0, startsAtMs: 1 }).vendorCap).toBe(100);
+    }
+    // A new checkout opens only for a plan sold today; a retired price still resolves for the webhook.
+    const env = { STRIPE_PRICE_GROWTH_MONTHLY: 'p_g', STRIPE_PRICE_STARTER_ANNUAL: 'p_sa', STRIPE_PRICE_BUSINESS_MONTHLY: 'p_b' } as unknown as NodeJS.ProcessEnv;
+    expect(serverPlans.buildServerCheckoutPriceMap(env)).toEqual({ p_b: 'business' });
+    expect(serverPlans.buildServerStripePriceMap(env)).toMatchObject({ p_g: 'growth', p_sa: 'starter', p_b: 'business' });
     expect(serverPlans.isPlanId('constructor')).toBe(false);
     expect(getPlan('toString').id).toBe('starter');
   });

@@ -154,6 +154,14 @@ describe('#144 completed checkout reconciles current subscription state', () => 
     },
   );
 
+  it.each(['incomplete', 'paused'])(
+    'gives no paid capacity while the subscription is %s', async status => {
+      boundary.retrieve.mockResolvedValue(subscription(status));
+      expect((await deliver()).statusCode).toBe(200);
+      expect(records.get(orgPath)).toMatchObject({ subscriptionStatus: status, vendorCap: 25, seatCap: 3 });
+    },
+  );
+
   // Reuse the existing subscription.updated semantics; do not invent a new
   // trialing/past_due entitlement policy in the checkout-completion path.
   it.each(['active', 'trialing', 'past_due'])(

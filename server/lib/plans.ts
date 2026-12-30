@@ -153,6 +153,23 @@ export function buildServerStripePriceMap(
   return map;
 }
 
+/**
+ * Prices a new checkout may be opened for: the plans sold today, monthly only.
+ * The wider map above still resolves a retired price for a subscription that
+ * already exists, but nobody can newly buy one.
+ */
+export function buildServerCheckoutPriceMap(
+  env: NodeJS.ProcessEnv = process.env
+): Partial<Record<string, PlanId>> {
+  const map: Partial<Record<string, PlanId>> = {};
+  for (const planId of ['starter', 'professional', 'business', 'enterprise'] as const) {
+    const name = `STRIPE_PRICE_${planId.toUpperCase()}_MONTHLY`;
+    const priceId = env[name] || env[`VITE_${name}`];
+    if (priceId) map[priceId] = planId;
+  }
+  return map;
+}
+
 export function resolvePlanIdFromPriceId(
   priceId: string | null | undefined,
   priceMap: Partial<Record<string, PlanId>> = buildServerStripePriceMap()

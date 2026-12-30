@@ -45,7 +45,7 @@ test('A1 public pages have no serious accessibility violations', async ({ page }
   await page.goto('/pricing');
   await expect(page.getByRole('heading', { level: 1, name: 'Published prices. No sales call to see them.' })).toBeVisible();
   await expect(page).toHaveTitle('Pricing | Guardentra');
-  await expect(page.getByText('$149')).toBeVisible();
+  await expect(page.getByText('$499', { exact: true })).toBeVisible();
   await expectAccessible(page, 'public pricing');
 
   // An address with no page says so, instead of showing a sign-in form for it.
