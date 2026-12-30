@@ -46,6 +46,31 @@ export interface PartnerOverview {
   clients: ClientRow[];
   requests: PartnerRequestRow[];
   workspaces: WorkspaceRow[];
+  /** The partner's program plan and how much of it is used. Null when the company has none. Admins only. */
+  partnerPlan: PartnerPlanUse | null;
+}
+
+export interface PartnerPlanUse {
+  name: string;
+  /** `limit` null = no limit. */
+  clientOrganizations: { used: number; limit: number | null };
+  pooledVendors: { used: number; limit: number };
+}
+
+const planCount = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+
+function parsePartnerPlan(raw: unknown): PartnerPlanUse | null {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const clients = (p.clientOrganizations && typeof p.clientOrganizations === 'object' ? p.clientOrganizations : {}) as Record<string, unknown>;
+  const pool = (p.pooledVendors && typeof p.pooledVendors === 'object' ? p.pooledVendors : {}) as Record<string, unknown>;
+  const name = typeof p.name === 'string' ? p.name.slice(0, 40) : '';
+  const poolLimit = planCount(pool.limit);
+  if (!name || poolLimit === null) return null;
+  return {
+    name,
+    clientOrganizations: { used: planCount(clients.used) ?? 0, limit: planCount(clients.limit) },
+    pooledVendors: { used: planCount(pool.used) ?? 0, limit: poolLimit },
+  };
 }
 
 export type PartnerOverviewResult =
@@ -75,6 +100,7 @@ function partnerStatus(value: unknown): PartnerRow['status'] {
 export function parsePartnerOverview(body: unknown): PartnerOverview {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   return {
+    partnerPlan: parsePartnerPlan(b.partnerPlan),
     partnerCode: text(b.partnerCode) || null,
     partners: list(b.partners)
       .filter((p) => text(p.partnerOrgId))
