@@ -44,7 +44,7 @@ Every change (domain confirmed, provider saved, on, off) and every new member is
 
 ## What protects it
 
-- **Who may set it up.** Only an administrator of a workspace whose plan is `enterprise` with a paid subscription status. Checked inside every transaction.
+- **Who may set it up.** Only an administrator of a workspace whose plan includes single sign-on: the row `singleSignOn` (Enterprise) of the shared plan table, see `docs/PLAN_FEATURES.md`. The plan counts only while it is being paid for. Checked on the server inside every transaction with `planFeatureForOrgSnapshot`; a refusal is the shared `403 plan_feature_required`. The Settings card words it with the shared plan notice.
 - **A domain belongs to one workspace.** It is claimed only after the server has seen the workspace's own random record in the domain's DNS. A second workspace is refused even with its own record in place.
 - **Who is let in.** Nothing is taken from the request. The server reads how the session was opened from the verified token, and the address from the account itself: the company provider's own entry on the account must carry the same address as the account. A person joins a workspace only when that provider is the provider of the workspace that confirmed the domain of their address. A provider of another workspace can state any address; it never matches someone else's domain record.
 - **Only accounts the provider made.** A new person is let in only when the company's provider is the account's single way to sign in. An account that was made with a password or Google first, and had the provider attached later, is not put into a workspace this way; its owner is invited as today, or connects company sign-in under Settings once they are a member.

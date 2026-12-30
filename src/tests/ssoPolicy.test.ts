@@ -11,7 +11,6 @@ import {
   normalizeDomain,
   parseDomainInput,
   parseProviderInput,
-  planIncludesSso,
   spEntityIdFor,
   ssoDisplayName,
   ssoEnabled,
@@ -29,29 +28,11 @@ const status = (fn: () => unknown) => {
   }
 };
 
-describe('issue 532: the switch and the plan', () => {
+describe('issue 532: the switch', () => {
   it('is on only for the exact text "true"', () => {
     expect(ssoEnabled({ SSO_ENABLED: 'true' })).toBe(true);
     for (const value of [undefined, '', '1', 'TRUE', 'yes', ' true']) {
       expect(ssoEnabled({ SSO_ENABLED: value }), String(value)).toBe(false);
-    }
-  });
-
-  it('is included only for a paying Enterprise workspace', () => {
-    expect(planIncludesSso({ planId: 'enterprise', subscriptionStatus: 'active' })).toBe(true);
-    expect(planIncludesSso({ planId: 'enterprise', subscriptionStatus: 'trialing' })).toBe(true);
-    for (const org of [
-      null,
-      {},
-      { planId: 'enterprise' },
-      { planId: 'enterprise', subscriptionStatus: 'none' },
-      { planId: 'enterprise', subscriptionStatus: 'canceled' },
-      { planId: 'business', subscriptionStatus: 'active' },
-      { planId: 'starter', subscriptionStatus: 'active' },
-      { planId: 'gov', subscriptionStatus: 'active' },
-      { planId: ['enterprise'], subscriptionStatus: 'active' },
-    ]) {
-      expect(planIncludesSso(org as Record<string, unknown> | null), JSON.stringify(org)).toBe(false);
     }
   });
 });

@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { HttpError, requireVerifiedToken } from '../evidenceAccess.ts';
+import { PlanFeatureError } from '../planFeatures.ts';
 import {
   acsUrlFor,
   domainRecordValue,
@@ -10,14 +11,12 @@ import {
   newProviderId,
   parseDomainInput,
   parseProviderInput,
-  planIncludesSso,
   spEntityIdFor,
   txtRecordsProveDomain,
   type SsoSettings,
 } from './ssoPolicy.ts';
 import {
   SSO_NOT_ADMIN_MESSAGE,
-  SSO_PLAN_MESSAGE,
   type SsoIdentityPlatform,
   type SsoMemberView,
   type SsoStore,
@@ -40,6 +39,11 @@ export type SsoDeps = {
 };
 
 function fail(res: Response, err: unknown, fallback: string, label: string): void {
+  if (err instanceof PlanFeatureError) {
+    // The shared answer of every paid feature: 403 with code plan_feature_required.
+    res.status(err.status).json(err.body());
+    return;
+  }
   if (err instanceof HttpError) {
     res.status(err.status).json({ error: err.message });
     return;
@@ -64,7 +68,7 @@ async function requireAdmin(deps: Pick<SsoDeps, 'store'>, uid: string): Promise<
 
 async function requireAdminView(deps: Pick<SsoDeps, 'store'>, uid: string): Promise<SsoMemberView> {
   const view = await requireAdmin(deps, uid);
-  if (!planIncludesSso(view.organization)) throw new HttpError(403, SSO_PLAN_MESSAGE);
+  if (!view.plan.allowed) throw new PlanFeatureError(view.plan);
   return view;
 }
 
@@ -124,7 +128,7 @@ export async function handleSsoSettingsRead(req: Request, res: Response, deps: S
     if (!view) throw new HttpError(403, 'Not a member of a workspace.');
     res.setHeader('Cache-Control', 'no-store');
     if (view.role === 'admin') {
-      const included = planIncludesSso(view.organization);
+      const included = view.plan.allowed;
       // A workspace without the plan sees that the feature exists, and nothing stored;
       // unless a provider is still connected and not switched off from an earlier plan
       // (on, or saved and never switched on): then it sees that, to switch it off.
@@ -245,10 +249,10 @@ export async function handleSsoProviderSave(req: Request, res: Response, deps: S
       // do not. Saving again repairs it; say so, and leave a line that can be found.
       console.error('[sso] provider changed at the identity service but not recorded', {
         by: decoded.uid,
-        reason: err instanceof HttpError ? err.status : (err as { code?: unknown } | null)?.code || 'error',
+        reason: err instanceof HttpError || err instanceof PlanFeatureError ? err.status : (err as { code?: unknown } | null)?.code || 'error',
       });
       throw new HttpError(
-        err instanceof HttpError && err.status < 500 ? err.status : 503,
+        err instanceof PlanFeatureError ? err.status : err instanceof HttpError && err.status < 500 ? err.status : 503,
         'The sign-in provider was not saved completely. Open Settings again and save the details once more.',
       );
     }
@@ -309,7 +313,7 @@ export async function handleSsoState(req: Request, res: Response, deps: SsoDeps)
     }
     console.info('[sso] state changed', { by: decoded.uid, on });
     res.setHeader('Cache-Control', 'no-store');
-    res.json(adminView(settings, planIncludesSso(view.organization), deps.env));
+    res.json(adminView(settings, view.plan.allowed, deps.env));
   } catch (err) {
     fail(res, err, 'Could not change the setting.', 'state');
   }

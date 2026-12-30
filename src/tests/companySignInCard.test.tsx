@@ -11,7 +11,11 @@ const h = vi.hoisted(() => ({
   setState: vi.fn(),
   connect: vi.fn(),
   user: { uid: 'u1', providerData: [{ providerId: 'password' }] as { providerId: string }[] },
+  plan: vi.fn(),
 }));
+
+vi.mock('../lib/usePlanFeature', () => ({ usePlanFeature: h.plan }));
+vi.mock('react-router-dom', () => ({ Link: ({ to, children }: { to: string; children: unknown }) => <a href={to}>{children as never}</a> }));
 
 vi.mock('../firebase', () => ({ auth: { get currentUser() { return h.user; } }, db: {} }));
 vi.mock('../lib/sso', async (original) => ({
@@ -42,6 +46,7 @@ beforeEach(() => {
   h.user = { uid: 'u1', providerData: [{ providerId: 'password' }] };
   for (const fn of [h.load, h.saveDomain, h.checkDomain, h.saveProvider, h.setState, h.connect]) fn.mockReset();
   h.connect.mockResolvedValue(undefined);
+  h.plan.mockReset().mockReturnValue({ loading: false, decision: null });
 });
 
 describe('issue 532: the company sign-in card in Settings', () => {
@@ -64,6 +69,28 @@ describe('issue 532: the company sign-in card in Settings', () => {
     render(<CompanySignInCard />);
     expect(await screen.findByText(/Part of the Enterprise plan/)).toBeTruthy();
     expect(screen.queryByLabelText('Company email domain')).toBeNull();
+  });
+
+  it('words the plan notice with the shared plan switch, and reads the plan for nobody else', async () => {
+    h.plan.mockReturnValue({
+      loading: false,
+      decision: { allowed: false, feature: 'singleSignOn', label: 'Single sign-on', tier: 'business', requiredPlanId: 'enterprise', requiredPlanName: 'Enterprise' },
+    });
+    h.load.mockResolvedValue(admin({ included: false }));
+    const first = render(<CompanySignInCard />);
+    expect(await screen.findByTestId('plan-feature-notice')).toBeTruthy();
+    expect(screen.getByText(/Single sign-on is part of the Enterprise plan/)).toBeTruthy();
+    expect(h.plan).toHaveBeenCalledWith('singleSignOn');
+    first.unmount();
+    // A workspace that has the plan, and a browser with the feature off, never ask.
+    h.plan.mockClear();
+    h.load.mockResolvedValue(admin());
+    const second = render(<CompanySignInCard />);
+    await screen.findByText(/Company sign-in \(SSO\)/);
+    second.unmount();
+    h.enabled = false;
+    render(<CompanySignInCard />);
+    expect(h.plan).not.toHaveBeenCalled();
   });
 
   it('a workspace that left the plan with sign-in still on can turn it off, and gets no setup fields', async () => {

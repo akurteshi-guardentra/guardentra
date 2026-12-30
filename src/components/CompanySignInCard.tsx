@@ -5,6 +5,8 @@ import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Input } from './ui/input';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
+import { usePlanFeature } from '../lib/usePlanFeature';
+import { PlanFeatureNotice } from './PlanFeatureNotice';
 import {
   checkCompanySignInDomain,
   companySignInEnabled,
@@ -36,6 +38,25 @@ function Copyable({ label, value }: { label: string; value: string }) {
  * Shown only where the feature is switched on. An administrator sets it up in
  * three steps; every member can connect it to the account they already have.
  */
+/**
+ * Shown to an administrator whose plan does not include single sign-on. The
+ * server decided that (`included`); the shared notice only words it. Mounted
+ * only in that case, so nobody else's browser reads the plan for this card.
+ */
+function NotInPlan() {
+  const { decision } = usePlanFeature('singleSignOn');
+  if (decision && !decision.allowed) return <PlanFeatureNotice decision={decision} />;
+  return (
+    <p className="text-slate-300">
+      Part of the Enterprise plan. Email{' '}
+      <a href={SUPPORT_MAILTO} className="font-medium text-primary-text underline-offset-2 hover:underline">
+        {SUPPORT_EMAIL}
+      </a>{' '}
+      to change your plan.
+    </p>
+  );
+}
+
 export function CompanySignInCard() {
   const enabled = companySignInEnabled();
   const [settings, setSettings] = useState<CompanySignInSettings | null>(null);
@@ -145,13 +166,7 @@ export function CompanySignInCard() {
     return frame(
       'Your team signs in with the company account they already use (Okta, Microsoft Entra, Google Workspace and others).',
       <>
-        <p className="text-slate-300">
-          Part of the Enterprise plan. Email{' '}
-          <a href={SUPPORT_MAILTO} className="font-medium text-primary-text underline-offset-2 hover:underline">
-            {SUPPORT_EMAIL}
-          </a>{' '}
-          to change your plan.
-        </p>
+        <NotInPlan />
         {(s.state === 'on' || s.state === 'ready') && (
           <>
             <p className="text-amber-300">

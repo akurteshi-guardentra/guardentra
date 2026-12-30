@@ -4,6 +4,8 @@ import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { HttpError } from '../../server/lib/evidenceAccess';
+import { PlanFeatureError } from '../../server/lib/planFeatures';
+import { planAllowsFeature } from '../../server/lib/plans';
 import { domainRecordValue, type SsoDomainRecord, type SsoSettings } from '../../server/lib/sso/ssoPolicy';
 import type { SsoCompleteResult, SsoIdentityPlatform, SsoMemberView, SsoStore } from '../../server/lib/sso/ssoStore';
 import type { SsoDeps } from '../../server/lib/sso/ssoHandlers';
@@ -89,9 +91,11 @@ function setup(options: {
 }
 
 const adminOf = (settings: SsoSettings = {}, organization: Record<string, unknown> = ENTERPRISE): SsoMemberView => ({
-  role: 'admin', organizationId: 'orgA', organization, settings,
+  role: 'admin', organizationId: 'orgA', organization, plan: planAllowsFeature(organization, 'singleSignOn'), settings,
 });
-const memberOf = (settings: SsoSettings = {}): SsoMemberView => ({ role: 'member', organizationId: 'orgA', organization: ENTERPRISE, settings });
+const memberOf = (settings: SsoSettings = {}): SsoMemberView => ({
+  role: 'member', organizationId: 'orgA', organization: ENTERPRISE, plan: planAllowsFeature(ENTERPRISE, 'singleSignOn'), settings,
+});
 const connected: SsoSettings = {
   domain: 'acme.example', domainToken: 't'.repeat(48), domainStatus: 'verified', providerId: PROVIDER,
   spEntityId: 'https://guardentra.com/sso/ge-00000000000000aa', idpEntityId: 'https://idp.example.test/entity',
@@ -332,8 +336,15 @@ describe('issue 532: connecting the provider and switching on', () => {
     expect(seen.body).toMatchObject({ included: false, state: 'on', domain: 'acme.example' });
     // Saved and never switched on: the entry is live at the service, so this is shown too.
     expect((await call('/settings', token({ uid: 'r' }))).body).toMatchObject({ included: false, state: 'ready', domain: 'acme.example' });
-    expect((await call('/settings/state', token({ uid: 'a' }), { on: true })).status).toBe(403);
+    // The shared refusal of every paid feature.
+    expect(await call('/settings/state', token({ uid: 'a' }), { on: true })).toEqual({
+      status: 403,
+      body: { error: 'Single sign-on is part of the Enterprise plan.', code: 'plan_feature_required', feature: 'singleSignOn', requiredPlan: 'enterprise' },
+    });
     expect((await call('/settings/provider', token({ uid: 'a' }), providerBody)).status).toBe(403);
+    // The same answer when the refusal comes from the store's own check in its transaction.
+    (t.store.setDomain as any).mockRejectedValueOnce(new PlanFeatureError(planAllowsFeature(starter, 'singleSignOn')));
+    expect((await call('/settings/domain', token({ uid: 'a' }), { domain: 'acme.example' })).body.code).toBe('plan_feature_required');
     expect((await call('/settings/state', token({ uid: 'm' }), { on: false })).status).toBe(403);
     expect(t.calls).toEqual([]);
     const off = await call('/settings/state', token({ uid: 'a' }), { on: false });

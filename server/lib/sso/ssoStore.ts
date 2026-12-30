@@ -10,10 +10,11 @@ import {
   prepareMaterialAuditIntent,
 } from '../audit/materialIntent.ts';
 import { ensureAdmin } from '../../middleware/requireFirebaseAuth.ts';
+import { PlanFeatureError, planFeatureForOrgSnapshot } from '../planFeatures.ts';
+import type { PlanFeatureDecision } from '../plans.ts';
 import {
   decideSsoComplete,
   emailDomain,
-  planIncludesSso,
   ssoDisplayName,
   type SsoCertificateSummary,
   type SsoCompleteDecision,
@@ -37,7 +38,8 @@ export const SSO_DOMAINS_COLLECTION = 'sso_domains';
 /** Same limit as the seat check for a new invitation (server/lib/orgInvites.ts). */
 const OPEN_INVITATION_SCAN = 200;
 
-export const SSO_PLAN_MESSAGE = 'Company sign-in is part of the Enterprise plan.';
+/** The row of PLAN_FEATURES (server/lib/plans.ts) that decides which plan includes this. */
+export const SSO_PLAN_FEATURE = 'singleSignOn' as const;
 export const SSO_NOT_ADMIN_MESSAGE = 'Administrator permission required';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -66,6 +68,8 @@ export type SsoMemberView = {
   role: string;
   organizationId: string;
   organization: Record<string, unknown>;
+  /** Whether the workspace's plan includes single sign-on, by the shared plan table. */
+  plan: PlanFeatureDecision;
   settings: SsoSettings;
 };
 
@@ -150,7 +154,10 @@ async function requireSsoAdmin(
   const orgSnap = await tx.get(db.collection('organizations').doc(organizationId));
   if (!orgSnap.exists) throw new HttpError(404, 'Organization not found.');
   const organization = orgSnap.data() || {};
-  if (options.planRequired !== false && !planIncludesSso(organization)) throw new HttpError(403, SSO_PLAN_MESSAGE);
+  if (options.planRequired !== false) {
+    const plan = planFeatureForOrgSnapshot(orgSnap, SSO_PLAN_FEATURE);
+    if (!plan.allowed) throw new PlanFeatureError(plan);
+  }
   const settingsSnap = await tx.get(ssoSettingsRef(db, organizationId));
   return { organizationId, organization, settings: (settingsSnap.exists ? settingsSnap.data() : {}) as SsoSettings };
 }
@@ -199,6 +206,7 @@ export function liveSsoStore(
         role: text(user.role),
         organizationId,
         organization: orgSnap.data() || {},
+        plan: planFeatureForOrgSnapshot(orgSnap, SSO_PLAN_FEATURE),
         settings: (settingsSnap.exists ? settingsSnap.data() : {}) as SsoSettings,
       };
     },

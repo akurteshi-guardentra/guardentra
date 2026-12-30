@@ -1,6 +1,5 @@
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { HttpError } from '../evidenceAccess.ts';
-import { isPaidSubscriptionStatus } from '../plans.ts';
 
 /**
  * Single sign-on (issue 532, docs/SSO.md): the rules that need no database.
@@ -15,18 +14,8 @@ export function ssoEnabled(env: NodeJS.Dict<string | undefined> = process.env): 
   return env.SSO_ENABLED === 'true';
 }
 
-/** The plans that include single sign-on. The org document carries the plan id as plain text. */
-export const SSO_PLAN_IDS: readonly string[] = ['enterprise'];
-
-/** Only a workspace that is paying for a plan with single sign-on may set it up. */
-export function planIncludesSso(org: Record<string, unknown> | null | undefined): boolean {
-  if (!org) return false;
-  return (
-    typeof org.planId === 'string' &&
-    SSO_PLAN_IDS.includes(org.planId) &&
-    isPaidSubscriptionStatus(org.subscriptionStatus)
-  );
-}
+// Which plan includes single sign-on is the row `singleSignOn` of PLAN_FEATURES
+// (server/lib/plans.ts); the store checks it with planFeatureForOrgSnapshot.
 
 export type SsoState = 'ready' | 'on' | 'off';
 
