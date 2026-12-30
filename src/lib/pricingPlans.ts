@@ -42,8 +42,8 @@ export const PRICING_PLANS = [
     'Everything in Professional',
     'Role-based access',
     'Priority support',
-    'Advanced analytics (planned)',
-    'Executive reporting (planned)',
+    'Advanced analytics',
+    'Executive reporting',
   ]),
   directPlan('enterprise', 2999, [
     'Everything in Business',

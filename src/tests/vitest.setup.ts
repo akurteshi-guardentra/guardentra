@@ -72,6 +72,7 @@ vi.mock('firebase/firestore', () => ({
   deleteField: vi.fn(() => ({ __deleteField: true })),
   doc: vi.fn((db, coll, id) => ({ id, collection: coll, path: `${coll}/${id}` })),
   getDocs: vi.fn(() => Promise.resolve({ docs: [], size: 0, empty: true })),
+  getDocsFromServer: vi.fn(() => Promise.resolve({ docs: [], size: 0, empty: true })),
   getDoc: vi.fn(() => Promise.resolve({ exists: () => true, data: () => ({}) })),
   getDocFromServer: vi.fn(() => Promise.resolve({ exists: () => false, data: () => ({}) })),
   getDocFromCache: vi.fn(() => Promise.resolve({ exists: () => false, data: () => ({}) })),

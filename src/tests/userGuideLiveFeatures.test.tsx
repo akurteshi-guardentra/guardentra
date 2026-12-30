@@ -69,8 +69,6 @@ describe('pricing page copy', () => {
   it('marks unbuilt features as planned and sells nothing else unbuilt (owner decision 19 Dec)', () => {
     for (const feature of [
       'Custom questionnaires',
-      'Advanced analytics',
-      'Executive reporting',
       'Single sign-on',
       'API integrations',
       'Custom workflows',
@@ -83,6 +81,17 @@ describe('pricing page copy', () => {
       expect(source).not.toContain(`'${feature}'`);
     }
     expect(source).not.toMatch(/Priority email support|AI review assists/);
+  });
+
+  it('lists the Reports features without "planned" because they are on in production (#535)', () => {
+    for (const file of ['../../apphosting.prod.yaml', '../../apphosting.production.yaml']) {
+      const yaml = readFileSync(path.resolve(__dirname, file), 'utf8');
+      expect(yaml, file).toMatch(/variable: VITE_FEATURE_EXECUTIVE_REPORTS\n\s+value: "true"/);
+    }
+    for (const feature of ['Advanced analytics', 'Executive reporting']) {
+      expect(source).toContain(`'${feature}'`);
+      expect(source).not.toContain(`'${feature} (planned)'`);
+    }
   });
 
   it('promises no annual saving (a year is 12 x the monthly price)', () => {
