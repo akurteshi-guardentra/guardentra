@@ -54,6 +54,9 @@ export function buildCreateAssessmentFields(input: {
   requesterLogoUrl?: string | null;
   /** The requesting organization lets this vendor see its own earlier answers (answer reuse). */
   allowAnswerReuse?: boolean;
+  /** The workspace's own questionnaires added to this assessment (#528): names and sizes as sent. */
+  customQuestionnaires?: Array<{ id: string; name: string; questionCount: number }>;
+  customQuestionnairesVersion?: number;
 }): {
   vendorId: string;
   vendorName: string;
@@ -77,6 +80,8 @@ export function buildCreateAssessmentFields(input: {
   reminderScheduleId?: string;
   reminderSchedule?: Record<string, unknown>;
   allowAnswerReuse?: true;
+  customQuestionnaires?: Array<{ id: string; name: string; questionCount: number }>;
+  customQuestionnairesVersion?: number;
   inviteEmail?: string;
   versionLocked: true;
   requesterOrgName?: string;
@@ -108,6 +113,14 @@ export function buildCreateAssessmentFields(input: {
     ...(input.reminderSchedule ? { reminderSchedule: input.reminderSchedule } : {}),
     // Written only as exactly true; absent means "not allowed".
     ...(input.allowAnswerReuse === true ? { allowAnswerReuse: true as const } : {}),
+    ...(input.customQuestionnaires?.length
+      ? {
+          customQuestionnaires: input.customQuestionnaires,
+          ...(typeof input.customQuestionnairesVersion === 'number'
+            ? { customQuestionnairesVersion: input.customQuestionnairesVersion }
+            : {}),
+        }
+      : {}),
     ...(input.inviteEmail ? { inviteEmail: input.inviteEmail } : {}),
     ...(input.requesterOrgName ? { requesterOrgName: input.requesterOrgName } : {}),
     ...(input.requesterLogoUrl ? { requesterLogoUrl: input.requesterLogoUrl } : {}),
