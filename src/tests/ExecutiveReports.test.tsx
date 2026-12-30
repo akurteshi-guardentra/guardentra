@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import * as firestore from 'firebase/firestore';
-import { ExecutiveReports, REPORT_LOAD_TIMEOUT_MS, REPORT_READ_LIMIT, REPORT_READ_RETRIES, REPORT_RETRY_WAIT_MS } from '../pages/ExecutiveReports';
+import { ExecutiveReports, REPORT_LOAD_TIMEOUT_MS, REPORT_READ_LIMIT, REPORT_RETRY_WAITS_MS } from '../pages/ExecutiveReports';
 import { downloadExecutiveReportPdf } from '../lib/reports/executiveReportPdf';
 
 const flags = vi.hoisted(() => ({ allPlans: false }));
@@ -170,7 +170,7 @@ describe('Reports page', () => {
     expect(firestore.getDocs).not.toHaveBeenCalled();
   });
 
-  it('stops waiting and says so when the server does not answer, and a late answer shows no numbers', async () => {
+  it('stops waiting and says so when the server does not answer, and a late answer changes nothing on screen', async () => {
     vi.useFakeTimers();
     try {
       mockData({ planId: 'business', subscriptionStatus: 'active' });
@@ -203,7 +203,7 @@ describe('Reports page', () => {
         .mockResolvedValue({ exists: () => true, data: () => ({ planId: 'business', subscriptionStatus: 'active' }) } as never);
       const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
       open();
-      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_RETRY_WAIT_MS + 100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_RETRY_WAITS_MS[0] + 100); });
       expect(screen.getByTestId('reports-coverage')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(firestore.getDocFromServer).toHaveBeenCalledTimes(2);
@@ -220,9 +220,9 @@ describe('Reports page', () => {
       const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.mocked(firestore.getDocFromServer).mockRejectedValue(Object.assign(new Error('offline'), { code: 'unavailable' }));
       const first = open();
-      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_READ_RETRIES * REPORT_RETRY_WAIT_MS + 100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_RETRY_WAITS_MS.reduce((a, b) => a + b, 0) + 100); });
       expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
-      expect(firestore.getDocFromServer).toHaveBeenCalledTimes(REPORT_READ_RETRIES + 1);
+      expect(firestore.getDocFromServer).toHaveBeenCalledTimes(REPORT_RETRY_WAITS_MS.length + 1);
       first.unmount();
 
       vi.mocked(firestore.getDocFromServer).mockClear();
@@ -232,6 +232,64 @@ describe('Reports page', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
       expect(firestore.getDocFromServer).toHaveBeenCalledTimes(1);
       spy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('repeats a refused list read too, and shows the numbers when it then answers', async () => {
+    vi.useFakeTimers();
+    try {
+      mockData({ planId: 'business', subscriptionStatus: 'active' });
+      const answer = vi.mocked(firestore.getDocsFromServer).getMockImplementation()!;
+      let refused = 0;
+      vi.mocked(firestore.getDocsFromServer).mockImplementation(((ref: never) => {
+        if (refused < 3) {
+          refused += 1;
+          return Promise.reject(Object.assign(new Error('offline'), { code: 'unavailable' }));
+        }
+        return answer(ref);
+      }) as never);
+      open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_RETRY_WAITS_MS[0] + REPORT_RETRY_WAITS_MS[1] + 100); });
+      expect(screen.getByTestId('reports-coverage')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends no further read once the page was left while it waited to repeat one', async () => {
+    vi.useFakeTimers();
+    try {
+      mockData({ planId: 'business', subscriptionStatus: 'active' });
+      vi.mocked(firestore.getDocFromServer).mockRejectedValue(Object.assign(new Error('offline'), { code: 'unavailable' }));
+      const page = open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(firestore.getDocFromServer).toHaveBeenCalledTimes(1);
+      page.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(firestore.getDocFromServer).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives each of the two steps its own waiting time', async () => {
+    vi.useFakeTimers();
+    try {
+      mockData({ planId: 'business', subscriptionStatus: 'active' });
+      const orgAnswer = { exists: () => true, data: () => ({ planId: 'business', subscriptionStatus: 'active' }) };
+      vi.mocked(firestore.getDocFromServer).mockImplementation((() =>
+        new Promise((resolve) => { setTimeout(() => resolve(orgAnswer), REPORT_LOAD_TIMEOUT_MS - 5000); })) as never);
+      const lists = vi.mocked(firestore.getDocsFromServer).getMockImplementation()!;
+      vi.mocked(firestore.getDocsFromServer).mockImplementation(((ref: never) =>
+        new Promise((resolve) => { setTimeout(() => resolve(lists(ref)), REPORT_LOAD_TIMEOUT_MS - 5000); })) as never);
+      open();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2 * (REPORT_LOAD_TIMEOUT_MS - 5000) + 100); });
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByTestId('reports-coverage')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

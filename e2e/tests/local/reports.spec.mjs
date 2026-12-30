@@ -142,7 +142,7 @@ test('T4 when the connection drops, the page says so instead of showing remember
   const menu = page.getByRole('navigation', { name: 'Main navigation' });
   await menu.getByRole('link', { name: 'Dashboard' }).click();
   await expect(page.getByTestId('reports-page')).toHaveCount(0);
-  const database = /127\.0\.0\.1:8080|localhost:8080|firestore/i;
+  const database = /127\.0\.0\.1:8080|localhost:8080/;
   await page.route(database, (route) => route.abort());
   await menu.getByRole('link', { name: 'Reports' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'could not be loaded' })).toBeVisible({ timeout: 40_000 });
