@@ -107,6 +107,10 @@ export async function createApp() {
   );
   console.log(`[BOOT] Support chat: ${supportChatEnabled(process.env) ? "on" : "off"}`);
 
+  // A workspace's own questionnaires (#528) can hold more text than the usual 100 KB
+  // request: the save gets a larger cap, the handler checks the total itself.
+  app.use("/api/org/questionnaires", express.json({ limit: "512kb" }));
+
   app.use(express.json());
 
   // API routes FIRST

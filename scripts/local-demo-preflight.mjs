@@ -34,6 +34,8 @@ export function buildLocalDemoEnv(base = {}) {
     // The workspace's own vendor standard (#436 B11) is on in the local demo, without the AI draft:
     // it writes to the emulator only and sends nothing anywhere.
     VENDOR_STANDARD_ENABLED: 'true',
+    // The workspace's own questionnaires (#528) are on in the local demo: emulator only, nothing is sent.
+    CUSTOM_QUESTIONNAIRES_ENABLED: 'true',
     MAIL_WORKER_ENABLED: 'false',
     VITE_USE_LOCAL_EMULATORS: '1',
     VITE_FIREBASE_API_KEY: 'AIzaSyDummyVitestFirebaseKey000',
