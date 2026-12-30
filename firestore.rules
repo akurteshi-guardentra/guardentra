@@ -758,6 +758,9 @@ service cloud.firestore {
                  'frameworkName', 'vendorName', 'inviteEmail',
                  // Answer reuse (#370): chosen once at creation through the server.
                  'allowAnswerReuse',
+                 // The workspace's own questionnaires used (#528): recorded by the
+                 // server at creation, never by a browser.
+                 'customQuestionnaires', 'customQuestionnairesVersion',
                  'reminderSchedule', 'reminderScheduleId', 'lastReminderKind', 'lastReminderAt',
                  'vendorMailHeld', 'submittedAt', 'submittedNoticeFor', 'decisionNoticeFor',
                  // Due date (#436): changed only by the recorded server route.
@@ -845,13 +848,12 @@ service cloud.firestore {
           .hasAny(['correctionReopenedAt', 'correctionReopenedBy', 'correctionReason']);
     }
 
-    // After send, org members cannot silently rewrite the questionnaire snapshot
-    // (questions / packs / frameworks). Empty snapshots may still be recovered.
+    // What a vendor is asked (questions / packs / frameworks) is written by the
+    // server when the assessment is created. Once a questionnaire has questions,
+    // an org browser cannot rewrite them, whether or not it was sent yet and
+    // whatever the lock flag says. Empty snapshots may still be recovered.
     function orgPreservesSentSnapshot() {
-      return !('sentAt' in resource.data)
-        || !('versionLocked' in resource.data)
-        || resource.data.versionLocked != true
-        || !(resource.data.keys().hasAll(['questions']))
+      return resource.data.get('questions', null) == null
         || resource.data.questions.size() == 0
         || (
           !request.resource.data.diff(resource.data).affectedKeys()

@@ -3099,6 +3099,72 @@ async function main() {
       assertFails(updateDoc(doc(memberDb, 'assessments', LV), { questions: [] })));
   }
 
+  // What a vendor is asked is set by the server when the assessment is created.
+  // An organization browser cannot rewrite it afterwards, sent or not, and never
+  // writes the record of the workspace's own questionnaires that were used.
+  {
+    const SNAP = 'asm-unsent-snapshot';
+    const asked = [{ id: 'q1', question: 'MFA?', required: true }];
+    const base = {
+      organizationId: ORG,
+      vendorId: 'v1',
+      vendorName: 'Snapshot Co',
+      status: 'Not Started',
+      portalOpen: true,
+      answers: {},
+      comments: {},
+      questions: asked,
+      frameworks: ['soc2'],
+      frameworkPackIds: ['soc2-v1'],
+      questionBankVersion: 'v1',
+    };
+    const seedSnap = (fields) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `assessments/${SNAP}`), { ...base, ...fields });
+    });
+    const shapes = [
+      ['unsent and locked', { versionLocked: true }],
+      ['unsent and without the lock flag', {}],
+      ['sent without the lock flag', { sentAt: '2026-08-01T00:00:00.000Z' }],
+      ['sent and locked', { versionLocked: true, sentAt: '2026-08-01T00:00:00.000Z' }],
+    ];
+    const rewrites = [
+      ['add a question', { questions: [...asked, { id: 'q2', question: 'Own question?', required: true }] }],
+      ['reword a question', { questions: [{ id: 'q1', question: 'Reworded?', required: true }] }],
+      ['change the frameworks', { frameworks: ['soc2', 'custom'] }],
+      ['change the packs', { frameworkPackIds: ['soc2-v2'] }],
+      ['change the question bank version', { questionBankVersion: 'v2' }],
+      ['record own questionnaires', { customQuestionnaires: [{ id: 'cq_1', name: 'Own', questionCount: 1 }] }],
+      ['record a questionnaire version', { customQuestionnairesVersion: 3 }],
+    ];
+    for (const [who, fs] of [['org member', memberDb], ['org admin', db]]) {
+      for (const [shape, fields] of shapes) {
+        for (const [what, patch] of rewrites) {
+          await seedSnap(fields);
+          await check(`snapshot (${shape}): ${who} CANNOT ${what}`, () =>
+            assertFails(updateDoc(doc(fs, 'assessments', SNAP), patch)));
+        }
+      }
+      await seedSnap({ versionLocked: true, customQuestionnaires: [{ id: 'cq_1', name: 'Own', questionCount: 1 }], customQuestionnairesVersion: 2 });
+      await check(`snapshot: ${who} CANNOT remove the record of own questionnaires`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', SNAP), { customQuestionnaires: deleteField() })));
+      await seedSnap({ questions: [], portalOpen: false });
+      await check(`snapshot: ${who} CANNOT record own questionnaires while rebuilding an empty questionnaire`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', SNAP), {
+          questions: asked, portalOpen: true, answers: {}, comments: {}, progressPct: 0, progress: 0,
+          customQuestionnaires: [{ id: 'cq_1', name: 'Own', questionCount: 1 }],
+        })));
+      await seedSnap({ questions: [], portalOpen: false });
+      await check(`snapshot: ${who} CAN still rebuild an empty questionnaire with its packs`, () =>
+        assertSucceeds(updateDoc(doc(fs, 'assessments', SNAP), {
+          questions: asked, frameworkPackIds: ['soc2-v2'], questionBankVersion: 'v2', questionCount: 1,
+          portalOpen: true, answers: {}, comments: {}, progressPct: 0, progress: 0,
+        })));
+      await seedSnap({ versionLocked: true });
+      await check(`snapshot: ${who} CAN still write an ordinary field of an unsent assessment`, () =>
+        assertSucceeds(updateDoc(doc(fs, 'assessments', SNAP), { updatedAt: '2026-12-30T10:00:00.000Z' })));
+    }
+  }
+
   {
     // A removed member's invitations are closed without an address (server/lib/orgMembers.ts),
     // so the person cannot reopen one and rejoin.
