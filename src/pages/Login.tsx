@@ -10,6 +10,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Shield, Loader2, Mail, Lock, User, AlertCircle, Building2 } from 'lucide-react';
 import { usePageTitle } from '../lib/pageTitle';
+import { BRAND_SLOGAN } from '../lib/brand';
 import { MIN_NEW_PASSWORD_LENGTH } from '../lib/passwordPolicy';
 import type { MultiFactorResolver } from 'firebase/auth';
 import { auth } from '../firebase';
@@ -264,7 +265,7 @@ export function Login() {
           </div>
         </div>
         <h1 className="text-3xl font-bold text-white font-display mb-2">Guardentra</h1>
-        <p className="text-slate-400 mb-8">Third-party risk assessments</p>
+        <p className="text-slate-400 mb-8">{BRAND_SLOGAN}</p>
 
         {isInIframe && (
           <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-xs text-left flex gap-3">

@@ -87,7 +87,9 @@ import {
 } from '../lib/vendor/emptyAssessmentRecovery';
 import { emitAuditBestEffort } from '../lib/auditClient';
 import { openDecisionPacketForPrint, type DecisionPacketInput } from '../lib/vendor/reportExport';
-import { downloadVendorReportPdf } from '../lib/vendor/vendorReportPdf';
+import { downloadVendorReportPdf, type ReportBrand } from '../lib/vendor/vendorReportPdf';
+import { fetchReportBrand } from '../lib/partner/partnerClient';
+import { FEATURES } from '../lib/featureFlags';
 import { fetchOrgLogoPng } from '../lib/orgLogoClient';
 import { safeOrgLogoPath } from '../lib/orgLogo';
 
@@ -97,7 +99,7 @@ function frameworkLabel(a: StoredAssessment): string {
     const cleaned = a.frameworkName
       .split(',')
       .map((s) => s.trim())
-      .filter((s) => s && !/^custom/i.test(s))
+      .filter((s) => s && !/^custom questionnaire$/i.test(s))
       .join(', ');
     if (cleaned) return cleaned;
   }
@@ -732,9 +734,10 @@ export function Assessments() {
           reportBusyRef.current = false;
           setReportBusy(false);
         };
-        const buildReport = (requesterLogoPng?: Uint8Array) => downloadVendorReportPdf({
+        const buildReport = (requesterLogoPng?: Uint8Array, brand?: ReportBrand | null) => downloadVendorReportPdf({
           ...packet,
           requesterLogoPng,
+          brand,
           requesterOrgName: current.requesterOrgName || undefined,
           vendorCategory: vendor?.category || undefined,
           vendorCriticality: vendor?.criticality || undefined,
@@ -756,7 +759,16 @@ export function Assessments() {
         // The logo is the one this assessment was created with. With none, the
         // report starts at once; a failed read just leaves the logo off.
         const logoPath = safeOrgLogoPath(current.requesterLogoUrl, current.organizationId);
-        (logoPath ? fetchOrgLogoPng(logoPath).then(buildReport) : buildReport()).then(
+        // A partner's report style applies only where partner workspaces exist. If it
+        // cannot be checked, no report is made (see fetchReportBrand).
+        const brandFor =
+          FEATURES.partnerWorkspaces && current.organizationId ? fetchReportBrand(current.organizationId) : null;
+        (logoPath || brandFor
+          ? Promise.all([logoPath ? fetchOrgLogoPng(logoPath) : undefined, brandFor]).then(
+              ([requesterLogoPng, brand]) => buildReport(requesterLogoPng, brand),
+            )
+          : buildReport()
+        ).then(
           () => {
             done();
             // Recorded only once the file exists: a failed export is not an export.

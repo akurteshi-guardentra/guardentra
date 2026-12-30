@@ -33,8 +33,13 @@ Object.assign(env, {
   VITE_FEATURE_VENDOR_ANSWER_REUSE: 'true',
   PARTNER_WORKSPACES_ENABLED: 'true',
   VITE_FEATURE_PARTNER_WORKSPACES: 'true',
+  // Reports: on in production for Business and up; pictured here for every plan, because the
+  // look check's made-up workspaces are on the Free plan.
+  VITE_FEATURE_EXECUTIVE_REPORTS: 'true',
+  VITE_FEATURE_REPORTS_ALL_PLANS: 'true',
   VITE_TWO_STEP_SIGN_IN: '1',
   VENDOR_STANDARD_ENABLED: 'true',
+  CUSTOM_QUESTIONNAIRES_ENABLED: 'true',
 });
 const baseURL = `http://127.0.0.1:${env.PORT}`;
 // LOOK_BROWSER=safari runs the same walk with Safari's engine (WebKit).

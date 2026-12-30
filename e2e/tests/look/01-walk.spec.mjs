@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { resolveTarget } from '../../lib/targets.mjs';
 import { emulatorSignIn, markEmailVerified } from '../../lib/emulatorAdmin.mjs';
-import { failOnHardFindings, lookAt, watchProblems } from '../../lib/lookCheck.mjs';
+import { describeOpenPages, failOnHardFindings, lookAt, watchProblems } from '../../lib/lookCheck.mjs';
 import { answer, openReview, saveDraft, sendBackOpenReview, vendorLinkPath } from '../../lib/remediationRound.mjs';
 
 // Look check, part 1: public pages, sign-in, a new workspace (empty), the same
@@ -11,6 +11,10 @@ const target = resolveTarget();
 test.skip(target.name !== 'emulator', 'look-check runs only against E2E_TARGET=emulator');
 test.describe.configure({ mode: 'serial' });
 // The pictures are for a person. The faults a program can judge fail the run here.
+// No trace is saved, so a failed test says here what its pages showed.
+test.afterEach(async ({}, testInfo) => {
+  if (testInfo.status !== testInfo.expectedStatus) console.log(`\n[look check] "${testInfo.title}" failed. Open pages:\n${await describeOpenPages()}\n`);
+});
 test.afterAll(() => failOnHardFindings());
 
 const PASSWORD = 'Synthetic-Pass-123!';
@@ -72,7 +76,7 @@ test('S sign-in pages', async ({ page }) => {
 
 const APP_PAGES = [
   ['/dashboard', 'dashboard'], ['/vendors', 'vendors'], ['/assessments', 'assessments'], ['/assessments/new', 'new-assessment'],
-  ['/assessments/triage', 'risk-triage'], ['/audit-readiness', 'audit-lab'], ['/settings', 'settings'], ['/pricing', 'pricing'],
+  ['/assessments/triage', 'risk-triage'], ['/audit-readiness', 'audit-lab'], ['/executive-reports', 'reports'], ['/settings', 'settings'], ['/pricing', 'pricing'],
   ['/docs', 'product-guide'], ['/no-such-page', 'not-found'], ['/risks', 'coming-later'],
 ];
 
