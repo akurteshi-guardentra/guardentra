@@ -12,6 +12,10 @@ import { assertJourneyRun } from '../../lib/journeyGuard.mjs';
 import { paidCompanyLogin } from '../../lib/paidCompanies.mjs';
 import { signInPaidCompany } from '../../lib/paidCompaniesRound.mjs';
 
+// A run that creates the companies leaves them on the sign-up plan until an operator sets the paid
+// plan, so Reports cannot be proven in that same run.
+test.skip(process.env.E2E_CREATE_COMPANIES === 'yes', 'A creating run cannot prove Reports: the new company has no paid plan yet.');
+
 test('Reports: the paid company gets the page and the PDF, the Free account gets the plan notice', async ({ browser, request, target }) => {
   const adminEmail = process.env.E2E_ADMIN_EMAIL;
   const adminPassword = process.env.E2E_ADMIN_PASSWORD;

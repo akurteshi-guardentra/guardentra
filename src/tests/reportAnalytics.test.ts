@@ -258,7 +258,7 @@ describe('the Reports switch', () => {
     expect(hosted).toEqual(expect.arrayContaining(['apphosting.staging.yaml', 'apphosting.prod.yaml', 'apphosting.production.yaml']));
     for (const name of hosted) {
       // A comment may name the switch; a variable entry may not.
-      expect(readFileSync(path.join(root, name), 'utf8'), name).not.toMatch(/variable:\s*VITE_FEATURE_REPORTS_ALL_PLANS/);
+      expect(readFileSync(path.join(root, name), 'utf8'), name).not.toMatch(/variable:\s*["']?VITE_FEATURE_REPORTS_ALL_PLANS/);
     }
   });
 });

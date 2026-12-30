@@ -25,8 +25,8 @@ export type ReportsAccess = {
 };
 
 /**
- * `allPlans` is the staging-only switch that shows the page to every workspace so
- * it can be checked without a paid plan. It is never set in production.
+ * `allPlans` shows the page to every workspace. Only the local look check sets it
+ * (scripts/run-look-check.mjs), to picture the page; no hosted environment does.
  */
 export function reportsAccess(
   org: Record<string, unknown> | null | undefined,
