@@ -20,9 +20,9 @@ const WORKFLOW = [
   { icon: CheckCircle2, tone: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300', bar: 'from-teal-400 to-emerald-400', title: 'Decision', desc: 'Record a clear outcome, residual risk and any conditions.' },
 ];
 
-const priceOf = (id: 'starter' | 'growth') => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
+const priceOf = (id: 'starter' | 'professional') => PRICING_PLANS.find((p) => p.id === id)!.price.monthly;
 const STARTER_PRICE = priceOf('starter');
-const GROWTH_PRICE = priceOf('growth');
+const PROFESSIONAL_PRICE = priceOf('professional');
 
 const AUDIENCES = [
   {
@@ -241,7 +241,7 @@ export function Landing() {
             <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-300">
               Free covers up to {FREE_PLAN.vendorCap} vendors.
               Starter is ${STARTER_PRICE} a month for up to {PLANS.starter.vendorCap} vendors and {PLANS.starter.seatCap} seats.
-              Growth is ${GROWTH_PRICE} a month for up to {PLANS.growth.vendorCap} vendors and {PLANS.growth.seatCap} seats.
+              Professional is ${PROFESSIONAL_PRICE} a month for up to {PLANS.professional.vendorCap} vendors and {PLANS.professional.seatCap} seats.
             </p>
             <Link
               to="/pricing"
