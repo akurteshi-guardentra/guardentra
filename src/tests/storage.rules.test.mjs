@@ -427,6 +427,10 @@ async function main() {
     );
   });
 
+  await check("org member CANNOT write another org's vendor attachments", () =>
+    assertFails(uploadBytes(ref(member.storage(), 'orgs/org2/vendors/v1/attachments/foreign.pdf'), pdfBytes, pdfMeta)),
+  );
+
   await check('org member CANNOT read attachments via the client SDK', async () => {
     await assertFails(getBytes(ref(member.storage(), 'orgs/org1/vendors/v1/attachments/pack.pdf')));
   });
