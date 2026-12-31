@@ -179,8 +179,8 @@ export interface EvidenceFile {
 
 // evidenceStoragePath() lived here and built orgs/{orgId}/vendors/{vendorId}/evidence/…
 // Removed: uploadPortalEvidence() moved to the claim-scoped portal/{assessmentId}/ path
-// in 6f72829, leaving this with no callers. The Storage rule for that path is kept
-// org-scoped so existing objects stay readable — see storage.rules.
+// in 6f72829, leaving this with no callers. That path is
+// closed to clients — see storage.rules.
 
 export const COLLECTIONS = {
   vendors: 'vendors',
