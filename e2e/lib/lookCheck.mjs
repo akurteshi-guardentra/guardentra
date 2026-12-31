@@ -268,13 +268,73 @@ export async function lookAt(page, name, { who = '', sizes = SIZES, settle = 700
 }
 
 /** Collects browser errors of a page so `lookAt` can report them with the picture. */
+let addresses = 0;
+/**
+ * Gives a browser context its own made-up network address for calls to the app's server.
+ * The server limits some calls per address (for example /api/partner: 30 a minute). All
+ * people in this walk sit on 127.0.0.1, where real people each have their own address,
+ * and together they came within a few calls of that limit; over it, a page shows
+ * "too many requests" instead of what the walk came to look at.
+ */
+export async function ownAddress(context) {
+  addresses += 1;
+  const address = `10.7.${Math.floor(addresses / 250)}.${(addresses % 250) + 1}`;
+  await context.route('**/api/**', (route) =>
+    route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': address } }));
+  return context;
+}
+
+const watched = new Set();
 export function watchProblems(page) {
   page.__lookProblems = [];
+  // Refused or failed calls to the app's own server, kept for the evidence below only
+  // (a refusal can be what a page is meant to show, so it is no finding by itself).
+  page.__lookCalls = [];
+  watched.add(page);
+  page.on('close', () => watched.delete(page));
   page.on('pageerror', (e) => page.__lookProblems.push(`error: ${String(e.message).slice(0, 200)}`));
   page.on('console', (m) => {
     if (m.type() === 'error') page.__lookProblems.push(`console: ${m.text().slice(0, 200)}`);
   });
   page.on('response', (r) => {
-    if (r.status() >= 500) page.__lookProblems.push(`server ${r.status()}: ${new URL(r.url()).pathname}`);
+    const where = new URL(r.url()).pathname;
+    if (r.status() >= 500) page.__lookProblems.push(`server ${r.status()}: ${where}`);
+    if (r.status() >= 400 && where.startsWith('/api/')) page.__lookCalls.push(`${r.status()} ${r.request().method()} ${where}`);
   });
+  page.on('requestfailed', (r) => {
+    const where = new URL(r.url()).pathname;
+    if (where.startsWith('/api/')) page.__lookCalls.push(`failed ${r.method()} ${where}: ${r.failure()?.errorText || ''}`);
+  });
+}
+
+/**
+ * What every open page shows right now: address, the start of its visible text, and
+ * the last refused calls and errors. Printed when a step fails, because this suite
+ * saves no trace (the repository is public and a trace records what is typed).
+ * Emulator pages with made-up data only.
+ */
+export async function describeOpenPages() {
+  const lines = [];
+  for (const page of watched) {
+    if (page.isClosed()) continue;
+    let text = '';
+    try {
+      text = (await page.locator('body').innerText({ timeout: 3000 })).replace(/\s+/g, ' ').slice(0, 900);
+    } catch {
+      text = '(the page text could not be read)';
+    }
+    const path = (() => {
+      try {
+        const u = new URL(page.url());
+        return u.pathname.startsWith('/portal/') ? '/portal/…' : u.pathname;
+      } catch {
+        return page.url().slice(0, 60);
+      }
+    })();
+    lines.push(`page ${path}`);
+    lines.push(`  shows: ${text}`);
+    if (page.__lookCalls?.length) lines.push(`  refused calls (last 10): ${page.__lookCalls.slice(-10).join(' | ')}`);
+    if (page.__lookProblems?.length) lines.push(`  errors (last 10): ${page.__lookProblems.slice(-10).join(' | ')}`);
+  }
+  return lines.join('\n');
 }

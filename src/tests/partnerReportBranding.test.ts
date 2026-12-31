@@ -365,11 +365,17 @@ describe('/api/partner branding routes', () => {
     expect((await t.call('/overview', 'bad')).status).toBe(429);
   });
 
-  it('report branding on: report downloads have a request limit of their own', async () => {
+  it('report branding on: report downloads have a request limit of their own, counted per person', async () => {
     const t = listen({ partner: true, branding: true }, 2, 3);
     // More than the settings routes allow, and they do not count against those.
     for (let i = 0; i < 3; i += 1) expect((await t.call('/report-branding', 'clientMember')).status).toBe(200);
     expect((await t.call('/report-branding', 'clientMember')).status).toBe(429);
+    // Another person at the same address still gets a report, and so does one more.
+    expect((await t.call('/report-branding', 'clientAdmin')).status).toBe(200);
+    expect((await t.call('/report-branding', 'partnerAdmin')).status).toBe(200);
+    // Callers without a sign-in are turned away before the limit and use up nobody's budget.
+    for (let i = 0; i < 6; i += 1) expect((await t.call('/report-branding', i % 2 ? 'bad' : undefined)).status).toBe(401);
+    expect((await t.call('/report-branding', 'clientAdmin')).status).toBe(200);
     expect((await t.call('/overview', 'bad')).status).toBe(401);
     expect((await t.call('/overview', 'bad')).status).toBe(401);
     expect((await t.call('/overview', 'bad')).status).toBe(429);
@@ -378,7 +384,9 @@ describe('/api/partner branding routes', () => {
     const u = listen({ partner: true, branding: true }, 1, 3);
     expect((await u.call('/overview', 'bad')).status).toBe(401);
     expect((await u.call('/overview', 'bad')).status).toBe(429);
-    expect((await u.call('/report-branding', 'clientMember')).status).toBe(200);
+    const res = await u.call('/report-branding', 'clientMember');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
   });
 
 });

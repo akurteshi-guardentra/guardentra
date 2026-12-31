@@ -1292,3 +1292,40 @@ audit database option, acceptance of the ADR.
   `109fae5`. Remaining owner decisions: removing old keep policies, outside checks
   in production, the vendor review reminder email, legal page wording, scanner VM
   size and engine update, removal of the synthetic test files, and the production audit database once a customer needs it.
+
+## 2026-12-29 — Email sender program updated on staging and in production (0b22221)
+
+- Issue: #507 (#508). Owner approval typed for staging and for production.
+- 15:44Z staging, 15:53Z production: redeployed from `0b22221` with the same
+  settings; one test email delivered in each; no scheduled recovery run missed. #507
+  comment 8191369510. Staging journey run 52555777812 passed after the
+  staging update.
+- Impact: at the mailbox's daily limit, waiting emails are kept instead of lost.
+  Limitation: the limit itself was not reached on a hosted environment. Rollback:
+  redeploy from `3fad7be` with the saved settings.
+
+## 2026-12-30 — Production: test data removed
+
+- Owner approval typed 09:23Z, naming what goes and what stays. 09:26Z: the test
+  companies, their sign-in accounts, records and files were deleted from
+  `guardentra-prod` after a rehearsal with restore on staging; the check afterwards
+  passed. Only the owner's own workspace and the two switches `system/uploads` and
+  `system/partner_access` stay. No application or rules change.
+- Rollback: a private copy is kept outside the repository; records and files can be
+  put back, sign-in accounts only without their passwords.
+
+## 2026-12-30 — Staging: paid test companies and the #553 security rules
+
+- 11:06Z to 11:11Z: two made-up companies created on staging; one on the Enterprise
+  plan, one with the Elite partner plan (owner approval typed 09:23Z, staging only;
+  #546, run 52737076439).
+- 14:42:59Z: Firestore rules of `8ae06ae` (#553, #552) published on staging while it
+  served `11d9c33` (same rules file); owner approval typed 14:42Z; read-back equal.
+  Ruleset `fc5b8a08-3a44-405c-a91d-db4542ad4fa9` to
+  `e863e69d-62ce-4f73-a47a-27178da7b6f1`. Afterwards passed: journey 52772786248,
+  paid companies 52775117101, smoke and regression 52775405090.
+- Impact: production unchanged on `c35197f`. Rollback on staging: point the release
+  back to the earlier ruleset; first switch `CUSTOM_QUESTIONNAIRES_ENABLED` off there.
+- Next: the final full test and the release planned for 4 Jan 2027. Remaining owner
+  decisions: that release with its rules publish, the legal pages, and the ones
+  listed for Release 8 except the synthetic test files, which are now removed.

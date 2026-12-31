@@ -207,10 +207,36 @@ env:
     availability:
       - RUNTIME
 
+  # A partner's brand on client reports (#537): co-branded from the Growth partner plan,
+  # white-label from Scale. Rollback: remove this variable; every report is Guardentra's again.
+  - variable: PARTNER_REPORT_BRANDING_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+
   - variable: VITE_FEATURE_PARTNER_WORKSPACES
     value: "true"
     availability:
       - BUILD
+
+  # Reports page with the vendor risk report (PDF) and the data file (#535). Browser only: it reads
+  # what the team already reads, so there is no server switch. The plan decides who sees it
+  # (Business and up, docs/PLAN_FEATURES.md). Rollback: remove this variable; the page stores nothing.
+  - variable: VITE_FEATURE_EXECUTIVE_REPORTS
+    value: "true"
+    availability:
+      - BUILD
+
+  # Custom questionnaires (#528): a company writes its own questionnaires in Settings and sends them
+  # with or without the framework packs. The plan decides who gets it (Professional and up,
+  # docs/PLAN_FEATURES.md); the questions are stored and copied by the server only.
+  # The security rules of release-candidate commit 8ae06ae must be live in guardentra-prod BEFORE
+  # this rollout (docs/CUSTOM_QUESTIONNAIRES.md). No email of its own, no secret, no model call.
+  # Rollback: remove this variable (stored questionnaires stay, sent assessments keep their questions).
+  - variable: CUSTOM_QUESTIONNAIRES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
 
   # Two-step sign-in card in Settings (#360), optional for each person. The Identity Platform
   # upgrade and the authenticator step must be on in guardentra-prod BEFORE this rollout.

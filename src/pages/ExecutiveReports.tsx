@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocsFromServer, limit, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
   Building2,
@@ -31,6 +31,7 @@ import {
   deriveReportAnalytics,
   formatBefore,
   formatDays,
+  highRiskTileCaption,
   reportHighlights,
   reportPeriod,
   type MonthPoint,
@@ -44,6 +45,21 @@ import { cn } from '../lib/utils';
 
 /** Above the largest plan (1,000 vendors) with room for several assessments each. */
 export const REPORT_READ_LIMIT = 5000;
+/**
+ * How long the page waits for the server in each of its two steps (the workspace, then the
+ * records) before it says the data could not be loaded. Accepted limit: a workspace whose
+ * records take longer than this to arrive gets the error and "Try again".
+ */
+export const REPORT_LOAD_TIMEOUT_MS = 25_000;
+/**
+ * After a connection comes back the database client needs a moment before it accepts server
+ * reads again, so a read refused as "not reachable" is repeated after these waits (10 s in all).
+ */
+export const REPORT_RETRY_WAITS_MS = [1000, 2000, 3000, 4000];
+
+function isOfflineError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'unavailable';
+}
 const LIST_LIMIT = 8;
 
 type Row = Record<string, unknown> & { id: string };
@@ -78,20 +94,64 @@ export function ExecutiveReports() {
     let cancelled = false;
     setBusy(true);
     setError(null);
+    // A report is handed to other people, so its numbers come from the server every time.
+    // The plain reads would answer from what this browser tab happens to remember when the
+    // connection is gone, and a part of the records would be counted as if it were all of them.
+    // A read that does not answer in time ends as the same error, never as an endless wait.
+    let timedOut = false;
+    let watchdog = 0;
+    const retryTimers = new Set<number>();
+    const clearRetryTimers = () => {
+      retryTimers.forEach((timer) => window.clearTimeout(timer));
+      retryTimers.clear();
+    };
+    const armWatchdog = () => {
+      window.clearTimeout(watchdog);
+      watchdog = window.setTimeout(() => {
+        timedOut = true;
+        clearRetryTimers();
+        if (cancelled) return;
+        console.warn('Reports: the server did not answer in time');
+        setError('The report data could not be loaded. Check your connection and try again.');
+        setBusy(false);
+      }, REPORT_LOAD_TIMEOUT_MS);
+    };
+    const stopped = () => cancelled || timedOut;
+    const fromServer = async <T,>(read: () => Promise<T>): Promise<T> => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await read();
+        } catch (err) {
+          if (attempt >= REPORT_RETRY_WAITS_MS.length || stopped() || !isOfflineError(err)) throw err;
+          await new Promise<void>((resolve) => {
+            const timer = window.setTimeout(() => {
+              retryTimers.delete(timer);
+              resolve();
+            }, REPORT_RETRY_WAITS_MS[attempt]);
+            retryTimers.add(timer);
+          });
+          // The page was left or gave up while this waited: no further read is sent.
+          if (stopped()) throw err;
+        }
+      }
+    };
+    armWatchdog();
     (async () => {
       try {
-        const orgSnap = await getDoc(doc(db, 'organizations', orgId));
+        const orgSnap = await fromServer(() => getDocFromServer(doc(db, 'organizations', orgId)));
         const org = orgSnap.exists() ? (orgSnap.data() as Record<string, unknown>) : null;
         // A plan without reports sees the notice only: its rows are not read for nothing.
         if (!planIncludesReports(org)) {
-          if (!cancelled) setData({ vendors: [], assessments: [], org, truncated: false });
+          if (!stopped()) setData({ vendors: [], assessments: [], org, truncated: false });
           return;
         }
+        if (stopped()) return;
+        armWatchdog();
         const [vendorsSnap, assessSnap] = await Promise.all([
-          getDocs(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT))),
-          getDocs(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT))),
+          fromServer(() => getDocsFromServer(query(collection(db, 'vendors'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT)))),
+          fromServer(() => getDocsFromServer(query(collection(db, 'assessments'), where('organizationId', '==', orgId), limit(REPORT_READ_LIMIT)))),
         ]);
-        if (cancelled) return;
+        if (stopped()) return;
         setData({
           vendors: rowsOf(vendorsSnap.docs),
           assessments: rowsOf(assessSnap.docs),
@@ -99,15 +159,19 @@ export function ExecutiveReports() {
           truncated: vendorsSnap.size >= REPORT_READ_LIMIT || assessSnap.size >= REPORT_READ_LIMIT,
         });
       } catch (err) {
+        if (stopped()) return;
         console.error('Reports: failed to load', err);
         // No numbers are shown when the read failed: zeros would read as facts.
-        if (!cancelled) setError('The report data could not be loaded. Check your connection and try again.');
+        setError('The report data could not be loaded. Check your connection and try again.');
       } finally {
-        if (!cancelled) setBusy(false);
+        window.clearTimeout(watchdog);
+        if (!stopped()) setBusy(false);
       }
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(watchdog);
+      clearRetryTimers();
     };
   }, [loading, orgId, retry]);
 
@@ -333,11 +397,7 @@ function ReportBody({ a }: { a: ReportAnalytics }) {
         <Tile
           label="Critical or High after review"
           value={String(a.vendors.highResidual)}
-          caption={
-            a.vendors.importantNotReviewed > 0
-              ? `${a.vendors.importantNotReviewed} important ${a.vendors.importantNotReviewed === 1 ? 'vendor' : 'vendors'} not reviewed yet`
-              : 'Every important vendor is reviewed'
-          }
+          caption={highRiskTileCaption(a.vendors)}
           icon={ShieldAlert}
           iconClassName="bg-rose-500/15 text-rose-300"
           tone={a.vendors.highResidual > 0 ? 'action' : undefined}

@@ -113,7 +113,7 @@ env:
       - BUILD
 
   # A partner's name and logo on the PDF vendor reports of its clients (co-branded or
-  # white-label). Staging only for now; production has no such variable, so it is off there.
+  # white-label). On in production too (apphosting.prod.yaml, apphosting.production.yaml).
   - variable: PARTNER_REPORT_BRANDING_ENABLED
     value: "true"
     availability:
@@ -283,7 +283,7 @@ env:
   # higher, docs/PLAN_FEATURES.md); a workspace on a lower plan sees the plan note and is refused
   # by the server. No email of its own, no secret, no model call.
   # Rollback: set this to "false" (stored questionnaires stay, sent assessments keep their questions).
-  # Production: not set. Switching it on there is the owner's decision (docs/CUSTOM_QUESTIONNAIRES.md).
+  # Production: on from the release that carries #558 (apphosting.prod.yaml).
   - variable: CUSTOM_QUESTIONNAIRES_ENABLED
     value: "true"
     availability:
