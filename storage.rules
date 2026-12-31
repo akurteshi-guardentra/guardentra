@@ -89,7 +89,7 @@ service firebase.storage {
         && uploadsEnabled();
     }
 
-    // Is the caller a member of the org that owns this path? Both paths below used to
+    // Is the caller a member of the org that owns this path? The org paths below used to
     // allow any signed-in caller — including an anonymous vendor-portal session — to
     // read and write any org's files (docs/KNOWN_ISSUES.md #18). A portal token
     // must be denied even when an old/admin-shaped users/{uid} document exists;
@@ -101,16 +101,11 @@ service firebase.storage {
         && callerSeatSettled();
     }
 
-    // Legacy per-question evidence path. Nothing in the app writes here any more —
-    // uploadPortalEvidence() moved to portal/{assessmentId}/ in 6f72829 — but the rule
-    // stays org-scoped rather than removed so any objects already stored remain readable
-    // to their owning org.
+    // Retired per-question evidence path. Evidence lives under portal/{assessmentId}/ and
+    // is read through the scan-gated server routes; nothing in the app uses this path.
+    // Closed to every client, with uploads on or off. Do not reopen it.
     match /orgs/{orgId}/vendors/{vendorId}/evidence/{fileName} {
-      allow read: if isMemberOfOrg(orgId);
-      allow write: if isMemberOfOrg(orgId)
-        && request.resource.size < 25 * 1024 * 1024
-        && isAllowedDocType()
-        && uploadsEnabled();
+      allow read, write: if false;
     }
 
     // Vendor-level general attachments (src/lib/vendor/evidenceUpload.ts uploadVendorAttachment,
