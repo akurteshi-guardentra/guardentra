@@ -619,8 +619,8 @@ async function main() {
 
   // Cursor security scan 20 Dec 2026 (MEDIUM): completedAt alone switches the
   // vendor portal to the "already submitted" receipt, so only the server stamps it.
-  await check('org member CAN edit an unrelated field on an open assessment (control)', () =>
-    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { reviewerViewedAt: '2026-08-02T00:00:00.000Z' })),
+  await check('org member CAN save an open assessment without changing it (control)', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { vendorName: 'Portal Co' })),
   );
   await check('org member CANNOT stamp completedAt on an open, unsubmitted assessment', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS), { completedAt: '2026-08-02T00:00:00.000Z' })),
@@ -794,8 +794,8 @@ async function main() {
       }),
     ),
   );
-  await check('org member CAN still edit an unrelated field after submit', () =>
-    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { reviewerViewedAt: '2026-08-05T13:30:00.000Z' })),
+  await check('org member CAN still save without changing anything after submit (control)', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS), { vendorName: 'Portal Co' })),
   );
   await check('org member CANNOT delete the vendor answers after submit', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS), { answers: deleteField() })),
@@ -829,8 +829,8 @@ async function main() {
   await check('older record in review without a snapshot: org member CANNOT rewrite answers', () =>
     assertFails(updateDoc(doc(db, 'assessments', 'asm-legacy-review'), { answers: { q1: 'Yes' } })),
   );
-  await check('older record in review without a snapshot: unrelated field still editable', () =>
-    assertSucceeds(updateDoc(doc(db, 'assessments', 'asm-legacy-review'), { reviewerViewedAt: 'x' })),
+  await check('older record in review without a snapshot: a save without a change is accepted (control)', () =>
+    assertSucceeds(updateDoc(doc(db, 'assessments', 'asm-legacy-review'), { vendorName: 'Portal Co' })),
   );
   // Same scan (MEDIUM): completedAt alone switched the vendor portal to the receipt.
   await check('org member CANNOT restamp completedAt after submit', () =>
@@ -1238,8 +1238,8 @@ async function main() {
       ),
     );
   }
-  await check('org member CAN change a working field after a nonterminal remediate decision', () =>
-    assertSucceeds(
+  await check('org member CANNOT change a working field after a nonterminal remediate decision', () =>
+    assertFails(
       updateDoc(doc(db, 'assessments', 'asm-remediate-open'), {
         internalTag: 'follow-up',
       }),
@@ -2107,8 +2107,8 @@ async function main() {
   await check('org member CANNOT reinsert remediationOwner on an assessment', () =>
     assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { remediationOwner: 'Forged Owner' })),
   );
-  await check('org member CAN still update a non-decision field after reviewer fields are denied', () =>
-    assertSucceeds(updateDoc(doc(db, 'assessments', ASSESS_T), { reviewerViewedAt: '2026-08-02T00:00:00.000Z' })),
+  await check('org member CANNOT add a field the server does not keep', () =>
+    assertFails(updateDoc(doc(db, 'assessments', ASSESS_T), { reviewerViewedAt: '2026-08-02T00:00:00.000Z' })),
   );
 
   // #210: a custom client must not convert its scoped portal token into an
@@ -2294,10 +2294,7 @@ async function main() {
         assertFails(updateDoc(doc(memberDb, 'assessments', brandedId), { vendorName: `Renamed ${label}` })),
       );
       await check(`member CAN save with requester branding unchanged on ${label}`, () =>
-        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), {
-          internalTag: 'follow-up',
-          ...BRANDING,
-        })),
+        assertSucceeds(updateDoc(doc(memberDb, 'assessments', brandedId), { ...BRANDING })),
       );
     }
   }
@@ -2858,11 +2855,11 @@ async function main() {
     const editVendor = (fs) => updateDoc(doc(fs, PV), { name: 'Client vendor' });
     const readAssessment = (fs) => getDoc(doc(fs, 'assessments', PA));
     const listAssessments = (fs) => getDocs(query(collection(fs, 'assessments'), where('organizationId', '==', ORG)));
-    const editAssessment = (fs) => updateDoc(doc(fs, 'assessments', PA), { reviewerViewedAt: '2026-12-20T00:00:00.000Z' });
+    const editAssessment = (fs) => updateDoc(doc(fs, 'assessments', PA), { vendorName: 'Client vendor' });
     const everyPartnerAction = [
       ['read a client vendor', readVendor], ['list client vendors', listVendors], ['change a client vendor', editVendor],
       ['read a client assessment', readAssessment], ['list client assessments', listAssessments],
-      ['change a client assessment', editAssessment],
+      ['save a client assessment', editAssessment],
       ['read the reviewer notes', (fs) => getDoc(doc(fs, 'assessment_reviews', PA))],
       ['read the vendor triage', (fs) => getDoc(doc(fs, 'vendor_triage/pw-client-vendor'))],
     ];
@@ -2975,7 +2972,7 @@ async function main() {
         assertFails(setDoc(doc(fs, 'risks/pw-new-risk'), { organizationId: ORG, title: 'x' })));
       await check(`${who} CANNOT read the audit journal`, () => assertFails(getDoc(doc(fs, 'audit_material_intents/any'))));
     }
-    await check('an assigned partner ADMIN CAN read and change like a member', async () => {
+    await check('an assigned partner ADMIN CAN read and save like a member', async () => {
       await assertSucceeds(readVendor(pAdmin2));
       await assertSucceeds(editAssessment(pAdmin2));
     });
@@ -3048,6 +3045,107 @@ async function main() {
     await check('partner staff CAN rebuild an empty questionnaire snapshot like a member', () => assertSucceeds(rebuild(pStaff)));
     await admin((fs) => updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), { questions: [], portalOpen: false }));
     await check('the client member CAN still rebuild an empty questionnaire snapshot', () => assertSucceeds(rebuild(clientMember)));
+    // The same with uploads on and stale values to reset: the most the rules ever evaluate.
+    for (const [who, fs] of [['partner staff', pStaff], ['the client admin', clientAdmin]]) {
+      await admin(async (sfs) => {
+        await setDoc(doc(sfs, 'system/uploads'), { enabled: true });
+        await updateDoc(doc(sfs, 'assessments/pw-empty-snapshot'), {
+          questions: [], portalOpen: false, answers: { q1: 'old' }, comments: { q1: 'old' }, progressPct: 5, progress: 5,
+          evidenceByQuestion: { q1: [{ name: 'old.pdf' }] },
+        });
+      });
+      const patch = {
+        questions: [{ id: 'q1', question: 'MFA?', required: true }], frameworkPackIds: ['soc2-v2'], questionBankVersion: 'v2',
+        questionCount: 1, progressPct: 0, progress: 0, portalOpen: true, answers: {}, comments: {}, evidenceByQuestion: {},
+        recoveredAt: '2026-12-30T00:00:00.000Z', recoveredFrom: 'empty_snapshot',
+      };
+      for (const [what, bad] of [
+        ['after a final decision', { decisionOutcome: 'rejected' }], ['once it was submitted', { submittedSnapshot: { answers: {} } }],
+        ['while it is under review', { status: 'Under Review' }],
+      ]) {
+        await admin((sfs) => updateDoc(doc(sfs, 'assessments/pw-empty-snapshot'), bad));
+        await check(`uploads on: ${who} CANNOT rebuild an empty questionnaire ${what}`, () =>
+          assertFails(updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), patch)));
+        await admin((sfs) => updateDoc(doc(sfs, 'assessments/pw-empty-snapshot'), {
+          decisionOutcome: deleteField(), submittedSnapshot: deleteField(), status: 'Draft',
+        }));
+      }
+      await check(`uploads on: ${who} CAN rebuild an empty questionnaire and reset its old values`, () =>
+        assertSucceeds(updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), patch)));
+    }
+    await admin((sfs) => deleteDoc(doc(sfs, 'system/uploads')));
+
+    // Every field of an assessment belongs to the server or to the vendor.
+    // The one thing an organization browser writes is the rebuild of a
+    // questionnaire whose question snapshot is empty. This goes through every
+    // stored field, and one nobody uses yet, in each state and for each role.
+    {
+      const FULL = 'pw-every-field';
+      const at = '2026-08-01T00:00:00.000Z';
+      const full = {
+        organizationId: ORG, vendorId: 'pw-client-vendor', vendorName: 'Client vendor', inviteEmail: 'real@vendor.test',
+        frameworks: ['soc2'], frameworkPackIds: ['soc2-v1'], frameworkName: 'SOC 2', questionBankVersion: 'v1',
+        questionCount: 1, sourceQuestionCount: 1, questions: [{ id: 'q1', question: 'MFA?', required: true }],
+        customQuestionnaires: [{ id: 'cq_1', name: 'Own', questionCount: 1 }], customQuestionnairesVersion: 1,
+        versionLocked: true, allowAnswerReuse: true, triageTier: 'Tier 1', reviewCadence: 'annual',
+        reminderScheduleId: 'standard', reminderSchedule: { days: [7] }, lastReminderKind: 'k', lastReminderAt: at,
+        lastReminderRevision: 1, vendorMailHeld: 'x', submittedNoticeFor: at, decisionNoticeFor: at,
+        requesterOrgName: 'Org', requesterLogoUrl: '/logo.png', portalLinkProtected: true, portalLinkVersion: 0,
+        status: 'Sent', portalOpen: true, createdAt: at, sentAt: at, updatedAt: at,
+        dueAt: at, dueDate: '2026-08-01', dueRevision: 1, dueDateChangedAt: at, dueDateChangedBy: 'x',
+        answers: { q1: 'No' }, comments: { q1: 'c' }, evidenceByQuestion: {}, evidenceTrustByStoragePath: {},
+        attestations: { accuracy: true }, answerProposals: {}, confirmedAnswerIds: [], progressPct: 50, progress: 50,
+        rebaselinedAt: at, unmatchedAnswersOnRebaseline: [], recoveredAt: at, recoveredFrom: 'x',
+      };
+      const submitted = { status: 'Under Review', portalOpen: false, submittedAt: at, completedAt: at, submittedSnapshot: { answers: { q1: 'No' } } };
+      const decided = {
+        ...submitted, status: 'Completed', decisionOutcome: 'approved', decisionNotes: 'n', decidedAt: at, decidedBy: 'x',
+        decidedByName: 'X', residualRiskLevel: 'High', remediationOwner: 'x', remediationDueAt: at, approvalBasis: 'x',
+        correctionReopenedAt: at, correctionReopenedBy: 'x', correctionReason: 'x',
+        archivedAt: at, archivedBy: 'x', archiveReason: 'x',
+      };
+      const emptied = { questions: [], answers: {}, comments: {}, attestations: {}, progressPct: 0, progress: 0, portalOpen: false };
+      const states = { sent: {}, submitted, decided, 'decided, empty questionnaire': { ...decided, questions: [], answers: {}, comments: {}, progressPct: 0, progress: 0 } };
+      const fields = [...new Set([...Object.keys(full), ...Object.keys(decided), 'aFieldNobodyUses'])];
+      const rebuild = {
+        questions: [{ id: 'q1', question: 'MFA?', required: true }], frameworkPackIds: ['soc2-v2'], questionBankVersion: 'v2',
+        questionCount: 2, progressPct: 0, progress: 0, portalOpen: true, answers: {}, comments: {}, evidenceByQuestion: {},
+        recoveredAt: '2026-12-30T00:00:00.000Z', recoveredFrom: 'empty_snapshot',
+      };
+      const seedFull = (extra) => admin((fs) => setDoc(doc(fs, 'assessments', FULL), { ...full, ...extra }));
+      // Returns the writes that went through; a refused write changes nothing,
+      // so the record is seeded again only after one that was accepted.
+      const accepted = async (fs, state, patches) => {
+        const through = [];
+        for (const [name, patch] of patches) {
+          try { await updateDoc(doc(fs, 'assessments', FULL), patch); } catch (err) {
+            if (!/permission|evaluation error|false for/i.test(String(err?.message))) throw err;
+            continue;
+          }
+          through.push(name);
+          await seedFull(state);
+        }
+        return through;
+      };
+      const expectNone = (through) => { if (through.length) throw new Error(`accepted: ${through.join(', ')}`); };
+      for (const [who, fs] of [['client member', clientMember], ['client admin', clientAdmin], ['partner staff', pStaff]]) {
+        for (const [label, state] of Object.entries(states)) {
+          await seedFull(state);
+          await check(`every field (${label}): ${who} CANNOT change or remove one`, async () => expectNone(await accepted(fs, state, [
+            ...fields.map((f) => [`change ${f}`, { [f]: 'changed from a browser' }]),
+            ...fields.filter((f) => f in { ...full, ...state }).map((f) => [`remove ${f}`, { [f]: deleteField() }]),
+          ])));
+          await check(`every field (${label}): ${who} CAN save without changing anything`, () =>
+            assertSucceeds(updateDoc(doc(fs, 'assessments', FULL), { vendorName: 'Client vendor' })));
+        }
+        await seedFull(emptied);
+        await check(`every field (empty questionnaire): ${who} CANNOT change another field together with the rebuild`, async () =>
+          expectNone(await accepted(fs, emptied, fields.filter((f) => !(f in rebuild))
+            .map((f) => [f, { ...rebuild, [f]: 'changed from a browser' }]))));
+        await check(`every field (empty questionnaire): ${who} CAN rebuild it exactly as the page does`, () =>
+          assertSucceeds(updateDoc(doc(fs, 'assessments', FULL), rebuild)));
+      }
+    }
 
     await setSwitch(null);
     await check('switch removed again: partner staff CANNOT read the client vendor', () => assertFails(readVendor(pStaff)));
@@ -3168,8 +3266,8 @@ async function main() {
           portalOpen: true, answers: {}, comments: {}, progressPct: 0, progress: 0,
         })));
       await seedSnap({ versionLocked: true });
-      await check(`snapshot: ${who} CAN still write an ordinary field of an unsent assessment`, () =>
-        assertSucceeds(updateDoc(doc(fs, 'assessments', SNAP), { updatedAt: '2026-12-30T10:00:00.000Z' })));
+      await check(`snapshot: ${who} CANNOT stamp the change date of an unsent assessment`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments', SNAP), { updatedAt: '2026-12-30T10:00:00.000Z' })));
     }
   }
 
@@ -3362,15 +3460,15 @@ async function main() {
     for (const [who, fs] of [['member', memberDb], ['admin', db]]) {
       await check(`org ${who} CANNOT switch answer reuse on for an existing assessment from a browser`, () =>
         assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true })));
-      await check(`org ${who} CANNOT switch answer reuse on inside another allowed change`, () =>
+      await check(`org ${who} CANNOT switch answer reuse on together with another field`, () =>
         assertFails(updateDoc(doc(fs, 'assessments', 'asm-labels'), { allowAnswerReuse: true, updatedAt: '2026-12-26T10:00:00.000Z' })));
       await check(`org ${who} CANNOT switch answer reuse off from a browser`, () =>
         assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: false })));
       await check(`org ${who} CANNOT remove the answer reuse choice from a browser`, () =>
         assertFails(updateDoc(doc(fs, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: deleteField() })));
     }
-    await check('org member CAN still make another allowed change to an assessment with answer reuse on', () =>
-      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reuse-on'), { updatedAt: '2026-12-26T10:00:00.000Z' })));
+    await check('org member CAN still save an assessment with answer reuse on without changing it (control)', () =>
+      assertSucceeds(updateDoc(doc(memberDb, 'assessments', 'asm-reuse-on'), { allowAnswerReuse: true })));
     await check('org member CANNOT change the due date of a sent assessment from a browser', () =>
       assertFails(updateDoc(doc(memberDb, 'assessments', 'asm-labels'), { dueAt: '2027-02-01T00:00:00.000Z' })));
   }
