@@ -156,6 +156,8 @@ export type AssessmentTrackerTableProps = {
   onChangeDueDate?: (a: StoredAssessment) => void;
   onReview: (a: StoredAssessment) => void;
   onCreateNew: () => void;
+  /** Review workflow marks by assessment id (#530): a waiting approval or a late review. */
+  reviewMarks?: Record<string, string>;
 };
 
 export function AssessmentTrackerTable({
@@ -175,6 +177,7 @@ export function AssessmentTrackerTable({
   onChangeDueDate,
   onReview,
   onCreateNew,
+  reviewMarks,
 }: AssessmentTrackerTableProps) {
   // One layout at a time: a card list on phones, the table from the md breakpoint up.
   // Cards below 1280px: the table's own columns need about 780px and the app menu
@@ -249,6 +252,11 @@ export function AssessmentTrackerTable({
                     <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-amber-300">
                       <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                       Empty questionnaire
+                    </p>
+                  )}
+                  {reviewMarks?.[a.id] && (
+                    <p className="mt-1 text-xs font-semibold text-amber-300" data-testid="review-workflow-mark">
+                      {reviewMarks[a.id]}
                     </p>
                   )}
                 </div>
@@ -405,6 +413,11 @@ export function AssessmentTrackerTable({
                           <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-amber-300">
                             <AlertTriangle className="h-3 w-3" />
                             Empty questionnaire
+                          </p>
+                        )}
+                        {reviewMarks?.[a.id] && (
+                          <p className="mt-1 text-xs font-semibold text-amber-300" data-testid="review-workflow-mark">
+                            {reviewMarks[a.id]}
                           </p>
                         )}
                       </div>

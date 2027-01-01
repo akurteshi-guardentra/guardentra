@@ -137,6 +137,12 @@ export function activityAction(item: ActivityItem): string {
       const outcome = words(d.outcome || d.decision);
       return `recorded the decision${forVendor(item)}${outcome ? `: ${outcome}` : ''}`;
     }
+    case 'decision.approval_requested': {
+      const outcome = words(d.outcome);
+      return `gave the first approval and asked for a second${forVendor(item)}${outcome ? `: ${outcome}` : ''}`;
+    }
+    case 'organization.review_workflow_changed':
+      return 'changed the review workflow';
     case 'ai_review.generated':
       return `ran an AI evidence review${forVendor(item)}`;
     case 'ai_review.finding_decided': {
