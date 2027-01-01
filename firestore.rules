@@ -750,7 +750,7 @@ service cloud.firestore {
     function orgRebuildsEmptySnapshot(affected) {
       return (!('questions' in resource.data) || resource.data.questions.size() == 0)
         && !('submittedSnapshot' in resource.data)
-        && !(resource.data.get('status', '') in ['Under Review', 'Completed'])
+        && !(resource.data.status in ['Under Review', 'Completed'])
         && !orgDecisionIsTerminal()
         && request.resource.data.get('answers', {}).size() == 0
         && request.resource.data.get('comments', {}).size() == 0

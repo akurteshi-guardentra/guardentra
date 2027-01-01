@@ -3060,8 +3060,21 @@ async function main() {
         recoveredAt: '2026-12-30T00:00:00.000Z', recoveredFrom: 'empty_snapshot',
       };
       for (const [what, bad] of [
+        ['and keep an old comment', { comments: { q1: 'old' } }], ['and keep progress', { progressPct: 5 }],
+        ['and keep the older progress field', { progress: 5 }],
+        ['and write a file reference', { evidenceByQuestion: { q1: [{ name: 'new.pdf' }] } }],
+        ['and close the portal', { portalOpen: null }], ['and open the portal without questions', { questions: [] }],
+      ]) {
+        await check(`uploads on: ${who} CANNOT rebuild an empty questionnaire ${what}`, () =>
+          assertFails(updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), { ...patch, ...bad })));
+      }
+      await admin((sfs) => setDoc(doc(sfs, 'system/uploads'), { enabled: false }));
+      await check(`uploads off: ${who} CANNOT clear stored files while rebuilding an empty questionnaire`, () =>
+        assertFails(updateDoc(doc(fs, 'assessments/pw-empty-snapshot'), patch)));
+      await admin((sfs) => setDoc(doc(sfs, 'system/uploads'), { enabled: true }));
+      for (const [what, bad] of [
         ['after a final decision', { decisionOutcome: 'rejected' }], ['once it was submitted', { submittedSnapshot: { answers: {} } }],
-        ['while it is under review', { status: 'Under Review' }],
+        ['while it is under review', { status: 'Under Review' }], ['that has no status', { status: deleteField() }],
       ]) {
         await admin((sfs) => updateDoc(doc(sfs, 'assessments/pw-empty-snapshot'), bad));
         await check(`uploads on: ${who} CANNOT rebuild an empty questionnaire ${what}`, () =>
