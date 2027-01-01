@@ -13,6 +13,12 @@ import { clearLocallyOnboarded, setLocallyOnboarded } from './onboardingFlag';
 import { isPortalUid } from './vendor/portalAuth';
 import { DEMO_FIREBASE_PROJECT_ID } from './firebaseClientConfig';
 import { OperationType, handleFirestoreError, isDbMissingError } from './firestoreError';
+import {
+  companySignInEnabled,
+  companySignInProfileMessage,
+  completeCompanySignIn,
+  isCompanySignInSession,
+} from './sso';
 
 export interface UserProfile {
   email: string;
@@ -398,6 +404,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             } else {
               console.log('AuthContext: Profile missing for authenticated user, attempting auto-initialization...');
               bootstrapping = true;
+              // Company sign-in (issue 532): a person who came through their company's provider is
+              // put into that company's workspace by the server. This browser must not create a
+              // new workspace for them, also not when the server says no.
+              let companySession = false;
+              if (companySignInEnabled()) {
+                try {
+                  companySession = await isCompanySignInSession(currentUser);
+                } catch {
+                  // Not known how this session was opened: try again, create nothing.
+                  bootstrapping = false;
+                  if (disposed || activeUser?.uid !== currentUser.uid) return;
+                  scheduleHostedRetry(currentUser, 'company-sign-in-failed');
+                  return;
+                }
+              }
+              if (companySession) {
+                try {
+                  const outcome = await completeCompanySignIn();
+                  if (disposed || activeUser?.uid !== currentUser.uid) return;
+                  const refusal = companySignInProfileMessage(outcome);
+                  if (refusal) {
+                    bootstrapping = false;
+                    setProfileError(refusal);
+                    setLoading(false);
+                    return;
+                  }
+                  // The server may have confirmed the address; the rules read that from a fresh token.
+                  await currentUser.getIdToken(true).catch(() => undefined);
+                  bootstrapping = false;
+                  if (!disposed && activeUser?.uid === currentUser.uid && !sawCloudProfile) {
+                    attachProfileListener(currentUser);
+                  }
+                } catch {
+                  bootstrapping = false;
+                  if (disposed || activeUser?.uid !== currentUser.uid) return;
+                  scheduleHostedRetry(currentUser, 'company-sign-in-failed');
+                }
+                return;
+              }
               try {
                 await bootstrapUserProfile(currentUser.uid, {
                   email: currentUser.email,

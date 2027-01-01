@@ -82,6 +82,28 @@ async function main() {
     assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/notifications`))),
   );
 
+  console.log('Company sign-in records are server-only (issue 532):');
+
+  await check('nobody writes the company sign-in setup from a browser', () =>
+    Promise.all([
+      assertFails(setDoc(doc(db, `organizations/${ORG}/serverSettings/sso`), { state: 'on', domainStatus: 'verified' })),
+      assertFails(setDoc(doc(memberDb, `organizations/${ORG}/serverSettings/sso`), { state: 'on' })),
+    ]),
+  );
+  await check('nor reads it', () => assertFails(getDoc(doc(db, `organizations/${ORG}/serverSettings/sso`))));
+  await check('nobody claims a domain from a browser', () =>
+    Promise.all([
+      assertFails(setDoc(doc(db, 'sso_domains/acme.example'), { organizationId: ORG, providerId: 'saml.ge-00000000000000aa', open: true })),
+      assertFails(setDoc(doc(memberDb, 'sso_domains/acme.example'), { organizationId: ORG, open: true })),
+    ]),
+  );
+  await check('nor reads which workspace has a domain', () =>
+    Promise.all([
+      assertFails(getDoc(doc(db, 'sso_domains/acme.example'))),
+      assertFails(getDocs(collection(db, 'sso_domains'))),
+    ]),
+  );
+
   console.log('Accepts real document shapes:');
 
   await check('risk with the real field shape', () =>

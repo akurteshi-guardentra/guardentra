@@ -22,6 +22,7 @@ export type AuditEventType =
   | 'organization.settings_changed'
   | 'member.invited'
   | 'member.invite_revoked'
+  | 'member.joined'
   | 'member.role_changed'
   | 'member.removed'
   | 'answer.saved'
