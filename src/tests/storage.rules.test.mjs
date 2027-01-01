@@ -24,7 +24,7 @@ import {
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
-import { getBytes, getDownloadURL, getMetadata, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getBytes, getDownloadURL, getMetadata, ref, uploadBytes } from 'firebase/storage';
 import { initializeApp as initAdmin, deleteApp } from 'firebase-admin/app';
 import { getStorage as getAdminStorage } from 'firebase-admin/storage';
 import { clearDownloadTokenAtGeneration, DOWNLOAD_TOKEN_REMOVAL_FAILED } from '../../server/lib/downloadToken.ts';
@@ -321,15 +321,32 @@ async function main() {
     },
   );
 
-  await check('org member CAN write the org evidence path (org-scoped, not blanket-denied)', async () => {
-    await assertSucceeds(
+  // Retired path: closed to every client. The stored object is seeded with rules
+  // disabled so the read checks fail on the rule, not on a missing file.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await uploadBytes(ref(ctx.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'), pdfBytes, pdfMeta);
+  });
+  await check('org member CANNOT write the retired org evidence path', async () => {
+    await assertFails(
       uploadBytes(
-        ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'),
+        ref(member.storage(), 'orgs/org1/vendors/v1/evidence/new.pdf'),
         pdfBytes,
         pdfMeta,
       ),
     );
   });
+  await check('org member CANNOT overwrite a file on the retired org evidence path', () =>
+    assertFails(uploadBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'), pdfBytes, pdfMeta)),
+  );
+  await check('org member CANNOT delete a file on the retired org evidence path', () =>
+    assertFails(deleteObject(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'))),
+  );
+  await check('org member CANNOT read a file on the retired org evidence path', () =>
+    assertFails(getBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'))),
+  );
+  await check('org member CANNOT get a download URL on the retired org evidence path', () =>
+    assertFails(getDownloadURL(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'))),
+  );
 
   await check('org member CANNOT write another org\'s evidence path', async () => {
     await assertFails(
@@ -381,10 +398,19 @@ async function main() {
       ),
     );
   });
-  await check('settled seat claim CAN write org evidence', async () => {
-    await assertSucceeds(
+  await check('settled seat claim CANNOT write the retired org evidence path', async () => {
+    await assertFails(
       uploadBytes(
         ref(settled.storage(), 'orgs/org1/vendors/v1/evidence/settled.pdf'),
+        pdfBytes,
+        pdfMeta,
+      ),
+    );
+  });
+  await check('settled seat claim CAN write vendor attachments', async () => {
+    await assertSucceeds(
+      uploadBytes(
+        ref(settled.storage(), 'orgs/org1/vendors/v1/attachments/settled.pdf'),
         pdfBytes,
         pdfMeta,
       ),
@@ -400,6 +426,10 @@ async function main() {
       ),
     );
   });
+
+  await check("org member CANNOT write another org's vendor attachments", () =>
+    assertFails(uploadBytes(ref(member.storage(), 'orgs/org2/vendors/v1/attachments/foreign.pdf'), pdfBytes, pdfMeta)),
+  );
 
   await check('org member CANNOT read attachments via the client SDK', async () => {
     await assertFails(getBytes(ref(member.storage(), 'orgs/org1/vendors/v1/attachments/pack.pdf')));
@@ -517,8 +547,8 @@ async function main() {
   await check('uploads off: org admin CANNOT overwrite an existing org evidence file', () =>
     assertFails(uploadBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'), pdfBytes, pdfMeta)),
   );
-  await check('uploads off: existing org evidence is still readable by its org (access unchanged)', () =>
-    assertSucceeds(getBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'))),
+  await check('uploads off: the retired org evidence path stays unreadable', () =>
+    assertFails(getBytes(ref(member.storage(), 'orgs/org1/vendors/v1/evidence/member.pdf'))),
   );
   await check('uploads off: portal evidence stays unreadable from the client (access unchanged)', () =>
     assertFails(getBytes(ref(portal('assessmentU').storage(), 'portal/assessmentU/switch-on.pdf'))),
