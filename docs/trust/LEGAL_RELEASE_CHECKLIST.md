@@ -60,7 +60,7 @@ The Privacy, Terms and Security pages are built and stay unpublished. This repos
 
 A page is reachable at `/privacy`, `/terms` or `/security`, and linked in the footer, only when all of these hold:
 
-1. the build switch `VITE_FEATURE_LEGAL_PAGES=true` (or `1`) is set (it is in no App Hosting file; a test fails if it is added before the texts are approved);
+1. the build switch `VITE_FEATURE_LEGAL_PAGES=true` (or `1`) is set (since January 2027 it is in the staging and production App Hosting files);
 2. the page's entry in `src/lib/legal/legalIndex.ts` says `status: 'approved'` with a version and an effective date;
 3. its text has no blank and its `openItems` list is empty.
 
@@ -75,3 +75,9 @@ Not built: recording acceptance of the Terms at sign-up (counsel decision), a DP
 ## Go-live evidence
 
 The #69 production readiness gate for customer trust/privacy/legal may reach `production_verified` only after approved/public or executable contractual evidence exists. Draft docs or this checklist alone may advance engineering readiness but **not** production-live readiness.
+
+### Privacy Policy and Terms of Service, version 1.0 (January 2027, #119)
+
+The owner wrote both texts and approved them without counsel; a lawyer's review is planned for February 2027, so every `PENDING_COUNSEL` item above stays open. Both are in `src/lib/legal/content/` with `status: 'approved'`, version 1.0, effective 4 January 2027. The Security page is still a draft and stays empty and unpublished.
+
+A change to either text is a new version with a new effective date, approved by the owner first. Still not built: recording acceptance of the Terms at sign-up, and links from sign-up.

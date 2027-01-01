@@ -199,6 +199,13 @@ env:
     availability:
       - BUILD
 
+  # Privacy Policy and Terms of Service pages (issue #119). The switch alone shows nothing:
+  # a page also needs status 'approved' with a version and a date in src/lib/legal/legalIndex.ts.
+  - variable: VITE_FEATURE_LEGAL_PAGES
+    value: "true"
+    availability:
+      - BUILD
+
   - variable: PARTNER_WORKSPACES_ENABLED
     value: "true"
     availability:

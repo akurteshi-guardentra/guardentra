@@ -30,6 +30,11 @@ const HOSTED = 'guardentra.com';
 
 const approved = (meta: LegalPageMeta): LegalPageMeta => ({ ...meta, status: 'approved', version: '1.0', effectiveDate: '2027-01-05' });
 
+/** The same entries as drafts, for the rules that apply to a page that is not approved. */
+const asDraft = (meta: LegalPageMeta): LegalPageMeta => ({ ...meta, status: 'draft', version: '', effectiveDate: '' });
+const DRAFTS = LEGAL_PAGES.map(asDraft);
+const SECURITY = LEGAL_PAGES.find((page) => page.slug === 'security')!;
+
 const COMPLETE: LegalDocument = {
   slug: 'privacy',
   source: 'test',
@@ -59,9 +64,13 @@ describe('legal pages switch', () => {
 
   it('shows no draft on a hosted address, with the switch on or on preview', () => {
     for (const mode of ['on', 'preview'] as const) {
-      for (const page of LEGAL_PAGES) expect(legalPageAt(page.path, mode, HOSTED)).toBeNull();
-      expect(legalFooterLinks(mode, HOSTED)).toEqual([]);
-      expect(legalFooterLinks(mode, 'guardentra--guardentra-staging.us-east4.hosted.app')).toEqual([]);
+      for (const page of DRAFTS) expect(legalPageAt(page.path, mode, HOSTED, DRAFTS)).toBeNull();
+      expect(legalFooterLinks(mode, HOSTED, DRAFTS)).toEqual([]);
+      expect(legalFooterLinks(mode, 'guardentra--guardentra-staging.us-east4.hosted.app', DRAFTS)).toEqual([]);
+      // The real list: Security is still a draft and is never shown on a hosted address.
+      expect(SECURITY.status).toBe('draft');
+      expect(legalPageAt('/security', mode, HOSTED)).toBeNull();
+      expect(legalFooterLinks(mode, HOSTED).map((p) => p.slug)).not.toContain('security');
     }
   });
 
@@ -69,15 +78,17 @@ describe('legal pages switch', () => {
     expect(isLocalHostname('localhost')).toBe(true);
     expect(isLocalHostname('127.0.0.1')).toBe(true);
     expect(isLocalHostname('localhost.guardentra.com')).toBe(false);
-    expect(legalPageAt('/privacy', 'preview', '127.0.0.1')?.view).toBe('draft-preview');
-    expect(legalPageAt('/Terms/', 'preview', 'localhost')?.meta.slug).toBe('terms');
-    expect(legalPageAt('/privacy', 'on', '127.0.0.1')).toBeNull();
-    expect(legalPageAt('/privacy/extra', 'preview', '127.0.0.1')).toBeNull();
-    expect(legalFooterLinks('preview', 'localhost').map((p) => p.linkLabel)).toEqual(['Privacy', 'Terms', 'Security']);
+    expect(legalPageAt('/privacy', 'preview', '127.0.0.1', DRAFTS)?.view).toBe('draft-preview');
+    expect(legalPageAt('/Terms/', 'preview', 'localhost', DRAFTS)?.meta.slug).toBe('terms');
+    expect(legalPageAt('/privacy', 'on', '127.0.0.1', DRAFTS)).toBeNull();
+    expect(legalPageAt('/privacy/extra', 'preview', '127.0.0.1', DRAFTS)).toBeNull();
+    expect(legalFooterLinks('preview', 'localhost', DRAFTS).map((p) => p.linkLabel)).toEqual(['Privacy', 'Terms', 'Security']);
+    expect(legalPageAt('/security', 'preview', '127.0.0.1')?.view).toBe('draft-preview');
+    expect(legalPageAt('/security', 'on', '127.0.0.1')).toBeNull();
   });
 
   it('publishes a page only when it is approved with a version and a date', () => {
-    const [privacy, terms] = LEGAL_PAGES;
+    const [privacy, terms] = DRAFTS;
     const pages = [approved(privacy), terms];
     expect(legalPageAt('/privacy', 'on', HOSTED, pages)?.view).toBe('published');
     expect(legalPageAt('/terms', 'on', HOSTED, pages)).toBeNull();
@@ -128,8 +139,10 @@ describe('legal texts', () => {
   });
 
   it('holds no wording at all until a text is approved (the repository is public)', async () => {
-    for (const meta of LEGAL_PAGES) {
-      expect(meta.status).toBe('draft');
+    const drafts = LEGAL_PAGES.filter((meta) => meta.status !== 'approved');
+    // Privacy and Terms are approved (version 1.0); Security is still a draft.
+    expect(drafts.map((meta) => meta.slug)).toEqual(['security']);
+    for (const meta of drafts) {
       const doc = await loadLegalDocument(meta.slug);
       expect(doc.sections).toEqual([]);
       expect(doc.intro).toEqual([]);
@@ -140,12 +153,40 @@ describe('legal texts', () => {
     expect(isCompleteDocument({ ...COMPLETE, sections: [] })).toBe(false);
   });
 
-  it('makes no certification or authority claim in a published text', async () => {
-    for (const meta of LEGAL_PAGES) {
-      const text = legalTexts(await loadLegalDocument(meta.slug)).join('\n');
-      expect(text).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
-      expect(text).not.toMatch(/GuardEntra|FedRAMP|HIPAA compliant|tamper-(proof|evident)|malware-scanned/i);
+  it('publishes Privacy and Terms as version 1.0 with complete texts', async () => {
+    for (const slug of ['privacy', 'terms'] as const) {
+      const meta = LEGAL_PAGES.find((page) => page.slug === slug)!;
+      expect(isApprovedMeta(meta)).toBe(true);
+      expect(meta.version).toBe('1.0');
+      const doc = await loadLegalDocument(slug);
+      expect(isCompleteDocument(doc)).toBe(true);
+      expect(findBlanks(doc)).toEqual([]);
+      expect(legalPageAt(meta.path, 'on', HOSTED)).toEqual({ meta, view: 'published' });
     }
+    expect(legalFooterLinks('on', HOSTED).map((page) => page.slug)).toEqual(['privacy', 'terms']);
+  });
+
+  it('makes no certification or authority claim in a published text', async () => {
+    // Allowed and nothing else: the company's legal name, which is spelled "GuardEntra, Inc.",
+    // and the two places in the Terms that say the service gives NO certification.
+    const DISCLAIMERS = [
+      'compliance assessments do not constitute formal certification;',
+      'Guardentra does not provide legal advice, regulatory certification, or guarantees against cybersecurity incidents.',
+    ];
+    let disclaimers = 0;
+    for (const meta of LEGAL_PAGES) {
+      let text = legalTexts(await loadLegalDocument(meta.slug)).join('\n');
+      for (const sentence of DISCLAIMERS) {
+        disclaimers += text.split(sentence).length - 1;
+        text = text.split(sentence).join('');
+      }
+      text = text.split('GuardEntra, Inc.').join('');
+      expect(text).not.toMatch(UNSUPPORTED_AUTHORITY_CLAIM_RE);
+      expect(text).not.toMatch(/FedRAMP|HIPAA compliant|tamper-(proof|evident)|malware-scanned/i);
+      // The product is written "Guardentra"; the other spelling is the legal name only.
+      expect(text).not.toMatch(/GuardEntra/);
+    }
+    expect(disclaimers).toBe(2);
   });
 });
 
@@ -162,7 +203,7 @@ describe('legal page', () => {
         <LegalDocumentView meta={meta} view="published" doc={COMPLETE} />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Privacy notice');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Privacy Policy');
     expect(screen.getByTestId('legal-version')).toHaveTextContent('Effective 5 January 2027 · Version 1.0');
     expect(screen.queryByTestId('legal-draft-banner')).toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: '1. Who we are' })).toBeInTheDocument();
@@ -190,7 +231,7 @@ describe('legal page', () => {
     // The entry says approved, but no approved text was added for it.
     render(
       <MemoryRouter>
-        <LegalPage meta={approved(LEGAL_PAGES[0])} view="published" />
+        <LegalPage meta={approved(SECURITY)} view="published" />
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Page not found'));
@@ -208,12 +249,21 @@ describe('legal page', () => {
   });
 });
 
-describe('legal pages stay unpublished in every hosted configuration', () => {
-  it('sets the switch in no App Hosting file', () => {
+describe('legal pages in the hosted configurations', () => {
+  it('sets the switch to "true" for the build, and never to preview', () => {
     const files = readdirSync(ROOT).filter((name) => /^apphosting.*\.ya?ml$/.test(name));
-    expect(files.length).toBeGreaterThan(0);
+    for (const name of ['apphosting.staging.yaml', 'apphosting.prod.yaml', 'apphosting.production.yaml']) {
+      expect(files).toContain(name);
+    }
     for (const name of files) {
-      expect(readFileSync(path.join(ROOT, name), 'utf8')).not.toMatch(/VITE_FEATURE_LEGAL_PAGES/);
+      const source = readFileSync(path.join(ROOT, name), 'utf8');
+      const hits = source.match(/^\s*- variable: VITE_FEATURE_LEGAL_PAGES\n\s*value: "([^"]*)"\n\s*availability:\n\s*- BUILD\n/gm) ?? [];
+      // A build made with "preview" contains unapproved drafts, so only "true" may be deployed.
+      expect(source).not.toMatch(/VITE_FEATURE_LEGAL_PAGES[\s\S]{0,40}preview/);
+      if (/VITE_FEATURE_LEGAL_PAGES/.test(source.replace(/^\s*#.*$/gm, ''))) {
+        expect(hits).toHaveLength(1);
+        expect(hits[0]).toContain('value: "true"');
+      }
     }
   });
 

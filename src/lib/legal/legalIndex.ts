@@ -13,8 +13,10 @@
  * the footer shows no link. (The footer goes by 1 and 2 only, so that it need
  * not load the texts; a test keeps 2 from being set while 3 does not hold.)
  *
- * The repository is public, so it holds no draft wording: ./content is empty
- * until counsel and the owner approve a text.
+ * The repository is public, so it holds no draft wording: a file in ./content
+ * stays empty until its text is approved. Privacy and Terms (version 1.0) are
+ * the owner's own texts, approved by the owner; a lawyer's review is planned for
+ * February 2027. Security is still a draft and stays empty.
  *
  * "preview" shows the pages with a draft banner, on a local address only, so
  * the layout or a text being prepared can be looked at. It never works on a
@@ -33,14 +35,14 @@ export interface LegalPageMeta {
   /** Short link text for the footer. */
   linkLabel: string;
   status: LegalStatus;
-  /** Set both when counsel and the owner approve the text; empty while it is a draft. */
+  /** Set both when the text is approved (by the owner; counsel where consulted); empty while it is a draft. */
   version: string;
   effectiveDate: string;
 }
 
 export const LEGAL_PAGES: readonly LegalPageMeta[] = [
-  { slug: 'privacy', path: '/privacy', title: 'Privacy notice', linkLabel: 'Privacy', status: 'draft', version: '', effectiveDate: '' },
-  { slug: 'terms', path: '/terms', title: 'Terms of Service', linkLabel: 'Terms', status: 'draft', version: '', effectiveDate: '' },
+  { slug: 'privacy', path: '/privacy', title: 'Privacy Policy', linkLabel: 'Privacy', status: 'approved', version: '1.0', effectiveDate: '2027-01-04' },
+  { slug: 'terms', path: '/terms', title: 'Terms of Service', linkLabel: 'Terms', status: 'approved', version: '1.0', effectiveDate: '2027-01-04' },
   { slug: 'security', path: '/security', title: 'Security overview', linkLabel: 'Security', status: 'draft', version: '', effectiveDate: '' },
 ];
 
