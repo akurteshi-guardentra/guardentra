@@ -14,6 +14,9 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from './ui/button';
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/brand';
+import { FEATURES } from '../lib/featureFlags';
+import { authHeaders } from '../lib/authHeaders';
+import { openSupportChat, setSupportHeaderProvider } from '../lib/support/supportChatClient';
 import { useDialogFocus } from '../lib/useDialogFocus';
 
 interface GuideStep {
@@ -143,6 +146,24 @@ export function UserGuide({ isOpen, onClose }: { isOpen: boolean, onClose: () =>
                     {SUPPORT_EMAIL}
                   </a>
                   .
+                  {FEATURES.supportChat && (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Signed in: the team sees which customer wrote. No workspace data is sent.
+                          setSupportHeaderProvider(() => authHeaders());
+                          onClose();
+                          openSupportChat();
+                        }}
+                        className="text-primary-text underline-offset-2 hover:underline"
+                      >
+                        Or chat with our AI assistant
+                      </button>
+                      .
+                    </>
+                  )}
                 </p>
               </div>
               {/* A soft fade at the lower edge shows there is more to scroll to. */}

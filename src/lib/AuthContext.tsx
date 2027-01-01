@@ -11,6 +11,7 @@ import {
 } from './onboardingAck';
 import { clearLocallyOnboarded, setLocallyOnboarded } from './onboardingFlag';
 import { isPortalUid } from './vendor/portalAuth';
+import { setSupportIdentity } from './support/supportChatClient';
 import { DEMO_FIREBASE_PROJECT_ID } from './firebaseClientConfig';
 import { OperationType, handleFirestoreError, isDbMissingError } from './firestoreError';
 
@@ -480,6 +481,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       refreshGeneration.current += 1;
       setVerificationRefreshError(null);
       const nextUid = currentUser?.uid ?? null;
+      // Support chat (#531): a saved chat never carries over to another account or past sign-out.
+      setSupportIdentity(nextUid && !isPortalUid(nextUid) ? nextUid : null);
       if (previousUid && previousUid !== nextUid) {
         clearOnboardingAck(previousUid);
       }

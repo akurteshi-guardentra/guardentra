@@ -17,6 +17,9 @@ import { createPartnerRouter } from "./server/routes/partner.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
 import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
+import { createSupportRouter, liveVerifyCaller, supportChatEnabled } from "./server/routes/support.ts";
+import { createFirestoreSupportStore } from "./server/lib/supportNotes.ts";
+import { createGeminiSupportModel } from "./server/lib/supportAssistant.ts";
 import { assertEvidenceScannerRuntimeConfig } from "./server/lib/malwareScanner/types.ts";
 import { assertAdminRuntimeConfig } from "./server/lib/adminConfig.ts";
 import { ensureAdmin, requireFirebaseAuth } from "./server/middleware/requireFirebaseAuth.ts";
@@ -87,6 +90,22 @@ export async function createApp() {
   // vendor portal report too). Mounted before the global JSON parser so its own
   // rate limit runs before any body is read, with its own 8 KB body cap.
   app.use("/api/client-errors", createClientErrorRouter());
+
+  // AI support chat and the team's inbox of saved conversations (#531). Open to
+  // visitors, so like the error reports it is mounted before the global JSON
+  // parser with its own limits and body cap. 404 unless SUPPORT_CHAT_ENABLED=true.
+  app.use(
+    "/api/support",
+    createSupportRouter({
+      store: createFirestoreSupportStore(() => {
+        if (getApps().length === 0) ensureAdmin();
+        return getAdminDb();
+      }),
+      model: supportChatEnabled(process.env) ? createGeminiSupportModel(process.env) : null,
+      verifyCaller: liveVerifyCaller,
+    }),
+  );
+  console.log(`[BOOT] Support chat: ${supportChatEnabled(process.env) ? "on" : "off"}`);
 
   // A workspace's own questionnaires (#528) can hold more text than the usual 100 KB
   // request: the save gets a larger cap, the handler checks the total itself

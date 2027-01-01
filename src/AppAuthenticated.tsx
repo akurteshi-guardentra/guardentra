@@ -49,6 +49,11 @@ const TrustIntelligence = lazy(() =>
   import('./pages/TrustIntelligence').then((m) => ({ default: m.TrustIntelligence }))
 );
 const GmailAudit = lazy(() => import('./pages/GmailAudit').then((m) => ({ default: m.GmailAudit })));
+// The team's support inbox (#531). Read as a literal so that a build without the switch does not contain the page.
+const SupportInbox =
+  import.meta.env.VITE_FEATURE_SUPPORT_CHAT === 'true' || import.meta.env.VITE_FEATURE_SUPPORT_CHAT === '1'
+    ? lazy(() => import('./pages/SupportInbox').then((m) => ({ default: m.SupportInbox })))
+    : ComingLater;
 const Login = lazy(() => loadLogin().then((m) => ({ default: m.Login })));
 
 function RouteFallback() {
@@ -265,6 +270,7 @@ export default function AppAuthenticated() {
                       <Route path="/health" element={<FeatureGate flag="healthLab"><SystemHealth /></FeatureGate>} />
                       <Route path="/settings" element={<FeatureGate flag="settings"><Settings /></FeatureGate>} />
                       <Route path="/pricing" element={<FeatureGate flag="pricing"><Pricing /></FeatureGate>} />
+                      <Route path="/support-inbox" element={<FeatureGate flag="supportChat"><SupportInbox /></FeatureGate>} />
                       <Route path="/docs" element={<FeatureGate flag="docs"><Documentation /></FeatureGate>} />
                       <Route
                         path="/ai-assistant"

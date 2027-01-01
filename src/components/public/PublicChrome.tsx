@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { BRAND_LINE, STATUS_PAGE_URL, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/brand';
 import { warmLogin } from '../../lib/routePreload';
 import { LEGAL_PAGES_MODE, legalFooterLinks } from '../../lib/legal/legalIndex';
+import { FEATURES } from '../../lib/featureFlags';
+import { openSupportChat } from '../../lib/support/supportChatClient';
 
 /** Request a demo goes to the support inbox (linked from the home page, not the header). */
 export const DEMO_MAILTO = `${SUPPORT_MAILTO}?subject=${encodeURIComponent('Demo request')}`;
@@ -80,6 +82,18 @@ export function PublicFooter() {
             <a href={SUPPORT_MAILTO} className="text-slate-300 underline-offset-2 hover:text-white hover:underline">
               {SUPPORT_EMAIL}
             </a>
+            {FEATURES.supportChat && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <button
+                  type="button"
+                  onClick={openSupportChat}
+                  className="text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                >
+                  Chat with support
+                </button>
+              </>
+            )}
             <span aria-hidden="true"> · </span>
             <a
               href={STATUS_PAGE_URL}
