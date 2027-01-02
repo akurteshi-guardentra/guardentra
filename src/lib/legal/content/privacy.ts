@@ -57,7 +57,7 @@ export const PRIVACY_NOTICE: LegalDocument = {
         },
         {
           "kind": "p",
-          "text": "Our AI provider is Google (Gemini API). Content is sent only when a user starts an AI review: the written answers of that assessment and, where a workspace administrator has switched this on, text from documents uploaded for it. Google does not use this content to improve its products. Google keeps it for up to 55 days to detect misuse and may process it in any country where it operates. A person in the customer's workspace accepts or rejects every AI finding."
+          "text": "Our AI provider is Google (Gemini API). Content is sent to Google only when a user starts an AI feature, for example an AI review of an assessment or an AI suggestion. What is sent is the content that feature works on, such as the written answers of an assessment and, where this is switched on, text from documents uploaded for it. Google does not use this content to improve its products. Google keeps it for up to 55 days to detect misuse and may process it in any country where it operates. AI results are suggestions: a person reviews them and decides what to do with them."
         }
       ]
     },

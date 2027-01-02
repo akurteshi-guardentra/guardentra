@@ -56,7 +56,7 @@ That task must bind to the approved document URLs, effective dates and acceptanc
 
 ### Prepared pages (23 Dec 2026, #436 item B6)
 
-The Privacy, Terms and Security pages are built and stay unpublished. This repository is public, so it holds no draft wording: the files in `src/lib/legal/content/` are empty until counsel and the owner approve a text. The drafts stay outside the repository.
+The Privacy, Terms and Security pages are built. Privacy and Terms are published since January 2027 (see the last section); Security stays unpublished. This repository is public, so it holds no draft wording: a file in `src/lib/legal/content/` is empty until its text is approved. Drafts stay outside the repository.
 
 A page is reachable at `/privacy`, `/terms` or `/security`, and linked in the footer, only when all of these hold:
 
