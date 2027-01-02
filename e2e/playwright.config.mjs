@@ -105,6 +105,14 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 20_000, navigationTimeout: 60_000 },
     },
     {
+      // Every-button check: presses every control on every page and records what happened.
+      name: 'button-check',
+      testDir: './tests/buttons',
+      retries: 0,
+      timeout: 60 * 60 * 1000,
+      use: { ...devices['Desktop Chrome'], userAgent: UA, actionTimeout: 10_000, navigationTimeout: 60_000 },
+    },
+    {
       // The same walk with Safari's engine (WebKit), for what iPhone, iPad and Mac
       // Safari users get. Playwright's WebKit build on Linux, not a real Apple device.
       // Keeps Safari's own user agent, so the app sees a Safari browser.

@@ -41,9 +41,14 @@ Object.assign(env, {
   VENDOR_STANDARD_ENABLED: 'true',
   CUSTOM_QUESTIONNAIRES_ENABLED: 'true',
 });
+// LOOK_SWITCHES=production: only what apphosting.production.yaml has on (LOOK_SWITCHES_OFF = comma list to take out).
+if (process.env.LOOK_SWITCHES === 'production') {
+  for (const key of (process.env.LOOK_SWITCHES_OFF || 'VENDOR_SIGNALS_ENABLED,VITE_FEATURE_REPORTS_ALL_PLANS').split(',')) delete env[key.trim()];
+  env.PARTNER_REPORT_BRANDING_ENABLED = 'true';
+}
 const baseURL = `http://127.0.0.1:${env.PORT}`;
 // LOOK_BROWSER=safari runs the same walk with Safari's engine (WebKit).
-const lookProject = process.env.LOOK_BROWSER === 'safari' ? 'look-check-safari' : 'look-check';
+const lookProject = process.env.LOOK_PROJECT || (process.env.LOOK_BROWSER === 'safari' ? 'look-check-safari' : 'look-check');
 // One node process (tsx as an import hook) so stopping it leaves no child behind.
 const server = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], {
   cwd: root,
