@@ -56,11 +56,11 @@ That task must bind to the approved document URLs, effective dates and acceptanc
 
 ### Prepared pages (23 Dec 2026, #436 item B6)
 
-The Privacy, Terms and Security pages are built and stay unpublished. This repository is public, so it holds no draft wording: the files in `src/lib/legal/content/` are empty until counsel and the owner approve a text. The drafts stay outside the repository.
+The Privacy, Terms and Security pages are built. Privacy and Terms are published since January 2027 (see the last section); Security stays unpublished. This repository is public, so it holds no draft wording: a file in `src/lib/legal/content/` is empty until its text is approved. Drafts stay outside the repository.
 
 A page is reachable at `/privacy`, `/terms` or `/security`, and linked in the footer, only when all of these hold:
 
-1. the build switch `VITE_FEATURE_LEGAL_PAGES=true` (or `1`) is set (it is in no App Hosting file; a test fails if it is added before the texts are approved);
+1. the build switch `VITE_FEATURE_LEGAL_PAGES=true` (or `1`) is set (since January 2027 it is in the staging and production App Hosting files);
 2. the page's entry in `src/lib/legal/legalIndex.ts` says `status: 'approved'` with a version and an effective date;
 3. its text has no blank and its `openItems` list is empty.
 
@@ -75,3 +75,9 @@ Not built: recording acceptance of the Terms at sign-up (counsel decision), a DP
 ## Go-live evidence
 
 The #69 production readiness gate for customer trust/privacy/legal may reach `production_verified` only after approved/public or executable contractual evidence exists. Draft docs or this checklist alone may advance engineering readiness but **not** production-live readiness.
+
+### Privacy Policy and Terms of Service, version 1.0 (January 2027, #119)
+
+The owner wrote both texts and approved them without counsel; a lawyer's review is planned for February 2027, so every `PENDING_COUNSEL` item above stays open. Both are in `src/lib/legal/content/` with `status: 'approved'`, version 1.0, effective 4 January 2027. The Security page is still a draft and stays empty and unpublished.
+
+A change to either text is a new version with a new effective date, approved by the owner first. Still not built: recording acceptance of the Terms at sign-up, and links from sign-up.
