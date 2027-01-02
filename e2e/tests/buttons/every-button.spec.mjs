@@ -24,7 +24,7 @@ const memberEmail = `btn-member-${run}@example.test`;
 const V = ['Northwind Cloud Hosting', 'Acme Payroll Services', 'Brightline HR'];
 
 const APP_PAGES = ['/dashboard', '/vendors', '/assessments', '/assessments/new', '/assessments/triage', '/audit-readiness', '/executive-reports', '/settings', '/pricing', '/docs'];
-const PUBLIC_PAGES = ['/', '/pricing', '/login', '/legal/privacy', '/legal/terms', '/legal/security', '/no-such-page'];
+const PUBLIC_PAGES = ['/', '/pricing', '/login', '/privacy', '/terms', '/security', '/no-such-page'];
 
 // Pressed last on a page, because they change what the later controls would find.
 const CHANGES_THINGS = /\b(delete|remove|archive|log ?out|sign ?out|send|submit|approve|reject|decline|confirm|revoke|reset|leave|end |cancel plan|turn off|disable)\b/i;
