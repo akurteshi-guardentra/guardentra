@@ -44,6 +44,9 @@ export type AuditEventType =
   | 'partner.staff_assigned'
   | 'partner.staff_removed'
   | 'evidence.partner_download'
+  | 'api_key.created'
+  | 'api_key.revoked'
+  | 'api_key.used'
   | 'audit.chain_verified'
   | 'audit.chain_verification_failed';
 

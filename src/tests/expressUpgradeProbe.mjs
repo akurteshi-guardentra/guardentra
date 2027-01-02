@@ -89,6 +89,13 @@ try {
     }),
   );
   results.push(await hit(base, 'org evidence without token', '/api/org/evidence-download'));
+  // #529: the API and its key routes do not exist while PUBLIC_API_ENABLED is not "true".
+  const apiKey = { Authorization: `Bearer gek_${'a'.repeat(32)}_${'b'.repeat(43)}` };
+  results.push(await hit(base, 'public api off', '/api/v1/vendors', { headers: apiKey }));
+  results.push(await hit(base, 'public api off, write', '/api/v1/vendors', { method: 'POST', headers: { ...json, ...apiKey }, body: '{}' }));
+  results.push(await hit(base, 'api keys off', '/api/org/api-keys', { headers: { Authorization: 'Bearer not-a-real-token' } }));
+  results.push(await hit(base, 'api keys off, create', '/api/org/api-keys', { method: 'POST', headers: json, body: '{"name":"x"}' }));
+  results.push(await hit(base, 'api keys off, revoke', '/api/org/api-keys/revoke', { method: 'POST', headers: json, body: '{}' }));
   results.push(await hit(base, 'scanner without secret', '/api/internal/evidence-scan', { method: 'POST', headers: json, body: '{}' }));
   results.push(
     await hit(base, 'malformed json body', '/api/portal/session', { method: 'POST', headers: json, body: '{"broken":' }),

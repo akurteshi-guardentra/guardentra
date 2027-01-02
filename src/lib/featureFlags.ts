@@ -43,6 +43,9 @@ export const FEATURES = {
   // The server has its own switch, PARTNER_WORKSPACES_ENABLED.
   partnerWorkspaces: envOverride('PARTNER_WORKSPACES', false),
 
+  // API keys in Settings (#529). The server has its own switch, PUBLIC_API_ENABLED.
+  publicApi: envOverride('PUBLIC_API', false),
+
   // Vendor answer reuse: the sender may let a vendor see the answers that vendor
   // gave this same organization before. Set per environment in apphosting.<env>.yaml. Server switch: VENDOR_ANSWER_REUSE_ENABLED.
   vendorAnswerReuse: envOverride('VENDOR_ANSWER_REUSE', false),

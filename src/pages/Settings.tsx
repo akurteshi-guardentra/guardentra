@@ -37,6 +37,7 @@ import { PlanUsageCard } from '../components/PlanUsageCard';
 import { TwoStepSignInCard } from '../components/TwoStepSignInCard';
 import { twoStepSettingsEnabled } from '../lib/twoStep';
 import { PartnerWorkspacesCard } from '../components/PartnerWorkspacesCard';
+import { ApiKeysCard } from '../components/ApiKeysCard';
 import { FEATURES } from '../lib/featureFlags';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -299,6 +300,7 @@ const SECTIONS = [
   { id: 'audit-trail', label: 'Audit trail' },
   { id: 'team', label: 'Team members' },
   { id: 'partners', label: 'Partners' },
+  { id: 'api-keys', label: 'API keys' },
   { id: 'sign-in', label: 'Two-step sign-in' },
   { id: 'support', label: 'Product support' },
 ] as const;
@@ -340,7 +342,7 @@ export function Settings() {
         {/* On a phone the links are one row that scrolls sideways (it runs to the screen edge, so a
             cut-off link shows there is more); wrapped, they took half the first screen. */}
         <ul className="-mx-3 flex gap-2 -my-1 overflow-x-auto px-3 py-1 [scrollbar-width:none] sm:mx-0 sm:my-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:py-0 [&::-webkit-scrollbar]:hidden">
-          {SECTIONS.filter((s) => s.id !== 'sign-in' || twoStepSettingsEnabled()).filter((s) => s.id !== 'partners' || FEATURES.partnerWorkspaces).map((s) => (
+          {SECTIONS.filter((s) => s.id !== 'sign-in' || twoStepSettingsEnabled()).filter((s) => s.id !== 'partners' || FEATURES.partnerWorkspaces).filter((s) => s.id !== 'api-keys' || FEATURES.publicApi).map((s) => (
             <li key={s.id} className="shrink-0">
               <a
                 href={`#${s.id}`}
@@ -371,6 +373,9 @@ export function Settings() {
         <Section id="team"><TeamMembersCard /></Section>
         {FEATURES.partnerWorkspaces && (
           <Section id="partners"><PartnerWorkspacesCard /></Section>
+        )}
+        {FEATURES.publicApi && (
+          <Section id="api-keys"><ApiKeysCard /></Section>
         )}
         {twoStepSettingsEnabled() && (
           <Section id="sign-in">

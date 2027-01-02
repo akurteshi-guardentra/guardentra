@@ -14,6 +14,7 @@ import portalRoutes from "./server/routes/portal.ts";
 import brandingRoutes from "./server/routes/branding.ts";
 import orgEvidenceRoutes from "./server/routes/orgEvidence.ts";
 import { createPartnerRouter } from "./server/routes/partner.ts";
+import { createApiKeyAdminRouter, createPublicApiRouter } from "./server/routes/publicApi.ts";
 import auditRoutes from "./server/routes/audit.ts";
 import scannerRoutes from "./server/routes/scanner.ts";
 import { createClientErrorRouter } from "./server/routes/clientErrors.ts";
@@ -114,7 +115,13 @@ export async function createApp() {
   // vendor portal's session, so requiring one would be circular. It rate-limits and
   // verifies the assessment is open itself. See server/routes/portal.ts.
   app.use("/api/portal", portalRoutes);
+  // API keys for a workspace (#529). Before /api/org so its own checks and limits apply;
+  // answers 404 while PUBLIC_API_ENABLED is not "true".
+  app.use("/api/org/api-keys", createApiKeyAdminRouter());
   app.use("/api/org", orgEvidenceRoutes);
+  // Read-only API for customers and partners, called with an API key (#529).
+  // Verifies the key itself; answers 404 while PUBLIC_API_ENABLED is not "true".
+  app.use("/api/v1", createPublicApiRouter());
   // Partner (MSP) links and memberships. Verifies the ID token itself; answers 404
   // while PARTNER_WORKSPACES_ENABLED is not "true".
   app.use("/api/partner", createPartnerRouter());
